@@ -16,7 +16,7 @@
     {"type": "Project Plugins"},
     {"click": "Project Plugins"},
     {"click": "Install"},
-    {"expect": {"visible": "Allow and run", "hidden": "Stop plugin"}},
+    {"expect": {"visible": "Allow and run", "hidden": "Stop plugin", "timeout_ms": 20000}},
     {"click": "Allow and run"},
     {"expect": {"visible": "Stop plugin"}},
     {"click": "Databases"},

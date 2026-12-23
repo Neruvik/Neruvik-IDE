@@ -9,6 +9,7 @@ mod highlight;
 pub(crate) use highlight::colored_lines;
 pub(crate) mod commit_menu;
 pub(crate) mod menu_icons;
+mod panel_icons;
 mod panes;
 mod problem_card;
 mod problem_rows;
@@ -19,6 +20,7 @@ pub(crate) mod statusbar;
 mod tasks_panel;
 mod tests_panel;
 mod titlebar;
+pub(crate) mod tool_windows;
 pub(crate) mod tree_menu;
 
 use super::{
@@ -207,7 +209,7 @@ impl App {
         let shell = ctx.memory(|memory| memory.has_focus(egui::Id::unique("neruvik-shell")));
         // ⌘/Ctrl − and = fold code in the editor of a tab; elsewhere they are egui's zoom, which
         // runs at the end of the frame on the keys left over.
-        let editor = self.editor_focused(ctx) && self.tool.is_none();
+        let editor = self.editor_focused(ctx) && self.tool_focused().is_none();
         for (modifiers, key) in shortcut_keys() {
             let mac_command = cfg!(target_os = "macos") && modifiers.command;
             if (shell && !mac_command && key != Key::F10) || claimed.contains(&key) {
@@ -264,11 +266,9 @@ impl App {
             Key::S => self.save(ctx),
             Key::Comma => self.open_preferences(preferences::Page::Editor),
             Key::J => {
-                self.dock = match self.dock {
-                    Some(_) => None,
-                    None => Some(self.last_dock),
-                };
-                self.git.wanted |= matches!(self.dock, Some(Dock::History | Dock::Branches));
+                self.panels.toggle_bottom();
+                self.git.wanted |=
+                    self.panels.shows(Dock::History) || self.panels.shows(Dock::Branches);
             }
             Key::Enter
                 if ctx.memory(|memory| memory.has_focus(egui::Id::unique("agent-prompt"))) =>

@@ -28,7 +28,7 @@ impl App {
         match runs::launch(&root, config, &variables, ctx) {
             Ok(job) => {
                 self.execution.start(Stream::Output, job, &config.name);
-                self.dock = Some(Dock::Process(Stream::Output));
+                self.panels.show(Dock::Process(Stream::Output));
             }
             Err(error) => {
                 self.status = format!("{}: {error}", config.name);

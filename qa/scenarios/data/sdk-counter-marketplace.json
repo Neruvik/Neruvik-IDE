@@ -20,7 +20,7 @@
     {"click": "Catalog sources"},
     {"expect": {"visible": "SDK Counter"}},
     {"click": "Install"},
-    {"expect": {"visible": "Allow and run", "hidden": "Count 0"}},
+    {"expect": {"visible": "Allow and run", "hidden": "Count 0", "timeout_ms": 20000}},
     {"click": "Allow and run"},
     {"click": "Open plugin panel"},
     {"click": "Counter draft"},

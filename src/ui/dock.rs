@@ -2,52 +2,35 @@ use std::borrow::Cow;
 
 use super::problem_rows;
 use crate::chrome::paint_icon;
+use crate::tool_windows::{Edge, Panel};
 use crate::{
     App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
     chrome, fixes, language, make, pal, workspace,
 };
 
 impl App {
-    pub(super) fn result_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        if let Some(dock) = self.dock {
-            self.last_dock = dock;
-        }
+    /// A result panel: its title and what it shows.
+    pub(super) fn dock_panel(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) {
         if self.make.is_none() {
             self.make = self
                 .workspace
                 .as_ref()
                 .map(|workspace| make::targets(workspace.root()));
         }
-        let panel = if self.dock_max {
-            egui::Panel::bottom("dock-max")
-                .exact_size(ui.available_height())
-                .resizable(false)
+        self.dock_header(ui, dock);
+        // The response draws its own rows and rules, edge to edge.
+        let margin = if matches!(
+            dock,
+            Dock::Http | Dock::Problems | Dock::History | Dock::Branches
+        ) {
+            egui::Margin::ZERO
         } else {
-            egui::Panel::bottom("dock")
-                .default_size(216.0)
-                .min_size(100.0)
-                .resizable(true)
+            egui::Margin::symmetric(12, 6)
         };
-        let mut click = None;
-        panel
-            .frame(Frame::new().fill(pal().terminal))
-            .show(ui, |ui| {
-                // egui stores the panel height from its content, so short content would undo a resize.
-                ui.set_min_height(ui.max_rect().height());
-                self.dock_tabs(ui);
-                // The response draws its own rows and rules, edge to edge.
-                let margin = if matches!(
-                    self.dock,
-                    Some(Dock::Http | Dock::Problems | Dock::History | Dock::Branches)
-                ) {
-                    egui::Margin::ZERO
-                } else {
-                    egui::Margin::symmetric(12, 6)
-                };
-                Frame::new()
-                    .inner_margin(margin)
-                    .show(ui, |ui| click = self.dock_body(ui, ctx));
-            });
+        let click = Frame::new()
+            .inner_margin(margin)
+            .show(ui, |ui| self.dock_body(ui, ctx, dock))
+            .inner;
         match click {
             Some(DockClick::Open(location)) => self.navigate(&location),
             Some(DockClick::Fix(line)) => {
@@ -66,78 +49,43 @@ impl App {
         }
     }
 
-    /// The dock's tabs, then hide and maximize on the right.
-    fn dock_tabs(&mut self, ui: &mut Ui) {
-        let has_make = self
-            .make
-            .as_ref()
-            .is_some_and(|targets| !targets.is_empty());
-        let atlas = self.icon_atlas.clone();
-        let atlas = atlas.as_ref();
+    /// The title of a result panel, then its menu, maximize and hide on the right.
+    fn dock_header(&mut self, ui: &mut Ui, dock: Dock) {
+        let panel = Panel::Dock(dock);
         let header = Frame::new().fill(pal().panel).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let tab_width = (ui.available_width() - 69.0).max(0.0);
-                ui.allocate_ui(egui::vec2(tab_width, 38.0), |ui| {
-                    egui::ScrollArea::horizontal()
-                        .id_salt("dock-tabs")
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add_space(7.0);
-                                for (dock, icon) in DOCK_TABS {
-                                    if dock == Dock::Make && !has_make {
-                                        continue;
-                                    }
-                                    let count = match dock {
-                                        Dock::Problems => {
-                                            let (errors, warnings) = self.problem_counts();
-                                            Some(errors + warnings).filter(|total| *total > 0).map(
-                                                |count| chrome::Badge {
-                                                    count,
-                                                    warning: true,
-                                                },
-                                            )
-                                        }
-                                        _ => None,
-                                    };
-                                    if chrome::tab_with_badge(
-                                        ui,
-                                        atlas,
-                                        Some(icon),
-                                        &dock_title(dock),
-                                        self.dock == Some(dock),
-                                        count,
-                                        self.preferences.navigation_icons_only,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.dock = Some(dock);
-                                        self.git.wanted |=
-                                            matches!(dock, Dock::History | Dock::Branches);
-                                    }
-                                }
-                            });
-                        });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(7.0);
-                    if chrome::icon_button(ui, atlas, 11, &t!("dock.hide_tooltip"), false).clicked()
+            let size = egui::vec2(ui.available_width(), 32.0);
+            ui.allocate_ui_with_layout(
+                size,
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.add_space(5.0);
+                    self.panel_buttons(ui, panel, &t!("dock.hide_tooltip"));
+                    if self.panels.setup(panel).slot.edge() == Edge::Bottom
+                        && chrome::maximize_button(ui, self.panels.maximized).clicked()
                     {
-                        self.dock = None;
+                        self.panels.maximized = !self.panels.maximized;
                     }
-                    if chrome::maximize_button(ui, self.dock_max).clicked() {
-                        self.dock_max = !self.dock_max;
-                    }
-                });
-            });
+                    // Painted, because the panel's icon has the same name for screen readers.
+                    let (rect, _) =
+                        ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+                    chrome::paint_clipped(
+                        ui,
+                        rect,
+                        14.0,
+                        &dock_title(dock),
+                        egui::FontId::proportional(12.5),
+                        pal().ink,
+                    );
+                },
+            );
         });
         chrome::bottom_border(ui, header.response.rect, pal().line);
     }
 
-    /// The content of the selected dock tab; a location or Make target the user clicked.
-    fn dock_body(&mut self, ui: &mut Ui, ctx: &Context) -> Option<DockClick> {
-        match self.dock? {
+    /// The content of a result panel; a location or Make target the user clicked.
+    fn dock_body(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) -> Option<DockClick> {
+        match dock {
             Dock::Process(Stream::Terminal) => {
                 self.terminal_modes(ui);
                 if self.shell.interactive {
@@ -178,8 +126,8 @@ impl App {
         let mut click = None;
         egui::ScrollArea::vertical()
             .id_salt("dock-content")
-            .stick_to_bottom(matches!(self.dock, Some(Dock::Process(_))))
-            .show(ui, |ui| click = self.dock_content(ui));
+            .stick_to_bottom(matches!(dock, Dock::Process(_)))
+            .show(ui, |ui| click = self.dock_content(ui, dock));
         click
     }
 
@@ -239,8 +187,8 @@ impl App {
         }
     }
 
-    fn dock_content(&self, ui: &mut Ui) -> Option<DockClick> {
-        match self.dock? {
+    fn dock_content(&self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
+        match dock {
             Dock::Process(stream) => {
                 let log = self.execution.log(stream);
                 if log.is_empty() && stream == Stream::Output {
@@ -529,24 +477,8 @@ enum DockClick {
     Make(MakeAction),
 }
 
-/// The dock's tabs in order: what each shows and its icon.
-const DOCK_TABS: [(Dock, usize); 12] = [
-    (Dock::Process(Stream::Terminal), 4),
-    (Dock::Problems, 6),
-    (Dock::History, 12),
-    (Dock::Branches, 2),
-    (Dock::Tests, 7),
-    (Dock::Debug, 3),
-    (Dock::Process(Stream::Output), 3),
-    (Dock::Make, 10),
-    (Dock::Elasticsearch, 3),
-    (Dock::Http, 5),
-    (Dock::Sql, 8),
-    (Dock::Usages, 5),
-];
-
-/// The title of a dock tab.
-fn dock_title(dock: Dock) -> Cow<'static, str> {
+/// The title of a result panel.
+pub(super) fn dock_title(dock: Dock) -> Cow<'static, str> {
     match dock {
         Dock::Process(Stream::Terminal) => t!("rail.terminal"),
         Dock::Problems => t!("dock.tab.problems"),

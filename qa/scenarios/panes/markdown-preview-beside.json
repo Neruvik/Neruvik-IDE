@@ -1,0 +1,17 @@
+{
+  "name": "A Markdown preview beside the text follows what is typed",
+  "feature": "editing.markdown-preview",
+  "fixture": "rust-basic",
+  "files": {"notes.md": "# Notes\n"},
+  "modes": ["headless"],
+  "steps": [
+    {"open": "notes.md"},
+    {"click": "Hide Agent panel"},
+    {"click": "Preview beside"},
+    {"expect": {"panes": ["notes.md", "notes.md"]}},
+    {"expect": {"visible": "Notes"}},
+    {"caret": [2, 1]},
+    {"type": "\n## Later\n"},
+    {"expect": {"visible": "Later", "text": "# Notes\n\n## Later\n"}}
+  ]
+}

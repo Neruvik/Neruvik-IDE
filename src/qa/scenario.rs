@@ -112,6 +112,8 @@ pub enum Step {
     MiddleClick(String),
     /// Like `click`, with the right button: it opens a context menu. Headless only.
     RightClick(String),
+    /// Scroll the widget with exactly this accessible label into view, to click it next.
+    ScrollTo(String),
     /// Click a place in the active editor's text.
     ClickText(ClickText),
     /// Drag with the left button from one place in the active editor's text to another.

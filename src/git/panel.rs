@@ -925,9 +925,15 @@ fn no_repository(ui: &mut Ui, error: Option<&str>) {
 impl App {
     pub(crate) fn git_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         let mut refresh = false;
-        self.sidebar_header_with(ui, "Git", |ui| {
-            refresh = glyph_button(ui, Glyph::Refresh, false, &t!("git.refresh")).clicked();
-        });
+        self.sidebar_header_with(
+            ui,
+            crate::Sidebar::Git,
+            "Git",
+            |ui| {
+                refresh = glyph_button(ui, Glyph::Refresh, false, &t!("git.refresh")).clicked();
+            },
+            |_| {},
+        );
         if refresh {
             self.git.wanted = true;
         }
@@ -983,7 +989,7 @@ impl App {
                 self.compare_sides(stash::Rev::Ref(branch), stash::Rev::Work);
             }
             Some(BranchPick::Manage) => {
-                self.dock = Some(crate::Dock::Branches);
+                self.panels.show(crate::Dock::Branches);
                 self.git.wanted = true;
             }
             None => {}

@@ -25,6 +25,7 @@ impl Document {
             formatted_cursor: None,
             crlf,
             undo: undo::Undo::default(),
+            preview: None,
             auto_save: autosave::State::default(),
             pending_save: None,
             pending_write: None,

@@ -40,13 +40,9 @@ impl App {
             .frame(Frame::new().fill(pal().base))
             .show(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                if self.dock.is_some() {
-                    let maximized = self.dock_max;
-                    self.result_panel(ui, ctx);
-                    if maximized {
-                        self.tool_rect = None;
-                        return;
-                    }
+                if !self.preferences.wide_bottom_panel && self.bottom_panels(ui) {
+                    self.tool_rect = None;
+                    return;
                 }
                 if self.tabs.is_empty() && self.tools.is_empty() && self.open_problem.is_none() {
                     self.tool_rect = None;
@@ -59,7 +55,7 @@ impl App {
                     self.panes_ui(ui, ctx);
                     return;
                 }
-                // A tool or a message takes the room of all the panes.
+                // A message takes the room of all the panes.
                 let actions = self.editor_tabs(ui, self.panes.focused());
                 self.tool_ui(ui, ctx);
                 self.apply_tab_actions(&actions, ctx);
@@ -67,7 +63,7 @@ impl App {
     }
 
     /// The tool in front, or why a file did not open.
-    fn tool_ui(&mut self, ui: &mut Ui, ctx: &Context) {
+    pub(super) fn tool_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         self.tool_rect = None;
         match self.tool {
             Some(tools::Tool::Elasticsearch) => self.elastic_workspace_ui(ui, ctx),
@@ -79,7 +75,7 @@ impl App {
             None if self.open_problem.is_some() => self.problem_card(ui, ctx),
             _ => {
                 let mut rect = ui.available_rect_before_wrap();
-                if self.dock.is_some() {
+                if self.panels.is_open(crate::tool_windows::Edge::Bottom) {
                     // Tool windows sit above the panels: keep clear of the dock's resize
                     // grab, which reaches a few points above its edge.
                     rect.max.y -= 6.0;
@@ -148,8 +144,10 @@ impl App {
             tool_close,
             reorder,
             split,
+            preview_beside,
             close_pane,
             drag: _,
+            tool_drag: _,
         } = actions;
         if search {
             self.palette.open = false;
@@ -166,7 +164,9 @@ impl App {
             self.close_tool(tool);
         }
         if let Some(index) = select {
-            self.tool = None;
+            if self.tool_focused().is_some() {
+                self.tool = None;
+            }
             self.select(index);
             self.persist_session();
         }
@@ -180,6 +180,9 @@ impl App {
                 self.select(index);
             }
             self.split_pane(direction);
+        }
+        if let Some(index) = preview_beside {
+            self.preview_beside(index, self.panes.focused());
         }
         if close_pane {
             self.close_pane(self.panes.focused());
@@ -530,9 +533,11 @@ impl App {
     /// Makes the current view of a tab, drawn beside the view in `front` or beside another
     /// document, the one that commands act on.
     fn bring_to_front(&mut self, index: usize, front: Place) {
-        if let Place::Tab(pane) = self.tabs[index].view.place
-            && pane != self.panes.focused()
-        {
+        let pane = match self.tabs[index].view.place {
+            Place::Tab(pane) => Some(pane),
+            Place::Compare => self.panes.tools(),
+        };
+        if let Some(pane) = pane.filter(|pane| *pane != self.panes.focused()) {
             self.panes.focus(pane);
             self.find.open = false;
         }
@@ -549,8 +554,8 @@ impl App {
 
     /// Whether the active document's editor is on screen, in its tab or in a comparison.
     pub(crate) fn editor_shown(&self) -> bool {
-        match self.tool {
-            None => true,
+        match self.tool_focused() {
+            None => !self.panes.previewing(),
             Some(tools::Tool::Compare) => self.compared_tab().is_some(),
             Some(tools::Tool::Diff) => self.diff_edits(),
             Some(_) => false,
@@ -705,7 +710,7 @@ impl App {
 
     /// Folds or opens at the caret (⌘/Ctrl −, + and with Shift all of them).
     pub(crate) fn fold_command(&mut self, ctx: &Context, command: FoldCommand) {
-        let Some(index) = self.active.filter(|_| self.tool.is_none()) else {
+        let Some(index) = self.active.filter(|_| self.tool_focused().is_none()) else {
             return;
         };
         let id = view_id(
@@ -952,8 +957,8 @@ impl App {
         true
     }
 
-    /// The tabs of a pane: its files, and in the pane with the focus the open tools and
-    /// the buttons that split it.
+    /// The tabs of a pane: its files and tools, and in the pane with the focus the buttons
+    /// that split it.
     pub(super) fn editor_tabs(&self, ui: &mut Ui, pane: PaneId) -> TabActions {
         let atlas = self.icon_atlas.as_ref();
         let focused = pane == self.panes.focused();
@@ -961,7 +966,7 @@ impl App {
             .panes
             .get(pane)
             .and_then(|pane| self.tab_of(pane.front()?))
-            .filter(|_| self.tool.is_none());
+            .filter(|_| self.tool_in(pane).is_none());
         let mut actions = TabActions::default();
         let state_id = egui::Id::unique(("editor-tabs-state", pane));
         let (offset, scrolled_to) = ui.data(|data| {
@@ -981,10 +986,9 @@ impl App {
         } else {
             0.0
         };
-        let front = if self.tool.is_none() {
-            shown.map(|index| format!("file:{}", self.tabs[index].relative.display()))
-        } else {
-            self.tool.map(|tool| format!("tool:{}", tool.id()))
+        let front = match self.tool_in(pane) {
+            None => shown.map(|index| format!("file:{}", self.tabs[index].relative.display())),
+            Some(tool) => Some(format!("tool:{}", tool.id())),
         };
         let mut front_rect = None;
         let mut new_offset = offset;
@@ -1012,9 +1016,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     front_rect = self.file_tabs(ui, pane, shown, &mut actions);
-                    if focused {
-                        front_rect = self.tool_tabs(ui, &mut actions).or(front_rect);
-                    }
+                    front_rect = self.tool_tabs(ui, pane, &mut actions).or(front_rect);
                     ui.add_space(5.0);
                     actions.search =
                         chrome::tab_button(ui, atlas, 9, &t!("editor.tab.find_file"), false)
@@ -1095,16 +1097,30 @@ impl App {
     }
 
     /// The tabs of the open tools; where the one in front is.
-    fn tool_tabs(&self, ui: &mut Ui, actions: &mut TabActions) -> Option<egui::Rect> {
+    fn tool_tabs(&self, ui: &mut Ui, pane: PaneId, actions: &mut TabActions) -> Option<egui::Rect> {
         let mut front = None;
-        for &tool in &self.tools {
+        for &tool in self.tools_in(pane) {
             let title = self.tool_title(tool);
             let active = self.tool == Some(tool);
-            let out = tool_tab(ui, self.icon_atlas.as_ref(), tool, &title, active);
+            let state = match (active, pane == self.panes.focused()) {
+                (true, true) => TabState::Active,
+                (true, false) => TabState::Beside,
+                (false, _) => TabState::Behind,
+            };
+            let out = tool_tab(ui, self.icon_atlas.as_ref(), tool, &title, state);
+            let place = tool_tab_rect_id(tool);
+            ui.data_mut(|data| data.insert_temp(place, out.rect));
             match out.click {
                 Some(TabClick::Open) => actions.tool_select = Some(tool),
                 Some(TabClick::Close) => actions.tool_close = Some(tool),
-                Some(TabClick::CloseAll | TabClick::Split(_)) | None => {}
+                Some(TabClick::Split(direction)) => {
+                    actions.tool_select = Some(tool);
+                    actions.split = Some((None, direction));
+                }
+                Some(TabClick::CloseAll) | None => {}
+            }
+            if out.dragging || out.dropped {
+                actions.tool_drag = Some((tool, out.dropped));
             }
             if active {
                 front = Some(out.rect);
@@ -1117,6 +1133,7 @@ impl App {
         &mut self,
         ui: &mut Ui,
         (index, pane): (usize, PaneId),
+        actions: &mut TabActions,
     ) -> Option<Operation> {
         let tab = &self.tabs[index];
         let changed = self.git.mark(&tab.relative).is_some_and(|mark| mark != 'U')
@@ -1145,18 +1162,22 @@ impl App {
             trace: self.can_trace(index),
             blame: (!tab.external() && self.git.status.is_some()).then_some(self.blame.on),
             history: self.git.status.is_some() && !tab.external(),
+            preview: crate::preview::offered(&tab.relative).then(|| {
+                let pane = self.panes.get(pane);
+                pane.is_some_and(|pane| pane.previews(&tab.relative))
+            }),
         };
         let mut action = None;
-        let toolbar = Frame::new()
-            .inner_margin(egui::Margin::symmetric(14, 0))
-            .show(ui, |ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 39.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| action = toolbar_buttons(ui, atlas, &offered, &crumbs),
-                );
-            });
-        chrome::bottom_border(ui, toolbar.response.rect, pal().soft_line);
+        let (bar, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 39.0), egui::Sense::hover());
+        let mut inside = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(bar.shrink2(egui::vec2(14.0, 0.0)))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        inside.set_clip_rect(bar.intersect(ui.clip_rect()));
+        action = toolbar_buttons(&mut inside, atlas, &offered, &crumbs).or(action);
+        chrome::bottom_border(ui, bar, pal().soft_line);
         if action.is_some() {
             self.focus_pane(pane);
         }
@@ -1174,6 +1195,8 @@ impl App {
                 let path = self.tabs[index].relative.clone();
                 self.open_file_history(&path);
             }
+            Some(ToolbarAction::Preview) => self.toggle_preview(index, pane),
+            Some(ToolbarAction::PreviewBeside) => actions.preview_beside = Some(index),
             None => {}
         }
         if self.find.open && pane == self.panes.focused() {
@@ -1547,9 +1570,13 @@ pub(super) struct TabActions {
     reorder: Option<(usize, usize)>,
     /// Split the pane, with this tab in front if one was picked.
     split: Option<(Option<usize>, Direction)>,
+    /// Show this file rendered beside its text.
+    preview_beside: Option<usize>,
     close_pane: bool,
     /// A file tab held by the pointer, and whether it was let go in this frame.
     pub(super) drag: Option<(usize, bool)>,
+    /// The same for the tab of a tool.
+    pub(super) tool_drag: Option<(tools::Tool, bool)>,
 }
 
 /// The colors of code, which the app's palette then adapts.
@@ -2019,15 +2046,7 @@ fn file_tab(
             ui.close();
         }
         ui.separator();
-        for (direction, label) in [
-            (Direction::Right, t!("panes.split_right")),
-            (Direction::Down, t!("panes.split_down")),
-        ] {
-            if ui.button(label).clicked() {
-                action = Some(TabClick::Split(direction));
-                ui.close();
-            }
-        }
+        action = split_entries(ui).or(action.take());
     });
     let click = if hit.closes() {
         Some(TabClick::Close)
@@ -2068,7 +2087,7 @@ fn tool_tab(
     atlas: Option<&egui::TextureHandle>,
     tool: tools::Tool,
     title: &str,
-    active: bool,
+    state: TabState,
 ) -> TabOut {
     let hit = closable_tab(
         ui,
@@ -2082,22 +2101,47 @@ fn tool_tab(
                 TabGlyph::None
             },
             tooltip: title.to_string(),
-            state: if active {
-                TabState::Active
-            } else {
-                TabState::Behind
-            },
+            state,
             dirty: false,
         },
     );
+    let mut picked = None;
+    hit.open.context_menu(|ui| {
+        if ui.button(t!("editor.tab.close")).clicked() {
+            picked = Some(TabClick::Close);
+            ui.close();
+        }
+        ui.separator();
+        picked = split_entries(ui).or(picked.take());
+    });
     let click = if hit.closes() {
         Some(TabClick::Close)
     } else if hit.open.clicked() {
         Some(TabClick::Open)
     } else {
-        None
+        picked
     };
     TabOut::new(click, &hit)
+}
+
+/// The entries of a tab's menu that split its pane.
+fn split_entries(ui: &mut Ui) -> Option<TabClick> {
+    let mut picked = None;
+    for (direction, label) in [
+        (Direction::Right, t!("panes.split_right")),
+        (Direction::Down, t!("panes.split_down")),
+    ] {
+        if ui.button(label).clicked() {
+            picked = Some(TabClick::Split(direction));
+            ui.close();
+        }
+    }
+    picked
+}
+
+/// Where the tab of a tool was last drawn.
+pub(crate) fn tool_tab_rect_id(tool: tools::Tool) -> egui::Id {
+    egui::Id::unique(("tool-tab-rect", tool.id()))
 }
 
 enum ToolbarAction {
@@ -2107,10 +2151,25 @@ enum ToolbarAction {
     Compare,
     Blame,
     FileHistory,
+    Preview,
+    PreviewBeside,
+}
+
+/// Whether the toolbar has room for one more button with this label: those that do not fit in a
+/// narrow pane are left out.
+fn toolbar_room(ui: &Ui, label: &str) -> bool {
+    let font = FontId::proportional(12.5);
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    text.size().x + 2.0 * ui.spacing().button_padding.x + 4.0 <= ui.available_width()
 }
 
 /// A flat, muted text button of the editor toolbar.
 fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
+    if !toolbar_room(ui, label) {
+        return false;
+    }
     ui.add(
         egui::Button::new(RichText::new(label).size(12.5).strong().color(pal().muted))
             .fill(Color32::TRANSPARENT)
@@ -2121,28 +2180,27 @@ fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
     .clicked()
 }
 
-/// The toolbar's Blame toggle: a button that is highlighted while the annotations are on.
-fn blame_toggle(ui: &mut Ui, on: bool) -> bool {
-    let (ink, fill) = if on {
-        (pal().accent, pal().accent.gamma_multiply(0.18))
+/// A toggle of the toolbar: a button that is highlighted while what it shows is on.
+fn toolbar_toggle(ui: &mut Ui, on: bool, label: &str, hint: &str) -> bool {
+    if !toolbar_room(ui, label) {
+        return false;
+    }
+    let (ink, fill, line) = if on {
+        (
+            pal().accent,
+            pal().accent.gamma_multiply(0.18),
+            pal().accent,
+        )
     } else {
-        (pal().muted, Color32::TRANSPARENT)
+        (pal().muted, Color32::TRANSPARENT, pal().line)
     };
     ui.add(
-        egui::Button::new(
-            RichText::new(t!("editor.toolbar.blame"))
-                .size(12.5)
-                .strong()
-                .color(ink),
-        )
-        .fill(fill)
-        .stroke(egui::Stroke::new(
-            1.0,
-            if on { pal().accent } else { pal().line },
-        ))
-        .corner_radius(6),
+        egui::Button::new(RichText::new(label).size(12.5).strong().color(ink))
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, line))
+            .corner_radius(6),
     )
-    .on_hover_text(t!("editor.toolbar.blame.tooltip"))
+    .on_hover_text(hint)
     .clicked()
 }
 
@@ -2156,6 +2214,8 @@ struct Offered {
     blame: Option<bool>,
     /// The file is in a repository, so its commits can be listed.
     history: bool,
+    /// The file can be shown rendered, and whether it is.
+    preview: Option<bool>,
 }
 
 /// The editor toolbar, laid out right to left, ending with the file's breadcrumbs.
@@ -2166,6 +2226,23 @@ fn toolbar_buttons(
     crumbs: &str,
 ) -> Option<ToolbarAction> {
     let mut action = None;
+    if let Some(on) = offered.preview {
+        if toolbar_text(
+            ui,
+            &t!("editor.toolbar.preview_beside"),
+            &t!("editor.toolbar.preview_beside.tooltip"),
+        ) {
+            action = Some(ToolbarAction::PreviewBeside);
+        }
+        if toolbar_toggle(
+            ui,
+            on,
+            &t!("editor.toolbar.preview"),
+            &t!("editor.toolbar.preview.tooltip"),
+        ) {
+            action = Some(ToolbarAction::Preview);
+        }
+    }
     if toolbar_text(
         ui,
         &t!("editor.toolbar.to_agent"),
@@ -2195,7 +2272,12 @@ fn toolbar_buttons(
         action = Some(ToolbarAction::Compare);
     }
     if let Some(on) = offered.blame
-        && blame_toggle(ui, on)
+        && toolbar_toggle(
+            ui,
+            on,
+            &t!("editor.toolbar.blame"),
+            &t!("editor.toolbar.blame.tooltip"),
+        )
     {
         action = Some(ToolbarAction::Blame);
     }
@@ -2208,8 +2290,10 @@ fn toolbar_buttons(
     {
         action = Some(ToolbarAction::FileHistory);
     }
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 39.0), egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().max(0.0), 39.0),
+        egui::Sense::hover(),
+    );
     paint_clipped(
         ui,
         rect,
@@ -3018,6 +3102,7 @@ mod caret_tests {
                 trace,
                 blame: None,
                 history: false,
+                preview: None,
             };
             let ctx = Context::default();
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
@@ -3043,6 +3128,7 @@ mod caret_tests {
             trace: true,
             blame: None,
             history: false,
+            preview: None,
         };
         let ctx = Context::default();
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
@@ -3168,12 +3254,16 @@ mod caret_tests {
     #[test]
     fn caret_shortcuts_win_over_the_app_shortcuts() -> io::Result<()> {
         let mut harness = Harness::new("foo bar\nfoo baz\nfoo\n", egui::os::OperatingSystem::Nix)?;
-        let dock = harness.app.dock;
+        let bottom = crate::tool_windows::Edge::Bottom;
+        let open = harness.app.panels.is_open(bottom);
         // Ctrl+Alt+Shift+J would also match ⌘/Ctrl+J, which toggles the bottom panel.
         let all = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT;
         harness.frame(vec![key(Key::J, all)], all);
         assert_eq!(harness.app.tabs[0].view.carets.len(), 3);
-        assert!(harness.app.dock == dock, "the bottom panel toggled");
+        assert!(
+            harness.app.panels.is_open(bottom) == open,
+            "the bottom panel toggled"
+        );
 
         // ⌃G on macOS is the next occurrence, not go to line.
         let mut mac = Harness::new("foo bar\nfoo baz\n", egui::os::OperatingSystem::Mac)?;
@@ -3829,14 +3919,14 @@ mod caret_tests {
     #[test]
     fn maximized_dock_hides_the_editor_until_restored() -> io::Result<()> {
         let mut harness = Harness::new("fn main() {}\n", egui::os::OperatingSystem::Nix)?;
-        harness.app.dock = Some(crate::Dock::Problems);
-        harness.app.dock_max = true;
+        harness.app.panels.show(crate::Dock::Problems);
+        harness.app.panels.maximized = true;
         for _ in 0..2 {
             harness.frame_focused(vec![], Modifiers::NONE, false);
         }
         assert!(harness.ctx.read_response(harness.editor).is_none());
 
-        harness.app.dock_max = false;
+        harness.app.panels.maximized = false;
         harness.frame(vec![], Modifiers::NONE);
         assert!(harness.ctx.read_response(harness.editor).is_some());
         Ok(())
@@ -3847,8 +3937,8 @@ mod caret_tests {
         let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
         let target = Path::new("target.txt");
         fs::write(harness.project.path().join(target), "one\ntwo\n")?;
-        harness.app.dock = Some(crate::Dock::Problems);
-        harness.app.dock_max = true;
+        harness.app.panels.show(crate::Dock::Problems);
+        harness.app.panels.maximized = true;
         harness.app.open_at(
             target,
             crate::language::Position {
@@ -3859,7 +3949,7 @@ mod caret_tests {
         let target = harness.app.active.expect("target opened");
         harness.frame_focused(vec![], Modifiers::NONE, false);
         harness.app.select(0);
-        harness.app.dock_max = false;
+        harness.app.panels.maximized = false;
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.tabs[0].view.cursor, 0);
         assert_eq!(
@@ -3883,14 +3973,14 @@ mod caret_tests {
             line: 0,
             character: 1,
         };
-        harness.app.dock = Some(crate::Dock::Problems);
-        harness.app.dock_max = true;
+        harness.app.panels.show(crate::Dock::Problems);
+        harness.app.panels.maximized = true;
         harness
             .app
             .open_at_selection(Path::new("main.rs"), position, 3);
         harness.app.open_at(target, position);
         harness.app.go_back(true);
-        harness.app.dock_max = false;
+        harness.app.panels.maximized = false;
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.active, Some(0));
         assert_eq!(harness.app.tabs[0].view.cursor, 4);
@@ -3900,8 +3990,8 @@ mod caret_tests {
     #[test]
     fn a_deferred_selection_expires_when_its_document_changes() -> io::Result<()> {
         let mut harness = Harness::new("first\n", egui::os::OperatingSystem::Nix)?;
-        harness.app.dock = Some(crate::Dock::Problems);
-        harness.app.dock_max = true;
+        harness.app.panels.show(crate::Dock::Problems);
+        harness.app.panels.maximized = true;
         harness.app.open_at_selection(
             Path::new("main.rs"),
             crate::language::Position {
@@ -3913,7 +4003,7 @@ mod caret_tests {
         let tab = &mut harness.app.tabs[0];
         tab.set_disk_text("new first\n".into(), false, "new first\n".into());
         assert!(tab.pending_destination().is_none());
-        harness.app.dock_max = false;
+        harness.app.panels.maximized = false;
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.tabs[0].view.cursor, 0);
         assert!(harness.app.tabs[0].pending_jump.is_none());
@@ -3927,8 +4017,8 @@ mod caret_tests {
         let other = harness.project.path().join("other.txt");
         fs::write(&other, "second\n")?;
         let uri = url::Url::from_file_path(other).expect("absolute path");
-        harness.app.dock = Some(crate::Dock::Problems);
-        harness.app.dock_max = true;
+        harness.app.panels.show(crate::Dock::Problems);
+        harness.app.panels.maximized = true;
         harness.app.open_at_selection(
             Path::new("main.rs"),
             crate::language::Position {
@@ -3958,7 +4048,7 @@ mod caret_tests {
             .app
             .apply_server_workspace_edit(&same_text)
             .expect("same-text workspace edit");
-        harness.app.dock_max = false;
+        harness.app.panels.maximized = false;
         harness.frame(vec![], Modifiers::NONE);
         assert_eq!(harness.app.tabs[0].view.cursor, 4);
         assert_eq!(

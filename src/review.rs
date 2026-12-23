@@ -405,7 +405,7 @@ impl App {
     }
 
     pub(super) fn reviews_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, "PR / MR");
+        self.sidebar_header(ui, crate::Sidebar::Reviews, "PR / MR");
         if self.reviews.pulls.is_none() && self.reviews.jobs.is_empty() {
             self.load_pulls(ctx);
         }
@@ -578,7 +578,7 @@ impl App {
                     self.agent_chips.push(chip);
                 }
                 self.agent_mode = agent::Mode::Propose;
-                self.agent = true;
+                self.panels.show(crate::tool_windows::Panel::Agent);
                 if self.open_review_line(&path, line) {
                     self.send_agent(ctx);
                 }

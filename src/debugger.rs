@@ -560,7 +560,7 @@ impl App {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
-        self.dock = Some(crate::Dock::Debug);
+        self.panels.show(crate::Dock::Debug);
         self.debugger.error = None;
         let active = self.active.map(|index| self.tabs[index].relative.clone());
         let target = match active {

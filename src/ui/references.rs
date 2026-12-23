@@ -71,7 +71,7 @@ impl App {
     pub(crate) fn pin_references(&mut self) {
         if let Some(peek) = self.references.take_if(|peek| peek.kind == Kind::Usages) {
             self.usages = peek.hits.into_iter().map(|hit| hit.location).collect();
-            self.dock = Some(Dock::Usages);
+            self.panels.show(Dock::Usages);
             self.focus_editor = true;
         }
     }
@@ -300,7 +300,7 @@ mod tests {
             cursor: 0,
             sent: crate::Instant::now(),
         };
-        app.dock = Some(Dock::Problems);
+        app.panels.show(Dock::Problems);
         app.response(&request, &reply);
         let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             let ctx = &ui.ctx().clone();
@@ -312,7 +312,7 @@ mod tests {
             peek.hits[0].snippet.as_ref().expect("visible code snippet"),
             &["/*🦀*/ ", "symbol", "();"]
         );
-        assert!(app.dock == Some(Dock::Problems));
+        assert!(app.panels.shows(Dock::Problems));
         assert!(app.usages.is_empty());
 
         app.open_reference(0);
@@ -326,7 +326,7 @@ mod tests {
         app.open_tab(origin);
         app.response(&request, &reply);
         app.pin_references();
-        assert!(app.dock == Some(Dock::Usages));
+        assert!(app.panels.shows(Dock::Usages));
         assert_eq!(app.usages[0].uri, uri);
         assert!(app.references.is_none());
 

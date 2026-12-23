@@ -6,6 +6,9 @@
   "steps": [
     {"open": "src/lib.rs"},
     {"keys": "Mod+Comma"},
+    {"expect": {"visible": "Shortcuts"}},
+    {"scroll_to": "Shortcuts"},
+    {"frames": 30},
     {"click": "Shortcuts"},
     {"expect": {"visible": "Quick fixes and refactorings"}},
     {"expect": {"visible": "Shift F5"}},

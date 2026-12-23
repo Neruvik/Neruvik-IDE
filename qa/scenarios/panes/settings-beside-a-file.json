@@ -1,0 +1,20 @@
+{
+  "name": "Settings split off beside a file leave it to be edited",
+  "feature": "editing.panes",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"click": "Hide Agent panel"},
+    {"keys": "Mod+Comma"},
+    {"keys": "Mod+Backslash"},
+    {"expect": {"visible": "Search settings and shortcuts", "panes": ["src/lib.rs"]}},
+    {"keys": "F6"},
+    {"caret": [1, 1]},
+    {"type": "// typed\n"},
+    {"expect": {"line": [1, "// typed"], "visible": "Search settings and shortcuts"}},
+    {"keys": "F6"},
+    {"keys": "Mod+W"},
+    {"expect": {"hidden": "Search settings and shortcuts", "panes": ["src/lib.rs"]}}
+  ]
+}

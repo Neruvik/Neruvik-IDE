@@ -621,7 +621,7 @@ impl App {
             path: tab.relative.clone(),
             name,
         };
-        self.dock = Some(crate::Dock::Tests);
+        self.panels.show(crate::Dock::Tests);
         if matches!(self.tests.work, Some(Work::List(_))) || !self.run_discovered_test(&target, ctx)
         {
             self.discover_test_cases(Some(target), ctx);

@@ -179,7 +179,7 @@ impl App {
             }
             Followup::Prompt(item) => self.restore_composer(*item),
             Followup::FailedCommand if started => self.views.failed_command = None,
-            Followup::ShowAgent if started => self.agent = true,
+            Followup::ShowAgent if started => self.panels.show(crate::tool_windows::Panel::Agent),
             Followup::Conflict if started => self.conflict = None,
             Followup::FailedCommand | Followup::ShowAgent | Followup::Conflict => {}
         }

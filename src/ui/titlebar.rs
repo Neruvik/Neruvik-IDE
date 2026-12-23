@@ -83,13 +83,10 @@ impl App {
         });
     }
 
-    /// Window controls, the agent toggle and, with a project, shelves and run controls.
+    /// Window controls and, with a project, shelves and run controls.
     fn title_actions(&self, ui: &mut Ui, ctx: &Context) -> Option<TopAction> {
         let mut action = None;
         chrome::windows_controls(ui, ctx);
-        if chrome::icon_button(ui, self.icon_atlas.as_ref(), 7, "Agent", self.agent).clicked() {
-            action = Some(TopAction::ToggleAgent);
-        }
         let workspace = self.workspace.as_ref()?;
         if chrome::shelf_button(ui, &t!("titlebar.shelves.tooltip")).clicked() {
             action = Some(TopAction::Shelves);
@@ -118,7 +115,6 @@ impl App {
 
     fn top_action(&mut self, action: TopAction, ctx: &Context) {
         match action {
-            TopAction::ToggleAgent => self.agent = !self.agent,
             TopAction::Run(target) => self.launch_config(target, ctx),
             TopAction::Stop => self.execution.stop(),
             TopAction::Select(index) => {
@@ -175,7 +171,6 @@ fn short_location(folder: &Path, home: Option<&Path>, limit: usize) -> String {
 
 #[derive(Clone, Copy)]
 enum TopAction {
-    ToggleAgent,
     Shelves,
     Run(RunTarget),
     RunAndFix,

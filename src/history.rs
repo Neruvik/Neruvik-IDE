@@ -1052,7 +1052,7 @@ impl App {
         self.git.history_author = None;
         self.git.history_search.clear();
         self.reset_history_selection();
-        self.dock = Some(Dock::History);
+        self.panels.show(Dock::History);
     }
 
     /// Take what a finished detail job read, and select the first commit when none is selected.

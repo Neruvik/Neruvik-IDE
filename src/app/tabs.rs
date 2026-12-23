@@ -79,10 +79,20 @@ impl App {
     pub(crate) fn select(&mut self, index: usize) {
         self.sync_panes();
         if let Some(tab) = self.tabs.get(index) {
+            // A tool that is shown apart from the files stays in front.
+            let elsewhere = self
+                .tool_focused()
+                .and_then(|_| self.panes.home(&tab.relative))
+                .filter(|pane| *pane != self.panes.focused());
+            if let Some(pane) = elsewhere {
+                self.panes.focus(pane);
+            }
             self.panes.show(&tab.relative);
         }
         self.open_problem = None;
-        self.tool = None;
+        if self.tool_focused().is_some() {
+            self.tool = None;
+        }
         self.view_clock += 1;
         if let Some(tab) = self.tabs.get_mut(index) {
             tab.viewed = self.view_clock;

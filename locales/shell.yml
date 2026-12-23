@@ -77,9 +77,6 @@ statusbar.agent_tooltip:
 statusbar.plain_text:
   en: "Plain Text"
   pl: "Tekst"
-statusbar.problems:
-  en: "Problems"
-  pl: "Problemy"
 statusbar.carets.one:
   en: "%{n} cursor"
   pl: "%{n} kursor"
@@ -104,6 +101,51 @@ rail.tasks:
 rail.databases:
   en: "Databases"
   pl: "Bazy"
+rail.scratches:
+  en: "Scratches"
+  pl: "Scratche"
+rail.plugins:
+  en: "Plugins"
+  pl: "Wtyczki"
+panels.left_top:
+  en: "Left, top"
+  pl: "Lewa strona, góra"
+panels.left_bottom:
+  en: "Left, bottom"
+  pl: "Lewa strona, dół"
+panels.bottom_left:
+  en: "Bottom, left"
+  pl: "Dół, z lewej"
+panels.bottom_right:
+  en: "Bottom, right"
+  pl: "Dół, z prawej"
+panels.right_top:
+  en: "Right, top"
+  pl: "Prawa strona, góra"
+panels.right_bottom:
+  en: "Right, bottom"
+  pl: "Prawa strona, dół"
+panels.move_to:
+  en: "Move to"
+  pl: "Przenieś"
+panels.push:
+  en: "Make room beside the editor"
+  pl: "Rozpychaj treść"
+panels.cover:
+  en: "Cover the editor"
+  pl: "Przykrywaj treść"
+panels.auto_hide:
+  en: "Hide after a click elsewhere"
+  pl: "Ukrywaj po kliknięciu obok"
+panels.reset:
+  en: "Reset all panels"
+  pl: "Przywróć układ paneli"
+panels.hide:
+  en: "Hide"
+  pl: "Ukryj"
+panels.options:
+  en: "%{name}: panel options"
+  pl: "%{name}: opcje panelu"
 rail.terminal:
   en: "Terminal"
   pl: "Terminal"
@@ -122,9 +164,6 @@ sidebar.project.collapse_all:
 sidebar.project.reveal:
   en: "Reveal Active File"
   pl: "Pokaż aktywny plik"
-sidebar.project.actions:
-  en: "Project Actions"
-  pl: "Akcje projektu"
 sidebar.project.refresh:
   en: "Refresh Files"
   pl: "Odśwież pliki"

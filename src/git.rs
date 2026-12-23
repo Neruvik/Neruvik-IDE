@@ -508,7 +508,7 @@ impl App {
 
     /// Open the Git panel and a file's diff, once the status has said how the file changed.
     pub(crate) fn show_changes_diff(&mut self, path: &Path, ctx: &Context) {
-        self.sidebar = super::Sidebar::Git;
+        self.panels.show(super::Sidebar::Git);
         self.git.wanted = true;
         self.git.pending_diff = Some(path.to_path_buf());
         self.open_pending_diff(ctx);

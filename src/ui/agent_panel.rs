@@ -1,5 +1,6 @@
 use super::editor::{editor_selection, view_id};
 use crate::chrome::paint_icon;
+use crate::tool_windows::Panel;
 use crate::{
     AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stream, Stroke, Ui, agent, byte_at,
     chrome, language, name, pal, proposal, recipes, usage,
@@ -14,35 +15,28 @@ fn plan_request() -> String {
 }
 
 impl App {
-    pub(crate) fn agent_panel(&mut self, root: &mut Ui) {
-        let ctx = &root.ctx().clone();
-        egui::Panel::right("agent")
-            .default_size((ctx.content_rect().width() * 0.234).clamp(292.0, 360.0))
-            .size_range(285.0..=550.0)
-            .frame(Frame::new().fill(pal().agent))
-            .show(root, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                self.agent_header(ui);
-                if !self.agent_activity {
-                    self.agent_composer(ui, ctx);
-                }
-                Frame::new().inner_margin(14.0).show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt(if self.agent_activity {
-                            "agent-activity"
-                        } else {
-                            "agent-chat"
-                        })
-                        .stick_to_bottom(!self.agent_activity)
-                        .show(ui, |ui| {
-                            if self.agent_activity {
-                                activity(ui, &self.agent_turns, &self.usage_today);
-                            } else {
-                                self.chat(ui, ctx);
-                            }
-                        });
+    pub(super) fn agent_panel(&mut self, ui: &mut Ui, ctx: &Context) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        self.agent_header(ui);
+        if !self.agent_activity {
+            self.agent_composer(ui, ctx);
+        }
+        Frame::new().inner_margin(14.0).show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt(if self.agent_activity {
+                    "agent-activity"
+                } else {
+                    "agent-chat"
+                })
+                .stick_to_bottom(!self.agent_activity)
+                .show(ui, |ui| {
+                    if self.agent_activity {
+                        activity(ui, &self.agent_turns, &self.usage_today);
+                    } else {
+                        self.chat(ui, ctx);
+                    }
                 });
-            });
+        });
     }
 
     /// Title, agent picker, new conversation and hide, then the Chat and Activity tabs.
@@ -60,14 +54,11 @@ impl App {
                     paint_icon(ui, atlas, 7, icon.center(), 16.0, pal().accent);
                     ui.label(RichText::new("Agent").strong().size(15.0));
                     ui.add_space(6.0);
-                    let picker_width = (ui.available_width() - 75.0).clamp(75.0, 150.0);
+                    let picker_width = (ui.available_width() - 96.0).clamp(75.0, 150.0);
                     self.agent_picker(ui, picker_width);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if chrome::icon_button(ui, atlas, 11, &t!("agent_panel.hide"), false)
-                            .clicked()
-                        {
-                            self.agent = false;
-                        }
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        self.panel_buttons(ui, Panel::Agent, &t!("agent_panel.hide"));
                         if chrome::icon_button(ui, atlas, 9, &t!("agent_panel.new_chat"), false)
                             .clicked()
                         {
@@ -489,7 +480,7 @@ impl App {
             first_line,
             last_line,
         });
-        self.agent = true;
+        self.panels.show(crate::tool_windows::Panel::Agent);
         self.agent_activity = false;
     }
 

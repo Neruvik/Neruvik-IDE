@@ -181,7 +181,7 @@ impl App {
             .and_then(|found| found.tokens.into_iter().next());
         match name {
             Some(name) => {
-                self.dock = Some(crate::Dock::Http);
+                self.panels.show(crate::Dock::Http);
                 self.http.tab = super::tabs::Tab::Auth;
                 self.start_token_job(&name, action, ctx);
             }
@@ -449,7 +449,7 @@ impl App {
             let ctx = ui.ctx().clone();
             self.start_token_job(&name, action, &ctx);
             self.http.tab = super::tabs::Tab::Auth;
-            self.dock = Some(crate::Dock::Http);
+            self.panels.show(crate::Dock::Http);
         }
     }
 }

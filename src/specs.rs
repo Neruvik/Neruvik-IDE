@@ -277,7 +277,7 @@ impl App {
     }
 
     pub(super) fn specs_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, &t!("specs.panel.title"));
+        self.sidebar_header(ui, crate::Sidebar::Specs, &t!("specs.panel.title"));
         if self.workspace.is_none() {
             ui.label(t!("specs.panel.open_project"));
             return;

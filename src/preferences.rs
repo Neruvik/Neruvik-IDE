@@ -46,6 +46,10 @@ pub struct Preferences {
     pub suggestion_model: crate::suggest::Model,
     pub(super) auto_save: AutoSave,
     pub window: Option<Window>,
+    /// Where the panels around the editor are.
+    pub(crate) tool_windows: crate::tool_windows::Saved,
+    /// The bottom panels go below those at the sides, instead of between them.
+    pub(crate) wide_bottom_panel: bool,
     pub language: crate::i18n::Language,
     pub elasticsearch_enabled: bool,
     /// The proxy and the history of the HTTP client.
@@ -128,6 +132,8 @@ impl Default for Preferences {
             suggestion_model: crate::suggest::Model::Haiku,
             auto_save: AutoSave::Off,
             window: None,
+            tool_windows: crate::tool_windows::Saved::default(),
+            wide_bottom_panel: false,
             language: crate::i18n::Language::System,
             elasticsearch_enabled: true,
             http: crate::http::Settings::default(),

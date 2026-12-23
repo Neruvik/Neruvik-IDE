@@ -175,7 +175,8 @@ impl App {
         let (Some(path), Some(mut sides)) = (diff.path.clone(), self.git.view.sides.take()) else {
             return;
         };
-        if self.find.open && ready.is_some() {
+        let finds = self.find.open && self.tool_focused().is_some();
+        if finds && ready.is_some() {
             self.find_bar(ui);
         }
         let look = self.git.view.look;
@@ -195,7 +196,7 @@ impl App {
         // What follows an edit looks at what the tab shows, so the texts are back by then.
         self.git.view.sides = Some(sides);
         if let Some((index, ready)) = &ready {
-            if self.find.open {
+            if finds {
                 outline_match(ui, &self.tabs[*index], &self.find.text);
             }
             if let Some(edit) = &done.edit {
@@ -465,6 +466,40 @@ mod tests {
         harness.settle();
         assert_eq!(harness.diff().added, 0, "nothing differs any more");
         assert!(!harness.app.editor_shown());
+        Ok(())
+    }
+
+    #[test]
+    fn the_file_is_edited_beside_its_diff() -> io::Result<()> {
+        let mut harness = Harness::new("a\nb\n", "A\nb\n")?;
+        harness.app.open_tab(Path::new(FILE));
+        harness.settle();
+        harness.app.show_tool(tools::Tool::Diff);
+        harness.app.split_pane(crate::panes::Direction::Right);
+        harness.settle();
+        assert_eq!(harness.app.panes.all().len(), 2);
+        assert_eq!(harness.app.tool_focused(), Some(tools::Tool::Diff));
+        harness.app.step_pane(true);
+        harness.settle();
+        assert_eq!(harness.app.tool_focused(), None);
+        harness.app.tabs[0].jump_to(0);
+        harness.settle();
+        harness.frame(vec![Input::Text("X".into())]);
+        harness.settle();
+        assert_eq!(harness.text(), "XA\nb\n", "typed once, in the tab");
+        assert_eq!(harness.app.tool_focused(), None, "the focus stays there");
+        assert_eq!(harness.app.git.view.change_count(), 1);
+        harness.app.save(&harness.ctx.clone());
+        harness.settle();
+        assert_eq!(harness.diff().texts.as_ref().unwrap()[1], "XA\nb\n");
+        assert_eq!(harness.app.tool_focused(), None);
+        harness.app.step_pane(true);
+        harness.settle();
+        assert!(harness.app.editor_shown());
+        harness.frame(vec![Input::Text("Y".into())]);
+        harness.settle();
+        assert_eq!(harness.text().matches('Y').count(), 1, "typed in the diff");
+        assert_eq!(harness.app.tool_focused(), Some(tools::Tool::Diff));
         Ok(())
     }
 

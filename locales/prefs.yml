@@ -23,6 +23,12 @@ prefs.page.shortcuts:
 prefs.navigation_icons_only:
   en: "Show only icons in the sidebar and bottom panel tabs"
   pl: "Pokazuj tylko ikony na pasku bocznym i kartach dolnego panelu"
+prefs.wide_bottom_panel:
+  en: "Wide bottom panel"
+  pl: "Szeroki panel dolny"
+prefs.wide_bottom_panel.hint:
+  en: "On: the bottom panel takes the full width. Off: the side panels take the full height"
+  pl: "Włączone: dół zajmuje całą szerokość. Wyłączone: boki zajmują całą wysokość"
 prefs.confirm_quit:
   en: "Ask before quitting Neruvik"
   pl: "Pytaj przed zamknięciem Neruvika"

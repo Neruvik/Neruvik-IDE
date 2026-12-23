@@ -87,11 +87,17 @@ impl App {
     pub(super) fn panes_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         let areas = self.panes.areas(ui.available_rect_before_wrap());
         self.focus_pressed_pane(ui, &areas);
+        self.leave_preview_for_jump();
         let focused = self.panes.focused();
+        self.tool_rect = None;
+        if !self.editor_shown() {
+            self.keep_editors_beside(ctx);
+        }
         let (front, beside): (Vec<_>, Vec<_>) =
             areas.panes.iter().partition(|(pane, _)| *pane == focused);
         let mut done = None;
         let mut drag = None;
+        let mut tool_drag = None;
         for &(pane, rect) in front.into_iter().chain(beside) {
             let builder = egui::UiBuilder::new()
                 .id_salt(pane)
@@ -103,6 +109,9 @@ impl App {
             if let Some((tab, dropped)) = actions.drag.take() {
                 drag = Some((pane, tab, dropped));
             }
+            if let Some((tool, dropped)) = actions.tool_drag.take() {
+                tool_drag = Some((pane, tool, dropped));
+            }
             if actions != super::editor::TabActions::default() {
                 done = Some((pane, actions));
             }
@@ -111,11 +120,31 @@ impl App {
         ui.advance_cursor_after_rect(ui.max_rect());
         self.pane_rects = areas.panes;
         if let Some((from, tab, dropped)) = drag {
-            self.drag_tab(ctx, (from, tab), dropped);
+            self.drag_tab(ctx, from, dropped, |app, target| {
+                app.drop_tab(tab, from, target);
+            });
+        }
+        if let Some((from, tool, dropped)) = tool_drag {
+            self.drag_tab(ctx, from, dropped, |app, target| {
+                app.drop_tool(tool, from, target);
+            });
         }
         if let Some((pane, actions)) = done {
             self.focus_pane(pane);
             self.apply_tab_actions(&actions, ctx);
+        }
+    }
+
+    /// The pane with the focus has no editor in front: those of the other panes do not take its
+    /// place as the one that commands act on, until one of them is clicked.
+    fn keep_editors_beside(&mut self, ctx: &Context) {
+        self.front_pass = Some(ctx.cumulative_pass_nr());
+        if std::mem::take(&mut self.focus_editor) {
+            ctx.memory_mut(|memory| {
+                if let Some(id) = memory.focused() {
+                    memory.surrender_focus(id);
+                }
+            });
         }
     }
 
@@ -130,7 +159,13 @@ impl App {
 
     /// Shows where the tab held by the pointer would go, and moves it there once it is let
     /// go. Over the tabs of its own pane it only changes its place among them.
-    fn drag_tab(&mut self, ctx: &Context, (from, tab): (PaneId, usize), dropped: bool) {
+    fn drag_tab(
+        &mut self,
+        ctx: &Context,
+        from: PaneId,
+        dropped: bool,
+        put: impl FnOnce(&mut Self, Drop),
+    ) {
         let Some(pointer) = ctx.input(|input| input.pointer.interact_pos()) else {
             return;
         };
@@ -138,7 +173,7 @@ impl App {
             return;
         };
         if dropped {
-            self.drop_tab(tab, from, target);
+            put(self, target);
             ctx.request_repaint();
             return;
         }
@@ -180,15 +215,28 @@ impl App {
         let pressed = areas
             .panes
             .iter()
-            .find(|(_, rect)| ui.rect_contains_pointer(*rect));
+            .find(|(pane, rect)| ui.rect_contains_pointer(*rect) || self.pressed_tool(ui, *pane));
         if let Some((pane, _)) = pressed {
             self.focus_pane(*pane);
         }
     }
 
+    /// Whether the pointer is in the window that the tool in front of this pane is drawn in.
+    fn pressed_tool(&self, ui: &Ui, pane: PaneId) -> bool {
+        let pointer = ui.input(|input| input.pointer.interact_pos());
+        let layer = pointer.and_then(|pointer| ui.ctx().layer_id_at(pointer));
+        self.tool_in(pane)
+            .zip(layer)
+            .is_some_and(|(tool, layer)| layer.id == tool.window())
+    }
+
     /// One pane: its tabs, and the toolbar and the text of the file in front.
     fn pane_ui(&mut self, ui: &mut Ui, ctx: &Context, pane: PaneId) -> super::editor::TabActions {
-        let actions = self.editor_tabs(ui, pane);
+        let mut actions = self.editor_tabs(ui, pane);
+        if self.tool_in(pane).is_some() {
+            self.tool_ui(ui, ctx);
+            return actions;
+        }
         let front = self
             .panes
             .get(pane)
@@ -196,7 +244,13 @@ impl App {
         let Some(index) = front else {
             return actions;
         };
-        let request = self.editor_toolbar(ui, (index, pane));
+        let request = self.editor_toolbar(ui, (index, pane), &mut actions);
+        // The toolbar may have changed what the pane shows.
+        let front = self.panes.get(pane);
+        if front.is_some_and(|pane| pane.previews(&self.tabs[index].relative)) {
+            self.preview_ui(ui, index);
+            return actions;
+        }
         // The bar speaks of the active file: for as long as it is drawn, that is this one.
         let active = self.active.replace(index);
         self.file_bar(ui, ctx, index);
@@ -528,8 +582,12 @@ mod tests {
         fn drag(&mut self, file: &str, pane: usize, to: (f32, f32), escape: bool) {
             let id = tab_rect_id(self.app.panes.focused(), Path::new(file));
             let tab: Rect = self.ctx.data(|data| data.get_temp(id)).expect("a tab");
-            let from = tab.left_center() + vec2(20.0, 0.0);
             let to = self.rect(pane).lerp_inside(vec2(to.0, to.1));
+            self.drag_from(tab, to, escape);
+        }
+
+        fn drag_from(&mut self, tab: Rect, to: Pos2, escape: bool) {
+            let from = tab.left_center() + vec2(20.0, 0.0);
             let button = |pos, pressed| Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,
@@ -686,19 +744,169 @@ mod tests {
         Ok(())
     }
 
+    use crate::tools::Tool;
+
     #[test]
-    fn a_tool_covers_the_panes_and_leaves_them_as_they_were() -> io::Result<()> {
+    fn a_tool_has_one_pane_and_the_others_go_on() -> io::Result<()> {
         let mut harness = Harness::new()?;
         harness.split(Direction::Right);
         harness
             .app
             .open_preferences(crate::preferences::Page::Editor);
         harness.rest();
+        assert_eq!(harness.app.tool_focused(), Some(Tool::Settings));
+        assert!(!harness.app.editor_shown());
+        harness.write("lost");
+        assert_eq!(harness.text("b.rs"), "other\n");
+        // The file beside it is typed in while the tool stays.
+        harness.click(harness.rect(0).left_top() + vec2(200.0, 100.0));
+        assert_eq!(harness.app.tool_focused(), None);
+        assert_eq!(harness.app.tool, Some(Tool::Settings));
+        harness.write("kept");
+        assert!(harness.text("b.rs").contains("kept"));
         harness.key(Modifiers::NONE, Key::F6);
-        assert_eq!(harness.app.tool, Some(crate::tools::Tool::Settings));
-        harness.app.close_tool(crate::tools::Tool::Settings);
+        assert_eq!(harness.app.tool_focused(), Some(Tool::Settings));
+        harness.write("lost");
+        assert!(!harness.text("b.rs").contains("lost"));
+        // A file that the other pane has opens there; closing the tool shows what was behind.
+        harness.app.open_tab(Path::new("b.rs"));
+        harness.rest();
+        assert_eq!(harness.app.tool, None, "both panes have it");
+        harness.app.tool = Some(Tool::Settings);
+        harness.app.close_tool(Tool::Settings);
         harness.rest();
         assert_eq!(harness.fronts(), ["b.rs", "b.rs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_tool_is_split_off_and_its_pane_closes_with_it() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness
+            .app
+            .open_preferences(crate::preferences::Page::Editor);
+        harness.split(Direction::Right);
+        assert_eq!(harness.app.panes.all().len(), 2);
+        assert_eq!(harness.fronts(), ["b.rs"], "the tool is alone in its pane");
+        assert_eq!(harness.app.tool_focused(), Some(Tool::Settings));
+        // Alone in its pane it has nothing to be split from.
+        harness.split(Direction::Down);
+        assert_eq!(harness.app.panes.all().len(), 2);
+        harness.app.open_tab(Path::new("a.rs"));
+        harness.rest();
+        assert_eq!(harness.app.panes.focused(), PaneId::FIRST);
+        assert_eq!(harness.app.tool, Some(Tool::Settings), "it stays in view");
+        harness.write("x");
+        harness.key(Modifiers::NONE, Key::F6);
+        assert_eq!(harness.app.tool_focused(), Some(Tool::Settings));
+        harness.key(Modifiers::COMMAND | Modifiers::CTRL, Key::W);
+        assert_eq!(harness.app.tool, None);
+        harness.rest();
+        assert_eq!(harness.fronts(), ["a.rs"]);
+        assert!(!harness.app.panes.is_split());
+        harness.write("typed");
+        assert!(harness.text("a.rs").contains("typed"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_dragged_tool_goes_beside_the_file() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness
+            .app
+            .open_preferences(crate::preferences::Page::Editor);
+        harness.rest();
+        let id = crate::ui::editor::tool_tab_rect_id(Tool::Settings);
+        let tab: Rect = harness.ctx.data(|data| data.get_temp(id)).expect("a tab");
+        let to = harness.rect(0).lerp_inside(vec2(0.95, 0.5));
+        harness.drag_from(tab, to, false);
+        assert_eq!(harness.app.panes.all().len(), 2);
+        assert_eq!(harness.fronts(), ["b.rs"]);
+        assert_eq!(harness.app.tool_focused(), Some(Tool::Settings));
+        // The tools are not saved with the panes.
+        let mut again = Harness::open(harness.project);
+        again.rest();
+        assert!(!again.app.panes.is_split());
+        Ok(())
+    }
+
+    /// `notes.md` in front of the only pane.
+    fn markdown() -> io::Result<Harness> {
+        let mut harness = Harness::new()?;
+        let text = "# Title\n\n[other](b.rs)\n";
+        fs::write(harness.project.path().join("notes.md"), text)?;
+        harness.app.open_tab(Path::new("notes.md"));
+        harness.rest();
+        Ok(harness)
+    }
+
+    #[test]
+    fn a_preview_beside_follows_what_is_typed() -> io::Result<()> {
+        let mut harness = markdown()?;
+        let index = harness.app.active.expect("an active tab");
+        harness.app.preview_beside(index, PaneId::FIRST);
+        harness.rest();
+        assert_eq!(harness.fronts(), ["notes.md", "notes.md"]);
+        assert_eq!(harness.app.panes.focused(), PaneId::FIRST);
+        assert!(harness.caret().1, "typing goes on in the text");
+        harness.write("New ");
+        assert!(harness.text("notes.md").contains("New "));
+        // The one that is shown already is used again.
+        harness.app.preview_beside(index, PaneId::FIRST);
+        harness.rest();
+        assert_eq!(harness.app.panes.all().len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn keys_in_a_preview_change_no_file() -> io::Result<()> {
+        let mut harness = markdown()?;
+        harness.split(Direction::Right);
+        let index = harness.app.active.expect("an active tab");
+        harness
+            .app
+            .toggle_preview(index, harness.app.panes.focused());
+        harness.rest();
+        assert!(!harness.app.editor_shown());
+        let before = harness.text("notes.md").to_owned();
+        harness.write("lost");
+        assert_eq!(harness.text("notes.md"), before);
+        // The other pane goes on being an editor.
+        harness.key(Modifiers::NONE, Key::F6);
+        harness.write("kept ");
+        assert!(harness.text("notes.md").contains("kept "));
+        harness.key(Modifiers::NONE, Key::F6);
+        harness.write("lost");
+        assert!(!harness.text("notes.md").contains("lost"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_jump_shows_the_text_in_place_of_the_preview() -> io::Result<()> {
+        let mut harness = markdown()?;
+        let index = harness.app.active.expect("an active tab");
+        harness.app.toggle_preview(index, PaneId::FIRST);
+        harness.rest();
+        let position = crate::language::Position {
+            line: 2,
+            character: 0,
+        };
+        harness.app.open_at(Path::new("notes.md"), position);
+        harness.rest();
+        assert!(!harness.app.panes.previewing());
+        assert_eq!(harness.caret(), (9, true));
+        Ok(())
+    }
+
+    #[test]
+    fn a_preview_comes_back_with_the_project() -> io::Result<()> {
+        let mut harness = markdown()?;
+        let index = harness.app.active.expect("an active tab");
+        harness.app.toggle_preview(index, PaneId::FIRST);
+        let mut again = Harness::open(harness.project);
+        again.rest();
+        assert!(again.app.panes.previewing());
+        assert_eq!(again.active(), "notes.md");
         Ok(())
     }
 
