@@ -90,6 +90,7 @@ mod trust;
 mod ui;
 mod undo;
 mod usage;
+mod watch;
 mod welcome;
 mod workspace;
 mod worktree;
@@ -180,6 +181,8 @@ struct Document {
     pending_save: Option<save::PendingSave>,
     pending_write: Option<save::PendingWrite>,
     server_edit_requires_save: bool,
+    /// What happened to the file outside the editor, until the person decides about it.
+    outside: Option<watch::Outside>,
 }
 
 struct PendingJump {
@@ -393,6 +396,8 @@ struct App {
     http: http::Panel,
     http_host: neruvik_plugin_host::Host,
     framework_host: neruvik_plugin_host::Host,
+    watch_host: neruvik_plugin_host::Host,
+    watch: watch::Watch,
     reviews: review::Panel,
     db: database::Panel,
     runtimes: HashMap<&'static str, Option<String>>,
@@ -564,6 +569,8 @@ impl App {
             http: http::Panel::default(),
             http_host: http::transport_host(),
             framework_host: workspace::framework_host(),
+            watch_host: watch::host(),
+            watch: watch::Watch::default(),
             reviews: review::Panel::default(),
             db: database::Panel::default(),
             runtimes: HashMap::new(),
@@ -786,6 +793,7 @@ impl App {
         self.poll_tasks(ctx);
         self.poll_pending_saves(ctx);
         self.poll_single_save(ctx);
+        self.poll_watch(ctx);
         self.poll_inline();
         self.poll_suggest(ctx);
         self.poll_tests(ctx);
@@ -966,6 +974,7 @@ impl App {
     /// Stop the extension host and the language servers.
     fn shutdown(&mut self) {
         self.elastic_host.stop();
+        self.watch_host.stop();
         self.extensions.stop();
         language::stop_all(self.clients.drain().map(|(_, client)| client));
     }

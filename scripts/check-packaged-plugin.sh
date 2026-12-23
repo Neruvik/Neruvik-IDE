@@ -29,6 +29,7 @@ exercise = run_path("scripts/check-plugin-examples.py")["exercise"]
 for name, plugin_id, capability in (
     ("neruvik-http-client", "neruvik.http", "neruvik.http.v1"),
     ("neruvik-framework", "neruvik.framework", "neruvik.framework.v1"),
+    ("neruvik-watch", "neruvik.watch", "neruvik.watch.v1"),
     ("neruvik-sqlite", "neruvik.database.sqlite", "neruvik.database.v1"),
     ("neruvik-postgres", "neruvik.database.postgres", "neruvik.database.v1"),
     ("neruvik-mysql", "neruvik.database.mysql", "neruvik.database.v1"),

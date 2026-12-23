@@ -6,6 +6,32 @@ use crate::{
 };
 use std::{fs, io, path::Path};
 
+/// Reads a text file the editor can show: its text, what is on disk, and whether its lines end
+/// in `\r\n`.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read, is too large, or is not UTF-8 text.
+pub(crate) fn read_document(
+    full: &Path,
+    metadata: &fs::Metadata,
+) -> io::Result<(String, String, bool)> {
+    let unsuitable = |kind| io::Error::new(io::ErrorKind::InvalidData, kind);
+    if !metadata.is_file() {
+        return Err(io::Error::other(t!("single.error.too_large")));
+    }
+    if metadata.len() > MAX_FILE {
+        return Err(unsuitable(open_problem::Kind::TooLarge));
+    }
+    let disk = String::from_utf8(fs::read(full)?)
+        .map_err(|error| unsuitable(open_problem::Kind::of_bytes(error.as_bytes())))?;
+    let (text, crlf) = split_line_endings(disk.clone());
+    if text.contains('\0') {
+        return Err(unsuitable(open_problem::Kind::Binary));
+    }
+    Ok((text, disk, crlf))
+}
+
 impl App {
     pub(crate) fn load_tab(&mut self, path: &Path) -> bool {
         let Some(workspace) = &self.workspace else {
@@ -29,29 +55,7 @@ impl App {
             if let Some(kind) = open_problem::Kind::by_name(&full) {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, kind));
             }
-            if !metadata.is_file() {
-                return Err(io::Error::other(t!("single.error.too_large")));
-            }
-            if metadata.len() > MAX_FILE {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    open_problem::Kind::TooLarge,
-                ));
-            }
-            let bytes = fs::read(&full)?;
-            let disk = String::from_utf8(bytes).map_err(|error| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    open_problem::Kind::of_bytes(error.as_bytes()),
-                )
-            })?;
-            let (text, crlf) = split_line_endings(disk.clone());
-            if text.contains('\0') {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    open_problem::Kind::Binary,
-                ));
-            }
+            let (text, disk, crlf) = read_document(&full, &metadata)?;
             let index = self.tabs.len();
             self.tabs.push(Document::new(relative, text, disk, crlf));
             Ok(index)
@@ -120,6 +124,7 @@ impl App {
                         && !tab.dirty()
                         && !tab.saving()
                         && tab.pending_save.is_none()
+                        && tab.outside.is_none()
                 })
                 .min_by_key(|(_, tab)| tab.viewed)
                 .map(|(index, _)| index);

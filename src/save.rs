@@ -1,5 +1,6 @@
 //! Manual and automatic saves, including the wait for format-on-save replies.
 
+use crate::watch::Outside;
 use crate::{App, Closing, name, preferences::AutoSave, workspace};
 use egui::Context;
 use serde_json::{Value, json};
@@ -130,6 +131,15 @@ impl App {
     }
 
     fn save_tab(&mut self, index: usize, ctx: &Context, trigger: SaveTrigger) {
+        match (&self.tabs[index].outside, trigger) {
+            // Whose version stays is for the person to say.
+            (Some(_), SaveTrigger::Automatic) => return,
+            (Some(Outside::Deleted), SaveTrigger::Manual) => {
+                self.save_deleted(index, ctx);
+                return;
+            }
+            _ => {}
+        }
         let tab = &mut self.tabs[index];
         tab.auto_save
             .attempted(self.preferences.auto_save, tab.changes);
@@ -289,7 +299,7 @@ impl App {
         };
         if trigger == SaveTrigger::Manual {
             let result = snapshot.write(&full);
-            self.complete_write(index, changes, result);
+            self.complete_write(index, changes, result, ctx);
             return;
         }
 
@@ -303,7 +313,7 @@ impl App {
                     follow_up: None,
                 });
             }
-            Err(error) => self.complete_write(index, changes, Err(error)),
+            Err(error) => self.complete_write(index, changes, Err(error), ctx),
         }
     }
 
@@ -326,7 +336,7 @@ impl App {
         let reloaded = reload_revision
             .is_some_and(|revision| self.reconcile_save_reload(index, revision, &result));
         if !reloaded && self.tabs[index].disk_generation == disk_generation {
-            self.complete_write(index, changes, result);
+            self.complete_write(index, changes, result, ctx);
         }
         let tab = &self.tabs[index];
         match follow_up {
@@ -378,11 +388,19 @@ impl App {
         true
     }
 
-    fn complete_write(&mut self, index: usize, changes: u64, result: io::Result<SaveSnapshot>) {
+    fn complete_write(
+        &mut self,
+        index: usize,
+        changes: u64,
+        result: io::Result<SaveSnapshot>,
+        ctx: &Context,
+    ) {
         let written = match result {
             Ok(written) => written,
             Err(error) => {
                 self.status = format!("{} · {error}", name(&self.tabs[index].relative));
+                // It may have changed on disk: offer what to do about it.
+                self.check_tab(index, ctx);
                 return;
             }
         };

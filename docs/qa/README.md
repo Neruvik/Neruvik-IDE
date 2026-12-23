@@ -10,8 +10,8 @@ No scenario calls a language model. The QA agent, which lives in the private `Ne
 ## Running
 
 ```sh
-cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-http -p neruvik-database -p neruvik-framework \
-  --features neruvik-http/worker,neruvik-database/workers,neruvik-framework/worker
+cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-http -p neruvik-database -p neruvik-framework -p neruvik-watch \
+  --features neruvik-http/worker,neruvik-database/workers,neruvik-framework/worker,neruvik-watch/worker
 cargo build --locked -p neruvik-plugin-sdk --example counter
 sh scripts/stage-elastic-plugin.sh target/debug
 sh scripts/stage-optional-plugins.sh target/debug
@@ -19,6 +19,7 @@ export NERUVIK_QA_ELASTIC_PLUGIN_DIR="$PWD/target/debug"
 export NERUVIK_QA_HTTP_PLUGIN_DIR="$PWD/target/debug"
 export NERUVIK_QA_DATABASE_PLUGIN_DIR="$PWD/target/debug"
 export NERUVIK_QA_FRAMEWORK_PLUGIN_DIR="$PWD/target/debug"
+export NERUVIK_QA_WATCH_PLUGIN_DIR="$PWD/target/debug"
 cargo test --bin neruvik qa_scenarios                          # every headless scenario
 NERUVIK_QA_FILTER=goto cargo test --bin neruvik qa_scenarios   # paths containing "goto"
 NERUVIK_QA_OS=mac cargo test --bin neruvik qa_scenarios        # simulate macOS shortcuts
@@ -99,6 +100,7 @@ Every run starts from a fresh copy of the fixture in a temporary folder, with:
 | `{"git": ["checkout", "-b", "other"]}` | Run `git` in the project. It must succeed, or fail when the first item is `"!"`, as in `["!", "merge", "other"]`. |
 | `{"caret": [line, column]}` | Put the caret at a 1-based line and character column. |
 | `{"write_file": {"path": "a.txt", "text": "…"}}` | Change a file on disk behind the editor's back. |
+| `{"delete_file": "a.txt"}` | Delete a file on disk behind the editor's back. |
 | `{"window_focus": false}` | The window loses or regains the system's focus. |
 | `{"frames": 5}` | Let frames pass without input. |
 | `{"expect": {…}}` | Wait until the app shows the state, up to `timeout_ms` (3000 by default). |

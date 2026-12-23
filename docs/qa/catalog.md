@@ -34,7 +34,7 @@ Coverage values:
 | `search.project` | Search and replace across the project | `search.rs` | `search/open-hit`, `search/replace-all-keeps-unsaved-tab`, `search/replace-all` | partial |
 | `files.save` | Save, autosave | `save.rs`, `autosave.rs` | `editing/save-writes-file`, `files/autosave-after-delay`, `files/autosave-on-focus-loss`, `files/save-keeps-outside-change` | covered |
 | `files.line-endings` | CRLF files stay CRLF | `save.rs`, `main.rs` | `files/crlf-kept-on-save` | partial |
-| `files.reload` | Open tabs follow changes on disk | `main.rs`, `git.rs` | | none: clean tabs reload only after a Git pull, Replace All or an agent run, not on any change on disk |
+| `files.reload` | The file watching plugin: open tabs, the project tree and the Git status follow changes other programs make. A tab with unsaved changes asks whether to load the file, keep the text or compare them; the tab of a deleted file stays and can be saved again. `.git`, `.neruvik`, build and dependency directories and excluded directories are not watched | `watch.rs`, `watch/`, `ui/editor/replace.rs`, `crates/watch` | `files/outside-change-reloads-tab`, `files/outside-change-asks-with-unsaved-changes`, `files/outside-delete-keeps-tab`, `files/outside-new-file-in-tree` | partial: Compare versions, moved files and a worker that crashes run in unit tests |
 | `files.shelves` | Shelve and restore tabs | `shelves.rs` | `files/shelve-and-unshelve` | partial |
 | `files.scratch` | Scratch files | `main.rs` | `files/create-scratch` | partial |
 | `files.drop` | Drop files on the window | `drop.rs` | `files/drop-opens-tab` | partial |

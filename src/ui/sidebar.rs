@@ -508,6 +508,7 @@ impl App {
         #[cfg(feature = "marketplace")]
         self.marketplace_panel(ui);
         ui.separator();
+        self.watch_status(ui);
         let Some(workspace) = &mut self.workspace else {
             ui.label(t!("sidebar.plugins.open_folder"));
             return;

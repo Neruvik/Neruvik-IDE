@@ -378,6 +378,7 @@ impl App {
             list.sort();
         }
         let settings = workspace.settings.clone();
+        self.start_watch(ctx);
         self.start(
             Work::SaveExcluded(settings),
             ctx,

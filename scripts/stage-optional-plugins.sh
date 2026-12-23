@@ -44,3 +44,4 @@ stage neruvik-sqlite database neruvik.database.sqlite SQLite neruvik.database.v1
 stage neruvik-postgres database neruvik.database.postgres PostgreSQL neruvik.database.v1
 stage neruvik-mysql database neruvik.database.mysql MySQL neruvik.database.v1
 stage neruvik-framework framework neruvik.framework "Framework Integration" neruvik.framework.v1
+stage neruvik-watch watch neruvik.watch "File Watcher" neruvik.watch.v1

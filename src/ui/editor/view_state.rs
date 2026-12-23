@@ -45,6 +45,9 @@ pub(crate) struct ViewState {
     pub(crate) completion: Completion,
     /// The documentation the last hover request brought.
     pub(crate) hover: Option<Vec<Part>>,
+    /// How far a tab's text was scrolled down when last drawn, and where to scroll it next.
+    pub(crate) scrolled: f32,
+    pub(super) scroll_to: Option<f32>,
     /// The views in other places; those have none of their own.
     aside: Vec<Self>,
     /// The text when the view was put aside.
@@ -129,6 +132,13 @@ impl ViewState {
     /// Drops the views kept aside for places that are gone.
     pub(crate) fn keep_places(&mut self, kept: impl Fn(Place) -> bool) {
         self.aside.retain(|view| kept(view.place));
+    }
+
+    /// Scrolls the views kept aside to where `moved` says, given where each one is.
+    pub(super) fn scroll_aside(&mut self, moved: impl Fn(&FoldView, f32) -> f32) {
+        for view in &mut self.aside {
+            view.scroll_to = Some(moved(&view.folds, view.scrolled));
+        }
     }
 
     fn aside_in(&mut self, place: Place) -> Option<&mut Self> {

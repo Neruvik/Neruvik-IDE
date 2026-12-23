@@ -1,0 +1,50 @@
+{
+  "name": "A file deleted outside keeps its tab and can be saved again",
+  "feature": "files.reload",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "frames": 60
+    },
+    {
+      "delete_file": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "This file was deleted from disk.",
+        "text_contains": "pub fn greet"
+      }
+    },
+    {
+      "click": "Save again"
+    },
+    {
+      "expect": {
+        "hidden": "Save again",
+        "dirty": false,
+        "files": {
+          "src/lib.rs": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    },
+    {
+      "delete_file": "src/lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "Close file"
+      }
+    },
+    {
+      "click": "Close file"
+    },
+    {
+      "expect": {
+        "hidden": "This file was deleted from disk."
+      }
+    }
+  ]
+}

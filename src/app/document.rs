@@ -30,6 +30,7 @@ impl Document {
             pending_save: None,
             pending_write: None,
             server_edit_requires_save: false,
+            outside: None,
         }
     }
 
@@ -126,6 +127,7 @@ impl Document {
         self.saved = text;
         self.disk = disk;
         self.disk_generation += 1;
+        self.outside = None;
         self.crlf = crlf;
     }
 

@@ -294,6 +294,9 @@ fn isolated_app(
     }
     app.elastic_host
         .set_enabled(app.preferences.elasticsearch_enabled);
+    if let Some(directory) = std::env::var_os("NERUVIK_QA_WATCH_PLUGIN_DIR") {
+        app.watch_host = crate::watch::host_at(directory.into());
+    }
     app.language_servers = !scenario.language_servers.is_empty();
     // A deleted file goes to a folder of the project, not into the person's own trash.
     app.tree_state.disposal =

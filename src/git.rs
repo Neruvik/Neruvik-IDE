@@ -234,6 +234,10 @@ pub struct Panel {
     /// The Branches tab of the bottom panel.
     pub(crate) branch_tab: branches_ui::State,
     job: Option<Receiver<Reply>>,
+    /// The running job only reads the repository, as after files changed.
+    refreshing: bool,
+    /// What the person asked for during such a reading; it starts right after it.
+    queued: Option<Action>,
     /// The running job pushes, so its failure may be a rejected push.
     pushing: bool,
     /// The push dialog, while it is open.
@@ -308,8 +312,10 @@ impl Panel {
         }
     }
 
+    /// Whether a git command that the person asked for is running or about to. Reading the
+    /// repository again does not count: what is asked for meanwhile waits for its end.
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.queued.is_some() || (self.job.is_some() && !self.refreshing)
     }
 
     /// A rebase, merge, cherry-pick or revert is waiting for its conflicts, so history cannot be
@@ -340,9 +346,14 @@ impl App {
             return;
         };
         if self.git.job.is_some() {
-            self.git.wanted |= matches!(action, Action::Refresh);
+            if matches!(action, Action::Refresh) {
+                self.git.wanted = true;
+            } else if self.git.refreshing {
+                self.git.queued.get_or_insert(action);
+            }
             return;
         }
+        self.git.refreshing = matches!(action, Action::Refresh);
         let root = workspace.root().to_path_buf();
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
@@ -641,10 +652,12 @@ impl App {
             self.git_done(done, ctx);
             // A move that failed leaves nothing to undo or to show again.
             self.git.moving = None;
-            if let Some((change, place)) = self.git.reopen.take() {
+            // What was asked for meanwhile has still to run, and these belong to it.
+            let waits = self.git.queued.is_some();
+            if !waits && let Some((change, place)) = self.git.reopen.take() {
                 self.open_diff_with(&change, place, true, ctx);
             }
-            if let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) {
+            if !waits && let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) {
                 for path in std::mem::take(&mut self.git.reload) {
                     if let Some(tab) = self
                         .tabs
@@ -660,6 +673,11 @@ impl App {
             && let Some(event) = self.git.queued_move.take()
         {
             self.move_event(&event, ctx);
+        }
+        if self.git.job.is_none()
+            && let Some(action) = self.git.queued.take()
+        {
+            self.run_git(action, ctx);
         }
         if self.git.job.is_none() && std::mem::take(&mut self.git.wanted) {
             self.run_git(Action::Refresh, ctx);
@@ -870,6 +888,29 @@ mod tests {
         let mut command = git(root);
         command.args(args);
         String::from_utf8_lossy(&run(command, &[]).unwrap()).into_owned()
+    }
+
+    #[test]
+    fn what_is_asked_for_while_the_status_is_read_runs_after_it() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        init_repo(dir.path(), &[]);
+        fs::write(dir.path().join("new.rs"), "")?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(dir.path(), &ctx);
+        app.run_git(Action::Refresh, &ctx);
+        assert!(!app.git.busy(), "reading does not block the buttons");
+        app.run_git(Action::StageMany(vec![change("new.rs", 'U')]), &ctx);
+        assert!(app.git.busy());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while app.git.busy() && Instant::now() < deadline {
+            app.poll_git(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let status = app.git.status.as_ref().expect("a status");
+        assert_eq!(status.staged.len(), 1);
+        Ok(())
     }
 
     #[test]

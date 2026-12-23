@@ -1,6 +1,8 @@
+mod replace;
 mod view;
 mod view_state;
 
+pub(crate) use replace::replace_text;
 pub use view::Layout;
 use view::{
     Access, DiagnosticMark, DisplayLines, EditorMenuAction, EditorView, Menu, Scroll, blame_column,
@@ -24,6 +26,9 @@ use crate::{
     chrome, language, name, pal, preferences, search, suggest, tools,
 };
 use neruvik_editor::gutter::{self, ColorRole, Icon, Mark};
+
+/// The space between the top of the scrolled area and the first line.
+const SPACE_ABOVE: f32 = 12.0;
 
 impl App {
     pub(crate) fn selected_text(&self, ctx: &Context) -> Option<String> {
@@ -267,13 +272,17 @@ impl App {
         let mut edit = Edit::default();
         ui.scope(|ui| {
             ui.set_max_width((editor_right - ui.cursor().left()).max(100.0));
-            egui::ScrollArea::both()
+            let mut area = egui::ScrollArea::both()
                 .id_salt(ready.id)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.add_space(12.0);
-                    ui.horizontal_top(|ui| edit = self.draw_editor(ui, index, &ready, &look));
-                });
+                .auto_shrink([false, false]);
+            if let Some(offset) = self.tabs[index].view.scroll_to.take() {
+                area = area.vertical_scroll_offset(offset);
+            }
+            let shown = area.show(ui, |ui| {
+                ui.add_space(SPACE_ABOVE);
+                ui.horizontal_top(|ui| edit = self.draw_editor(ui, index, &ready, &look));
+            });
+            self.tabs[index].view.scrolled = shown.state.clamped_offset().y;
         });
         if let Some(rect) = minimap {
             self.minimap(ui, rect, index);
@@ -1577,16 +1586,16 @@ fn minimap_view(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum FileClose {
+pub(crate) enum FileClose {
     One(usize),
     All,
 }
 
 /// What was clicked in the tabs of a pane.
 #[derive(Default, PartialEq)]
-pub(super) struct TabActions {
+pub(crate) struct TabActions {
     select: Option<usize>,
-    close: Option<FileClose>,
+    pub(crate) close: Option<FileClose>,
     search: bool,
     tool_select: Option<tools::Tool>,
     tool_close: Option<tools::Tool>,

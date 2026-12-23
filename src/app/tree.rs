@@ -61,6 +61,18 @@ impl Tree {
         node.unreadable = directory.unreadable;
     }
 
+    /// Whether the tree shows this directory.
+    pub(crate) fn has_directory(&self, path: &Path) -> bool {
+        let mut node = self;
+        for part in path.components() {
+            let Some(folder) = node.folders.get(part.as_os_str()) else {
+                return false;
+            };
+            node = folder;
+        }
+        true
+    }
+
     /// Add what was read inside the directory `directory`, and note that it has been read.
     pub(crate) fn insert_contents(&mut self, directory: &Path, scan: &neruvik::Scan) {
         for entry in &scan.directories {

@@ -58,24 +58,25 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker -- -D warnings
         working-directory: ${{ env.WORKDIR }}
       # Clippy with --all-targets already checks the non-test build.
       - name: Stage Elasticsearch for integration QA
         shell: bash
         working-directory: ${{ env.WORKDIR }}
         run: |
-          cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker
+          cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
           cargo build --locked -p neruvik-plugin-sdk --example counter
           sh scripts/stage-elastic-plugin.sh target/debug
           sh scripts/stage-optional-plugins.sh target/debug
-      - run: cargo test --locked --workspace --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker
+      - run: cargo test --locked --workspace --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
         working-directory: ${{ env.WORKDIR }}
         env:
           NERUVIK_QA_ELASTIC_PLUGIN_DIR: ${{ env.WORKDIR }}/target/debug
           NERUVIK_QA_DATABASE_PLUGIN_DIR: ${{ env.WORKDIR }}/target/debug
           NERUVIK_QA_HTTP_PLUGIN_DIR: ${{ env.WORKDIR }}/target/debug
           NERUVIK_QA_FRAMEWORK_PLUGIN_DIR: ${{ env.WORKDIR }}/target/debug
+          NERUVIK_QA_WATCH_PLUGIN_DIR: ${{ env.WORKDIR }}/target/debug
 
   minimal:
     runs-on: ubuntu-latest
@@ -89,15 +90,16 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sh scripts/check-minimal.sh
       - run: cargo fast --locked
-      - run: cargo clippy --locked --workspace --all-targets --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker --no-default-features --features minimal -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker --no-default-features --features minimal -- -D warnings
       - name: Stage Elasticsearch for integration QA
         run: |
-          cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker
+          cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
           sh scripts/stage-elastic-plugin.sh target/debug
           sh scripts/stage-optional-plugins.sh target/debug
-      - run: cargo test --locked --workspace --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker --no-default-features --features minimal
+      - run: cargo test --locked --workspace --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker --no-default-features --features minimal
         env:
           NERUVIK_QA_ELASTIC_PLUGIN_DIR: ${{ github.workspace }}/target/debug
           NERUVIK_QA_DATABASE_PLUGIN_DIR: ${{ github.workspace }}/target/debug
           NERUVIK_QA_HTTP_PLUGIN_DIR: ${{ github.workspace }}/target/debug
           NERUVIK_QA_FRAMEWORK_PLUGIN_DIR: ${{ github.workspace }}/target/debug
+          NERUVIK_QA_WATCH_PLUGIN_DIR: ${{ github.workspace }}/target/debug
