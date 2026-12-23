@@ -176,7 +176,7 @@ impl App {
                 // An older message must not hide this copy; an error opening it may.
                 self.status.clear();
                 if is_text(&target) {
-                    self.open_tab(&relative);
+                    self.open_to_read(&relative);
                 }
                 if self.status.is_empty() {
                     self.status = t!("drop.status.copied", path = relative.display()).into_owned();
@@ -204,7 +204,7 @@ impl App {
                 self.status = t!("drop.status.folder_hint").into_owned();
             } else {
                 // An absolute path keeps a file outside the project out of it.
-                self.open_tab(&dunce::canonicalize(path).unwrap_or_else(|_| path.into()));
+                self.open_to_read(&dunce::canonicalize(path).unwrap_or_else(|_| path.into()));
             }
         } else if self
             .single

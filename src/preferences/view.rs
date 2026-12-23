@@ -132,6 +132,9 @@ impl Page {
                 "prefs.line_numbers",
                 "prefs.minimap",
                 "prefs.wrap",
+                "prefs.markdown_view",
+                "prefs.markdown_view.text",
+                "prefs.markdown_view.rendered",
                 "prefs.reset",
                 "prefs.page.editor",
             ],
@@ -633,6 +636,17 @@ impl App {
                 toggle(ui, value, &label);
             });
         }
+        setting_row(
+            ui,
+            &t!("prefs.markdown_view"),
+            Some(&t!("prefs.markdown_view.tooltip")),
+            32.0,
+            |ui| {
+                let options =
+                    crate::preview::View::ALL.map(|view| (view, view.label().into_owned()));
+                segmented(ui, &mut prefs.markdown_view, &options);
+            },
+        );
         let label = t!("prefs.suggestions");
         setting_row(
             ui,

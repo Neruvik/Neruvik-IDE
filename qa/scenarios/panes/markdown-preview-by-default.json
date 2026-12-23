@@ -1,0 +1,20 @@
+{
+  "name": "A Markdown file opens rendered when the settings say so",
+  "feature": "editing.markdown-preview",
+  "fixture": "rust-basic",
+  "files": {"notes.md": "# Notes\n\nPlain and **bold** words\n"},
+  "modes": ["headless"],
+  "steps": [
+    {"keys": "Mod+Comma"},
+    {"click": "Preview"},
+    {"keys": "Mod+P"},
+    {"type": "notes.md"},
+    {"keys": "Enter"},
+    {"expect": {"active": "notes.md", "visible": "bold"}},
+    {"type": "nothing"},
+    {"expect": {"text_lacks": "nothing"}},
+    {"click": "Preview"},
+    {"type": "again"},
+    {"expect": {"text_contains": "again"}}
+  ]
+}

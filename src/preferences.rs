@@ -39,6 +39,8 @@ pub struct Preferences {
     pub minimap: bool,
     /// Continue long lines on the next row instead of scrolling sideways.
     pub wrap: bool,
+    /// How a Markdown file is shown when it is opened to be read.
+    pub(crate) markdown_view: crate::preview::View,
     /// Ask the language server to format a file before it is saved.
     pub format_on_save: bool,
     /// Suggest code after the caret while typing, through the Claude CLI.
@@ -127,6 +129,7 @@ impl Default for Preferences {
             line_numbers: true,
             minimap: true,
             wrap: false,
+            markdown_view: crate::preview::View::default(),
             format_on_save: true,
             suggestions: false,
             suggestion_model: crate::suggest::Model::Haiku,
@@ -462,6 +465,16 @@ mod tests {
         prefs.navigation_icons_only = true;
         let restored: Preferences = serde_json::from_str(&serde_json::to_string(&prefs)?)?;
         assert!(restored.navigation_icons_only);
+        Ok(())
+    }
+
+    #[test]
+    fn markdown_opens_as_text_until_the_setting_changes() -> serde_json::Result<()> {
+        let mut prefs: Preferences = serde_json::from_str(r#"{"wrap":true}"#)?;
+        assert_eq!(prefs.markdown_view, crate::preview::View::Text);
+        prefs.markdown_view = crate::preview::View::Rendered;
+        let restored: Preferences = serde_json::from_str(&serde_json::to_string(&prefs)?)?;
+        assert_eq!(restored, prefs);
         Ok(())
     }
 

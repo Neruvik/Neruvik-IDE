@@ -80,6 +80,18 @@ prefs.minimap:
 prefs.wrap:
   en: "Wrap long lines"
   pl: "Zawijaj długie wiersze"
+prefs.markdown_view:
+  en: "Open Markdown files as"
+  pl: "Otwieraj pliki Markdown jako"
+prefs.markdown_view.tooltip:
+  en: "For files opened from the project tree, the file search, a drop or a link in a preview"
+  pl: "Dla plików otwieranych z drzewa projektu, wyszukiwarki plików, przez upuszczenie lub z linku w podglądzie"
+prefs.markdown_view.text:
+  en: "Text"
+  pl: "Tekst"
+prefs.markdown_view.rendered:
+  en: "Preview"
+  pl: "Podgląd"
 prefs.format_on_save:
   en: "Format on save"
   pl: "Formatuj przy zapisie"

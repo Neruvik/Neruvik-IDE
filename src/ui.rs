@@ -6,7 +6,7 @@ mod debug_panel;
 mod dock;
 pub(crate) mod editor;
 mod highlight;
-pub(crate) use highlight::colored_lines;
+pub(crate) use highlight::{colored_lines, colored_text};
 pub(crate) mod commit_menu;
 pub(crate) mod menu_icons;
 mod panel_icons;
@@ -310,7 +310,7 @@ impl App {
                     self.open_project_search(ctx, selection);
                 }
             }
-            Key::F if self.active.is_some() && self.editor_shown() => {
+            Key::F if self.active.is_some() && self.text_to_find_in() => {
                 self.find.open = !self.find.open;
                 self.focus_editor = !self.find.open;
                 if self.find.open {
