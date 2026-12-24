@@ -68,7 +68,10 @@ impl App {
             if !dirty && !tab.saving() {
                 tab.server_edit_requires_save = false;
             }
-            let eligible = mode != AutoSave::Off && !tab.server_edit_requires_save && dirty;
+            let eligible = mode != AutoSave::Off
+                && !tab.server_edit_requires_save
+                && tab.outside.is_none()
+                && dirty;
             if tab
                 .auto_save
                 .due(ctx, mode, tab.changes, eligible, focused_tab == Some(index))

@@ -248,7 +248,7 @@ impl App {
         let Some((block, _)) = sides.change(change) else {
             return;
         };
-        if self.git.job.is_some() {
+        if self.git.busy() {
             return;
         }
         let (index, lines, other, with) = match place {

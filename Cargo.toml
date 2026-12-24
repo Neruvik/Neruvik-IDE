@@ -26,6 +26,7 @@ neruvik-framework = { path = "crates/framework" }
 neruvik-http = { path = "crates/http" }
 neruvik-editor = { path = "crates/editor" }
 neruvik-locales = { path = "crates/locales" }
+neruvik-watch = { path = "crates/watch" }
 directories = "6"
 dunce = "1"
 eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "links", "system_fonts", "wayland", "x11"] }

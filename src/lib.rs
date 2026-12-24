@@ -10,12 +10,19 @@ pub struct Project {
     moved_legacy_folder: bool,
 }
 
-/// Directories no listing enters: version control, build output and dependencies.
+/// Directories no listing enters: version control, build output, dependencies and
+/// Neruvik's own data. Changes in them are not watched either.
+pub const HIDDEN_DIRECTORIES: [&str; 6] = [
+    ".git",
+    "target",
+    "node_modules",
+    "vendor",
+    DATA_DIR,
+    LEGACY_DATA_DIR,
+];
+
 fn is_hidden_directory(name: &std::ffi::OsStr) -> bool {
-    matches!(
-        name.to_str(),
-        Some(".git" | "target" | "node_modules" | "vendor" | ".neruvik" | ".kern")
-    )
+    HIDDEN_DIRECTORIES.iter().any(|hidden| name == *hidden)
 }
 
 /// What the project tree shows, as [`Project::scan`] found it.

@@ -297,3 +297,18 @@ catalog can install each engine by its own ID and manifest capability
 `neruvik-framework` handles `framework/discover` for Symfony and Vercube and
 provides their task definitions. The IDE honors project plugin settings and
 continues to launch chosen tasks through its existing task runner.
+
+`neruvik-watch` watches the files of the open project. It is part of the editor:
+the Plugins panel shows its state and restarts it, and has no switch for it.
+`watch/start` takes the number of the watch, the project root and what to skip:
+directory names such as `.git` and `.neruvik`, and the directories the user
+excluded. It replaces the watch before it. `watch/next` takes that number and
+stays open until something changes, so the protocol needs no notifications from
+the worker. The reply lists paths relative to the root with what is there now
+(`file`, `directory` or `gone`), and pairs of old and new paths where the system
+tells both. `rescan` says that some changes are not listed, `limited` that the
+system refused to watch every directory, and `ended` that another watch took
+over. The worker waits for 100 ms without changes before it replies, and for one
+second at most. It reads names and types of entries and never the contents of
+files. The IDE compares open tabs with the disk itself. After a crash it starts
+the worker again up to three times per project and reads everything once more.

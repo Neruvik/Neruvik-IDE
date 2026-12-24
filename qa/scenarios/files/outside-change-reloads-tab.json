@@ -1,0 +1,44 @@
+{
+  "name": "An open file without unsaved changes follows a change on disk",
+  "feature": "files.reload",
+  "fixture": "rust-basic",
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        2,
+        5
+      ]
+    },
+    {
+      "frames": 60
+    },
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "// added outside\npub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+      }
+    },
+    {
+      "expect": {
+        "text_contains": "// added outside",
+        "dirty": false,
+        "cursor": [
+          3,
+          5
+        ]
+      }
+    },
+    {
+      "keys": "Mod+Z"
+    },
+    {
+      "expect": {
+        "text_lacks": "// added outside",
+        "dirty": true
+      }
+    }
+  ]
+}

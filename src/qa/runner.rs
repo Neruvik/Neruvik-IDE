@@ -295,6 +295,10 @@ impl Runner {
                 tab.jump_to(probe::offset(&tab.text, *position));
                 Input::Nothing
             }
+            Step::DeleteFile(path) => {
+                delete_file(&self.root, path)?;
+                Input::Nothing
+            }
             Step::WriteFile { path, text } => {
                 write_file(&self.root, path, text)?;
                 Input::Nothing
@@ -392,6 +396,11 @@ fn run_git(root: &Path, args: &[String]) -> Result<(), String> {
 fn write_file(root: &Path, path: &Path, text: &str) -> Result<(), String> {
     write(&root.join(probe::native(path)), text)
         .map_err(|error| format!("writing {}: {error}", path.display()))
+}
+
+fn delete_file(root: &Path, path: &Path) -> Result<(), String> {
+    std::fs::remove_file(root.join(probe::native(path)))
+        .map_err(|error| format!("deleting {}: {error}", path.display()))
 }
 
 /// Where a dragged tab is picked up, and where it is let go.

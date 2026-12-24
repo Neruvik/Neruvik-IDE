@@ -1,0 +1,86 @@
+{
+  "name": "A file with unsaved changes asks what to do about a change on disk",
+  "feature": "files.reload",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "// mine\n"
+    },
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "// theirs\n"
+      }
+    },
+    {
+      "expect": {
+        "visible": "This file changed on disk, and you have unsaved changes.",
+        "text_contains": "// mine",
+        "dirty": true
+      }
+    },
+    {
+      "click": "Keep mine"
+    },
+    {
+      "expect": {
+        "hidden": "Keep mine",
+        "dirty": true,
+        "files": {
+          "src/lib.rs": "// theirs\n"
+        }
+      }
+    },
+    {
+      "keys": "Mod+S"
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "files": {
+          "src/lib.rs": "// mine\npub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}!\")\n}\n"
+        }
+      }
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "// more\n"
+    },
+    {
+      "write_file": {
+        "path": "src/lib.rs",
+        "text": "// theirs again\n"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Load from disk"
+      }
+    },
+    {
+      "click": "Load from disk"
+    },
+    {
+      "expect": {
+        "text": "// theirs again\n",
+        "dirty": false,
+        "hidden": "Load from disk"
+      }
+    }
+  ]
+}

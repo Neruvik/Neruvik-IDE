@@ -129,6 +129,8 @@ pub enum Step {
     Caret([usize; 2]),
     /// Change a project file on disk behind the editor's back.
     WriteFile { path: PathBuf, text: String },
+    /// Delete a project file on disk behind the editor's back.
+    DeleteFile(PathBuf),
     /// Whether the window has the system's focus, as when switching apps and back.
     WindowFocus(bool),
     /// Open the Git panel and the diff of a changed file of the project, as clicking the

@@ -1,0 +1,49 @@
+_version: 2
+watch.name:
+  en: "File watching"
+  pl: "Obserwowanie plików"
+watch.starting:
+  en: "Starting…"
+  pl: "Uruchamianie…"
+watch.running:
+  en: "Changes made by other programs show up on their own."
+  pl: "Zmiany z innych programów pojawiają się same."
+watch.limited:
+  en: "The system limit of watched directories is used up, so some changes will not show up on their own."
+  pl: "Limit obserwowanych katalogów w systemie jest wyczerpany, więc część zmian nie pojawi się sama."
+watch.failed:
+  en: "File watching stopped. Select Restart file watching in Plugins."
+  pl: "Obserwowanie plików zatrzymało się. Wybierz Wznów obserwowanie plików w panelu Wtyczki."
+watch.missing:
+  en: "The file watching plugin is missing or does not match this version. Reinstall Neruvik."
+  pl: "Brak wtyczki obserwowania plików lub nie pasuje do tej wersji. Zainstaluj Neruvik ponownie."
+watch.restart:
+  en: "Restart file watching"
+  pl: "Wznów obserwowanie plików"
+watch.changed:
+  en: "This file changed on disk, and you have unsaved changes."
+  pl: "Ten plik zmienił się na dysku, a masz niezapisane zmiany."
+watch.deleted:
+  en: "This file was deleted from disk."
+  pl: "Ten plik został usunięty z dysku."
+watch.unreadable:
+  en: "This file changed on disk and cannot be shown: %{reason}"
+  pl: "Ten plik zmienił się na dysku i nie można go pokazać: %{reason}"
+watch.diff_title:
+  en: "%{name}: on disk and in the editor"
+  pl: "%{name}: na dysku i w edytorze"
+watch.action.reload:
+  en: "Load from disk"
+  pl: "Wczytaj z dysku"
+watch.action.keep:
+  en: "Keep mine"
+  pl: "Zostaw moje"
+watch.action.compare:
+  en: "Compare versions"
+  pl: "Porównaj wersje"
+watch.action.save_again:
+  en: "Save again"
+  pl: "Zapisz ponownie"
+watch.action.close:
+  en: "Close file"
+  pl: "Zamknij plik"
