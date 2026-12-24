@@ -17,6 +17,15 @@ prefs.page.editor:
 prefs.page.project:
   en: "Project"
   pl: "Projekt"
+prefs.scope.global:
+  en: "Global"
+  pl: "Globalne"
+prefs.scope.global.label:
+  en: "Global settings"
+  pl: "Ustawienia globalne"
+prefs.scope.project.label:
+  en: "Project settings"
+  pl: "Ustawienia projektu"
 prefs.page.shortcuts:
   en: "Shortcuts"
   pl: "Skróty"
@@ -462,8 +471,11 @@ prefs.nav.run:
   en: "Run"
   pl: "Uruchamianie"
 prefs.nav.terminal:
-  en: "Terminal and agent"
-  pl: "Terminal i agent"
+  en: "Terminal"
+  pl: "Terminal"
+prefs.nav.agent:
+  en: "Agent"
+  pl: "Agent"
 prefs.nav.proxy:
   en: "Proxy"
   pl: "Proxy"
@@ -489,8 +501,11 @@ prefs.sub.run:
   en: "Environment and run configuration of the project"
   pl: "Środowisko i konfiguracja uruchamiania projektu"
 prefs.sub.terminal:
-  en: "Terminal shell and the daily agent limit"
-  pl: "Powłoka terminala i dzienny limit agenta"
+  en: "Shell of new terminals in every project"
+  pl: "Powłoka nowych terminali we wszystkich projektach"
+prefs.sub.agent:
+  en: "Daily limit of the agent in this project"
+  pl: "Dzienny limit agenta w tym projekcie"
 prefs.sub.proxy:
   en: "Proxy server of the HTTP client"
   pl: "Serwer proxy klienta HTTP"

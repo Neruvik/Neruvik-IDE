@@ -47,6 +47,12 @@ tree.menu.reload:
 tree.menu.mark_as:
   en: "Mark Directory As"
   pl: "Oznacz katalog jako"
+tree.menu.mark_file_as:
+  en: "Mark File As"
+  pl: "Oznacz plik jako"
+tree.menu.show_exclusions:
+  en: "Show Exclusions…"
+  pl: "Pokaż wykluczenia…"
 tree.menu.mark_as.excluded:
   en: "Excluded"
   pl: "Wykluczony"
@@ -90,8 +96,8 @@ tree.status.open_failed:
   en: "Could not open the file manager: %{error}"
   pl: "Nie udało się otworzyć menedżera plików: %{error}"
 tree.status.exclude_failed:
-  en: "Could not save the excluded directories: %{error}"
-  pl: "Nie udało się zapisać wykluczonych katalogów: %{error}"
+  en: "Could not save the exclusions: %{error}"
+  pl: "Nie udało się zapisać wykluczeń: %{error}"
 problem.unsupported.title:
   en: "This file cannot be opened"
   pl: "Nie można otworzyć tego pliku"

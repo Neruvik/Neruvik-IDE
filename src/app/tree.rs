@@ -3,7 +3,7 @@
 use crate::{chrome, git, name, pal, shortcuts, ui};
 use egui::{Color32, Ui};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -11,6 +11,8 @@ use std::{
 pub(crate) struct Tree {
     pub(crate) folders: BTreeMap<std::ffi::OsString, Tree>,
     pub(crate) files: BTreeMap<String, PathBuf>,
+    /// The names of the files left out of search and watching.
+    pub(crate) excluded_files: BTreeSet<String>,
     /// Marked as left out of listings and search.
     pub(crate) excluded: bool,
     /// The system refused to list it.
@@ -36,6 +38,18 @@ pub(crate) struct TreeSelection<'a> {
 
 impl Tree {
     pub(crate) fn insert(&mut self, path: &Path) {
+        self.holder(path).files.insert(name(path), path.into());
+    }
+
+    /// Add a file the person left out of the project.
+    pub(crate) fn insert_excluded(&mut self, path: &Path) {
+        let node = self.holder(path);
+        node.files.insert(name(path), path.into());
+        node.excluded_files.insert(name(path));
+    }
+
+    /// The directory a file is in, added with those above it if it is not there.
+    fn holder(&mut self, path: &Path) -> &mut Self {
         let mut node = self;
         if let Some(parent) = path.parent() {
             for part in parent.components() {
@@ -45,7 +59,7 @@ impl Tree {
                     .or_default();
             }
         }
-        node.files.insert(name(path), path.into());
+        node
     }
 
     /// Add a directory the files do not lead to: an empty one, or one left out of the listing.
@@ -164,12 +178,7 @@ impl Tree {
                     can_paste: state.clipboard.is_some(),
                     shortcuts,
                 };
-                let mut chosen = None;
-                row.row
-                    .context_menu(|ui| chosen = ui::tree_menu::context_menu(ui, &menu));
-                if let Some(action) = chosen {
-                    selected = Some(TreeAction::Menu(action));
-                }
+                selected = menu_choice(&row.row, &menu).or(selected);
                 if row.search {
                     selected = Some(TreeAction::Search(path.clone()));
                 }
@@ -201,8 +210,10 @@ impl Tree {
                 .status
                 .as_ref()
                 .and_then(|status| status.tree_mark(path));
+            let excluded = self.excluded_files.contains(label);
             let look = chrome::RowLook {
                 cut: state.is_cut(path),
+                excluded,
                 picked: state.is_picked(path),
                 ..chrome::RowLook::default()
             };
@@ -220,20 +231,25 @@ impl Tree {
             let menu = ui::tree_menu::Target {
                 path,
                 directory: false,
-                excluded: false,
+                excluded,
                 can_paste: state.clipboard.is_some(),
                 shortcuts,
             };
-            let mut chosen = None;
-            row.context_menu(|ui| chosen = ui::tree_menu::context_menu(ui, &menu));
-            if let Some(action) = chosen {
-                selected = Some(TreeAction::Menu(action));
+            if let Some(action) = menu_choice(&row, &menu) {
+                selected = Some(action);
             } else if row.clicked() {
                 selected = Some(TreeAction::Open(path.clone()));
             }
         }
         selected
     }
+}
+
+/// What the person chose in the menu of a row, which opens with the right button.
+fn menu_choice(row: &egui::Response, target: &ui::tree_menu::Target<'_>) -> Option<TreeAction> {
+    let mut chosen = None;
+    row.context_menu(|ui| chosen = ui::tree_menu::context_menu(ui, target));
+    chosen.map(TreeAction::Menu)
 }
 
 pub(crate) fn file_badge(path: &Path) -> (&'static str, Color32) {

@@ -2,6 +2,9 @@
 //!
 //! The IDE starts a watch and then asks for the next changes, one request at a time. The
 //! worker answers once something changed, so a request can stay open for hours.
+mod exclusions;
+
+pub use exclusions::{Exclusions, matches_pattern};
 use neruvik_plugin_api::Identity;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,21 +34,18 @@ pub struct Start {
     pub skipped: Skipped,
 }
 
-/// The directories nothing is reported from.
+/// What nothing is reported from.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Skipped {
     /// Names skipped wherever they are, such as `.git`.
     pub names: Vec<String>,
-    /// Directories relative to the root.
-    pub directories: Vec<PathBuf>,
+    pub exclusions: Exclusions,
 }
 
 impl Skipped {
-    /// Whether a path relative to the root is a skipped directory or inside one.
+    /// Whether a path relative to the root is skipped or inside a skipped directory.
     pub fn holds(&self, path: &Path) -> bool {
-        self.directories
-            .iter()
-            .any(|skipped| path.starts_with(skipped))
+        self.exclusions.holds(path)
             || path.components().any(|part| match part {
                 Component::Normal(part) => self.names.iter().any(|name| part == name.as_str()),
                 _ => false,
@@ -90,13 +90,17 @@ mod tests {
     fn skipped_directories_hold_everything_below_them() {
         let skipped = Skipped {
             names: vec![".git".into(), "target".into()],
-            directories: vec!["docs/old".into()],
+            exclusions: Exclusions {
+                paths: vec!["docs/old".into()],
+                patterns: vec!["*.log".into()],
+            },
         };
         for path in [
             ".git",
             ".git/HEAD",
             "crates/a/target/debug",
             "docs/old/a.md",
+            "logs/today.log",
         ] {
             assert!(skipped.holds(Path::new(path)), "{path}");
         }

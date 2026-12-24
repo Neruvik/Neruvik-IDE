@@ -97,12 +97,12 @@ impl Default for Watch {
     }
 }
 
-/// The directories that are not watched: those no listing enters, `.git` and `.neruvik` among
-/// them, and those the person excluded.
+/// What is not watched: the directories no listing enters, `.git` and `.neruvik` among them, and
+/// what the person excluded.
 fn skipped(workspace: &Workspace) -> Skipped {
     Skipped {
         names: HIDDEN_DIRECTORIES.map(str::to_owned).to_vec(),
-        directories: workspace.settings.excluded_dirs.clone(),
+        exclusions: workspace.settings.exclusions(),
     }
 }
 

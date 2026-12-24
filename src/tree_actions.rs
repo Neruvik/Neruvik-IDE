@@ -1,5 +1,5 @@
 //! What the project tree's menu does to the project: create, rename, cut, copy and paste
-//! entries, show them in the file manager, mark directories as excluded, and read the
+//! entries, show them in the file manager, mark them as excluded, and read the
 //! project again. Every operation on the disk runs on a worker thread, so a large copy or a
 //! slow disk never stops the interface from drawing; the interface only starts the work and
 //! later takes its outcome. Open tabs follow the entries that move.
@@ -42,7 +42,7 @@ enum Work {
         cut: bool,
     },
     Delete(PathBuf, tree_ops::Disposal),
-    SaveExcluded(Settings),
+    SaveExcluded(Box<Settings>),
     /// Read what is in an excluded directory.
     Load(PathBuf),
     Reveal(PathBuf),
@@ -200,6 +200,9 @@ impl App {
             MenuAction::Reload(path) => self.reload_forced(&path, ctx),
             MenuAction::LoadExcluded(path) => self.load_excluded(path, ctx),
             MenuAction::SetExcluded(path, excluded) => self.set_excluded(&path, excluded, ctx),
+            MenuAction::ShowExclusions => {
+                self.open_preferences(crate::preferences::Page::Exclusions);
+            }
             MenuAction::Commit => self.commit_name(ctx),
             MenuAction::Cancel => {
                 self.tree_state.edit = None;
@@ -367,20 +370,14 @@ impl App {
         self.start(Work::Load(path), ctx, None, Some("load_failed"));
     }
 
-    fn set_excluded(&mut self, path: &Path, excluded: bool, ctx: &Context) {
-        let Some(workspace) = &mut self.workspace else {
+    /// Save the exclusions with the project's settings, and read the project again.
+    pub(crate) fn save_exclusions(&mut self, ctx: &Context) {
+        let Some(workspace) = &self.workspace else {
             return;
         };
-        let list = &mut workspace.settings.excluded_dirs;
-        list.retain(|entry| entry != path);
-        if excluded {
-            list.push(path.to_path_buf());
-            list.sort();
-        }
         let settings = workspace.settings.clone();
-        self.start_watch(ctx);
         self.start(
-            Work::SaveExcluded(settings),
+            Work::SaveExcluded(Box::new(settings)),
             ctx,
             None,
             Some("exclude_failed"),
@@ -613,6 +610,7 @@ mod tests {
     use std::{fs, thread, time::Duration};
 
     use super::*;
+    use crate::exclusions::{Change, Exclusion, Kind};
     use crate::tree_ops::PathStyle;
 
     /// An app with a project holding `src/lib.rs`, `src/ui/mod.rs` and `README.md`.
@@ -845,7 +843,59 @@ mod tests {
         settle(&mut app, &ctx);
         let workspace = app.workspace.as_ref().expect("project");
         assert!(workspace.files.contains(&PathBuf::from("src/ui/mod.rs")));
-        assert_eq!(workspace.settings.excluded_dirs, Vec::<PathBuf>::new());
+        assert_eq!(workspace.settings.excluded_paths, Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn an_excluded_file_stays_in_the_tree_but_leaves_the_index() {
+        let (_dir, mut app, ctx) = project();
+        let file = PathBuf::from("src/lib.rs");
+        act(&mut app, &ctx, MenuAction::SetExcluded(file.clone(), true));
+        settle(&mut app, &ctx);
+        let workspace = app.workspace.as_ref().expect("project");
+        assert!(!workspace.files.contains(&file));
+        assert_eq!(workspace.exclusions.paths[&file], Kind::File);
+        assert!(node(&app, "src").files.contains_key("lib.rs"));
+        assert!(node(&app, "src").excluded_files.contains("lib.rs"));
+        act(&mut app, &ctx, MenuAction::SetExcluded(file.clone(), false));
+        settle(&mut app, &ctx);
+        assert!(
+            app.workspace
+                .as_ref()
+                .expect("project")
+                .files
+                .contains(&file)
+        );
+    }
+
+    #[test]
+    fn patterns_exclude_until_they_are_removed_from_the_list() {
+        let (dir, mut app, ctx) = project();
+        settle_exclusions(&mut app, &ctx);
+        app.exclusion_form.text = "**/u?".into();
+        app.add_typed_exclusion(&ctx);
+        // A second change waits for the first to be saved.
+        app.exclusion_form.text = "gone".into();
+        app.add_typed_exclusion(&ctx);
+        settle_exclusions(&mut app, &ctx);
+        let workspace = app.workspace.as_ref().expect("project");
+        assert!(!workspace.files.contains(&PathBuf::from("src/ui/mod.rs")));
+        assert_eq!(workspace.exclusions.patterns["**/u?"], 1);
+        assert_eq!(workspace.exclusions.paths[Path::new("gone")], Kind::Missing);
+        assert!(node(&app, "src/ui").excluded);
+        // The menu cannot take back what a pattern excludes: it leads to the pattern.
+        act(
+            &mut app,
+            &ctx,
+            MenuAction::SetExcluded("src/ui".into(), false),
+        );
+        assert!(app.preferences_open);
+        assert!(app.status.contains("**/u?"), "{}", app.status);
+        app.change_exclusions(Change::Remove(Exclusion::Pattern("**/u?".into())), &ctx);
+        settle_exclusions(&mut app, &ctx);
+        assert!(!node(&app, "src/ui").excluded);
+        let config = fs::read_to_string(dir.path().join(".neruvik/config.json")).expect("saved");
+        assert!(!config.contains("u?"), "{config}");
     }
 
     #[test]
@@ -1069,6 +1119,14 @@ mod tests {
                 break;
             }
             thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Wait until every change to the exclusions is saved and the project is read with them.
+    fn settle_exclusions(app: &mut App, ctx: &Context) {
+        for _ in 0..3 {
+            settle_all(app, ctx);
+            app.poll_exclusions(ctx);
         }
     }
 

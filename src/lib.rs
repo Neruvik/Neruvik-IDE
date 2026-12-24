@@ -1,4 +1,5 @@
 //! Filesystem primitives for Neruvik projects.
+use neruvik_watch::Exclusions;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -30,6 +31,8 @@ fn is_hidden_directory(name: &std::ffi::OsStr) -> bool {
 pub struct Scan {
     /// Files in path order, relative to the project root.
     pub files: Vec<PathBuf>,
+    /// Files the person left out, which the tree still shows.
+    pub excluded_files: Vec<PathBuf>,
     pub directories: Vec<Directory>,
 }
 
@@ -135,14 +138,14 @@ impl Project {
     }
 
     /// List what the project tree shows: the files and every directory, including the
-    /// empty ones. A directory in `excluded` (relative to the root) is listed but not
-    /// entered, so what is in it is neither listed nor searched.
+    /// empty ones. An excluded directory is listed but not entered, so what is in it is
+    /// neither listed nor searched. An excluded file is listed apart from the others.
     ///
     /// # Errors
     ///
     /// Fails when the project root cannot be read. A directory further down that cannot
     /// be read is listed as unreadable instead, so one locked folder does not hide the rest.
-    pub fn scan(&self, excluded: &[PathBuf]) -> io::Result<Scan> {
+    pub fn scan(&self, excluded: &Exclusions) -> io::Result<Scan> {
         self.scan_from(&self.root, excluded)
     }
 
@@ -154,10 +157,10 @@ impl Project {
     ///
     /// Fails when the directory cannot be read.
     pub fn scan_directory(&self, directory: &Path) -> io::Result<Scan> {
-        self.scan_from(&self.root.join(directory), &[])
+        self.scan_from(&self.root.join(directory), &Exclusions::default())
     }
 
-    fn scan_from(&self, start: &Path, excluded: &[PathBuf]) -> io::Result<Scan> {
+    fn scan_from(&self, start: &Path, excluded: &Exclusions) -> io::Result<Scan> {
         let mut scan = Scan::default();
         let mut pending = vec![start.to_path_buf()];
         while let Some(dir) = pending.pop() {
@@ -187,7 +190,7 @@ impl Project {
                     if is_hidden_directory(&entry.file_name()) {
                         continue;
                     }
-                    let skipped = excluded.contains(&relative);
+                    let skipped = excluded.names(&relative);
                     scan.directories.push(Directory {
                         path: relative,
                         excluded: skipped,
@@ -197,11 +200,16 @@ impl Project {
                         pending.push(path);
                     }
                 } else if kind.is_file() {
-                    scan.files.push(relative);
+                    if excluded.names(&relative) {
+                        scan.excluded_files.push(relative);
+                    } else {
+                        scan.files.push(relative);
+                    }
                 }
             }
         }
         scan.files.sort();
+        scan.excluded_files.sort();
         scan.directories.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(scan)
     }
@@ -325,10 +333,15 @@ mod tests {
         fs::create_dir_all(root.join("dist/deep"))?;
         fs::create_dir_all(root.join("target/debug"))?;
         fs::write(root.join("src/main.rs"), "")?;
+        fs::write(root.join("src/seed.sql"), "")?;
+        fs::write(root.join("src/ui/today.log"), "")?;
         fs::write(root.join("dist/bundle.js"), "")?;
         fs::write(root.join("dist/deep/map.js"), "")?;
         let project = Project::open(&root)?;
-        let scan = project.scan(&[PathBuf::from("dist")])?;
+        let scan = project.scan(&Exclusions {
+            paths: vec!["dist".into(), "src/seed.sql".into()],
+            patterns: vec!["*.log".into()],
+        })?;
         // Compared as paths, not as text: Windows separates the components with `\`.
         let listed: Vec<_> = scan
             .directories
@@ -345,7 +358,11 @@ mod tests {
             ]
         );
         assert_eq!(scan.files, vec![PathBuf::from("src/main.rs")]);
-        let everything = project.scan(&[])?;
+        assert_eq!(
+            scan.excluded_files,
+            [PathBuf::from("src/seed.sql"), "src/ui/today.log".into()]
+        );
+        let everything = project.scan(&Exclusions::default())?;
         assert!(
             everything
                 .files

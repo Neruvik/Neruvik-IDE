@@ -1,5 +1,6 @@
 //! Opening, indexing, closing and restoring a project, and the list of recent ones.
 
+use crate::exclusions::{Form, Found};
 use crate::{
     App, Closing, Dock, Document, Execution, Project, Session, Settings, Stream, Tree, Workspace,
     agent, database, elastic_workspace, elasticsearch, execution, extension_host, git, http,
@@ -14,10 +15,15 @@ use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
 };
 
-/// What reading the project gives: the indexed files, the tree, and the contents of the
-/// excluded directories that have been read. The branch comes with the Git status, so the
-/// tree never waits for a git command.
-type Indexed = (Vec<PathBuf>, Tree, BTreeMap<PathBuf, neruvik::Scan>);
+/// What reading the project gives. The branch comes with the Git status, so the tree never
+/// waits for a git command.
+pub(crate) struct Indexed {
+    files: Vec<PathBuf>,
+    tree: Tree,
+    /// The contents of the excluded directories that have been read.
+    excluded_contents: BTreeMap<PathBuf, neruvik::Scan>,
+    exclusions: Found,
+}
 
 pub(crate) type Indexing = Receiver<io::Result<Indexed>>;
 
@@ -36,14 +42,11 @@ impl Workspace {
     pub(crate) fn refresh_forced(&mut self, ctx: &Context, also: Option<&Path>) {
         let mut again: Vec<PathBuf> = self.excluded_contents.keys().cloned().collect();
         if let Some(inside) = also
-            && let Some(excluded) = self
-                .settings
-                .excluded_dirs
-                .iter()
-                .find(|directory| inside.starts_with(directory))
-            && !again.contains(excluded)
+            && let Some(excluded) = self.settings.exclusions().outermost(inside)
+            && self.tree.has_directory(excluded)
+            && !again.iter().any(|directory| directory == excluded)
         {
-            again.push(excluded.clone());
+            again.push(excluded.to_path_buf());
         }
         self.refresh_reading(ctx, again);
     }
@@ -51,18 +54,15 @@ impl Workspace {
     fn refresh_reading(&mut self, ctx: &Context, again: Vec<PathBuf>) {
         let (sender, receiver) = mpsc::channel();
         let root = self.root().to_path_buf();
-        let excluded = self.settings.excluded_dirs.clone();
+        let excluded = self.settings.exclusions();
         // What stays: the contents of directories that are still excluded.
         let mut kept = self.excluded_contents.clone();
-        kept.retain(|directory, _| excluded.contains(directory));
+        kept.retain(|directory, _| excluded.names(directory));
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let result = Project::open(&root).and_then(|project| {
                 let scan = project.scan(&excluded)?;
-                for directory in again
-                    .iter()
-                    .filter(|directory| excluded.contains(directory))
-                {
+                for directory in again.iter().filter(|directory| excluded.names(directory)) {
                     // A directory that cannot be read now is left as it was.
                     if let Ok(contents) = project.scan_directory(directory) {
                         kept.insert(directory.clone(), contents);
@@ -75,10 +75,18 @@ impl Workspace {
                 for file in &scan.files {
                     tree.insert(file);
                 }
+                for file in &scan.excluded_files {
+                    tree.insert_excluded(file);
+                }
                 for (directory, contents) in &kept {
                     tree.insert_contents(directory, contents);
                 }
-                Ok((scan.files, tree, kept))
+                Ok(Indexed {
+                    exclusions: Found::new(project.root(), &excluded, &scan),
+                    files: scan.files,
+                    tree,
+                    excluded_contents: kept,
+                })
             });
             let _ = sender.send(result);
             ctx.request_repaint();
@@ -161,6 +169,7 @@ impl App {
     }
 
     fn reset_project(&mut self) {
+        self.exclusion_form = Form::default();
         if matches!(self.closing, Closing::Files { .. }) {
             self.closing = Closing::No;
         }
@@ -346,6 +355,7 @@ impl App {
             indexing: None,
             branch: None,
             excluded_contents: BTreeMap::new(),
+            exclusions: Found::default(),
         };
         elasticsearch::restore_ca_files(&mut opened.settings, &opened.trust);
         opened.refresh(ctx);
@@ -466,10 +476,11 @@ impl App {
         };
         workspace.indexing = None;
         match result {
-            Ok((files, tree, excluded_contents)) => {
-                workspace.files = files;
-                workspace.tree = tree;
-                workspace.excluded_contents = excluded_contents;
+            Ok(indexed) => {
+                workspace.files = indexed.files;
+                workspace.tree = indexed.tree;
+                workspace.excluded_contents = indexed.excluded_contents;
+                workspace.exclusions = indexed.exclusions;
                 self.git.wanted = true;
                 self.make = None;
                 self.http.collection = None;

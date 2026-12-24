@@ -1,0 +1,21 @@
+{
+  "name": "An excluded file stays in the tree but is not found",
+  "feature": "files.exclusions",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"click": "src"},
+    {"right_click": "lib.rs"},
+    {"click": "Mark File As"},
+    {"click": "Excluded"},
+    {"keys": "Mod+P"},
+    {"type": "lib.rs"},
+    {"expect": {"hidden": "src/lib.rs"}},
+    {"keys": "Escape"},
+    {"expect": {"visible": "lib.rs"}},
+    {"right_click": "lib.rs"},
+    {"click": "Mark File As"},
+    {"click": "Show Exclusions…"},
+    {"expect": {"visible": "Remove exclusion: src/lib.rs"}}
+  ]
+}
