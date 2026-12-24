@@ -222,7 +222,7 @@ mod tests {
         app.show_tool(Tool::Agent);
         assert_eq!(app.tools, [Tool::Agent]);
         app.close_tool(Tool::Agent);
-        assert!(app.tools.is_empty());
+        assert!(app.tools.is_empty(), "{:?}", app.tools);
         app.show_tool(Tool::Agent);
         assert_eq!(app.agent_session, 42);
     }
