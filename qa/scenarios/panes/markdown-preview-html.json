@@ -1,0 +1,22 @@
+{
+  "name": "A Markdown preview draws the HTML and the pictures a README begins with",
+  "feature": "editing.markdown-preview",
+  "fixture": "markdown",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "README.md"},
+    {"click": "Preview"},
+    {"expect": {"visible": "Fast."}},
+    {"expect": {"visible": "Safe & small."}},
+    {"click": "Script"},
+    {"expect": {"active": "README.md", "status_contains": "The preview cannot open this link: javascript:alert(1)"}},
+    {"click": "MIT License"},
+    {"expect": {"active": "LICENSE.md", "text": "# License\n"}},
+    {"open": "README.md"},
+    {"click": "Logo"},
+    {"expect": {"active": "guide.md", "text": "# Guide\n"}},
+    {"open": "README.md"},
+    {"click": "Picture"},
+    {"expect": {"active": "LICENSE.md"}}
+  ]
+}

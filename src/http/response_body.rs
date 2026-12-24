@@ -14,8 +14,8 @@ use std::{
     sync::mpsc::{self, Receiver},
 };
 
-/// The longest side of an image preview, in pixels; a larger picture is scaled down.
-const PICTURE_SIDE: u32 = 1600;
+/// Decoding the picture of a response takes at most this many bytes.
+const PICTURE_MEMORY: u64 = 512 * 1024 * 1024;
 
 /// The body is copied to the clipboard up to this many bytes; a larger one copies its path.
 const COPY_LIMIT: u64 = body_file::MEMORY_LIMIT as u64;
@@ -105,25 +105,6 @@ fn format_name(mime: &str) -> &'static str {
         "image/webp" => "WebP",
         _ => "",
     }
-}
-
-fn decode(path: &Path) -> Result<(ColorImage, [u32; 2]), String> {
-    let reader = image::ImageReader::open(path)
-        .and_then(image::ImageReader::with_guessed_format)
-        .map_err(|error| error.to_string())?;
-    let picture = reader.decode().map_err(|error| error.to_string())?;
-    let size = [picture.width(), picture.height()];
-    let picture = if size[0].max(size[1]) > PICTURE_SIDE {
-        picture.thumbnail(PICTURE_SIDE, PICTURE_SIDE)
-    } else {
-        picture
-    };
-    let rgba = picture.to_rgba8();
-    let shown = [rgba.width() as usize, rgba.height() as usize];
-    Ok((
-        ColorImage::from_rgba_unmultiplied(shown, rgba.as_raw()),
-        size,
-    ))
 }
 
 /// The lines that contain `query`, ignoring case.
@@ -327,7 +308,7 @@ impl App {
             let (sender, receiver) = mpsc::channel();
             let source = path.clone();
             std::thread::spawn(move || {
-                let _ = sender.send(decode(&source));
+                let _ = sender.send(crate::picture::decode(&source, PICTURE_MEMORY));
             });
             self.http.response.picture = Some((path, Picture::Loading(receiver)));
         }
@@ -780,18 +761,5 @@ mod tests {
         assert_eq!(matching_lines(&lines, "name"), vec![1, 3]);
         assert_eq!(matching_lines(&lines, ""), Vec::<usize>::new());
         assert_eq!(matching_lines(&lines, "zzz"), Vec::<usize>::new());
-    }
-
-    #[test]
-    fn a_picture_is_decoded_and_scaled_down() {
-        let dir = tempfile::tempdir().expect("a folder");
-        let path = dir.path().join("big.png");
-        image::RgbaImage::from_pixel(2000, 1000, image::Rgba([10, 20, 30, 255]))
-            .save(&path)
-            .expect("a png");
-        let (picture, size) = decode(&path).expect("a picture");
-        assert_eq!(size, [2000, 1000]);
-        assert_eq!(picture.resolution(), [1600, 800]);
-        assert!(decode(&dir.path().join("missing.png")).is_err());
     }
 }

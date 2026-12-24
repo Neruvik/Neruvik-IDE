@@ -59,6 +59,7 @@ mod open_problem;
 mod panes;
 mod permission;
 mod phpdoc;
+mod picture;
 mod plugin_ui;
 mod preferences;
 mod preview;

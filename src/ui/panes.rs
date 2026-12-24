@@ -984,6 +984,47 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_shows_the_pictures_of_the_project() -> io::Result<()> {
+        fn shows(shape: &egui::Shape, size: egui::Vec2) -> bool {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| shows(shape, size)),
+                egui::Shape::Rect(shape) => {
+                    shape.brush.is_some() && (shape.rect.size() - size).length() < 1.0
+                }
+                _ => false,
+            }
+        }
+        let mut harness = Harness::new()?;
+        let folder = harness.project.path().join("docs");
+        fs::create_dir(&folder)?;
+        fs::write(folder.join("a.md"), "![Logo](logo.png)\n")?;
+        image::RgbaImage::new(37, 23)
+            .save(folder.join("logo.png"))
+            .map_err(io::Error::other)?;
+        harness.app.preferences.markdown_view = crate::preview::View::Rendered;
+        harness.app.open_to_read(Path::new("docs/a.md"));
+        for _ in 0..500 {
+            harness.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
+                time: Some(harness.time),
+                ..Default::default()
+            };
+            let app = &mut harness.app;
+            let output = harness.ctx.run_ui_quiet(input, |ui| app.workbench(ui));
+            let shapes = &output.shapes;
+            if shapes
+                .iter()
+                .any(|clipped| shows(&clipped.shape, vec2(37.0, 23.0)))
+            {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the picture is not shown");
+    }
+
+    #[test]
     fn a_file_opened_to_be_read_follows_the_setting() -> io::Result<()> {
         let mut harness = Harness::new()?;
         let root = harness.project.path().to_path_buf();
