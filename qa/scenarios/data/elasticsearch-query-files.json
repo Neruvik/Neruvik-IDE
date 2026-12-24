@@ -1,0 +1,100 @@
+{
+  "name": "Choose a query file in the REST and Queries panels",
+  "feature": "data.elasticsearch",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\n  \"elasticsearch\": {\n    \"Local\": {\n      \"url\": \"${HTTP}\",\n      \"username\": \"\",\n      \"auth\": \"none\"\n    }\n  }\n}\n"
+  },
+  "http": {
+    "GET /": {
+      "body": {
+        "cluster_name": "qa-cluster"
+      }
+    },
+    "GET /_cluster/health": {
+      "body": {
+        "status": "green",
+        "unassigned_shards": 0,
+        "number_of_nodes": 2,
+        "number_of_pending_tasks": 0
+      }
+    },
+    "GET /_cat/indices": {
+      "body": [
+        {
+          "index": "products",
+          "status": "open"
+        }
+      ]
+    },
+    "GET /_cat/shards": {
+      "body": []
+    },
+    "GET /_nodes/stats/os,jvm,fs,indices/shard_stats": {
+      "body": {
+        "nodes": {}
+      }
+    },
+    "GET /_cluster/pending_tasks": {
+      "body": {
+        "tasks": []
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Elastic"
+    },
+    {
+      "click": "REST"
+    },
+    {
+      "expect": {
+        "visible": "Request"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Save as…"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Open query file…"
+      }
+    },
+    {
+      "click": "Queries"
+    },
+    {
+      "expect": {
+        "visible": "Query DSL"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Open query file…"
+      }
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect": {
+        "visible": "Save as…"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Save .es"
+      }
+    }
+  ],
+  "notes": "The native picker is outside egui. Rust tests cover saving to the selected path and reopening it."
+}

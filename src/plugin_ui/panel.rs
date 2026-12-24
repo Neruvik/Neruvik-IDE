@@ -102,6 +102,10 @@ impl PluginView {
         }
     }
 
+    pub(crate) fn field(&self, name: &str) -> Option<&str> {
+        self.form.fields.get(name).map(String::as_str)
+    }
+
     pub(crate) fn set_query(&mut self, method: String, path: String, body: String) {
         self.form.set("method", method);
         self.form.set("path", path);

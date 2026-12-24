@@ -175,8 +175,7 @@ pub(crate) struct Look<'a> {
 pub(super) struct Menu {
     /// The file's server can answer a trace.
     pub(super) trace: bool,
-    /// The file is a `.http` file, whose menu has the request actions.
-    pub(super) http: bool,
+    pub(super) service: Option<&'static str>,
     pub(super) folds: bool,
 }
 
@@ -394,6 +393,8 @@ impl gutter::Lines for TabLines<'_> {
 #[derive(Clone, Copy)]
 pub(crate) enum EditorMenuAction {
     InlineAgent,
+    SaveCopy,
+    OpenQuery,
     Save,
     Reload,
     RunRequest,
@@ -1182,7 +1183,7 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
             }
         }
     }
-    if menu.http {
+    if menu.service == Some("http") {
         ui.separator();
         for (action, title) in [
             (EditorMenuAction::RunRequest, t!("editor.menu.http.run")),
@@ -1204,6 +1205,17 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
         }
     }
     ui.separator();
+    if menu.service.is_some() && menu.folds {
+        for (action, title) in [
+            (EditorMenuAction::SaveCopy, t!("query_file.copy")),
+            (EditorMenuAction::OpenQuery, t!("query_file.open")),
+        ] {
+            if ui.button(title).clicked() {
+                edit.menu_action = Some(action);
+                ui.close();
+            }
+        }
+    }
     for (action, title) in [
         (
             EditorMenuAction::InlineAgent,

@@ -246,7 +246,10 @@ impl App {
             Some(EditorMenuAction::RefreshToken) => {
                 self.token_command(crate::http::TokenAction::Refresh, ctx);
             }
-            Some(EditorMenuAction::Reload) | None => {}
+            Some(
+                EditorMenuAction::Reload | EditorMenuAction::SaveCopy | EditorMenuAction::OpenQuery,
+            )
+            | None => {}
         }
     }
 
@@ -387,7 +390,7 @@ impl App {
             jump_bracket: Self::bracket_jump_requested(ctx, id),
             menu: Menu {
                 trace: self.can_trace(index),
-                http: crate::http::is_http_file(&tab.relative),
+                service: crate::query_files::extension(&tab.relative),
                 folds: matches!(place, Place::Tab(_)),
             },
             previous_cursor: tab.view.cursor,
@@ -580,6 +583,8 @@ impl App {
         }
         match edit.menu_action {
             Some(EditorMenuAction::Reload) => return self.revert(),
+            Some(EditorMenuAction::SaveCopy) => return self.query_file_dialog(ctx, index, true),
+            Some(EditorMenuAction::OpenQuery) => return self.query_file_dialog(ctx, index, false),
             action => self.editor_menu_action(action, ctx),
         }
         if matches!(self.tabs[index].view.place, Place::Tab(_)) {

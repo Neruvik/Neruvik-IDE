@@ -70,6 +70,7 @@ mod problems;
 mod proposal;
 mod pty;
 mod qa;
+mod query_files;
 mod recipes;
 mod review;
 mod runs;

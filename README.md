@@ -85,6 +85,7 @@ Download the latest build from the [releases page](https://github.com/Neruvik/Ne
 - Work with Git status, diffs, history, branches, and GitHub pull requests or GitLab merge requests through the corresponding CLI.
 - Run projects and Make targets, use an integrated terminal, manage shelves and scratch files, and configure environments per project.
 - Connect to PostgreSQL, MySQL/MariaDB, SQLite, Elasticsearch, and HTTP endpoints using the built-in tools and the relevant external clients.
+- Right-click in a `.sql`, `.http` or `.es` editor and choose **Save a copy as…** to open the current text in a new file. The original tab keeps its edits. Use **Open query file…** to reopen a file, even outside the project. In Elasticsearch, use **Save as…** in REST or **Save → Save as…** in Queries. Choose a new filename to avoid overwriting existing files. The picker remembers the last directory for each file type and project during the session.
 - Optionally use an installed and authenticated Claude Code or Codex CLI for questions, plans, proposed edits, and controlled execution. Agent changes can be reviewed and reverted; execution requires a Git repository and saved tabs.
 
 Features and language-server support vary by tool and platform; the project is under active development.
