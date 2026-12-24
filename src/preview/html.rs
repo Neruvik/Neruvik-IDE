@@ -378,25 +378,29 @@ mod tests {
 
     #[test]
     fn the_start_of_our_readme_is_read() {
-        let readme = include_str!("../../README.md");
+        // A checkout on Windows may have either line ending.
+        let readme = include_str!("../../README.md").replace("\r\n", "\n");
         let start = &readme[..readme
             .find("Neruvik is a native desktop IDE")
             .expect("the intro")];
-        let blocks: Vec<_> = start
-            .split("\n\n")
-            .filter(|block| !block.trim().is_empty())
-            .map(|block| rich::read(block).unwrap_or_else(|| panic!("{block}")))
-            .collect();
-        assert_eq!(blocks.len(), 5);
-        let centered = |block: &Vec<Paragraph>| block.iter().all(|p| p.align == Align::Center);
-        assert!(blocks.iter().all(centered));
-        let links = |block: &[Paragraph]| {
-            let items = block.iter().flat_map(|paragraph| &paragraph.items);
-            items.filter(|item| item.link.is_some()).count()
-        };
-        assert_eq!(
-            blocks.iter().map(|b| links(b)).collect::<Vec<_>>(),
-            [0, 0, 4, 4, 0]
-        );
+        for ending in ["\n", "\r\n"] {
+            let blocks: Vec<_> = start
+                .split("\n\n")
+                .filter(|block| !block.trim().is_empty())
+                .map(|block| block.replace('\n', ending))
+                .map(|block| rich::read(&block).unwrap_or_else(|| panic!("{block:?}")))
+                .collect();
+            assert_eq!(blocks.len(), 5);
+            let centered = |block: &Vec<Paragraph>| block.iter().all(|p| p.align == Align::Center);
+            assert!(blocks.iter().all(centered));
+            let links = |block: &[Paragraph]| {
+                let items = block.iter().flat_map(|paragraph| &paragraph.items);
+                items.filter(|item| item.link.is_some()).count()
+            };
+            assert_eq!(
+                blocks.iter().map(|b| links(b)).collect::<Vec<_>>(),
+                [0, 0, 4, 4, 0]
+            );
+        }
     }
 }
