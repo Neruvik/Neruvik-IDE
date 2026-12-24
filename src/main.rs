@@ -86,6 +86,8 @@ mod tasks;
 mod testing;
 use neruvik_editor::text_edit;
 mod theme;
+#[cfg(test)]
+mod timing;
 mod tool_windows;
 mod tools;
 mod trace;

@@ -27,6 +27,23 @@ cargo test --locked --workspace
 
 CI runs these checks on Linux and Windows for every pull request and push to `main`; the release workflow runs them on macOS before packaging. Branch protection requires the Linux and Windows checks, together with one approving review, before merging. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`. Database tests connect to the servers given as `host:port:user:password:database` in `NERUVIK_TEST_POSTGRES` and `NERUVIK_TEST_MYSQL`, for example `NERUVIK_TEST_POSTGRES=127.0.0.1:5432:user:password:db NERUVIK_TEST_MYSQL=127.0.0.1:3306:user:password:db cargo test -p neruvik-database --all-features`; without them only SQLite is tested. `NERUVIK_TEST_POSTGRES_SELF_SIGNED=1` adds a TLS check against a PostgreSQL server with a self-signed certificate.
 
+### Measuring Markdown files
+
+The `timings` tests measure how long the text and the preview of a Markdown file take, by stage and for opening, typing, changing the width and scrolling. They are ignored in normal runs, because their numbers depend on the machine. They print Markdown tables, with the first run apart from the median of the next ten; run them on an idle computer:
+
+```sh
+cargo test --release --locked --bin neruvik timings -- --ignored --nocapture --test-threads=1
+```
+
+Set `NERUVIK_TIMINGS_FILE` to the full path of a Markdown file to measure that file instead of the generated documents.
+
+On Linux with KWin, Xwayland, `dbus-run-session` and libXtst, a script measures the same in the real window: the time from the key press or the click until the text or the preview is on screen, and the memory of the app. It works in a virtual session of its own, so it does not touch your settings or your screen. `-s KIB` sets the size of the generated document, `-f FILE` measures a file of yours and `-n RUNS` sets the number of runs. `-e vscode` and `-e phpstorm` measure these editors in the same way, in new profiles; the start of the script shows how:
+
+```sh
+cargo build --release --locked
+python3 scripts/bench-markdown-linux.py
+```
+
 ## Review and merge bots
 
 [CodeRabbit](https://www.coderabbit.ai) can review pull requests against `main` using `.coderabbit.yaml` and the guidelines in `AGENTS.md`. It is optional and does not run on its own: comment `@coderabbitai review` when you want a review, and again after later pushes. Its `CodeRabbit` check is not required for merging. Treat its comments like any other review: fix them or reply with the reason. Useful commands in a pull request comment:
