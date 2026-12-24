@@ -1,0 +1,30 @@
+{
+  "name": "Exclusions are added and removed in the project's settings",
+  "feature": "files.exclusions",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"right_click": "src"},
+    {"click": "Mark Directory As"},
+    {"click": "Excluded"},
+    {"keys": "Mod+Comma"},
+    {"click": "Project settings"},
+    {"click": "Exclusions"},
+    {"expect": {"visible": "Remove exclusion: src"}},
+    {"click": "Remove exclusion: src"},
+    {"expect": {"hidden": "Remove exclusion: src", "visible": "Nothing is excluded"}},
+    {"keys": "Mod+P"},
+    {"type": "lib.rs"},
+    {"expect": {"visible": "src/lib.rs"}},
+    {"keys": "Escape"},
+    {"click": "A path or a pattern, such as docs/old, *.log, dist/**"},
+    {"type": "../other\n"},
+    {"expect": {"visible": "This path is outside the project. Give a path from the project's directory."}},
+    {"keys": "Mod+A"},
+    {"type": "li?.rs\n"},
+    {"expect": {"visible": "Remove exclusion: li?.rs"}},
+    {"keys": "Mod+P"},
+    {"type": "lib.rs"},
+    {"expect": {"hidden": "src/lib.rs"}}
+  ]
+}

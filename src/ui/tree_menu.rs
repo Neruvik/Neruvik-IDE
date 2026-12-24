@@ -38,6 +38,8 @@ pub(crate) enum MenuAction {
     /// Read what is in an excluded directory, which an ordinary reading leaves out.
     LoadExcluded(PathBuf),
     SetExcluded(PathBuf, bool),
+    /// Open the list of what is excluded, in the settings.
+    ShowExclusions,
     Commit,
     Cancel,
 }
@@ -454,8 +456,13 @@ pub(crate) fn context_menu(ui: &mut Ui, target: &Target<'_>) -> Option<MenuActio
     if entry(ui, &t!("tree.menu.reload"), Some(MenuIcon::Refresh), true) {
         action = Some(MenuAction::Reload(target.path.to_path_buf()));
     }
-    if target.directory && !target.is_root() {
-        submenu(ui, t!("tree.menu.mark_as").into_owned(), None, |ui| {
+    if !target.is_root() {
+        let label = if target.directory {
+            t!("tree.menu.mark_as")
+        } else {
+            t!("tree.menu.mark_file_as")
+        };
+        submenu(ui, label.into_owned(), None, |ui| {
             let mut excluded = target.excluded;
             if ui
                 .checkbox(&mut excluded, t!("tree.menu.mark_as.excluded"))
@@ -463,6 +470,9 @@ pub(crate) fn context_menu(ui: &mut Ui, target: &Target<'_>) -> Option<MenuActio
             {
                 action = Some(MenuAction::SetExcluded(target.path.to_path_buf(), excluded));
                 ui.close();
+            }
+            if entry(ui, &t!("tree.menu.show_exclusions"), None, true) {
+                action = Some(MenuAction::ShowExclusions);
             }
         });
     }

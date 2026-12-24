@@ -1,0 +1,67 @@
+_version: 2
+exclusions.title:
+  en: "Exclusions"
+  pl: "Wykluczenia"
+exclusions.subtitle:
+  en: "Files and directories that Neruvik does not search or watch in this project"
+  pl: "Pliki i katalogi, których Neruvik nie przeszukuje i nie obserwuje w tym projekcie"
+exclusions.help:
+  en: "Excluded files and directories stay in the project tree, dimmed. Search leaves them out, and Neruvik does not follow the changes other programs make in them. Git and language servers work as before."
+  pl: "Wykluczone pliki i katalogi zostają w drzewie, ale są wyszarzone. Wyszukiwanie je pomija, a zmian zrobionych w nich przez inne programy Neruvik nie śledzi. Git i serwery językowe działają bez zmian."
+exclusions.hint:
+  en: "A path or a pattern, such as docs/old, *.log, dist/**"
+  pl: "Ścieżka albo wzorzec, np. docs/old, *.log, dist/**"
+exclusions.syntax:
+  en: "Patterns: * is any text in a name, ** is any directories. A pattern without a slash works in every directory."
+  pl: "Wzorce: * to dowolny ciąg znaków w nazwie, ** to dowolne katalogi. Wzorzec bez ukośnika działa w każdym katalogu."
+exclusions.add:
+  en: "Add"
+  pl: "Dodaj"
+exclusions.paths:
+  en: "DIRECTORIES AND FILES"
+  pl: "KATALOGI I PLIKI"
+exclusions.patterns:
+  en: "PATTERNS"
+  pl: "WZORCE"
+exclusions.empty:
+  en: "Nothing is excluded"
+  pl: "Nic nie jest wykluczone"
+exclusions.empty.hint:
+  en: "Add a path above, or choose Mark Directory As › Excluded in the menu of the project tree."
+  pl: "Dodaj ścieżkę powyżej albo w menu drzewa projektu wybierz „Oznacz katalog jako › Wykluczony”."
+exclusions.kind.directory:
+  en: "directory"
+  pl: "katalog"
+exclusions.kind.file:
+  en: "file"
+  pl: "plik"
+exclusions.kind.missing:
+  en: "not in the project"
+  pl: "nie ma w projekcie"
+exclusions.matches:
+  en: "matches: %{count}"
+  pl: "pasuje: %{count}"
+exclusions.remove:
+  en: "Remove exclusion: %{name}"
+  pl: "Usuń wykluczenie: %{name}"
+exclusions.remove.tooltip:
+  en: "Remove from exclusions"
+  pl: "Usuń z wykluczonych"
+exclusions.always:
+  en: "Always left out: %{names}"
+  pl: "Zawsze pomijane: %{names}"
+exclusions.by_pattern:
+  en: "The pattern %{pattern} excludes it. Remove the pattern to bring it back."
+  pl: "Wyklucza to wzorzec %{pattern}. Usuń wzorzec, aby przywrócić ten wpis."
+exclusions.error.outside:
+  en: "This path is outside the project. Give a path from the project's directory."
+  pl: "Ta ścieżka jest poza projektem. Podaj ścieżkę względem katalogu projektu."
+exclusions.error.everything:
+  en: "This would exclude the whole project."
+  pl: "To wykluczyłoby cały projekt."
+exclusions.error.always_skipped:
+  en: "Neruvik always leaves this directory out."
+  pl: "Neruvik zawsze pomija ten katalog."
+exclusions.error.listed:
+  en: "This is already excluded."
+  pl: "To już jest wykluczone."

@@ -32,6 +32,7 @@ mod editing;
 mod elastic_workspace;
 mod elasticsearch;
 mod encoding;
+mod exclusions;
 mod execution;
 mod extension_host;
 mod file_kind;
@@ -149,6 +150,8 @@ struct Workspace {
     /// What is in the excluded directories that were opened or reloaded. A reading of the
     /// project that nothing asked for keeps it as it is: an excluded directory is not watched.
     excluded_contents: BTreeMap<PathBuf, neruvik::Scan>,
+    /// What the exclusions of the project led to when it was last read.
+    exclusions: exclusions::Found,
     settings: Settings,
     /// What the person allowed the agent in this project, kept outside the project.
     trust: trust::Project,
@@ -379,6 +382,7 @@ struct App {
     preferences_open: bool,
     preferences_page: preferences::Page,
     preferences_search: String,
+    exclusion_form: exclusions::Form,
     shelves_open: bool,
     shelves: Vec<shelves::Stored>,
     shelf_name: String,
@@ -556,6 +560,7 @@ impl App {
             preferences_open: false,
             preferences_page: preferences::Page::default(),
             preferences_search: String::new(),
+            exclusion_form: exclusions::Form::default(),
             shelves_open: false,
             shelves: Vec::new(),
             shelf_name: String::new(),
@@ -772,6 +777,7 @@ impl App {
         self.poll_reviews(ctx);
         self.poll_indexing(ctx);
         self.poll_tree_job(ctx);
+        self.poll_exclusions(ctx);
         self.poll_work_job(ctx);
         self.poll_blame(ctx);
         self.poll_language_servers(ctx);

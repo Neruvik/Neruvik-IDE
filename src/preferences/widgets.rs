@@ -144,6 +144,31 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     response
 }
 
+/// The frame around choices side by side.
+pub(super) fn segment_frame(ui: &Ui, frame: Rect) {
+    ui.painter()
+        .rect(frame, 8.0, pal().rail, outline(), egui::StrokeKind::Inside);
+}
+
+/// One of the choices in a [`segment_frame`]. `name` is what assistive technology reads.
+pub(super) fn segment(ui: &Ui, rect: Rect, text: &str, name: &str, selected: bool) -> Response {
+    let response = ui.interact(rect, ui.scope_id().with(("option", text)), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
+    if selected {
+        ui.painter().rect_filled(rect, 6.0, pal().active);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 6.0, hover_fill());
+    }
+    let (center, anchor) = (rect.center(), egui::Align2::CENTER_CENTER);
+    let font = FontId::proportional(13.0);
+    if selected {
+        paint_semibold(ui, center, anchor, text, font, pal().active_ink);
+    } else {
+        ui.painter().text(center, anchor, text, font, pal().muted);
+    }
+    response
+}
+
 /// Choices side by side in one frame, the chosen one filled. True when the choice changed.
 pub(super) fn segmented<T: Copy + PartialEq>(
     ui: &mut Ui,
@@ -163,47 +188,16 @@ pub(super) fn segmented<T: Copy + PartialEq>(
         .collect();
     let width = sizes.iter().sum::<f32>() + 2.0 * (sizes.len() as f32 - 1.0) + 8.0;
     let (frame, _) = ui.allocate_exact_size(vec2(width, CONTROL), Sense::hover());
-    ui.painter()
-        .rect(frame, 8.0, pal().rail, outline(), egui::StrokeKind::Inside);
+    segment_frame(ui, frame);
     let mut changed = false;
     let mut x = frame.left() + 4.0;
     for ((option, text), width) in options.iter().zip(sizes) {
         let rect = Rect::from_min_size(pos2(x, frame.top() + 3.0), vec2(width, CONTROL - 6.0));
         x += width + 2.0;
         let selected = *value == *option;
-        let response = ui.interact(rect, ui.scope_id().with(("option", text)), Sense::click());
-        response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, text));
-        if response.clicked() && !selected {
+        if segment(ui, rect, text, text, selected).clicked() && !selected {
             *value = *option;
             changed = true;
-        }
-        if selected {
-            ui.painter().rect_filled(rect, 6.0, pal().active);
-        } else if response.hovered() {
-            ui.painter().rect_filled(rect, 6.0, hover_fill());
-        }
-        let ink = if selected {
-            pal().active_ink
-        } else {
-            pal().muted
-        };
-        if selected {
-            paint_semibold(
-                ui,
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                text,
-                font.clone(),
-                ink,
-            );
-        } else {
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                text,
-                font.clone(),
-                ink,
-            );
         }
     }
     changed

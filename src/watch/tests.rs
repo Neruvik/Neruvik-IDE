@@ -271,7 +271,7 @@ fn neruviks_own_and_excluded_files_are_left_alone() {
         .open_tab(Path::new(".neruvik/scratches/note.txt"));
     project.app.open_tab(Path::new("src/b.txt"));
     let workspace = project.app.workspace.as_mut().expect("project");
-    workspace.settings.excluded_dirs.push("src".into());
+    workspace.settings.excluded_paths.push("src".into());
     project.write(".neruvik/scratches/note.txt", "changed\n");
     project.write("src/b.txt", "changed\n");
     let ctx = project.ctx.clone();

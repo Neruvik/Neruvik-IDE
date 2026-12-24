@@ -31,6 +31,55 @@ pub enum Page {
     Proxy,
     History,
     Shortcuts,
+    Exclusions,
+    Agent,
+}
+
+/// Whether a setting holds for every project or for the open one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Global,
+    Project,
+}
+
+impl Scope {
+    fn title(self) -> Cow<'static, str> {
+        match self {
+            Self::Global => t!("prefs.scope.global"),
+            Self::Project => t!("prefs.page.project"),
+        }
+    }
+
+    /// The name of its half of the switch, which says more than the text drawn there.
+    fn label(self) -> Cow<'static, str> {
+        match self {
+            Self::Global => t!("prefs.scope.global.label"),
+            Self::Project => t!("prefs.scope.project.label"),
+        }
+    }
+
+    fn groups(self) -> &'static [Group] {
+        match self {
+            Self::Global => &Group::ALL,
+            Self::Project => &[],
+        }
+    }
+
+    /// The pages that are in no group, below the groups.
+    fn pages(self) -> &'static [Page] {
+        match self {
+            Self::Global => &[Page::Terminal, Page::Plugins, Page::Shortcuts],
+            Self::Project => &[Page::Run, Page::Exclusions, Page::Agent],
+        }
+    }
+
+    /// The page shown when the person switches to these settings.
+    fn first_page(self) -> Page {
+        match self {
+            Self::Global => Page::default(),
+            Self::Project => Page::Run,
+        }
+    }
 }
 
 /// A branch of the tree of pages.
@@ -38,18 +87,16 @@ pub enum Page {
 enum Group {
     Appearance,
     Editor,
-    Project,
     Http,
 }
 
 impl Group {
-    const ALL: [Self; 4] = [Self::Appearance, Self::Editor, Self::Project, Self::Http];
+    const ALL: [Self; 3] = [Self::Appearance, Self::Editor, Self::Http];
 
     fn title(self) -> Cow<'static, str> {
         match self {
             Self::Appearance => t!("prefs.page.appearance"),
             Self::Editor => t!("prefs.page.editor"),
-            Self::Project => t!("prefs.page.project"),
             Self::Http => t!("prefs.page.http"),
         }
     }
@@ -58,13 +105,37 @@ impl Group {
         match self {
             Self::Appearance => &[Page::Language, Page::Interface, Page::Theme],
             Self::Editor => &[Page::Editor, Page::Saving],
-            Self::Project => &[Page::Run, Page::Terminal, Page::Plugins],
             Self::Http => &[Page::Proxy, Page::History],
         }
     }
 }
 
 impl Page {
+    /// Every page, in the order a search lists them.
+    const ALL: [Self; 13] = [
+        Self::Language,
+        Self::Interface,
+        Self::Theme,
+        Self::Editor,
+        Self::Saving,
+        Self::Proxy,
+        Self::History,
+        Self::Terminal,
+        Self::Plugins,
+        Self::Run,
+        Self::Exclusions,
+        Self::Agent,
+        Self::Shortcuts,
+    ];
+
+    fn scope(self) -> Scope {
+        if Scope::Project.pages().contains(&self) {
+            Scope::Project
+        } else {
+            Scope::Global
+        }
+    }
+
     fn group(self) -> Option<Group> {
         Group::ALL
             .into_iter()
@@ -84,6 +155,8 @@ impl Page {
             Self::Proxy => t!("prefs.nav.proxy"),
             Self::History => t!("prefs.nav.history"),
             Self::Shortcuts => t!("prefs.page.shortcuts"),
+            Self::Exclusions => t!("exclusions.title"),
+            Self::Agent => t!("prefs.nav.agent"),
         }
     }
 
@@ -100,6 +173,8 @@ impl Page {
             Self::Proxy => t!("prefs.sub.proxy"),
             Self::History => t!("prefs.sub.history"),
             Self::Shortcuts => t!("prefs.sub.shortcuts"),
+            Self::Exclusions => t!("exclusions.subtitle"),
+            Self::Agent => t!("prefs.sub.agent"),
         }
     }
 
@@ -155,9 +230,16 @@ impl Page {
                 "prefs.http.help",
                 "prefs.page.project",
             ],
-            Self::Terminal => &[
-                "prefs.nav.terminal",
-                "prefs.terminal_shell",
+            Self::Terminal => &["prefs.nav.terminal", "prefs.terminal_shell"],
+            Self::Exclusions => &[
+                "exclusions.title",
+                "exclusions.subtitle",
+                "exclusions.paths",
+                "exclusions.patterns",
+                "prefs.page.project",
+            ],
+            Self::Agent => &[
+                "prefs.nav.agent",
                 "prefs.agent_budget",
                 "prefs.page.project",
             ],
@@ -237,7 +319,7 @@ impl App {
                             .clamp(super::widgets::NARROWEST, COLUMN),
                     );
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    actions = self.settings_page(ui);
+                    actions = self.settings_page(ui, ctx);
                 });
         });
         self.after_settings(ctx, &before, &actions);
@@ -280,6 +362,13 @@ impl App {
     /// The tree on the left: the search field and the pages. True when the page changed.
     fn settings_nav(&mut self, ui: &mut Ui) -> bool {
         let mut changed = self.nav_search(ui);
+        ui.add_space(8.0);
+        let scope = self.preferences_page.scope();
+        if let Some(chosen) = scope_switch(ui, scope) {
+            self.select_page(chosen.first_page());
+            changed = true;
+        }
+        let scope = self.preferences_page.scope();
         let searching = !self.preferences_search.trim().is_empty();
         egui::ScrollArea::vertical()
             .id_salt("settings-nav")
@@ -287,13 +376,21 @@ impl App {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space(8.0);
-                for group in Group::ALL {
+                for &group in scope.groups() {
                     changed |= self.nav_group(ui, group, searching);
                 }
-                let selected = !searching && self.preferences_page == Page::Shortcuts;
-                if nav_row(ui, &Page::Shortcuts.title(), 0.0, selected, None).clicked() {
-                    self.select_page(Page::Shortcuts);
-                    changed = true;
+                // Without groups there are no chevrons to leave room for.
+                let row = if scope.groups().is_empty() {
+                    NavRow::Alone
+                } else {
+                    NavRow::BesideGroups
+                };
+                for &page in scope.pages() {
+                    let selected = !searching && self.preferences_page == page;
+                    if nav_row(ui, &page.title(), row, selected).clicked() {
+                        self.select_page(page);
+                        changed = true;
+                    }
                 }
             });
         changed
@@ -373,7 +470,7 @@ impl App {
         let id = ui.scope_id().with(("settings-group", group.title()));
         let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(true);
         let mut changed = false;
-        if nav_row(ui, &group.title(), 0.0, false, Some(open)).clicked() {
+        if nav_row(ui, &group.title(), NavRow::Group { open }, false).clicked() {
             ui.data_mut(|data| data.insert_temp(id, !open));
         }
         if !open {
@@ -382,7 +479,7 @@ impl App {
         let top = ui.cursor().top();
         for &page in group.pages() {
             let selected = !searching && self.preferences_page == page;
-            if nav_row(ui, &page.title(), 16.0, selected, None).clicked() {
+            if nav_row(ui, &page.title(), NavRow::InGroup, selected).clicked() {
                 self.select_page(page);
                 changed = true;
             }
@@ -397,12 +494,14 @@ impl App {
     }
 
     /// The page, or every page the search finds.
-    fn settings_page(&mut self, ui: &mut Ui) -> Actions {
+    fn settings_page(&mut self, ui: &mut Ui, ctx: &Context) -> Actions {
         let query = self.preferences_search.trim().to_lowercase();
         if query.is_empty() {
             let page = self.preferences_page;
             let mut crumbs = vec![t!("rail.settings").into_owned()];
-            if let Some(group) = page.group() {
+            if page.scope() == Scope::Project {
+                crumbs.push(Scope::Project.title().into_owned());
+            } else if let Some(group) = page.group() {
                 crumbs.push(group.title().into_owned());
             }
             if crumbs.last().map(String::as_str) != Some(&*page.title()) {
@@ -410,23 +509,11 @@ impl App {
             }
             page_header(ui, &crumbs, &page.title(), &page.subtitle());
             ui.add_space(24.0);
-            return self.page_body(ui, page, "");
+            return self.page_body(ui, ctx, page, "");
         }
         let mut found = false;
         let mut actions = Actions::default();
-        for page in [
-            Page::Language,
-            Page::Interface,
-            Page::Theme,
-            Page::Editor,
-            Page::Saving,
-            Page::Run,
-            Page::Terminal,
-            Page::Plugins,
-            Page::Proxy,
-            Page::History,
-            Page::Shortcuts,
-        ] {
+        for page in Page::ALL {
             let shortcut_hits = page == Page::Shortcuts && shortcuts_found(ui, &query);
             if !(page.matches(&query) || shortcut_hits) {
                 continue;
@@ -435,9 +522,13 @@ impl App {
                 ui.add_space(24.0);
             }
             found = true;
-            caption(ui, &page.title().to_uppercase());
+            let title = match page.scope() {
+                Scope::Global => page.title().into_owned(),
+                Scope::Project => format!("{} · {}", Scope::Project.title(), page.title()),
+            };
+            caption(ui, &title.to_uppercase());
             ui.add_space(10.0);
-            let page_actions = self.page_body(ui, page, &query);
+            let page_actions = self.page_body(ui, ctx, page, &query);
             actions.edit_runs |= page_actions.edit_runs;
             actions.open_config |= page_actions.open_config;
             actions.session |= page_actions.session;
@@ -448,7 +539,7 @@ impl App {
         actions
     }
 
-    fn page_body(&mut self, ui: &mut Ui, page: Page, query: &str) -> Actions {
+    fn page_body(&mut self, ui: &mut Ui, ctx: &Context, page: Page, query: &str) -> Actions {
         match page {
             Page::Language => self.language_page(ui),
             Page::Interface => self.interface_page(ui),
@@ -456,7 +547,9 @@ impl App {
             Page::Editor => self.editor_page(ui),
             Page::Saving => self.saving_page(ui),
             Page::Run => return self.run_page(ui),
-            Page::Terminal => return self.terminal_page(ui),
+            Page::Terminal => self.terminal_page(ui),
+            Page::Exclusions => self.exclusions_page(ui, ctx),
+            Page::Agent => self.agent_page(ui),
             Page::Plugins => {
                 self.elastic_plugin_ui(ui);
                 #[cfg(feature = "marketplace")]
@@ -791,7 +884,7 @@ impl App {
         actions
     }
 
-    fn terminal_page(&mut self, ui: &mut Ui) -> Actions {
+    fn terminal_page(&mut self, ui: &mut Ui) {
         let shell = &mut self.preferences.terminal_shell;
         let current = shell.label();
         setting_row(ui, &t!("prefs.terminal_shell"), None, 32.0, |ui| {
@@ -801,10 +894,12 @@ impl App {
                 }
             });
         });
+    }
+
+    fn agent_page(&mut self, ui: &mut Ui) {
         let Some(workspace) = &self.workspace else {
-            ui.add_space(24.0);
             ui.label(RichText::new(t!("prefs.project.none")).color(pal().muted));
-            return Actions::default();
+            return;
         };
         let mut budget = workspace.settings.agent_budget;
         let mut committed = false;
@@ -834,7 +929,6 @@ impl App {
         if committed && (budget - current).abs() > f64::EPSILON {
             self.set_agent_budget(budget);
         }
-        Actions::default()
     }
 
     fn proxy_page(&mut self, ui: &mut Ui) {
@@ -958,26 +1052,55 @@ impl App {
     }
 }
 
-/// One row of the tree: a branch title (with its chevron when it can fold) or a page.
-fn nav_row(
-    ui: &mut Ui,
-    label: &str,
-    indent: f32,
-    selected: bool,
-    folded: Option<bool>,
-) -> egui::Response {
+/// The switch between the settings of every project and those of the open one, as wide as the
+/// tree below it. Returns the half that was chosen anew.
+fn scope_switch(ui: &mut Ui, current: Scope) -> Option<Scope> {
+    let (frame, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    widgets::segment_frame(ui, frame);
+    let inner = frame.shrink(3.0);
+    let half = (inner.width() - 2.0) / 2.0;
+    let mut chosen = None;
+    for (index, scope) in [Scope::Global, Scope::Project].into_iter().enumerate() {
+        let left = inner.left() + index as f32 * (half + 2.0);
+        let rect = Rect::from_min_size(pos2(left, inner.top()), vec2(half, inner.height()));
+        let selected = scope == current;
+        let response = widgets::segment(ui, rect, &scope.title(), &scope.label(), selected);
+        if response.clicked() && !selected {
+            chosen = Some(scope);
+        }
+    }
+    chosen
+}
+
+/// What a row of the tree stands for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NavRow {
+    /// The title of a branch.
+    Group { open: bool },
+    /// A page of a branch.
+    InGroup,
+    /// A page in line with the titles of branches.
+    BesideGroups,
+    /// A page of a tree that has no branches.
+    Alone,
+}
+
+/// One row of the tree: a branch title with its chevron, or a page.
+fn nav_row(ui: &mut Ui, label: &str, row: NavRow, selected: bool) -> egui::Response {
     let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+    let inside = row == NavRow::InGroup;
+    let indent = if inside { 16.0 } else { 0.0 };
     let rect = Rect::from_min_max(pos2(full.left() + indent, full.top()), full.max);
     let response = ui.interact(
         rect,
-        ui.scope_id().with(("nav", label, indent > 0.0)),
+        ui.scope_id().with(("nav", label, inside)),
         Sense::click(),
     );
     // A branch says whether it is open, which also keeps its name apart from its page's.
-    let name = match folded {
-        Some(true) => t!("prefs.group.expanded", title = label).into_owned(),
-        Some(false) => t!("prefs.group.collapsed", title = label).into_owned(),
-        None => label.to_owned(),
+    let name = match row {
+        NavRow::Group { open: true } => t!("prefs.group.expanded", title = label).into_owned(),
+        NavRow::Group { open: false } => t!("prefs.group.collapsed", title = label).into_owned(),
+        _ => label.to_owned(),
     };
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &name));
     if selected {
@@ -985,16 +1108,18 @@ fn nav_row(
     } else if response.hovered() {
         ui.painter().rect_filled(rect, 6.0, hover_fill());
     }
-    let branch = indent == 0.0;
-    let (ink, x) = match (selected, branch) {
-        (true, _) => (
-            pal().active_ink,
-            rect.left() + if branch { 28.0 } else { 18.0 },
-        ),
-        (false, true) => (pal().ink, rect.left() + 28.0),
-        (false, false) => (pal().muted, rect.left() + 18.0),
+    let ink = match (selected, inside) {
+        (true, _) => pal().active_ink,
+        (false, false) => pal().ink,
+        (false, true) => pal().muted,
     };
-    if let Some(open) = folded {
+    let x = rect.left()
+        + match row {
+            NavRow::Group { .. } | NavRow::BesideGroups => 28.0,
+            NavRow::InGroup => 18.0,
+            NavRow::Alone => 12.0,
+        };
+    if let NavRow::Group { open } = row {
         let center = pos2(rect.left() + 15.0, rect.center().y);
         if open {
             widgets::paint_chevron(ui, center, pal().muted);
@@ -1006,13 +1131,8 @@ fn nav_row(
                 .line_segment([center + vec2(2.0, 0.0), center + vec2(-1.5, 3.5)], stroke);
         }
     }
-    let x = if branch && folded.is_none() {
-        rect.left() + 8.0 + 20.0
-    } else {
-        x
-    };
     let anchor = pos2(x, rect.center().y);
-    if branch || selected {
+    if !inside || selected {
         widgets::paint_semibold(
             ui,
             anchor,

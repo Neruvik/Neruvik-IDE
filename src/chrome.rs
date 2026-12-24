@@ -1035,6 +1035,9 @@ impl TreeStyle<'_> {
             );
             rect.max.x -= 20.0;
         }
+        if look.excluded {
+            paint_pill(ui, rect, &t!("tree.excluded"));
+        }
         let x = 14.0 + self.depth.min(12) as f32 * 15.0;
         crate::file_kind::paint(
             ui,

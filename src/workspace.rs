@@ -32,8 +32,12 @@ pub struct Settings {
     pub tasks_parallel: usize,
     /// A Debug Adapter Protocol command used instead of the one Neruvik picks.
     pub debug_adapter: Vec<String>,
-    /// Directories, relative to the project, that the tree shows but no listing enters.
-    pub excluded_dirs: Vec<PathBuf>,
+    /// Files and directories, relative to the project, that the tree shows but that are neither
+    /// searched nor watched. The key is from when only directories could be excluded.
+    #[serde(rename = "excluded_dirs")]
+    pub excluded_paths: Vec<PathBuf>,
+    /// Patterns for more of them, as [`neruvik_watch::matches_pattern`] reads them.
+    pub excluded_patterns: Vec<String>,
     /// How diffs are drawn in this project, when it keeps its own.
     pub diff: Option<crate::diff_view::Look>,
 }
@@ -50,6 +54,14 @@ pub struct RunConfig {
 }
 
 impl Settings {
+    /// What the person excluded from the project.
+    pub fn exclusions(&self) -> neruvik_watch::Exclusions {
+        neruvik_watch::Exclusions {
+            paths: self.excluded_paths.clone(),
+            patterns: self.excluded_patterns.clone(),
+        }
+    }
+
     pub fn environment_names(&self) -> Vec<String> {
         if self.environments.is_empty() {
             vec!["Local".into(), "Staging".into()]

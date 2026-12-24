@@ -1,6 +1,8 @@
 //! Runs the worker as the IDE does and changes files behind its back.
 use neruvik_plugin_host::{BundledPlugin, Client, Effect, Error, Host, RequestOptions};
-use neruvik_watch::{Changes, Entry, NEXT, PLUGIN, START, Skipped, Start, Started, identity};
+use neruvik_watch::{
+    Changes, Entry, Exclusions, NEXT, PLUGIN, START, Skipped, Start, Started, identity,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -66,7 +68,10 @@ impl Watched {
             root: self.root.clone(),
             skipped: Skipped {
                 names: vec![".git".into(), "target".into()],
-                directories: vec!["old".into()],
+                exclusions: Exclusions {
+                    paths: vec!["old".into()],
+                    patterns: vec!["*.log".into(), "gen*/**".into()],
+                },
             },
         };
         let started: Started = self
@@ -88,9 +93,10 @@ impl Watched {
             let changes = self.next(1).expect("changes");
             for path in changes.entries.keys() {
                 assert!(
-                    ![".git", "target", "old"]
+                    ![".git", "target", "old", "generated"]
                         .iter()
-                        .any(|skipped| path.starts_with(skipped)),
+                        .any(|skipped| path.starts_with(skipped))
+                        && path.extension().is_none_or(|extension| extension != "log"),
                     "{} is skipped",
                     path.display()
                 );
@@ -135,6 +141,9 @@ fn skipped_directories_stay_silent() {
         watched.write(path, "x");
     }
     fs::create_dir_all(watched.root.join("src/target/debug")).expect("nested");
+    fs::create_dir_all(watched.root.join("generated/api")).expect("excluded by a pattern");
+    watched.write("generated/api/types.rs", "x");
+    watched.write("src/today.log", "x");
     watched.write("src/lib.rs", "after");
     let changes = watched.expect(&[("src/lib.rs", Entry::File)]);
     assert!(
