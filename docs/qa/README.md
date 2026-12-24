@@ -86,7 +86,7 @@ Every run starts from a fresh copy of the fixture in a temporary folder, with:
 | Step | Effect |
 | --- | --- |
 | `{"open": "src/main.rs"}` | Open a project file in a tab, as clicking it in the tree does. |
-| `{"keys": "Mod+Shift+K Enter"}` | Press key chords, separated by spaces. `Mod` is Cmd on macOS and Ctrl elsewhere; `Ctrl`, `Cmd` (macOS only), `Alt` and `Shift` are literal. Keys use egui names: `A`–`Z`, `Num0`–`Num9`, `Enter`, `Escape`, `Tab`, `ArrowUp`, `Home`, `F2`, `Slash` and so on. `Mod+C`, `Mod+X` and `Mod+V` become copy, cut and paste as a native window sends them. |
+| `{"keys": "Mod+Shift+K Enter"}` | Press key chords, separated by spaces. `Mod` is Cmd on macOS and Ctrl elsewhere; `Ctrl`, `Cmd` (macOS only), `Alt` and `Shift` are literal. Keys use egui names: `A`–`Z`, `Num0`–`Num9`, `Enter`, `Escape`, `Tab`, `ArrowUp`, `Home`, `F2`, `Slash` and so on. `Mod+C`, `Mod+X` and `Mod+V` become copy, cut and paste as a native window sends them. `Mod+Home` and `Mod+End` do nothing on macOS: move with arrows, `Home` and `End`. |
 | `{"type": "text\nmore"}` | Type text. A newline presses Enter. |
 | `{"paste": "text"}` | Paste text. |
 | `{"click": "Save"}` | Click the widget with exactly this name: its accessible label, the hint of an empty text field, or the text of a list to choose from. Waits up to 3 seconds until there is exactly one, enabled and no longer moving, and scrolls it into view. Headless only. |

@@ -338,7 +338,12 @@ impl App {
                 }
             });
         });
-        let items = self.git.branch_tab.items();
+        // The sections would move down as soon as the branches are listed above them.
+        let items = if self.git.loaded {
+            self.git.branch_tab.items()
+        } else {
+            Vec::new()
+        };
         if items.is_empty() {
             ui.add_space(8.0);
             let message = if self.git.loaded {
