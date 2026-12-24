@@ -75,6 +75,11 @@ impl App {
         self.tool_rect = None;
         match self.tool {
             Some(tools::Tool::Elasticsearch) => self.elastic_workspace_ui(ui, ctx),
+            Some(tools::Tool::Agent) => {
+                Frame::new().fill(pal().agent).show(ui, |ui| {
+                    self.agent_panel(ui, ctx);
+                });
+            }
             Some(tools::Tool::Settings) => self.settings_view(ui, ctx),
             Some(tools::Tool::HttpHistory) => self.http_history_ui(ui, ctx),
             Some(tools::Tool::Compare) => self.compare_ui(ui, ctx),

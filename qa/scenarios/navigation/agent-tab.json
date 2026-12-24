@@ -1,0 +1,17 @@
+{
+  "name": "Switch between the Agent tab and a file",
+  "feature": "project.preferences",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"keys": "Mod+Comma"},
+    {"click": "Interface and code"},
+    {"click": "Open Agent in an editor tab"},
+    {"expect": {"visible": "Activity", "hidden": "Hide Agent panel"}},
+    {"open": "src/lib.rs"},
+    {"expect": {"hidden": "Activity"}},
+    {"click": "Agent"},
+    {"expect": {"visible": "Activity"}}
+  ]
+}

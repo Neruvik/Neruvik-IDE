@@ -1068,6 +1068,7 @@ impl App {
             !matches!(
                 tool,
                 tools::Tool::Elasticsearch
+                    | tools::Tool::Agent
                     | tools::Tool::Settings
                     | tools::Tool::Compare
                     | tools::Tool::Diff

@@ -189,6 +189,7 @@ impl Page {
             Self::Interface => &[
                 "prefs.nav.interface",
                 "prefs.navigation_icons_only",
+                "prefs.agent_in_tab",
                 "prefs.wide_bottom_panel",
                 "prefs.confirm_quit",
                 "prefs.max_tabs",
@@ -585,6 +586,10 @@ impl App {
         let label = t!("prefs.navigation_icons_only");
         setting_row(ui, &label, None, 22.0, |ui| {
             toggle(ui, &mut prefs.navigation_icons_only, &label);
+        });
+        let label = t!("prefs.agent_in_tab");
+        setting_row(ui, &label, None, 22.0, |ui| {
+            toggle(ui, &mut prefs.agent_in_tab, &label);
         });
         let label = t!("prefs.wide_bottom_panel");
         let hint = t!("prefs.wide_bottom_panel.hint");

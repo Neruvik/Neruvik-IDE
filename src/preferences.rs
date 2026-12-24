@@ -19,6 +19,7 @@ const INDENTS: [usize; 3] = [2, 4, 8];
 pub struct Preferences {
     pub theme: String,
     pub(super) terminal_shell: crate::pty::ShellChoice,
+    pub(crate) agent_in_tab: bool,
     pub navigation_icons_only: bool,
     /// Ask before the window closes, even with nothing unsaved.
     pub confirm_quit: bool,
@@ -137,6 +138,7 @@ impl Default for Preferences {
             auto_save: AutoSave::Off,
             window: None,
             tool_windows: crate::tool_windows::Saved::default(),
+            agent_in_tab: false,
             wide_bottom_panel: false,
             language: crate::i18n::Language::System,
             elasticsearch_enabled: true,
