@@ -58,7 +58,9 @@ impl App {
                     self.agent_picker(ui, picker_width);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
-                        self.panel_buttons(ui, Panel::Agent, &t!("agent_panel.hide"));
+                        if !self.preferences.agent_in_tab {
+                            self.panel_buttons(ui, Panel::Agent, &t!("agent_panel.hide"));
+                        }
                         if chrome::icon_button(ui, atlas, 9, &t!("agent_panel.new_chat"), false)
                             .clicked()
                         {

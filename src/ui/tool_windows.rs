@@ -400,6 +400,15 @@ impl App {
     /// The panels that take room from the editor, but not those at the bottom that lie between
     /// the sides: they belong to the workbench. Whether there is nothing left for the editor.
     pub(crate) fn edge_panels(&mut self, root: &mut Ui) -> bool {
+        // All agent entry points request the same panel, including project startup.
+        if self.preferences.agent_in_tab && self.panels.shows(Panel::Agent) {
+            self.panels.hide(Panel::Agent);
+            self.show_tool(crate::tools::Tool::Agent);
+        } else if !self.preferences.agent_in_tab && self.tools.contains(&crate::tools::Tool::Agent)
+        {
+            self.panels.show(Panel::Agent);
+            self.close_tool(crate::tools::Tool::Agent);
+        }
         self.places.content = Some(root.available_rect_before_wrap());
         self.places.panels.clear();
         let ctx = root.ctx().clone();

@@ -4,6 +4,7 @@ use super::{App, Frame, elastic_workspace, pal};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tool {
+    Agent,
     Settings,
     Runs,
     Review,
@@ -23,6 +24,7 @@ impl Tool {
     /// Identifier for egui state that does not depend on the displayed title.
     pub fn id(self) -> &'static str {
         match self {
+            Self::Agent => "agent",
             Self::Settings => "settings",
             Self::Runs => "runs",
             Self::Review => "review",
@@ -46,6 +48,7 @@ impl Tool {
 
     pub fn title(self) -> Cow<'static, str> {
         match self {
+            Self::Agent => Cow::Borrowed("Agent"),
             Self::Settings => t!("rail.settings"),
             Self::Runs => t!("tools.runs"),
             Self::Review => t!("tools.review"),
@@ -79,6 +82,7 @@ impl App {
 
     fn tool_alive(&self, tool: Tool) -> bool {
         match tool {
+            Tool::Agent => true,
             Tool::Settings => self.preferences_open,
             Tool::Runs => self.run_editor.is_some(),
             Tool::Review => self.reviews.review.is_some(),
@@ -122,6 +126,7 @@ impl App {
 
     pub(super) fn close_tool(&mut self, tool: Tool) {
         match tool {
+            Tool::Agent => self.tools.retain(|item| *item != Tool::Agent),
             Tool::Settings => self.preferences_open = false,
             Tool::Runs => self.run_editor = None,
             Tool::Review => self.reviews.review = None,
@@ -199,6 +204,28 @@ mod tests {
     use egui::Context;
     use std::fs;
     use std::path::Path;
+
+    #[test]
+    fn agent_session_survives_file_switches_and_reopening() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("main.rs"), "fn main() {}").unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.preferences_path = None;
+        app.open_project(temp.path(), &ctx);
+        app.preferences.agent_in_tab = true;
+        app.agent_session = 42;
+        app.show_tool(Tool::Agent);
+        app.open_tab(Path::new("main.rs"));
+        assert_eq!(app.tool, None);
+        app.show_tool(Tool::Agent);
+        assert_eq!(app.tools, [Tool::Agent]);
+        app.close_tool(Tool::Agent);
+        assert!(app.tools.is_empty());
+        app.show_tool(Tool::Agent);
+        assert_eq!(app.agent_session, 42);
+    }
 
     #[test]
     fn tool_tabs_open_switch_and_close() {
