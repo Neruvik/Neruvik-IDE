@@ -1,6 +1,8 @@
 //! The blocks of a rendered Markdown file. Only those in view are laid out, and an edit lays
 //! out again only the ones it changed, so a long file costs no more than a short one.
 
+use super::pictures::{self, Files, Pictures};
+use super::rich::{self, Content, Image, Paragraph};
 use crate::documentation::{self, Part};
 use crate::panes::PaneId;
 use crate::{Ui, pal};
@@ -32,6 +34,7 @@ pub(crate) struct Prepared {
     look: Look,
     /// The width of each pane that the heights of the blocks were measured for.
     widths: Vec<(PaneId, f32)>,
+    pictures: Pictures,
 }
 
 /// What the height of a block and the colors of its code depend on, other than the width.
@@ -51,11 +54,19 @@ pub(super) struct Colors<'a> {
 /// A paragraph, a heading, a list or another element at the top level of the text.
 struct Block {
     source: String,
-    /// None if there is nothing to show, for example an image without a description.
-    part: Option<Part>,
+    /// None if there is nothing to show, for example a comment on a link.
+    shown: Option<Kind>,
     code: Vec<Code>,
     /// Its height in each pane where it was laid out.
     heights: Vec<(PaneId, f32)>,
+}
+
+/// How a block is drawn.
+enum Kind {
+    /// By the viewer.
+    Viewer(Part),
+    /// Here, because it is aligned or has images.
+    Rich(Vec<Paragraph>),
 }
 
 /// Fenced code in a block.
@@ -69,8 +80,12 @@ struct Code {
 
 impl Block {
     fn new(source: String) -> Self {
+        let shown = match rich::read(&source) {
+            Some(paragraphs) => (!paragraphs.is_empty()).then_some(Kind::Rich(paragraphs)),
+            None => documentation::markdown(&source).map(Kind::Viewer),
+        };
         Self {
-            part: documentation::markdown(&source),
+            shown,
             code: fenced_code(&source),
             source,
             heights: Vec::new(),
@@ -88,6 +103,56 @@ impl Block {
                 Rc::clone(job)
             })
             .collect()
+    }
+
+    fn images(&self) -> impl Iterator<Item = &Image> {
+        let paragraphs = match &self.shown {
+            Some(Kind::Rich(paragraphs)) => paragraphs.as_slice(),
+            _ => &[],
+        };
+        paragraphs
+            .iter()
+            .flat_map(|paragraph| &paragraph.items)
+            .filter_map(|item| match &item.content {
+                Content::Image(image) => Some(image),
+                _ => None,
+            })
+    }
+
+    /// Draws all of it with its code in colors, or in one color if `colored` has none.
+    fn draw(
+        &self,
+        ui: &mut Ui,
+        cache: &mut CommonMarkCache,
+        colored: Rc<[Rc<LayoutJob>]>,
+        (pictures, files): (&Pictures, Files<'_>),
+    ) {
+        let size = TextStyle::Monospace.resolve(ui.style()).size;
+        let draw_code = move |ui: &mut Ui, code: String| {
+            let code = code.strip_suffix('\n').unwrap_or(&code);
+            match colored.iter().find(|job| job.text == code) {
+                Some(job) => code_block(ui, code, job),
+                None => code_block(ui, code, &plain(code, size)),
+            }
+        };
+        match &self.shown {
+            Some(Kind::Viewer(part)) => {
+                ui.spacing_mut().item_spacing.y = SPACING;
+                let viewer = self
+                    .code
+                    .iter()
+                    .fold(CommonMarkViewer::new(), |viewer, code| {
+                        viewer.render_codeblock_fn(code.fence.as_str(), Some(&draw_code))
+                    });
+                part.draw(ui, cache, viewer);
+            }
+            Some(Kind::Rich(paragraphs)) => {
+                super::layout::draw(ui, paragraphs, &|image| {
+                    pictures.look(files, &image.address)
+                });
+            }
+            None => {}
+        }
     }
 
     fn height(&self, pane: PaneId) -> Option<f32> {
@@ -177,7 +242,7 @@ fn split(text: &str) -> Vec<String> {
 
 impl Prepared {
     pub(super) fn is_empty(&self) -> bool {
-        self.blocks.iter().all(|block| block.part.is_none())
+        self.blocks.iter().all(|block| block.shown.is_none())
     }
 
     /// Takes over the text. Blocks before and after an edit are kept with their heights.
@@ -186,6 +251,7 @@ impl Prepared {
             return;
         }
         text.clone_into(&mut self.text);
+        self.pictures.retry();
         let sources = split(text);
         let mut old = std::mem::take(&mut self.blocks);
         let before = old
@@ -219,7 +285,7 @@ impl Prepared {
         ui: &mut Ui,
         cache: &mut CommonMarkCache,
         pane: PaneId,
-        colors: &Colors<'_>,
+        (colors, files): (&Colors<'_>, Files<'_>),
     ) {
         let look = Look {
             palette: pal().id,
@@ -234,11 +300,21 @@ impl Prepared {
             }
         }
         self.measure_for(pane, ui.available_width());
+        if let Some(arrived) = self.pictures.receive(ui.ctx()) {
+            for block in &mut self.blocks {
+                let has = |image: &Image| {
+                    pictures::path(files, &image.address).as_ref() == Some(&arrived)
+                };
+                if block.images().any(has) {
+                    block.heights.clear();
+                }
+            }
+        }
         ui.spacing_mut().item_spacing.y = 0.0;
         let view = ui.clip_rect().y_range();
         let mut first = true;
         for (index, block) in self.blocks.iter_mut().enumerate() {
-            if block.part.is_none() {
+            if block.shown.is_none() {
                 continue;
             }
             if !std::mem::take(&mut first) {
@@ -258,25 +334,14 @@ impl Prepared {
             } else {
                 Rc::default()
             };
-            let draw_code = move |ui: &mut Ui, code: String| {
-                let code = code.strip_suffix('\n').unwrap_or(&code);
-                match colored.iter().find(|job| job.text == code) {
-                    Some(job) => code_block(ui, code, job),
-                    None => code_block(ui, code, &plain(code, look.code_size)),
-                }
-            };
             let drawn = ui.push_id(index, |ui| {
-                ui.spacing_mut().item_spacing.y = SPACING;
-                let viewer = block
-                    .code
-                    .iter()
-                    .fold(CommonMarkViewer::new(), |viewer, code| {
-                        viewer.render_codeblock_fn(code.fence.as_str(), Some(&draw_code))
-                    });
-                if let Some(part) = &block.part {
-                    part.draw(ui, cache, viewer);
-                }
+                block.draw(ui, cache, colored, (&self.pictures, files));
             });
+            if view.intersects(drawn.response.rect.y_range()) {
+                for image in block.images() {
+                    self.pictures.want(ui.ctx(), files, &image.address);
+                }
+            }
             let height = drawn.response.rect.height();
             if known != Some(height) {
                 block.heights.retain(|(id, _)| *id != pane);
@@ -414,6 +479,7 @@ mod tests {
     use super::*;
     use crate::RunUiQuiet as _;
     use egui::{Context, Event, OutputCommand, PointerButton, Pos2, Shape, vec2};
+    use std::path::PathBuf;
     use syntect::highlighting::ThemeSet;
 
     struct Harness {
@@ -423,10 +489,16 @@ mod tests {
         syntax: SyntaxSet,
         themes: ThemeSet,
         output: egui::FullOutput,
+        /// The folder with the pictures.
+        root: PathBuf,
     }
 
     impl Harness {
         fn new(text: &str) -> Self {
+            Self::with_pictures(text, Path::new("missing"))
+        }
+
+        fn with_pictures(text: &str, root: &Path) -> Self {
             let mut harness = Self {
                 ctx: Context::default(),
                 cache: CommonMarkCache::default(),
@@ -434,6 +506,7 @@ mod tests {
                 syntax: SyntaxSet::load_defaults_newlines(),
                 themes: ThemeSet::load_defaults(),
                 output: egui::FullOutput::default(),
+                root: root.to_path_buf(),
             };
             harness.prepared.update(text);
             harness.frame(vec![]);
@@ -456,6 +529,10 @@ mod tests {
                 syntax: &self.syntax,
                 theme: &self.themes.themes["base16-ocean.dark"],
             };
+            let files = Files {
+                root: Some(&self.root),
+                from: Path::new("notes.md"),
+            };
             let (prepared, cache) = (&mut self.prepared, &mut self.cache);
             self.output = self.ctx.run_ui_quiet(input, |ui| {
                 egui::CentralPanel::default()
@@ -463,7 +540,7 @@ mod tests {
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
-                            .show(ui, |ui| prepared.draw(ui, cache, pane, &colors));
+                            .show(ui, |ui| prepared.draw(ui, cache, pane, (&colors, files)));
                     });
             });
         }
@@ -513,6 +590,79 @@ mod tests {
                 collect(&clipped.shape, clipped.clip_rect, &mut found);
             }
             found
+        }
+
+        /// The places of the texts and pictures that are in view, with an empty text for a
+        /// picture.
+        fn places(&self) -> Vec<(String, Rect)> {
+            fn collect(shape: &Shape, found: &mut Vec<(String, Rect)>) {
+                match shape {
+                    Shape::Vec(shapes) => {
+                        for shape in shapes {
+                            collect(shape, found);
+                        }
+                    }
+                    Shape::Text(text) => {
+                        let place = Rect::from_min_size(text.pos, text.galley.size());
+                        found.push((text.galley.text().to_owned(), place));
+                    }
+                    Shape::Rect(rect) if rect.brush.is_some() => {
+                        found.push((String::new(), rect.rect));
+                    }
+                    Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                        found.push((String::new(), mesh.calc_bounds()));
+                    }
+                    _ => {}
+                }
+            }
+            let mut found = Vec::new();
+            for clipped in &self.output.shapes {
+                collect(&clipped.shape, &mut found);
+            }
+            found
+        }
+
+        /// The place of the only picture in view.
+        fn picture(&self) -> Option<Rect> {
+            let mut pictures = self
+                .places()
+                .into_iter()
+                .filter(|(text, _)| text.is_empty());
+            let place = pictures.next().map(|(_, place)| place);
+            assert!(pictures.next().is_none(), "{:?}", self.places());
+            place
+        }
+
+        /// Draws frames until a picture is in view.
+        fn wait_for_picture(&mut self) -> Rect {
+            for _ in 0..1000 {
+                self.frame(vec![]);
+                if let Some(place) = self.picture() {
+                    return place;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("no picture: {:?}", self.places());
+        }
+
+        /// Clicks and returns the addresses that were opened.
+        fn click(&mut self, at: Pos2) -> Vec<String> {
+            self.frame(vec![Event::PointerMoved(at)]);
+            let mut opened = Vec::new();
+            for pressed in [true, false] {
+                self.frame(vec![Event::PointerButton {
+                    pos: at,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+                let commands = &self.output.platform_output.commands;
+                opened.extend(commands.iter().filter_map(|command| match command {
+                    OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+                    _ => None,
+                }));
+            }
+            opened
         }
 
         fn shows(&self, text: &str) -> bool {
@@ -728,5 +878,161 @@ mod tests {
             panic!("{copied:?}");
         };
         assert_eq!(text, "fn a() {}\nfn b() {}");
+    }
+
+    fn folder_with(name: &str, size: [u32; 2]) -> (tempfile::TempDir, PathBuf) {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = dunce::canonicalize(folder.path()).expect("the root");
+        image::RgbaImage::from_pixel(size[0], size[1], image::Rgba([200, 30, 30, 255]))
+            .save(root.join(name))
+            .expect("a png");
+        (folder, root)
+    }
+
+    #[test]
+    fn html_is_aligned_and_wraps() {
+        let link = |n: usize| format!("<a href=\"{n}.md\">Link {n}</a>\n");
+        let links: String = (0..4).map(link).collect();
+        let mut harness = Harness::new(&format!("<p align=\"center\">\n{links}</p>\n"));
+        let lines = |harness: &Harness, width: f32| {
+            let mut lines: Vec<Rect> = Vec::new();
+            for (_, place) in harness.places() {
+                match lines.last_mut() {
+                    Some(line) if (line.bottom() - place.bottom()).abs() < 1.0 => *line |= place,
+                    _ => lines.push(place),
+                }
+            }
+            for line in &lines {
+                assert!((line.center().x - width / 2.0).abs() < 1.0, "{line:?}");
+                assert!(line.left() >= 0.0 && line.right() <= width, "{line:?}");
+            }
+            lines.len()
+        };
+        assert_eq!(lines(&harness, 400.0), 1);
+        harness.pane(PaneId::FIRST, 100.0, vec![]);
+        harness.pane(PaneId::FIRST, 100.0, vec![]);
+        assert!(lines(&harness, 100.0) > 1);
+        let harness = Harness::new("<p align=right>one<br>two three</p>");
+        let places = harness.places();
+        assert_eq!(places.len(), 2);
+        assert!(
+            places
+                .iter()
+                .all(|(_, place)| (place.right() - 400.0).abs() < 1.0)
+        );
+    }
+
+    #[test]
+    fn a_long_word_is_cut() {
+        let address = format!("https://example.com/{}", "a".repeat(200));
+        let harness = Harness::new(&format!("<p><a href=\"{address}\"></a></p>"));
+        let places = harness.places();
+        assert!(places.len() > 1 && places.iter().all(|(_, place)| place.right() <= 401.0));
+        let shown: String = places.into_iter().map(|(text, _)| text).collect();
+        assert_eq!(shown, address);
+    }
+
+    #[test]
+    fn html_that_is_not_known_is_shown_as_written() {
+        for html in [
+            "<script>alert(1)</script>",
+            "<p>a<!-- hidden --></p>",
+            "<div align=\"center\">",
+        ] {
+            let harness = Harness::new(&format!("{html}\n\n**After**\n"));
+            let shown: String = harness.texts().into_iter().map(|(text, _)| text).collect();
+            assert!(shown.contains(html), "{shown}");
+            assert!(shown.contains("After") && !shown.contains("**"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_badge_is_a_link_with_its_description() {
+        let mut harness = Harness::new(
+            "<p><a href=\"LICENSE\"><img alt=\"MIT License\" src=\"https://a.b/c.svg\"></a></p>",
+        );
+        let (text, place) = harness.places().remove(0);
+        assert_eq!(text, "MIT License");
+        assert_eq!(harness.click(place.center()), ["LICENSE"]);
+        assert!(!harness.shows("a.b"));
+    }
+
+    #[test]
+    fn descriptions_side_by_side_are_kept_apart() {
+        let harness =
+            Harness::new("![One](https://a.b/1.svg) ![Two](https://a.b/2.svg) and more\n");
+        let places = harness.places();
+        let room = |n: usize| places[n + 1].1.left() - places[n].1.right();
+        assert_eq!(places.len(), 3, "{places:?}");
+        assert!(room(0) > 10.0 && room(1) < 10.0, "{places:?}");
+    }
+
+    #[test]
+    fn pictures_are_shown_in_their_proportions() {
+        let (_folder, root) = folder_with("a b.png", [200, 100]);
+        for (source, size) in [
+            ("![Logo](a%20b.png)", [200.0, 100.0]),
+            ("<img src=\"a b.png\">", [200.0, 100.0]),
+            ("<img src=\"a b.png\" width=\"100\">", [100.0, 50.0]),
+            ("<img src=\"a b.png\" height=\"20\">", [40.0, 20.0]),
+            ("<img src=\"a b.png\" width=100 height=20>", [40.0, 20.0]),
+            ("<img src=\"a b.png\" width=\"4000\">", [400.0, 200.0]),
+        ] {
+            let mut harness = Harness::with_pictures(&format!("{source}\n"), &root);
+            let place = harness.wait_for_picture();
+            let expected = vec2(size[0], size[1]);
+            assert!(
+                (place.size() - expected).length() < 1.0,
+                "{source}: {place:?}"
+            );
+            assert!(!harness.shows("Logo"));
+        }
+    }
+
+    #[test]
+    fn a_picture_in_a_link_can_be_clicked() {
+        let (_folder, root) = folder_with("a.png", [40, 40]);
+        let mut harness = Harness::with_pictures("[![Logo](a.png)](guide.md)\n", &root);
+        assert!(harness.shows("Logo"), "its description, until it was read");
+        let place = harness.wait_for_picture();
+        assert_eq!(harness.click(place.center()), ["guide.md"]);
+    }
+
+    #[test]
+    fn a_picture_is_read_when_it_is_reached_and_moves_only_its_block() {
+        let (_folder, root) = folder_with("a.png", [50, 300]);
+        let text = format!("{}![Logo](a.png)\n", paragraphs(100));
+        let mut harness = Harness::with_pictures(&text, &root);
+        let read = |harness: &Harness| {
+            let files = Files {
+                root: Some(&harness.root),
+                from: Path::new("notes.md"),
+            };
+            harness.prepared.pictures.look(files, "a.png") != pictures::Shown::Description
+        };
+        for _ in 0..20 {
+            harness.frame(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!read(&harness));
+        let heights = |harness: &Harness| -> Vec<_> {
+            let blocks = harness.prepared.blocks.iter();
+            blocks.map(|block| block.height(PaneId::FIRST)).collect()
+        };
+        let before = heights(&harness);
+        harness.scroll(1e6);
+        for _ in 0..1000 {
+            harness.frame(vec![]);
+            if read(&harness) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(read(&harness));
+        let after = heights(&harness);
+        assert_eq!(before[..100], after[..100]);
+        assert_eq!(after[100], Some(300.0));
+        harness.scroll(1e6);
+        assert!(harness.picture().is_some());
     }
 }

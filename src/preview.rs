@@ -1,6 +1,10 @@
 //! A Markdown file shown rendered in its pane, in place of its text or beside it.
 
 mod blocks;
+mod html;
+mod layout;
+mod pictures;
+mod rich;
 
 use crate::documentation;
 use crate::file_kind::FileKind;
@@ -8,6 +12,7 @@ use crate::panes::{self, Direction, PaneId, Side};
 use crate::{App, Document, Ui, pal};
 use blocks::Colors;
 pub(crate) use blocks::Prepared;
+use pictures::Files;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
@@ -217,6 +222,10 @@ impl App {
             syntax: &self.syntax,
             theme: &self.themes.themes["base16-ocean.dark"],
         };
+        let files = Files {
+            root: self.workspace.as_ref().map(super::Workspace::root),
+            from: relative,
+        };
         let cache = &mut self.markdown;
         let links = documentation::with_web_links(ui, |ui| {
             egui::ScrollArea::vertical()
@@ -240,7 +249,7 @@ impl App {
                             if prepared.is_empty() {
                                 ui.colored_label(pal().muted, t!("editor.preview.empty"));
                             }
-                            prepared.draw(ui, cache, pane, &colors);
+                            prepared.draw(ui, cache, pane, (&colors, files));
                         });
                 });
         });
