@@ -203,7 +203,7 @@ impl Hit {
 }
 
 fn source<'a>(tabs: &'a [Document], displayed: &Path, location: &Location) -> Option<Source<'a>> {
-    if let Some(tab) = tabs.iter().find(|tab| {
+    if let Some(tab) = tabs.iter().filter(|tab| tab.editable()).find(|tab| {
         tab.relative == displayed
             || (tab.external()
                 && language::uri(&tab.relative)

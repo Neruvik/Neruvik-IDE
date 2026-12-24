@@ -2,8 +2,10 @@
 //! `.neruvik` and no project features.
 
 use super::{
-    App, Closing, Context, FileText, FontId, Format, Frame, Key, MAX_FILE, Path, PathBuf, RichText,
-    Stroke, Ui, pal,
+    App, Closing, Context, FileText, FontId, Format, Frame, Key, Path, PathBuf, RichText, Stroke,
+    Ui,
+    large_file::{self, LargeFile, Opened},
+    pal,
     preferences::AutoSave,
     save::{SaveSnapshot, SaveTrigger},
     ui::editor,
@@ -25,6 +27,8 @@ pub struct File {
     changes: u64,
     auto_save: crate::autosave::State,
     pending_write: Option<PendingWrite>,
+    /// The file is too large to edit: `text` is empty, and this has what is shown.
+    large: Option<LargeFile>,
 }
 
 struct PendingWrite {
@@ -34,18 +38,18 @@ struct PendingWrite {
 }
 
 impl File {
-    /// Read a text file of at most [`MAX_FILE`] bytes.
+    /// Read a text file, or have it shown for reading only when it is large.
     ///
     /// # Errors
     ///
-    /// Fails when the path is not a readable file, is too large, or is binary.
+    /// Fails when the path is not a readable file, is too large even for reading, or is not text.
     pub fn open(path: &Path) -> io::Result<Self> {
         let path = dunce::canonicalize(path)?;
         let metadata = path.metadata()?;
-        if !metadata.is_file() || metadata.len() > MAX_FILE {
-            return Err(io::Error::other(t!("single.error.too_large")));
-        }
-        let FileText { text, disk, format } = FileText::read(&path)?;
+        let (FileText { text, disk, format }, large) = match large_file::open(&path, &metadata)? {
+            Opened::Text(file) => (file, None),
+            Opened::Large => (FileText::default(), Some(LargeFile::new())),
+        };
         Ok(Self {
             path,
             saved: text.clone(),
@@ -56,11 +60,12 @@ impl File {
             changes: 0,
             auto_save: crate::autosave::State::default(),
             pending_write: None,
+            large,
         })
     }
 
     pub fn dirty(&self) -> bool {
-        self.text != self.saved
+        self.large.is_none() && self.text != self.saved
     }
 
     pub(super) fn saving(&self) -> bool {
@@ -184,6 +189,10 @@ impl App {
         let Some(file) = &mut self.single else {
             return;
         };
+        if file.large.is_some() {
+            self.status = t!("large_file.status.read_only").into_owned();
+            return;
+        }
         file.auto_save
             .attempted(self.preferences.auto_save, file.changes);
         if let Some(write) = &mut file.pending_write {
@@ -300,6 +309,19 @@ impl App {
         let Some(file) = &mut self.single else {
             return;
         };
+        if let Some(large) = &mut file.large {
+            let look = large_file::Look {
+                font: FontId::monospace(self.preferences.font_size),
+                row_height: self.preferences.row_height(),
+                line_numbers: self.preferences.line_numbers,
+                take_focus: false,
+                front: true,
+            };
+            if large.ui(ui, egui::Id::unique("single-large-file"), &file.path, &look) {
+                self.status = t!("large_file.status.read_only").into_owned();
+            }
+            return;
+        }
         let syntax_set = editor::file_syntax_set(&self.syntax, &file.path);
         let syntax = editor::syntax_for(syntax_set, &file.path);
         let theme = &self.themes.themes["base16-ocean.dark"];

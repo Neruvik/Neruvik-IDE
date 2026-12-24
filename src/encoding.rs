@@ -238,6 +238,35 @@ fn decode_known(bytes: &[u8]) -> Option<Result<(String, Encoding), open_problem:
         .then_some(Err(open_problem::Kind::Binary))
 }
 
+/// The text of plain UTF-8 without a copy, or the bytes back when they are not that.
+///
+/// # Errors
+///
+/// Returns the bytes that need [`decode`].
+pub(crate) fn decode_plain(bytes: Vec<u8>) -> Result<String, Vec<u8>> {
+    if bytes.starts_with(UTF8_BOM) || bytes.contains(&0) {
+        return Err(bytes);
+    }
+    String::from_utf8(bytes).map_err(std::string::FromUtf8Error::into_bytes)
+}
+
+/// Whether a file that starts with these bytes is not text.
+pub(crate) fn looks_binary(head: &[u8]) -> bool {
+    if [UTF8_BOM, UTF16_LE_BOM, UTF16_BE_BOM]
+        .iter()
+        .any(|mark| head.starts_with(mark))
+    {
+        return false;
+    }
+    if head.contains(&0) {
+        return unmarked_utf16(head).is_none();
+    }
+    // The last character may be cut in half.
+    let is_utf8 =
+        std::str::from_utf8(head).map_or_else(|error| error.error_len().is_none(), |_| true);
+    !is_utf8 && head.iter().any(|byte| is_control(*byte))
+}
+
 /// UTF-16 without a byte order mark: about every other byte is zero, on one side only.
 fn unmarked_utf16(bytes: &[u8]) -> Option<Encoding> {
     let sample = &bytes[..bytes.len().min(UTF16_SAMPLE)];
@@ -397,6 +426,8 @@ mod tests {
             (b"\x93\xFA\x96\x7B\x81\x42", Kind::UnknownEncoding),
         ] {
             assert_eq!(decode(bytes), Err(kind), "{bytes:?}");
+            let marked = bytes.starts_with(UTF16_LE_BOM);
+            assert_eq!(looks_binary(bytes), kind == Kind::Binary && !marked);
         }
     }
 

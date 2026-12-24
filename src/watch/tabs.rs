@@ -4,8 +4,9 @@ use super::skipped;
 use crate::app::document::FileText;
 use crate::app::tabs::read_document;
 use crate::encoding::Encoding;
+use crate::open_problem::Kind;
 use crate::ui::editor::{replace_text, view_id};
-use crate::{App, Context, Document, Workspace, git, tools};
+use crate::{App, Context, Document, MAX_FILE, Workspace, git, tools};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -27,7 +28,7 @@ fn read(full: &Path, encoding: Encoding) -> io::Result<FileText> {
     if dunce::canonicalize(full)? != full {
         return Err(io::Error::other(t!("app.error.outside_project")));
     }
-    read_document(full, &metadata, Some(encoding))
+    read_document(full, &metadata, encoding)
 }
 
 /// Creates the file again with its directories, without replacing one that came back.
@@ -106,7 +107,12 @@ impl App {
             self.watch.waiting.insert(tab.relative.clone());
             return;
         }
-        match read(&workspace.root().join(&tab.relative), tab.format.encoding) {
+        let full = workspace.root().join(&tab.relative);
+        if tab.large.is_some() {
+            self.check_large_tab(index, &full);
+            return;
+        }
+        match read(&full, tab.format.encoding) {
             // Also what the editor wrote itself.
             Ok(file) if file.disk == tab.disk => tab.outside = None,
             Ok(file) if !tab.dirty() || tab.text == file.text => {
@@ -116,6 +122,49 @@ impl App {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 tab.outside = Some(Outside::Deleted);
             }
+            // It grew: what was written here stays, anything else is shown for reading.
+            Err(error) if Kind::of_error(&error) == Some(Kind::TooLarge) && !tab.dirty() => {
+                if fs::read(&full).is_ok_and(|disk| disk == tab.disk) {
+                    tab.outside = None;
+                    return;
+                }
+                tab.make_large();
+                let relative = tab.relative.clone();
+                self.close_in_server(&relative);
+                if self.active == Some(index) {
+                    self.reset_suggestions();
+                }
+            }
+            Err(error) => tab.outside = Some(Outside::Unreadable(error.to_string())),
+        }
+    }
+
+    /// Compares a file that is only shown with the disk. One that is small enough now can be
+    /// edited.
+    fn check_large_tab(&mut self, index: usize, full: &Path) {
+        let tab = &mut self.tabs[index];
+        let Some(large) = &mut tab.large else {
+            return;
+        };
+        tab.outside = None;
+        // As in `read`: a link must not lead a tab out of the project.
+        let metadata = dunce::canonicalize(full).and_then(|real| {
+            if real == full {
+                real.metadata()
+            } else {
+                Err(io::Error::other(t!("app.error.outside_project")))
+            }
+        });
+        match metadata {
+            Ok(metadata) if metadata.len() <= MAX_FILE => match read(full, tab.format.encoding) {
+                Ok(file) => {
+                    tab.large = None;
+                    tab.set_disk_text(file);
+                }
+                Err(error) => tab.outside = Some(Outside::Unreadable(error.to_string())),
+            },
+            Ok(metadata) if large.changed(&metadata) => large.reload(),
+            Ok(_) => {}
             Err(error) => tab.outside = Some(Outside::Unreadable(error.to_string())),
         }
     }
@@ -135,8 +184,14 @@ impl App {
         let Some(workspace) = &self.workspace else {
             return;
         };
-        let tab = &self.tabs[index];
-        match read(&workspace.root().join(&tab.relative), tab.format.encoding) {
+        let tab = &mut self.tabs[index];
+        if let Some(large) = &mut tab.large {
+            large.reload();
+            tab.outside = None;
+            return;
+        }
+        let full = workspace.root().join(&tab.relative);
+        match read(&full, tab.format.encoding) {
             Ok(file) => self.take_disk(index, file, ctx),
             Err(error) => {
                 self.status = format!("{} · {error}", crate::name(&self.tabs[index].relative));

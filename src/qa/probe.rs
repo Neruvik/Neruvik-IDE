@@ -44,7 +44,17 @@ pub struct Tab {
 impl State {
     pub fn of(app: &App, ctx: &egui::Context) -> Self {
         let active = app.active.and_then(|index| app.tabs.get(index));
-        let position = active.map(|tab| position(&tab.text, tab.view.cursor));
+        // A large file has its text apart, and a caret counted in bytes.
+        let large = active.and_then(|tab| tab.large.as_ref());
+        let text = match (active, large) {
+            (_, Some(large)) => large.text().unwrap_or_default(),
+            (Some(tab), None) => &tab.text,
+            (None, None) => "",
+        };
+        let position = active.map(|tab| match large {
+            Some(large) => position(text, text[..large.caret()].chars().count()),
+            None => position(text, tab.view.cursor),
+        });
         Self {
             active: active.map(|tab| slashed(&tab.relative)),
             tabs: app
@@ -61,11 +71,11 @@ impl State {
                 .iter()
                 .filter_map(|pane| pane.front().map(slashed))
                 .collect(),
-            text: active.map_or_else(String::new, |tab| tab.text.clone()),
+            text: text.to_owned(),
             cursor: position,
             cursor_line: active
-                .zip(position)
-                .and_then(|(tab, [line, _])| tab.text.split('\n').nth(line - 1).map(str::to_owned)),
+                .and(position)
+                .and_then(|[line, _]| text.split('\n').nth(line - 1).map(str::to_owned)),
             carets: active.map_or(0, |tab| tab.view.carets.len().max(1)),
             status: app.status.clone(),
             shown: active

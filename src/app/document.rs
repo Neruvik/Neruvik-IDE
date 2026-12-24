@@ -1,6 +1,7 @@
 //! An open document: its caret, its text on disk and its line endings.
 
 use crate::encoding::{self, EncodeError, Encoding};
+use crate::large_file::LargeFile;
 use crate::{Document, PendingJump, autosave, language, open_problem, ui, undo};
 use std::{
     cell::Cell,
@@ -110,8 +111,29 @@ impl Document {
             pending_save: None,
             pending_write: None,
             server_edit_requires_save: false,
+            large: None,
             outside: None,
         }
+    }
+
+    /// A file that is too large to edit.
+    pub(crate) fn large(relative: PathBuf) -> Self {
+        let mut document = Self::new(relative, FileText::default());
+        document.large = Some(LargeFile::new());
+        document
+    }
+
+    /// Lets go of the text of a file that became too large to edit.
+    pub(crate) fn make_large(&mut self) {
+        self.set_disk_text(FileText::default());
+        self.undo = undo::Undo::default();
+        self.view = ui::editor::ViewState::default();
+        self.large = Some(LargeFile::new());
+    }
+
+    /// Whether commands may read and change the text. That of a large file is only shown.
+    pub(crate) fn editable(&self) -> bool {
+        self.large.is_none()
     }
 
     /// A version of a file that is only shown, such as the committed one.
@@ -127,6 +149,9 @@ impl Document {
 
     /// LSP coordinates in the real document, before projecting folded lines.
     pub(crate) fn cursor_position(&self) -> language::Position {
+        if let Some(large) = &self.large {
+            return large.position();
+        }
         if let Some((revision, cursor, position)) = self.cached_position.get()
             && revision == self.changes
             && cursor == self.view.cursor
@@ -141,6 +166,9 @@ impl Document {
 
     /// Moving the caret does not change the line count.
     pub(crate) fn line_count(&self) -> usize {
+        if let Some(large) = &self.large {
+            return large.line_count();
+        }
         if let Some((revision, count)) = self.cached_line_count.get()
             && revision == self.changes
         {
@@ -176,7 +204,7 @@ impl Document {
     }
 
     pub(crate) fn dirty(&self) -> bool {
-        self.text != self.saved
+        self.editable() && self.text != self.saved
     }
 
     pub(crate) fn saving(&self) -> bool {
@@ -185,6 +213,10 @@ impl Document {
 
     /// Update the editor and its disk snapshot after a successful reload or edit.
     pub(crate) fn set_disk_text(&mut self, file: FileText) {
+        if let Some(large) = &mut self.large {
+            large.reload();
+            return;
+        }
         if let Some(jump) = self
             .pending_jump
             .as_mut()
@@ -211,6 +243,10 @@ impl Document {
     pub(crate) fn reload(&mut self, path: &Path) -> io::Result<()> {
         if let Some(write) = &mut self.pending_write {
             write.reload_revision = Some(self.changes);
+            return Ok(());
+        }
+        if let Some(large) = &mut self.large {
+            large.reload();
             return Ok(());
         }
         let file = FileText::from_disk_like(fs::read(path)?, self.format.encoding);

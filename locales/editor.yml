@@ -185,9 +185,6 @@ inline_agent.discard:
 inline_agent.enter_hint:
   en: "Enter in the field sends a new request"
   pl: "Enter w polu wyśle nowe polecenie"
-single.error.too_large:
-  en: "The editor supports text files up to 512 KiB"
-  pl: "Edytor obsługuje pliki tekstowe do 512 KiB"
 single.error.changed_on_disk:
   en: "The file changed on disk. Use Reload to see the current version."
   pl: "Plik zmienił się na dysku. Użyj Wczytaj ponownie, aby zobaczyć aktualną wersję."
@@ -284,6 +281,21 @@ app.error.binary:
 app.error.changed_on_disk:
   en: "The file changed on disk. Use Discard Changes to load the current version."
   pl: "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję."
+app.error.not_a_file:
+  en: "This is not a regular file"
+  pl: "To nie jest zwykły plik"
+large_file.read_only:
+  en: "Read-only: the file has %{size}, and files over %{limit} are not edited."
+  pl: "Tylko do odczytu: plik ma %{size}, a pliki powyżej %{limit} nie są edytowane."
+large_file.loading:
+  en: "Reading the file…"
+  pl: "Wczytywanie pliku…"
+large_file.status.read_only:
+  en: "This file is too large to edit; it is open for reading only."
+  pl: "Ten plik jest za duży do edycji; jest otwarty tylko do odczytu."
+large_file.status.no_compare:
+  en: "This file is too large to compare."
+  pl: "Ten plik jest za duży, aby go porównać."
 app.error.cannot_encode:
   en: "Not saved: %{encoding}, the encoding of the file, has no character “%{character}”"
   pl: "Nie zapisano: %{encoding}, kodowanie pliku, nie ma znaku „%{character}”"

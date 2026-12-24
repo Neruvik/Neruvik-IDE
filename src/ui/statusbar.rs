@@ -62,8 +62,13 @@ impl App {
                             status_separator(ui);
                             let language::Position { line, character } = tab.cursor_position();
                             status_text(ui, &self.language_label(&tab.relative));
-                            status_text(ui, if tab.format.crlf { "CRLF" } else { "LF" });
-                            let encoding = tab.format.encoding.to_string();
+                            if tab.editable() {
+                                status_text(ui, if tab.format.crlf { "CRLF" } else { "LF" });
+                            }
+                            let encoding = tab.large.as_ref().map_or_else(
+                                || tab.format.encoding.to_string(),
+                                |large| large.encoding().map_or_default(|name| name.to_string()),
+                            );
                             status_text(ui, &encoding).widget_info(|| {
                                 egui::WidgetInfo::labeled(egui::Role::Label, true, &encoding)
                             });

@@ -286,7 +286,11 @@ fn short_target(url: &str) -> String {
 impl App {
     /// The text of a `.http` file: what the open tab holds, or the file.
     pub(super) fn http_text_of(&self, relative: &Path) -> Option<String> {
-        if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == relative) {
+        if let Some(tab) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.editable() && tab.relative == relative)
+        {
             return Some(tab.text.clone());
         }
         let root = self.workspace.as_ref()?.root();

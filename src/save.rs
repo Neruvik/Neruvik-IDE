@@ -132,6 +132,12 @@ impl App {
     }
 
     fn save_tab(&mut self, index: usize, ctx: &Context, trigger: SaveTrigger) {
+        if !self.tabs[index].editable() {
+            if trigger == SaveTrigger::Manual {
+                self.status = t!("large_file.status.read_only").into_owned();
+            }
+            return;
+        }
         match (&self.tabs[index].outside, trigger) {
             // Whose version stays is for the person to say.
             (Some(_), SaveTrigger::Automatic) => return,

@@ -191,7 +191,10 @@ impl App {
         self.blame.failed.retain(|path, _| is_shown(path));
         let version = |tab: &Document| (tab.changes, tab.disk_generation);
         let Some(tab) = shown.into_iter().find(|tab| {
-            !tab.dirty() && !tab.external() && !self.blame.settled(&tab.relative, version(tab))
+            !tab.dirty()
+                && !tab.external()
+                && tab.editable()
+                && !self.blame.settled(&tab.relative, version(tab))
         }) else {
             return;
         };

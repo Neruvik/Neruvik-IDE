@@ -597,7 +597,7 @@ impl App {
                 let open = self
                     .tabs
                     .iter()
-                    .filter(|tab| panel.scope.includes_open_tab(&tab.relative))
+                    .filter(|tab| tab.editable() && panel.scope.includes_open_tab(&tab.relative))
                     .map(|tab| (tab.relative.clone(), tab.text.clone()))
                     .collect();
                 panel.running = Some(start(

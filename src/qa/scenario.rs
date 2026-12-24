@@ -28,6 +28,10 @@ pub struct Scenario {
     /// them is the address of the `http` server, and `${WS}` the same address as `ws://`.
     #[serde(default)]
     pub files: BTreeMap<PathBuf, String>,
+    /// Large files, as a text and how many times it is repeated. `${N}` in the text is the
+    /// number of the copy, from 1.
+    #[serde(default)]
+    pub repeated_files: BTreeMap<PathBuf, (String, usize)>,
     /// `git` and `write_file` steps that prepare the project before the app opens it.
     #[serde(default)]
     pub setup: Vec<Step>,

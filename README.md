@@ -149,7 +149,7 @@ The script exits with a non-zero status when a group fails to install, and `--ch
 | Vue | `npm install -g @vue/language-server` |
 | Svelte | `npm install -g svelte-language-server` |
 
-Server capabilities differ. Vue projects may need additional TypeScript configuration. The editor supports text files up to 512 KiB in UTF-8, UTF-16, Windows-1250 and ISO-8859-2, and saves each in its own encoding. PR/MR integration requires an authenticated `gh` or `glab` CLI. Databases are reached through built-in Rust drivers for PostgreSQL, MySQL/MariaDB, and SQLite; no database client is needed.
+Server capabilities differ. Vue projects may need additional TypeScript configuration. The editor supports text files in UTF-8, UTF-16, Windows-1250 and ISO-8859-2, and saves each in its own encoding. Files over 512 KiB, up to 512 MiB, open for reading only, without syntax colors, folding and language servers. PR/MR integration requires an authenticated `gh` or `glab` CLI. Databases are reached through built-in Rust drivers for PostgreSQL, MySQL/MariaDB, and SQLite; no database client is needed.
 
 For a fuller overview of shortcuts, project configuration, agent modes, and integrations, see the [user guide](docs/user-guide.md).
 

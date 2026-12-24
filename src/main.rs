@@ -51,6 +51,7 @@ mod i18n;
 mod images;
 mod inline_agent;
 mod language;
+mod large_file;
 mod make;
 mod map;
 mod map_graph;
@@ -185,6 +186,8 @@ struct Document {
     pending_save: Option<save::PendingSave>,
     pending_write: Option<save::PendingWrite>,
     server_edit_requires_save: bool,
+    /// The file is too large to edit: `text` is empty, and this has what is shown.
+    large: Option<large_file::LargeFile>,
     /// What happened to the file outside the editor, until the person decides about it.
     outside: Option<watch::Outside>,
 }
@@ -887,6 +890,12 @@ impl App {
             return;
         }
         if let Some(tab) = self.active.map(|index| &mut self.tabs[index]) {
+            if let Some(large) = &mut tab.large {
+                if !large.find_next(&self.find.text) {
+                    self.status = t!("app.status.no_matches").into_owned();
+                }
+                return;
+            }
             let after = byte_at(&tab.text, tab.view.cursor)
                 .saturating_add(1)
                 .min(tab.text.len());

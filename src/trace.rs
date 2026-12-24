@@ -337,7 +337,11 @@ impl App {
     }
 
     fn current_text(&self, relative: &Path) -> Result<String, String> {
-        if let Some(tab) = self.tabs.iter().find(|tab| tab.relative == relative) {
+        if let Some(tab) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.editable() && tab.relative == relative)
+        {
             return Ok(tab.text.clone());
         }
         let root = self
