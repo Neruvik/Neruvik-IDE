@@ -39,8 +39,8 @@ search.skipped_files.many:
   en: "%{n} files"
   pl: "%{n} plików"
 search.skip.too_large:
-  en: "larger than 512 KiB"
-  pl: "większy niż 512 KiB"
+  en: "larger than 10 MiB"
+  pl: "większy niż 10 MiB"
 search.skip.unknown_encoding:
   en: "unknown encoding"
   pl: "nieznane kodowanie"

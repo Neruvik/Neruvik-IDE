@@ -1,6 +1,6 @@
 use super::{
-    App, Context, Document, Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, MAX_FILE,
-    Path, PathBuf, Receiver, RichText, Stroke, TextFormat, TryRecvError, Ui, Workspace, chrome,
+    App, Context, Document, Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, Path,
+    PathBuf, Receiver, RichText, Stroke, TextFormat, TryRecvError, Ui, Workspace, chrome,
     encoding::{self, Encoding},
     file_badge, fs, language, mpsc, name, open_problem, pal, workspace,
 };
@@ -13,6 +13,11 @@ use std::sync::{
 
 pub const LIMIT: usize = 1000;
 const PREVIEW: usize = 80;
+
+/// The largest file that is searched, and whose matches are replaced. Larger than what the editor
+/// edits, so that logs and data are found, and small enough that a few of them do not hold a
+/// search up.
+const SEARCHED_FILE: u64 = 10 * 1024 * 1024;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Options {
@@ -263,7 +268,7 @@ fn starts_binary(path: &Path) -> Option<bool> {
 
 fn read(path: &Path) -> Contents {
     match path.metadata() {
-        Ok(metadata) if metadata.len() > MAX_FILE => {
+        Ok(metadata) if metadata.len() > SEARCHED_FILE => {
             return match starts_binary(path) {
                 Some(true) => Contents::Binary,
                 Some(false) => Contents::Skipped(Skip::TooLarge),
@@ -1718,6 +1723,43 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn files_too_large_to_edit_are_searched_and_replaced_in() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let filler = "line\n".repeat(200_000);
+        fs::write(root.join("big.log"), format!("{filler}needle\n"))?;
+        let ctx = Context::default();
+        let mut editor = open_indexed(root, &ctx);
+        // The open tab has no text to search in.
+        editor.open_tab(Path::new("big.log"));
+        assert!(!editor.tabs[0].editable());
+        editor.search.open = true;
+        editor.search.kind = Kind::Code;
+        editor.search.query = "needle".into();
+        editor.restart_search(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while editor.search.running.is_some() {
+            assert!(Instant::now() < deadline, "the search did not finish");
+            editor.poll_search();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let lines: Vec<_> = editor
+            .search
+            .hits
+            .iter()
+            .map(|hit| hit.position.line)
+            .collect();
+        assert_eq!(lines, [200_000]);
+        editor.search.replace = Some("thread".into());
+        editor.replace_in_project(&ctx);
+        assert_eq!(
+            fs::read_to_string(root.join("big.log"))?,
+            format!("{filler}thread\n")
+        );
+        Ok(())
+    }
+
     /// The recursive matcher the linear one replaced, as the reference for small inputs.
     fn reference_glob(mask: &[char], text: &[char]) -> bool {
         match mask.split_first() {
@@ -1765,9 +1807,9 @@ mod tests {
         let root = temp.path();
         fs::write(root.join("a.txt"), "needle\n")?;
         fs::write(root.join("latin.txt"), b"needle \x81\n")?;
-        fs::write(root.join("big.txt"), "needle\n".repeat(80_000))?;
+        fs::write(root.join("big.txt"), "needle ".repeat(1_600_000))?;
         fs::write(root.join("image.png"), b"\x89PNG\0\0needle")?;
-        let mut big_binary = vec![0_u8; usize::try_from(MAX_FILE).unwrap() + 1];
+        let mut big_binary = vec![0_u8; usize::try_from(SEARCHED_FILE).unwrap() + 1];
         big_binary.extend_from_slice(b"needle");
         fs::write(root.join("big.bin"), big_binary)?;
         let files = ["a.txt", "latin.txt", "big.txt", "image.png", "big.bin"].map(PathBuf::from);
