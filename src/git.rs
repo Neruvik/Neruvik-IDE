@@ -161,11 +161,17 @@ type Reply = (
     Result<Option<Status>, String>,
     Option<String>,
     Option<Done>,
-    Result<(Vec<history::Row>, Vec<String>), String>,
+    HistoryRead,
     Vec<stash::Stash>,
     String,
     Vec<branches::Branch>,
 );
+
+/// The commits and branches git listed, and what was asked for when it did.
+struct HistoryRead {
+    query: history::Query,
+    result: Result<(Vec<history::Row>, Vec<String>), String>,
+}
 
 /// An answer to a lookup the panel asks for when a stash is opened or a comparison chosen.
 enum Side {
@@ -208,6 +214,8 @@ pub struct Panel {
     confirm_hunk: Option<(String, Change)>,
     pub history: Vec<history::Row>,
     pub history_error: Option<String>,
+    /// The list was emptied for another choice of commits, which are not read yet.
+    pub(crate) history_loading: bool,
     /// How many commits the graph loads; "Wczytaj starsze" raises it.
     pub history_limit: usize,
     /// Branch shown in the graph, all branches when `None`.
@@ -302,14 +310,11 @@ impl Panel {
     }
 
     /// Which commits the History tab lists now.
-    pub fn history_filter(&self) -> history::Filter {
-        history::Filter {
+    pub fn history_query(&self) -> history::Query {
+        history::Query {
             branch: self.history_branch.clone(),
             author: self.history_author.clone(),
-            since: self
-                .history_period
-                .seconds()
-                .map(|seconds| history::now() - seconds),
+            period: self.history_period,
             file: self.history_file.clone(),
         }
     }
@@ -370,7 +375,7 @@ impl App {
         {
             dialog.start();
         }
-        let filter = self.git.history_filter();
+        let query = self.git.history_query();
         std::thread::spawn(move || {
             let mut log = String::new();
             let (outcome, done) = match &action {
@@ -440,7 +445,10 @@ impl App {
                 status(&root),
                 outcome.err(),
                 done,
-                history::load(&root, limit, &filter),
+                HistoryRead {
+                    result: history::load(&root, limit, &query.filter()),
+                    query,
+                },
                 stash::list(&root).unwrap_or_default(),
                 log,
                 branches::list(&root).unwrap_or_default(),
@@ -611,7 +619,10 @@ impl App {
                 Ok(None),
                 None,
                 None,
-                Ok((Vec::new(), Vec::new())),
+                HistoryRead {
+                    query: self.git.history_query(),
+                    result: Ok((Vec::new(), Vec::new())),
+                },
                 Vec::new(),
                 String::new(),
                 Vec::new(),
@@ -634,10 +645,7 @@ impl App {
                 .git
                 .stash_open
                 .filter(|index| *index < self.git.stashes.len());
-            match history {
-                Ok((rows, branches)) => self.show_history(rows, branches),
-                Err(error) => self.git.history_error = Some(error),
-            }
+            self.take_history(history);
             match result {
                 Ok(status) => {
                     if let (Some(workspace), Some(status)) = (&mut self.workspace, &status) {
@@ -651,7 +659,12 @@ impl App {
                     self.git.status = status;
                     self.git.error = error;
                 }
-                Err(error) => self.git.error = Some(error),
+                Err(error) => {
+                    if let Some(workspace) = &mut self.workspace {
+                        workspace.branch = None;
+                    }
+                    self.git.error = Some(error);
+                }
             }
             self.git_done(done, ctx);
             // A move that failed leaves nothing to undo or to show again.
@@ -710,6 +723,20 @@ impl App {
         }
         self.poll_history_detail(ctx);
         self.poll_side();
+    }
+
+    /// Show the history git listed, unless the person has chosen other commits meanwhile:
+    /// then those are read, and what is on screen does not change twice.
+    fn take_history(&mut self, history: HistoryRead) {
+        if history.query != self.git.history_query() {
+            self.git.wanted = true;
+            return;
+        }
+        self.git.history_loading = false;
+        match history.result {
+            Ok((rows, branches)) => self.show_history(rows, branches),
+            Err(error) => self.git.history_error = Some(error),
+        }
     }
 
     /// Take a freshly loaded history; the author filter offers the authors it holds.
@@ -965,5 +992,43 @@ mod tests {
         assert_eq!(app.git.mark(Path::new(".neruvik/config.json")), Some('U'));
         assert!(app.workspace.as_ref().unwrap().branch.is_some());
         Ok(())
+    }
+
+    #[test]
+    fn commits_read_for_an_earlier_choice_are_not_shown() {
+        let row = |hash: &str| history::Row {
+            commit: history::parse(&format!("{hash}\x1f\x1f\x1fAda\x1f1\x1fNote\x1e"))
+                .pop()
+                .unwrap(),
+            stat: None,
+            column: 0,
+            top: Vec::new(),
+            bottom: Vec::new(),
+            width: 0,
+        };
+        let read = |query: &history::Query, hash: &str| HistoryRead {
+            query: query.clone(),
+            result: Ok((vec![row(hash)], Vec::new())),
+        };
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        let project = app.git.history_query();
+        app.take_history(read(&project, "old"));
+        assert_eq!(app.git.history.len(), 1);
+
+        app.open_file_history(Path::new("a.rs"));
+        assert!(app.git.history.is_empty() && app.git.history_loading);
+        app.git.wanted = false;
+        app.take_history(read(&project, "old"));
+        assert!(
+            app.git.history.is_empty(),
+            "these are not the file's commits"
+        );
+        assert!(app.git.wanted, "the file's commits are still to be read");
+
+        let file = app.git.history_query();
+        app.take_history(read(&file, "new"));
+        assert_eq!(app.git.history[0].commit.hash, "new");
+        assert!(!app.git.history_loading);
     }
 }

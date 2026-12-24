@@ -93,6 +93,8 @@ pub struct Panel {
     mode: String,
     dashboard: dashboard::Dashboard,
     reload_indices: bool,
+    /// The tab clicked while a request was running; it opens right after it.
+    picked_tab: Option<String>,
 }
 
 impl Default for Panel {
@@ -146,6 +148,7 @@ impl Default for Panel {
             mode: String::new(),
             dashboard: dashboard::Dashboard::default(),
             reload_indices: false,
+            picked_tab: None,
         }
     }
 }
@@ -495,12 +498,19 @@ impl App {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 let page = panel.page;
+                let running = matches!(status, neruvik_plugin_host::Status::Running { .. });
+                let picked_tab = &mut panel.picked_tab;
+                if !running {
+                    *picked_tab = None;
+                }
                 let action = panel.navigation.show_with(
                     ui,
                     &client,
                     &status,
                     panel.job.is_some(),
-                    |_, ui, view, enabled| navigation_event(ui, view, page, enabled),
+                    |_, ui, view, ready| {
+                        navigation_event(ui, view, page, (running, ready), picked_tab)
+                    },
                 );
                 if let Some(PluginAction::OpenElasticsearchPage { page: picked }) = action {
                     return (picked != page).then_some(picked);
@@ -746,32 +756,37 @@ impl App {
     }
 }
 
-fn navigation_event(ui: &mut Ui, view: &View, page: Page, enabled: bool) -> Option<Event> {
+/// Draw the tabs. A request may start while a tab is being clicked, so the tabs stay enabled
+/// while the worker is `running`, and the picked one waits until the worker is `ready`.
+fn navigation_event(
+    ui: &mut Ui,
+    view: &View,
+    page: Page,
+    (running, ready): (bool, bool),
+    picked: &mut Option<String>,
+) -> Option<Event> {
     let active = if page == Page::Diagnostics {
         Page::Overview
     } else {
         page
     };
-    let action = ui
-        .horizontal_wrapped(|ui| {
-            let mut action = None;
-            for control in view.sections.iter().flat_map(|section| &section.controls) {
-                let ControlKind::Button { label } = &control.kind else {
-                    continue;
-                };
-                if ui
-                    .add_enabled_ui(enabled, |ui| {
-                        layout::tab(ui, label, active.id() == control.id)
-                    })
-                    .inner
-                    .clicked()
-                {
-                    action = Some(control.id.clone());
-                }
+    ui.horizontal_wrapped(|ui| {
+        for control in view.sections.iter().flat_map(|section| &section.controls) {
+            let ControlKind::Button { label } = &control.kind else {
+                continue;
+            };
+            if ui
+                .add_enabled_ui(running, |ui| {
+                    layout::tab(ui, label, active.id() == control.id)
+                })
+                .inner
+                .clicked()
+            {
+                *picked = Some(control.id.clone());
             }
-            action
-        })
-        .inner?;
+        }
+    });
+    let action = picked.take_if(|_| ready)?;
     Some(Event {
         view: view.id.clone(),
         revision: view.revision,
@@ -936,5 +951,54 @@ mod tests {
             app.elastic_workspace.data["hits"]["hits"][1]["_id"],
             "other-hit"
         );
+    }
+
+    #[test]
+    fn a_tab_clicked_as_a_request_starts_opens_after_it() {
+        use egui_kittest::kittest::Queryable as _;
+        let view = View {
+            id: "navigation".into(),
+            revision: 1,
+            sections: vec![neruvik_plugin_api::ui::Section {
+                id: "tabs".into(),
+                title: String::new(),
+                controls: vec![neruvik_plugin_api::ui::Control {
+                    id: "analysis".into(),
+                    kind: ControlKind::Button {
+                        label: "Query Analysis".into(),
+                    },
+                }],
+            }],
+            outputs: Vec::new(),
+        };
+        // Whether the worker is ready, the tab that waits, and the action that was sent.
+        let state = (true, None, None::<String>);
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, (ready, picked, sent): &mut (bool, Option<String>, Option<String>)| {
+                if let Some(event) =
+                    navigation_event(ui, &view, Page::Indices, (true, *ready), picked)
+                {
+                    *sent = Some(event.action);
+                }
+            },
+            state,
+        );
+        let at = harness.get_by_label("Query Analysis").rect().center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        harness.event(egui::Event::PointerMoved(at));
+        harness.event(button(true));
+        harness.step();
+        harness.state_mut().0 = false;
+        harness.event(button(false));
+        harness.step();
+        assert_eq!(harness.state().2, None, "the request is still running");
+        harness.state_mut().0 = true;
+        harness.step();
+        assert_eq!(harness.state().2.as_deref(), Some("analysis"));
     }
 }

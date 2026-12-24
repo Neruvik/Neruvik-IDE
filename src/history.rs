@@ -198,6 +198,27 @@ impl Period {
     }
 }
 
+/// What the person chose to list in the history. Answers read for another choice are outdated.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Query {
+    pub branch: Option<String>,
+    pub author: Option<String>,
+    pub period: Period,
+    pub file: Option<FileFilter>,
+}
+
+impl Query {
+    /// The filter for git, with the period counted back from now.
+    pub fn filter(&self) -> Filter {
+        Filter {
+            branch: self.branch.clone(),
+            author: self.author.clone(),
+            since: self.period.seconds().map(|seconds| now() - seconds),
+            file: self.file.clone(),
+        }
+    }
+}
+
 /// Which commits the history lists.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Filter {
@@ -658,7 +679,7 @@ impl App {
             });
         if chip.inner {
             self.git.history_file = None;
-            self.reset_history_selection();
+            self.reset_history();
             return true;
         }
         let mut follow = file.follow;
@@ -668,7 +689,7 @@ impl App {
             .changed()
         {
             self.git.history_file = Some(FileFilter { follow, ..file });
-            self.reset_history_selection();
+            self.reset_history();
             refresh = true;
         }
         refresh
@@ -811,15 +832,16 @@ impl App {
             .collect();
         let more = self.git.history.len() >= self.git.history_limit.max(LIMIT);
         if rows.is_empty() {
-            let message = if searching && self.git.loaded {
+            let loaded = self.git.loaded && !self.git.history_loading;
+            let message = if searching && loaded {
                 t!("history.no_match")
-            } else if self.git.loaded {
+            } else if loaded {
                 t!("history.empty")
             } else {
                 t!("history.loading")
             };
             ui.label(RichText::new(message).color(pal().muted));
-            if more && self.git.loaded && ui.button(t!("history.load_older")).clicked() {
+            if more && loaded && ui.button(t!("history.load_older")).clicked() {
                 self.git.history_limit = self.git.history_limit.max(LIMIT) + LIMIT;
                 self.git.wanted = true;
             }
@@ -1034,8 +1056,13 @@ impl App {
         self.git.history_detail_job = Some(receiver);
     }
 
-    /// Forget the selected commit, so the first one of the new list is shown.
-    fn reset_history_selection(&mut self) {
+    /// Forget the listed commits and the selected one, so the first one of the new list is
+    /// shown. The commits of a file and those of the project are different rows: none of the
+    /// old ones may be clicked or selected while the new ones are read.
+    fn reset_history(&mut self) {
+        self.git.history.clear();
+        self.git.history_head_line.clear();
+        self.git.history_loading = true;
         self.git.history_selected = None;
         self.git.history_detail = None;
         self.git.history_detail_job = None;
@@ -1051,7 +1078,7 @@ impl App {
         });
         self.git.history_author = None;
         self.git.history_search.clear();
-        self.reset_history_selection();
+        self.reset_history();
         self.panels.show(Dock::History);
     }
 

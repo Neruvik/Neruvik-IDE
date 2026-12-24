@@ -98,7 +98,7 @@
       "click": "Result"
     },
     {
-      "keys": "Mod+Home"
+      "keys": "ArrowUp ArrowUp ArrowUp ArrowUp ArrowUp ArrowUp ArrowUp ArrowUp Home"
     },
     {
       "keys": "ArrowDown"

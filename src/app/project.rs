@@ -14,14 +14,10 @@ use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
 };
 
-/// What reading the project gives: the indexed files, the tree, the branch, and the contents
-/// of the excluded directories that have been read.
-type Indexed = (
-    Vec<PathBuf>,
-    Tree,
-    Option<String>,
-    BTreeMap<PathBuf, neruvik::Scan>,
-);
+/// What reading the project gives: the indexed files, the tree, and the contents of the
+/// excluded directories that have been read. The branch comes with the Git status, so the
+/// tree never waits for a git command.
+type Indexed = (Vec<PathBuf>, Tree, BTreeMap<PathBuf, neruvik::Scan>);
 
 pub(crate) type Indexing = Receiver<io::Result<Indexed>>;
 
@@ -82,7 +78,7 @@ impl Workspace {
                 for (directory, contents) in &kept {
                     tree.insert_contents(directory, contents);
                 }
-                Ok((scan.files, tree, workspace::git_branch(&root), kept))
+                Ok((scan.files, tree, kept))
             });
             let _ = sender.send(result);
             ctx.request_repaint();
@@ -470,10 +466,9 @@ impl App {
         };
         workspace.indexing = None;
         match result {
-            Ok((files, tree, branch, excluded_contents)) => {
+            Ok((files, tree, excluded_contents)) => {
                 workspace.files = files;
                 workspace.tree = tree;
-                workspace.branch = branch;
                 workspace.excluded_contents = excluded_contents;
                 self.git.wanted = true;
                 self.make = None;
