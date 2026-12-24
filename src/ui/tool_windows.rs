@@ -239,6 +239,9 @@ impl App {
 
     /// Whether a panel has anything to show in this project. An open one always has its icon.
     fn has_icon(&self, panel: Panel) -> bool {
+        if panel == Panel::Agent && self.tools.contains(&crate::tools::Tool::Agent) {
+            return false;
+        }
         let make = || {
             let targets = self.make.as_ref();
             targets.is_some_and(|targets| !targets.is_empty())
