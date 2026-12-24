@@ -5,7 +5,8 @@ use serde_json::json;
 use std::borrow::Cow;
 use std::process::Command;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Engine {
     Claude,
     Codex,
@@ -172,6 +173,17 @@ pub(crate) fn command(
     resume: Option<&str>,
     trust: &trust::Project,
 ) -> Command {
+    command_with(engine, access, root, resume, trust, None)
+}
+
+pub(crate) fn command_with(
+    engine: Engine,
+    access: Access,
+    root: &Path,
+    resume: Option<&str>,
+    trust: &trust::Project,
+    quick: Option<&super::QuickSettings>,
+) -> Command {
     let mut command = workspace::tool(engine.program());
     match engine {
         Engine::Claude => {
@@ -196,6 +208,9 @@ pub(crate) fn command(
                 "--allowedTools",
                 &allowed(access, &trust.agent_allow),
             ]);
+            if let Some(settings) = quick {
+                settings.configure(&mut command, engine);
+            }
             if let Some(id) = resume {
                 command.args(["--resume", id]);
             }
@@ -216,6 +231,9 @@ pub(crate) fn command(
                 sandbox,
                 "--skip-git-repo-check",
             ]);
+            if let Some(settings) = quick {
+                settings.configure(&mut command, engine);
+            }
             if let Some(id) = resume {
                 command.args(["resume", id]);
             }

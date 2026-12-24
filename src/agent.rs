@@ -8,15 +8,17 @@ use std::borrow::Cow;
 mod engine;
 mod fix;
 mod prompts;
+mod quick;
 mod stream;
 mod windows;
 mod work;
 
-pub(crate) use engine::command;
 pub use engine::{Access, ENGINES, Engine, choose};
+pub(crate) use engine::{command, command_with};
 pub use fix::FixLoop;
 pub use prompts::{context, conversation, execute_prompt};
 use prompts::{fix_prompt, meaning_prompt};
+pub(crate) use quick::QuickSettings;
 pub use stream::{extract_json, feed, finish_feed};
 pub use windows::Place;
 
@@ -185,6 +187,18 @@ impl App {
         purpose: Purpose,
         ctx: &Context,
     ) -> bool {
+        self.start_agent_with(label, request, access, purpose, ctx, None)
+    }
+
+    fn start_agent_with(
+        &mut self,
+        label: String,
+        request: String,
+        access: Access,
+        purpose: Purpose,
+        ctx: &Context,
+        once: Option<&QuickSettings>,
+    ) -> bool {
         let Some(workspace) = &self.workspace else {
             return false;
         };
@@ -192,7 +206,14 @@ impl App {
             self.status = t!("agent.busy").into_owned();
             return false;
         }
-        let engine = match choose(&workspace.settings.agent) {
+        let quick = match purpose {
+            Purpose::Explain | Purpose::Meaning(_) => {
+                Some(once.unwrap_or(&self.preferences.quick_agent))
+            }
+            _ => None,
+        };
+        let project = workspace.settings.agent.as_str();
+        let engine = match choose(quick.map_or(project, |settings| settings.client(project))) {
             Ok(engine) => engine,
             Err(error) => {
                 self.status.clone_from(&error);
@@ -241,12 +262,13 @@ impl App {
             asks: Vec::new(),
             answered: false,
         });
-        let command = command(
+        let command = command_with(
             engine,
             access,
             workspace.root(),
             resume.as_deref(),
             &workspace.trust,
+            quick,
         );
         // A new session starts from the project map; a resumed one has it already, and
         // a new map is made from the code alone.

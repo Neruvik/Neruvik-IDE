@@ -20,6 +20,7 @@ pub struct Preferences {
     pub theme: String,
     pub(super) terminal_shell: crate::pty::ShellChoice,
     pub(crate) agent_in_tab: bool,
+    pub(crate) quick_agent: crate::agent::QuickSettings,
     pub navigation_icons_only: bool,
     /// Ask before the window closes, even with nothing unsaved.
     pub confirm_quit: bool,
@@ -139,6 +140,7 @@ impl Default for Preferences {
             window: None,
             tool_windows: crate::tool_windows::Saved::default(),
             agent_in_tab: false,
+            quick_agent: crate::agent::QuickSettings::default(),
             wide_bottom_panel: false,
             language: crate::i18n::Language::System,
             elasticsearch_enabled: true,

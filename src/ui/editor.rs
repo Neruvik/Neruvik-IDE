@@ -1228,7 +1228,14 @@ impl App {
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         inside.set_clip_rect(bar.intersect(ui.clip_rect()));
-        action = toolbar_buttons(&mut inside, atlas, &offered, &crumbs).or(action);
+        action = toolbar_buttons(
+            &mut inside,
+            atlas,
+            &offered,
+            &crumbs,
+            &self.preferences.quick_agent,
+        )
+        .or(action);
         chrome::bottom_border(ui, bar, pal().soft_line);
         if action.is_some() {
             self.focus_pane(pane);
@@ -1237,7 +1244,9 @@ impl App {
         match action {
             Some(ToolbarAction::CallHierarchy) => request = Some(Operation::CallHierarchy),
             Some(ToolbarAction::Attach) => self.attach_editor(ui.ctx(), index),
-            Some(ToolbarAction::Explain) => self.explain_selection(index, ui.ctx()),
+            Some(ToolbarAction::Explain(once)) => {
+                self.explain_selection(index, ui.ctx(), once.as_ref());
+            }
             Some(ToolbarAction::Blame) => self.toggle_blame(),
             Some(ToolbarAction::Compare) => {
                 let path = self.tabs[index].relative.clone();
@@ -2239,7 +2248,7 @@ pub(crate) fn tool_tab_rect_id(tool: tools::Tool) -> egui::Id {
 enum ToolbarAction {
     CallHierarchy,
     Attach,
-    Explain,
+    Explain(Option<crate::agent::QuickSettings>),
     Compare,
     Blame,
     FileHistory,
@@ -2259,17 +2268,22 @@ fn toolbar_room(ui: &Ui, label: &str) -> bool {
 
 /// A flat, muted text button of the editor toolbar.
 fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
+    toolbar_response(ui, label, hint).is_some_and(|button| button.clicked())
+}
+
+fn toolbar_response(ui: &mut Ui, label: &str, hint: &str) -> Option<egui::Response> {
     if !toolbar_room(ui, label) {
-        return false;
+        return None;
     }
-    ui.add(
-        egui::Button::new(RichText::new(label).size(12.5).strong().color(pal().muted))
-            .fill(Color32::TRANSPARENT)
-            .stroke(egui::Stroke::new(1.0, pal().line))
-            .corner_radius(6),
+    Some(
+        ui.add(
+            egui::Button::new(RichText::new(label).size(12.5).strong().color(pal().muted))
+                .fill(Color32::TRANSPARENT)
+                .stroke(egui::Stroke::new(1.0, pal().line))
+                .corner_radius(6),
+        )
+        .on_hover_text(hint),
     )
-    .on_hover_text(hint)
-    .clicked()
 }
 
 /// A toggle of the toolbar: a button that is highlighted while what it shows is on.
@@ -2317,6 +2331,7 @@ fn toolbar_buttons(
     atlas: Option<&egui::TextureHandle>,
     offered: &Offered,
     crumbs: &str,
+    quick: &crate::agent::QuickSettings,
 ) -> Option<ToolbarAction> {
     let mut action = None;
     if let Some(on) = offered.preview {
@@ -2346,13 +2361,17 @@ fn toolbar_buttons(
         action = Some(ToolbarAction::Attach);
     }
     if offered.access != Access::Read
-        && toolbar_text(
+        && let Some(button) = toolbar_response(
             ui,
             &t!("editor.toolbar.explain"),
             &t!("editor.toolbar.explain.tooltip"),
         )
     {
-        action = Some(ToolbarAction::Explain);
+        if let Some(once) = quick.explain_menu(&button) {
+            action = Some(ToolbarAction::Explain(Some(once)));
+        } else if button.clicked() {
+            action = Some(ToolbarAction::Explain(None));
+        }
     }
     if offered.trace
         && toolbar_text(
@@ -3206,7 +3225,13 @@ mod caret_tests {
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let _ = toolbar_buttons(ui, None, &offered, "example.rs");
+                        let _ = toolbar_buttons(
+                            ui,
+                            None,
+                            &offered,
+                            "example.rs",
+                            &crate::agent::QuickSettings::default(),
+                        );
                     });
                 });
             });
@@ -3233,7 +3258,13 @@ mod caret_tests {
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let _ = toolbar_buttons(ui, None, &offered, "example.rs");
+                    let _ = toolbar_buttons(
+                        ui,
+                        None,
+                        &offered,
+                        "example.rs",
+                        &crate::agent::QuickSettings::default(),
+                    );
                 });
             });
         });

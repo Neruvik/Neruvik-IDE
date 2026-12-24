@@ -1,0 +1,30 @@
+{
+  "name": "Explain uses the saved model and overrides effort only once",
+  "feature": "agent.panel",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "preferences": {
+    "quick_agent": {"client": "claude", "model": "sonnet", "effort": "medium"}
+  },
+  "agent": [
+    {"required_args": ["--model=sonnet", "--effort", "high"], "answer": "One-time explanation"},
+    {"required_args": ["--model=sonnet", "--effort", "low"], "answer": "Default explanation"}
+  ],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"keys": "Mod+Comma"},
+    {"click": "Quick agent actions"},
+    {"expect": {"visible": "CLI client"}},
+    {"expect": {"visible": "Reasoning effort"}},
+    {"click": "Low"},
+    {"keys": "Mod+W"},
+    {"right_click": "Explain"},
+    {"expect": {"visible": "Settings for this explanation only"}},
+    {"click": "High"},
+    {"click": "Explain once"},
+    {"expect": {"answer_contains": "One-time explanation"}},
+    {"expect": {"visible": "↑"}},
+    {"click": "Explain"},
+    {"expect": {"answer_contains": "Default explanation"}}
+  ]
+}
