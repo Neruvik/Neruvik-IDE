@@ -426,7 +426,7 @@ impl<'t> TextEdit<'t> {
     }
 
     /// Set the horizontal align of the inner text.
-    #[deprecated = "Use `align` instead"]
+    #[deprecated(since = "0.37.0", note = "Use `align` instead")] // neruvik: clippy wants a version
     #[inline]
     pub fn horizontal_align(mut self, align: Align) -> Self {
         let default_align = default_align(self.multiline);
@@ -435,7 +435,7 @@ impl<'t> TextEdit<'t> {
     }
 
     /// Set the vertical align of the inner text.
-    #[deprecated = "Use `align` instead"]
+    #[deprecated(since = "0.37.0", note = "Use `align` instead")] // neruvik: clippy wants a version
     #[inline]
     pub fn vertical_align(mut self, align: Align) -> Self {
         let default_align = default_align(self.multiline);
