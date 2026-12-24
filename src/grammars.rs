@@ -4,7 +4,7 @@
 //! editor picks the set by the file's extension.
 
 use std::{path::Path, sync::OnceLock};
-use syntect::parsing::{SyntaxDefinition, SyntaxSet, SyntaxSetBuilder};
+use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
 
 /// A `.sublime-syntax` grammar for some file extensions.
 pub(crate) struct Grammar {
@@ -78,4 +78,29 @@ pub(crate) fn set_for<'a>(defaults: &'a SyntaxSet, path: &Path) -> &'a SyntaxSet
         .into_iter()
         .find(|grammar| grammar.matches(path))
         .map_or(defaults, Grammar::set)
+}
+
+/// The grammar named by the first word after a fence, as in `rust,ignore`.
+pub(crate) fn grammar<'a>(
+    defaults: &'a SyntaxSet,
+    fence: &str,
+) -> Option<(&'a SyntaxReference, &'a SyntaxSet)> {
+    let word = fence
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | ':'))
+        .find(|word| !word.is_empty())?;
+    let extension = match word.to_ascii_lowercase().as_str() {
+        "typescript" => "ts".to_owned(),
+        "csharp" => "cs".to_owned(),
+        "shell" | "console" => "sh".to_owned(),
+        other => other.to_owned(),
+    };
+    let file = format!("code.{extension}");
+    let file = Path::new(&file);
+    let set = set_for(defaults, file);
+    let plain = set.find_syntax_plain_text();
+    let syntax = Some(crate::ui::editor::syntax_for(set, file))
+        .filter(|syntax| syntax.name != plain.name)
+        .or_else(|| set.find_syntax_by_token(&extension))
+        .filter(|syntax| syntax.name != plain.name)?;
+    Some((syntax, set))
 }

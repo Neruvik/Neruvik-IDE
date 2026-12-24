@@ -1,9 +1,15 @@
-//! Incremental syntax coloring with a cached laid-out galley.
+//! Incremental syntax coloring that keeps the layout of each line.
 
+#[cfg(test)]
+mod line_tests;
+mod markdown;
+
+use crate::grammars;
 use crate::{
     Color32, FontId, LayoutJob, LinesWithEndings, SyntaxSet, TextFormat, pal, theme::Palette,
 };
 use eframe::egui::{self, text::Galley};
+use markdown::{Element, Fences, Kind, Piece, Pieces};
 use std::{ops::Range, sync::Arc};
 use syntect::{
     highlighting::{HighlightState, Highlighter, RangedHighlightIterator, Theme},
@@ -35,13 +41,47 @@ struct Snapshot {
     doc: bool,
 }
 
+/// A state that the lines before and after a boundary share.
+type State = Option<Arc<Snapshot>>;
+
+fn same_state(a: &State, b: &State) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// A range of the bytes of a line, with its color.
+type Part = (Range<usize>, Color32);
+
 struct Line {
     text: String,
-    before: Snapshot,
-    parts: Vec<(Range<usize>, Color32)>,
+    /// What its colors come from, with the state before it if a grammar goes on from there.
+    pieces: Box<[Piece]>,
+    before: State,
+    /// The state after it, if it has text in a language with a grammar.
+    after: State,
+    parts: Vec<Part>,
     runs: Vec<MapRun>,
     /// Byte ranges of the line inside a string or a comment.
     inert: Vec<Range<usize>>,
+    /// The gaps in the line, by the characters before them.
+    gaps: Vec<(usize, f32)>,
+    laid_out: Option<LaidOutLine>,
+}
+
+/// The layout of a line, without the line break unless it ends the text.
+struct LaidOutLine {
+    place: Place,
+    galley: Arc<Galley>,
+}
+
+/// Whether a line is at an end of the text, where egui lays it out in another way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Place {
+    first: bool,
+    last: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,10 +93,10 @@ pub(crate) struct MapRun {
 
 #[derive(Default)]
 pub(crate) struct Highlight {
-    job: LayoutJob,
+    /// The whole text, shared with the galley.
+    job: Arc<LayoutJob>,
     pub(super) rows: Vec<Vec<MapRun>>,
     lines: Vec<Line>,
-    end: Option<Snapshot>,
     font: FontId,
     row_height: f32,
     gaps: Vec<(usize, f32)>,
@@ -70,11 +110,22 @@ pub(crate) struct Highlight {
     /// The id of the palette the colors are from.
     palette: &'static str,
     laid_out: Option<LaidOut>,
+    #[cfg(test)]
+    work: Work,
 }
 
-/// The last layout, and what tells that it can still be drawn.
+/// How much was done since the start, for tests of what an edit costs.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Work {
+    colored: usize,
+    laid_out: usize,
+}
+
+/// The last layout, and what tells that the layouts of the lines can still be used.
 struct LaidOut {
-    galley: Arc<Galley>,
+    /// None once the text or something else that the layout depends on changed.
+    galley: Option<Arc<Galley>>,
     scale: f32,
     probe: Arc<Galley>,
 }
@@ -99,19 +150,76 @@ impl Highlight {
         self.update_if_changed(text, source);
         let scale = ui.ctx().pixels_per_point();
         let probe = atlas_probe(ui);
-        if let Some(last) = &self.laid_out
-            && last.scale.to_bits() == scale.to_bits()
-            && Arc::ptr_eq(&last.probe, &probe)
-        {
-            return Arc::clone(&last.galley);
+        match &self.laid_out {
+            Some(last)
+                if last.scale.to_bits() == scale.to_bits() && Arc::ptr_eq(&last.probe, &probe) =>
+            {
+                if let Some(galley) = &last.galley {
+                    return Arc::clone(galley);
+                }
+            }
+            _ => self.forget_layouts(),
         }
-        let galley = ui.fonts_mut(|fonts| fonts.layout_job(self.job.clone()));
+        let galley = self.lay_out(ui, scale);
         self.laid_out = Some(LaidOut {
-            galley: Arc::clone(&galley),
+            galley: Some(Arc::clone(&galley)),
             scale,
             probe,
         });
         galley
+    }
+
+    /// Lays out the lines that have no layout and joins all of them. The result is what egui
+    /// makes of the whole text, but egui forgets the lines once nobody asks for them.
+    fn lay_out(&mut self, ui: &egui::Ui, scale: f32) -> Arc<Galley> {
+        if self.lines.is_empty() {
+            return ui.fonts_mut(|fonts| fonts.layout_job((*self.job).clone()));
+        }
+        let count = self.lines.len();
+        // A joined galley needs the rows of a line, not its text, which would be kept twice.
+        let no_text = Arc::new(LayoutJob::default());
+        let mut galleys = Vec::with_capacity(count);
+        for (index, line) in self.lines.iter_mut().enumerate() {
+            let place = Place {
+                first: index == 0,
+                last: index + 1 == count,
+            };
+            if let Some(kept) = &line.laid_out
+                && kept.place == place
+            {
+                galleys.push(Arc::clone(&kept.galley));
+                continue;
+            }
+            let job = line.job(
+                place,
+                &self.font,
+                (self.row_height, self.job.wrap.max_width),
+            );
+            let mut galley = Arc::unwrap_or_clone(ui.fonts_mut(|fonts| fonts.layout_job(job)));
+            galley.job = Arc::clone(&no_text);
+            let galley = Arc::new(galley);
+            galleys.push(Arc::clone(&galley));
+            line.laid_out = Some(LaidOutLine { place, galley });
+            #[cfg(test)]
+            {
+                self.work.laid_out += 1;
+            }
+        }
+        Arc::new(Galley::concat(Arc::clone(&self.job), &galleys, scale))
+    }
+
+    /// Lays out every line again, as none looks the way it did.
+    fn forget_layouts(&mut self) {
+        for line in &mut self.lines {
+            line.laid_out = None;
+        }
+    }
+
+    /// Joins the lines again.
+    fn forget_galley(&mut self) {
+        if let Some(last) = &mut self.laid_out {
+            last.galley = None;
+        }
     }
 
     /// Colors the text again only when it differs from what was colored last.
@@ -120,83 +228,78 @@ impl Highlight {
     }
 
     fn update_in(&mut self, text: &str, source: &Source<'_>, palette: &'static Palette) {
+        let resized =
+            self.font != *source.font || self.row_height.to_bits() != source.row_height.to_bits();
         if self.palette != palette.id {
             // No line keeps its colors.
             self.palette = palette.id;
             self.lines.clear();
-            self.end = None;
             self.update(text, source, palette);
-        } else if self.job.text != text
-            || self.font != *source.font
-            || self.row_height.to_bits() != source.row_height.to_bits()
-            || self.gaps != source.gaps
-        {
+        } else if self.job.text != text || resized || self.gaps != source.gaps {
             self.update(text, source, palette);
-        } else if self.wrap.to_bits() != source.wrap.to_bits() {
+        }
+        let rewrapped = self.wrap.to_bits() != source.wrap.to_bits();
+        if rewrapped {
             // Only the layout changes, as while a window is resized: the colored pieces stay.
             self.wrap = source.wrap;
-            self.job.wrap.max_width = source.wrap;
-            self.laid_out = None;
+            Arc::make_mut(&mut self.job).wrap.max_width = wrap_width(source.wrap);
+            self.forget_galley();
+        }
+        if resized || rewrapped {
+            self.forget_layouts();
         }
     }
 
-    /// Re-colors from the first changed line until the parser state matches
-    /// the one stored before the same (unchanged) line.
+    /// Colors the lines that an edit changed. A line stays as it is if its text, the elements
+    /// in it and the state of the grammar before it are the same.
     fn update(&mut self, text: &str, source: &Source<'_>, palette: &Palette) {
-        self.laid_out = None;
+        self.forget_galley();
         self.revision += 1;
         let new_lines: Vec<&str> = LinesWithEndings::from(text).collect();
-        let old = std::mem::take(&mut self.lines);
-        let (old_len, new_len) = (old.len(), new_lines.len());
-        let shared = old_len.min(new_len);
-        let prefix = old
+        let mut painter = Painter::new(source, palette);
+        let pieces = painter.languages.pieces(text, &new_lines, Fences::Colored);
+        let mut head = std::mem::take(&mut self.lines);
+        let (old_len, new_len) = (head.len(), new_lines.len());
+        let prefix = head
             .iter()
             .zip(&new_lines)
             .take_while(|(old, new)| old.text == **new)
             .count();
-        let suffix = old
+        let suffix = head
             .iter()
             .rev()
             .zip(new_lines.iter().rev())
-            .take(shared - prefix)
+            .take(old_len.min(new_len) - prefix)
             .take_while(|(old, new)| old.text == **new)
             .count();
-        let highlighter = Highlighter::new(source.theme);
-        let mut head = old;
-        let mut tail = head.split_off(prefix);
-        let mut state = tail
-            .first()
-            .map(|line| line.before.clone())
-            .or_else(|| self.end.clone())
-            .unwrap_or_else(|| Snapshot {
-                parse: ParseState::new(source.syntax),
-                color: HighlightState::new(&highlighter, ScopeStack::new()),
-                scopes: ScopeStack::new(),
-                doc: false,
-            });
-        let mut converged = false;
-        for (index, text) in new_lines.iter().enumerate().skip(prefix) {
-            if index + suffix >= new_len {
-                let old_index = index + old_len - new_len;
-                if tail[old_index - prefix].before == state {
-                    head.extend(tail.drain(old_index - prefix..));
-                    converged = true;
-                    break;
+        let tail = head.split_off(old_len - suffix);
+        head.truncate(prefix);
+        // The line with the same text for each new one, if there is one.
+        let old_lines = head
+            .into_iter()
+            .map(Some)
+            .chain((prefix + suffix..new_len).map(|_| None))
+            .chain(tail.into_iter().map(Some));
+        let mut state = None;
+        self.lines.reserve(new_len);
+        for ((text, pieces), old) in new_lines.into_iter().zip(pieces.lines()).zip(old_lines) {
+            let goes_on = pieces
+                .iter()
+                .any(|piece| matches!(piece.kind, Kind::Embedded { starts: false, .. }));
+            let before = if goes_on { state.clone() } else { None };
+            let kept = old.filter(|old| *old.pieces == *pieces && same_state(&old.before, &before));
+            let line = kept.unwrap_or_else(|| {
+                #[cfg(test)]
+                {
+                    self.work.colored += 1;
                 }
+                painter.line(text, pieces, before)
+            });
+            if line.after.is_some() {
+                state.clone_from(&line.after);
             }
-            let before = state.clone();
-            head.push(color_line(
-                text,
-                before,
-                &mut state,
-                &highlighter,
-                (source, palette),
-            ));
+            self.lines.push(line);
         }
-        if !converged {
-            self.end = Some(state);
-        }
-        self.lines = head;
         self.rebuild(source);
     }
 
@@ -223,10 +326,10 @@ impl Highlight {
     }
 
     fn rebuild(&mut self, source: &Source<'_>) {
-        self.job = LayoutJob {
+        let mut job = LayoutJob {
             first_row_min_height: source.row_height,
             wrap: egui::text::TextWrapping {
-                max_width: source.wrap,
+                max_width: wrap_width(source.wrap),
                 ..Default::default()
             },
             ..Default::default()
@@ -237,10 +340,10 @@ impl Highlight {
         self.wrap = source.wrap;
         self.rows.clear();
         self.inert.clear();
-        // The gaps are ordered by offset, like the pieces: walk both together.
+        // The gaps are ordered by offset, like the lines: walk both together.
         let mut gaps = source.gaps.iter().peekable();
         let mut offset = 0;
-        for line in &self.lines {
+        for line in &mut self.lines {
             for range in &line.inert {
                 let start = offset + line.text[..range.start].chars().count();
                 let end = start + line.text[range.clone()].chars().count();
@@ -249,63 +352,276 @@ impl Highlight {
                     _ => self.inert.push(start..end),
                 }
             }
-            for (range, color) in &line.parts {
-                let piece = &line.text[range.clone()];
-                let format = TextFormat {
-                    font_id: source.font.clone(),
-                    line_height: Some(source.row_height),
-                    color: *color,
-                    ..Default::default()
-                };
-                let length = piece.chars().count();
-                let (mut from, mut space) = (0, 0.0);
-                while let Some(&(at, width)) = gaps.next_if(|(at, _)| *at < offset + length) {
-                    let Some(at) = at.checked_sub(offset) else {
-                        continue;
-                    };
-                    let split = piece
-                        .char_indices()
-                        .nth(at)
-                        .map_or(piece.len(), |(byte, _)| byte);
-                    self.job.append(&piece[from..split], space, format.clone());
-                    (from, space) = (split, width);
+            let next = offset + line.text.chars().count();
+            let mut own = Vec::new();
+            while let Some(&(at, width)) = gaps.next_if(|(at, _)| *at < next) {
+                if let Some(at) = at.checked_sub(offset) {
+                    own.push((at, width));
                 }
-                self.job.append(&piece[from..], space, format);
-                offset += length;
             }
+            if line.gaps != own {
+                line.gaps = own;
+                line.laid_out = None;
+            }
+            line.append_to(&mut job, line.text.len(), (source.font, source.row_height));
             self.rows.push(line.runs.clone());
+            offset = next;
         }
+        self.job = Arc::new(job);
     }
 }
 
-/// Colors one line and advances `state` past it.
-fn color_line(
-    text: &str,
-    before: Snapshot,
-    state: &mut Snapshot,
-    highlighter: &Highlighter<'_>,
-    (source, palette): (&Source<'_>, &Palette),
-) -> Line {
-    let mut inert = Vec::new();
-    let colored = match state.parse.parse_line(text, source.syntax_set) {
-        Ok(ops) => {
-            let zones = zones(text, &ops, &mut state.scopes, &mut state.doc);
-            inert = zones.inert;
-            let colored = RangedHighlightIterator::new(&mut state.color, &ops, text, highlighter)
-                .map(|(style, _, range)| (range, syntax_color(style.foreground, palette)))
-                .collect::<Vec<_>>();
-            // The PHP grammar sees a doc comment only when its first line ends at `/**`.
-            if source.syntax.name == "PHP" {
-                color_tags(colored, &tags(text, &zones.doc), (highlighter, palette))
-            } else {
+/// The width that egui wraps at when it is asked for this one.
+fn wrap_width(width: f32) -> f32 {
+    width.round()
+}
+
+impl Line {
+    /// Adds the line up to the byte `end` in its colors, with its gaps.
+    fn append_to(&self, job: &mut LayoutJob, end: usize, (font, row_height): (&FontId, f32)) {
+        let mut gaps = self.gaps.iter().peekable();
+        let mut offset = 0;
+        for (range, color) in &self.parts {
+            let piece = &self.text[range.clone()];
+            let format = TextFormat {
+                font_id: font.clone(),
+                line_height: Some(row_height),
+                color: *color,
+                ..Default::default()
+            };
+            // A part after the end is added empty: it can have a gap, and a line without any
+            // part would have no height.
+            let shown = |from: usize, to: usize| {
+                &self.text[(range.start + from).min(end)..(range.start + to).min(end)]
+            };
+            let length = piece.chars().count();
+            let (mut from, mut space) = (0, 0.0);
+            while let Some(&(at, width)) = gaps.next_if(|(at, _)| *at < offset + length) {
+                let split = piece
+                    .char_indices()
+                    .nth(at - offset)
+                    .map_or(piece.len(), |(byte, _)| byte);
+                job.append(shown(from, split), space, format.clone());
+                (from, space) = (split, width);
+            }
+            job.append(shown(from, piece.len()), space, format);
+            offset += length;
+        }
+    }
+
+    /// The job for the line alone, cut as egui cuts a text into paragraphs: only the last one
+    /// has its line break, and only the first one a minimum height.
+    fn job(&self, place: Place, font: &FontId, (row_height, wrap): (f32, f32)) -> LayoutJob {
+        let mut job = LayoutJob {
+            first_row_min_height: if place.first { row_height } else { 0.0 },
+            wrap: egui::text::TextWrapping {
+                max_width: wrap,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let end = if place.last {
+            self.text.len()
+        } else {
+            self.text.trim_end_matches('\n').len()
+        };
+        self.append_to(&mut job, end, (font, row_height));
+        job
+    }
+}
+
+/// The grammars that a text needs.
+struct Languages<'a> {
+    /// The language of the text itself.
+    syntax: &'a SyntaxReference,
+    set: &'a SyntaxSet,
+    html: Option<Scope>,
+    known: Vec<(Scope, &'a SyntaxReference, &'a SyntaxSet)>,
+    /// The language of each fence that was looked up.
+    fences: Vec<(String, Option<Scope>)>,
+}
+
+impl<'a> Languages<'a> {
+    fn new(syntax: &'a SyntaxReference, set: &'a SyntaxSet) -> Self {
+        let html = set.find_syntax_by_name("HTML");
+        let known = std::iter::once(syntax).chain(html);
+        Self {
+            syntax,
+            set,
+            html: html.map(|syntax| syntax.scope),
+            known: known.map(|syntax| (syntax.scope, syntax, set)).collect(),
+            fences: Vec::new(),
+        }
+    }
+
+    /// What the parts of the text are. `lines` are the lines of `text`.
+    fn pieces(&mut self, text: &str, lines: &[&str], fences: Fences) -> Pieces {
+        if is_markdown(self.syntax) {
+            Pieces::of(text, self, fences)
+        } else {
+            Pieces::of_code(lines.iter().copied(), self.syntax.scope)
+        }
+    }
+
+    fn html(&self) -> Option<Scope> {
+        self.html
+    }
+
+    fn of_fence(&mut self, fence: &str) -> Option<Scope> {
+        if let Some((_, language)) = self.fences.iter().find(|(known, _)| known == fence) {
+            return *language;
+        }
+        let language = grammars::grammar(self.set, fence).map(|(syntax, set)| {
+            if self.find(syntax.scope).is_none() {
+                self.known.push((syntax.scope, syntax, set));
+            }
+            syntax.scope
+        });
+        self.fences.push((fence.to_owned(), language));
+        language
+    }
+
+    fn is_markdown(&self, language: Scope) -> bool {
+        self.find(language)
+            .is_some_and(|(syntax, _)| is_markdown(syntax))
+    }
+
+    fn find(&self, language: Scope) -> Option<(&'a SyntaxReference, &'a SyntaxSet)> {
+        self.known
+            .iter()
+            .find(|(scope, ..)| *scope == language)
+            .map(|(_, syntax, set)| (*syntax, *set))
+    }
+}
+
+fn is_markdown(syntax: &SyntaxReference) -> bool {
+    syntax.name == "Markdown"
+}
+
+/// Gives lines their colors.
+struct Painter<'a> {
+    languages: Languages<'a>,
+    highlighter: Highlighter<'a>,
+    palette: &'a Palette,
+    /// The color of each of [`Element::ALL`].
+    elements: [Color32; Element::ALL.len()],
+}
+
+impl<'a> Painter<'a> {
+    fn new(source: &Source<'a>, palette: &'a Palette) -> Self {
+        Self::with((source.syntax, source.syntax_set, source.theme), palette)
+    }
+
+    fn with(
+        (syntax, set, theme): (&'a SyntaxReference, &'a SyntaxSet, &'a Theme),
+        palette: &'a Palette,
+    ) -> Self {
+        let highlighter = Highlighter::new(theme);
+        let elements = Element::ALL.map(|element| {
+            let style = highlighter.style_for_stack(element.scopes().as_slice());
+            syntax_color(style.foreground, palette)
+        });
+        Self {
+            languages: Languages::new(syntax, set),
+            highlighter,
+            palette,
+            elements,
+        }
+    }
+
+    fn line(&self, text: &str, pieces: &[Piece], before: State) -> Line {
+        let mut parts = Vec::with_capacity(pieces.len());
+        let mut inert = Vec::new();
+        let mut state = before.as_deref().cloned();
+        let mut embeds = false;
+        for piece in pieces {
+            let (language, within, starts) = match piece.kind {
+                Kind::Element(element) => {
+                    parts.push((piece.range.clone(), self.elements[element as usize]));
+                    continue;
+                }
+                Kind::Embedded {
+                    language,
+                    within,
+                    starts,
+                } => (language, within, starts),
+            };
+            let Some((syntax, set)) = self.languages.find(language) else {
+                parts.push((piece.range.clone(), self.palette.muted));
+                continue;
+            };
+            embeds = true;
+            if starts {
+                state = None;
+            }
+            let state = state.get_or_insert_with(|| self.start(syntax, within));
+            let start = piece.range.start;
+            let (colored, quiet) = self.code(&text[piece.range.clone()], (syntax, set), state);
+            let shift = |range: Range<usize>| start + range.start..start + range.end;
+            parts.extend(
                 colored
+                    .into_iter()
+                    .map(|(range, color)| (shift(range), color)),
+            );
+            for range in quiet {
+                extend(&mut inert, shift(range));
             }
         }
-        Err(_) => vec![(0..text.len(), palette.muted)],
-    };
+        Line {
+            text: text.to_owned(),
+            pieces: pieces.into(),
+            before,
+            after: state.filter(|_| embeds).map(Arc::new),
+            runs: runs(text, &parts),
+            parts,
+            inert,
+            gaps: Vec::new(),
+            laid_out: None,
+        }
+    }
+
+    /// The state at the start of a text in a language.
+    fn start(&self, syntax: &SyntaxReference, within: Option<Element>) -> Snapshot {
+        let around = within.map_or_else(ScopeStack::new, Element::scopes);
+        Snapshot {
+            parse: ParseState::new(syntax),
+            color: HighlightState::new(&self.highlighter, around),
+            scopes: ScopeStack::new(),
+            doc: false,
+        }
+    }
+
+    /// The colors of a line of code, or a part of one, and where it is inside a string or a
+    /// comment. Advances `state` past it.
+    fn code(
+        &self,
+        text: &str,
+        (syntax, set): (&SyntaxReference, &SyntaxSet),
+        state: &mut Snapshot,
+    ) -> (Vec<Part>, Vec<Range<usize>>) {
+        let Ok(ops) = state.parse.parse_line(text, set) else {
+            return (vec![(0..text.len(), self.palette.muted)], Vec::new());
+        };
+        let zones = zones(text, &ops, &mut state.scopes, &mut state.doc);
+        let colored = RangedHighlightIterator::new(&mut state.color, &ops, text, &self.highlighter)
+            .map(|(style, _, range)| (range, syntax_color(style.foreground, self.palette)))
+            .collect::<Vec<_>>();
+        // The PHP grammar sees a doc comment only when its first line ends at `/**`.
+        let colored = if syntax.name == "PHP" {
+            let tags = tags(text, &zones.doc);
+            color_tags(colored, &tags, (&self.highlighter, self.palette))
+        } else {
+            colored
+        };
+        (colored, zones.inert)
+    }
+}
+
+/// The colored parts of a line as the minimap draws them.
+fn runs(text: &str, parts: &[Part]) -> Vec<MapRun> {
     let mut runs = Vec::new();
     let mut column = 0;
-    for (range, color) in &colored {
+    for (range, color) in parts {
         let part = &text[range.clone()];
         if column < 112 && !part.trim().is_empty() {
             let lead = part.chars().take_while(|c| c.is_whitespace()).count();
@@ -317,13 +633,7 @@ fn color_line(
         }
         column += part.chars().count();
     }
-    Line {
-        text: text.to_owned(),
-        before,
-        parts: colored,
-        runs,
-        inert,
-    }
+    runs
 }
 
 /// Where a line is not code.
@@ -435,10 +745,10 @@ fn tag_color(highlighter: &Highlighter<'_>, palette: &Palette) -> Color32 {
 
 /// Splits the colored pieces so that each tag has the theme's color for one.
 fn color_tags(
-    parts: Vec<(Range<usize>, Color32)>,
+    parts: Vec<Part>,
     tags: &[Range<usize>],
     (highlighter, palette): (&Highlighter<'_>, &Palette),
-) -> Vec<(Range<usize>, Color32)> {
+) -> Vec<Part> {
     if tags.is_empty() {
         return parts;
     }
@@ -469,46 +779,87 @@ fn color_tags(
 /// whole text is colored at once, so it is meant for a few hundred kilobytes.
 pub(crate) fn colored_lines(
     text: &str,
-    (syntax, set, theme): (&SyntaxReference, &SyntaxSet, &Theme),
-    (size, indent): (f32, f32),
+    grammar: (&SyntaxReference, &SyntaxSet, &Theme),
+    look: (f32, f32),
 ) -> Vec<LayoutJob> {
+    if is_markdown(grammar.0) {
+        return markdown_lines(text, grammar, look, Fences::Colored);
+    }
+    let (syntax, set, theme) = grammar;
     let palette = pal();
     let mut highlighter = syntect::easy::HighlightLines::new(syntax, theme);
     LinesWithEndings::from(text)
         .map(|line| {
-            let mut job = LayoutJob::default();
-            let mut indent = indent;
             let tokens = highlighter
                 .highlight_line(line, set)
                 .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), line)]);
-            for (style, token) in tokens {
-                let token = token.trim_end_matches(['\n', '\r']);
-                if token.is_empty() {
-                    continue;
-                }
-                job.append(
-                    token,
-                    std::mem::take(&mut indent),
-                    TextFormat {
-                        font_id: FontId::monospace(size),
-                        color: syntax_color(style.foreground, palette),
-                        ..TextFormat::default()
-                    },
-                );
-            }
-            job
+            let tokens = tokens
+                .into_iter()
+                .map(|(style, token)| (token, syntax_color(style.foreground, palette)));
+            line_job(tokens, look)
         })
         .collect()
 }
 
-/// The whole `text` laid out as one piece, colored like [`colored_lines`].
+/// [`colored_lines`] for Markdown.
+fn markdown_lines(
+    text: &str,
+    grammar: (&SyntaxReference, &SyntaxSet, &Theme),
+    look: (f32, f32),
+    fences: Fences,
+) -> Vec<LayoutJob> {
+    let mut painter = Painter::with(grammar, pal());
+    let pieces = painter.languages.pieces(text, &[], fences);
+    let mut state = None;
+    LinesWithEndings::from(text)
+        .zip(pieces.lines())
+        .map(|(text, pieces)| {
+            let line = painter.line(text, pieces, state.take());
+            state.clone_from(&line.after);
+            let parts = line.parts.iter();
+            line_job(
+                parts.map(|(range, color)| (&text[range.clone()], *color)),
+                look,
+            )
+        })
+        .collect()
+}
+
+/// A line without its ending, its first token set in by `indent`.
+fn line_job<'t>(
+    tokens: impl Iterator<Item = (&'t str, Color32)>,
+    (size, mut indent): (f32, f32),
+) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    for (token, color) in tokens {
+        let token = token.trim_end_matches(['\n', '\r']);
+        if token.is_empty() {
+            continue;
+        }
+        let format = TextFormat {
+            font_id: FontId::monospace(size),
+            color,
+            ..TextFormat::default()
+        };
+        job.append(token, std::mem::take(&mut indent), format);
+    }
+    job
+}
+
+/// The whole `text` laid out as one piece, colored like [`colored_lines`]. Fences in Markdown
+/// have one color, as the text is fenced code itself.
 pub(crate) fn colored_text(
     text: &str,
     grammar: (&SyntaxReference, &SyntaxSet, &Theme),
     size: f32,
 ) -> LayoutJob {
+    let lines = if is_markdown(grammar.0) {
+        markdown_lines(text, grammar, (size, 0.0), Fences::Plain)
+    } else {
+        colored_lines(text, grammar, (size, 0.0))
+    };
     let mut whole = LayoutJob::default();
-    for (index, line) in colored_lines(text, grammar, (size, 0.0)).iter().enumerate() {
+    for (index, line) in lines.iter().enumerate() {
         if index > 0 {
             whole.append(
                 "\n",
@@ -709,7 +1060,7 @@ mod tests {
             let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 ui.label(before);
                 let galley = highlight.galley(ui, "let code = 1;\n", &source);
-                let job = highlight.job.clone();
+                let job = (*highlight.job).clone();
                 let fresh = ui.fonts_mut(|fonts| fonts.layout_job(job));
                 assert_eq!(glyphs(&galley), glyphs(&fresh), "after {before:?}");
                 drawn = Some(galley);
@@ -865,7 +1216,7 @@ mod tests {
         let mut highlight = rust_highlight("f(a)\n", f32::INFINITY);
         let pair = highlight.bracket_pair(1);
         assert_eq!(pair, Some(crate::brackets::Pair { at: 1, mate: 3 }));
-        highlight.job.text = "zzzz".into();
+        Arc::make_mut(&mut highlight.job).text = "zzzz".into();
         assert_eq!(highlight.bracket_pair(1), pair, "served from the cache");
         assert_eq!(
             highlight.bracket_pair(2),

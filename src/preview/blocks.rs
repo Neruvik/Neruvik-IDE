@@ -1,21 +1,27 @@
-//! The blocks of a rendered Markdown file. Only those in view are laid out, and an edit lays
-//! out again only the ones it changed, so a long file costs no more than a short one.
+//! The blocks of a rendered Markdown file. Those in view are laid out first and the others over
+//! the next frames, and an edit lays out again only the ones it changed, so a long file costs no
+//! more than a short one.
+
+#[cfg(test)]
+mod scroll_tests;
+mod scrolling;
 
 use super::pictures::{self, Files, Pictures};
 use super::rich::{self, Content, Image, Paragraph};
 use crate::documentation::{self, Part};
+use crate::grammars::grammar;
 use crate::panes::PaneId;
 use crate::{Ui, pal};
 use egui::text::LayoutJob;
 use egui::{FontId, Rect, TextBuffer, TextFormat, TextStyle};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Parser, Tag, TagEnd};
+use scrolling::{Anchor, Height, View};
 use std::collections::BTreeSet;
 use std::ops::Range;
-use std::path::Path;
 use std::rc::Rc;
 use syntect::highlighting::Theme;
-use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::parsing::SyntaxSet;
 
 /// The room between two blocks, as the viewer leaves it between paragraphs.
 const GAP: f32 = 17.0;
@@ -26,14 +32,18 @@ const COPY_SIZE: f32 = 18.0;
 /// The room between the parts of a block.
 const SPACING: f32 = 6.0;
 
+/// How much of the text out of view is laid out in a frame, in bytes. It takes a few
+/// milliseconds, and half a second for the largest files.
+const MEASURED_PER_FRAME: usize = 16 * 1024;
+
 /// A text made ready to be drawn, for as long as it stays the same.
 #[derive(Default)]
 pub(crate) struct Prepared {
     text: String,
     blocks: Vec<Block>,
     look: Look,
-    /// The width of each pane that the heights of the blocks were measured for.
-    widths: Vec<(PaneId, f32)>,
+    /// What each pane shows.
+    views: Vec<View>,
     pictures: Pictures,
 }
 
@@ -41,6 +51,7 @@ pub(crate) struct Prepared {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Look {
     palette: &'static str,
+    text_size: f32,
     code_size: f32,
     pixels_per_point: f32,
 }
@@ -57,8 +68,8 @@ struct Block {
     /// None if there is nothing to show, for example a comment on a link.
     shown: Option<Kind>,
     code: Vec<Code>,
-    /// Its height in each pane where it was laid out.
-    heights: Vec<(PaneId, f32)>,
+    /// Its height in each pane that shows it, as far as it is known.
+    heights: Vec<Height>,
 }
 
 /// How a block is drawn.
@@ -153,13 +164,6 @@ impl Block {
             }
             None => {}
         }
-    }
-
-    fn height(&self, pane: PaneId) -> Option<f32> {
-        self.heights
-            .iter()
-            .find(|(id, _)| *id == pane)
-            .map(|(_, height)| *height)
     }
 }
 
@@ -266,20 +270,28 @@ impl Prepared {
             .take_while(|(block, source)| block.source == **source)
             .count();
         let kept = old.split_off(old.len() - after);
-        old.truncate(before);
-        let changed = before..sources.len() - after;
-        old.extend(
-            sources
-                .into_iter()
-                .skip(changed.start)
-                .take(changed.len())
-                .map(Block::new),
-        );
+        let replaced = old.split_off(before);
+        let new = sources.len() - after - before;
+        for view in &mut self.views {
+            view.follow(&(before..before + replaced.len()), new);
+        }
+        // A block that was edited is probably about as high as it was.
+        let edited = replaced.len() == new;
+        let mut heights = replaced.into_iter().map(|block| block.heights);
+        old.extend(sources.into_iter().skip(before).take(new).map(|source| {
+            let mut block = Block::new(source);
+            if edited && let Some(heights) = heights.next() {
+                block.heights = heights;
+                block.doubt_heights();
+            }
+            block
+        }));
         old.extend(kept);
         self.blocks = old;
     }
 
-    /// Draws the blocks in view, and measures those that were not laid out in this pane yet.
+    /// Draws the blocks in view, and measures some of those that were not laid out in this pane
+    /// yet.
     pub(super) fn draw(
         &mut self,
         ui: &mut Ui,
@@ -287,83 +299,161 @@ impl Prepared {
         pane: PaneId,
         (colors, files): (&Colors<'_>, Files<'_>),
     ) {
+        let width = ui.available_width();
+        self.follow_changes(ui, (pane, width), files);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let clip = ui.clip_rect().y_range();
+        let fixed = self.view(pane).fixed;
+        let mut shown = Vec::new();
+        let mut disturbed = false;
+        // The blocks to measure, with the place to do it.
+        let mut unknown = Vec::new();
+        let mut last_in_view = 0;
+        // Where the last block ends, from the top of the first one.
+        let mut end = 0.0;
+        let mut gap = 0.0;
+        for (index, block) in self.blocks.iter_mut().enumerate() {
+            if block.shown.is_none() {
+                continue;
+            }
+            ui.add_space(gap);
+            end += gap;
+            gap = GAP;
+            let top = ui.cursor().top();
+            let known = block.height_or_guess((pane, width), self.look.text_size);
+            if !clip.intersects(egui::Rangef::new(top, top + known.points)) {
+                if !known.measured {
+                    unknown.push((index, top));
+                }
+                ui.allocate_space(egui::vec2(width, known.points));
+                end += known.points;
+                continue;
+            }
+            let colored = block.colored(colors, self.look.code_size);
+            let drawn = ui.push_id(index, |ui| {
+                block.draw(ui, cache, colored, (&self.pictures, files));
+            });
+            let place = drawn.response.rect;
+            if clip.intersects(place.y_range()) {
+                for image in block.images() {
+                    self.pictures.want(ui.ctx(), files, &image.address);
+                }
+                shown.push(Anchor {
+                    block: index,
+                    top: end,
+                    height: place.height(),
+                });
+            }
+            last_in_view = index;
+            end += place.height();
+            // What follows a block that came from above is no longer where it was.
+            disturbed |= fixed.is_some_and(|fixed| index < fixed.block)
+                && (place.height() - known.points).abs() > 0.5;
+            block.set_height(Height {
+                pane,
+                points: place.height(),
+                measured: true,
+            });
+        }
+        let view = self.view(pane);
+        view.total = end;
+        if disturbed {
+            view.held = view.fixed;
+            ui.ctx().request_discard("a block came into view");
+            ui.ctx().request_repaint();
+        } else {
+            view.shown = shown;
+        }
+        // What comes next when the person reads on goes first.
+        let after = unknown.partition_point(|(index, _)| *index < last_in_view);
+        unknown.rotate_left(after);
+        self.measure(ui, cache, pane, (&unknown, files));
+    }
+
+    /// Takes over what the heights depend on: the look, the width and the pictures.
+    fn follow_changes(&mut self, ui: &Ui, (pane, width): (PaneId, f32), files: Files<'_>) {
         let look = Look {
             palette: pal().id,
+            text_size: TextStyle::Body.resolve(ui.style()).size,
             code_size: TextStyle::Monospace.resolve(ui.style()).size,
             pixels_per_point: ui.ctx().pixels_per_point(),
         };
         if self.look != look {
             self.look = look;
-            self.widths.clear();
-            for code in self.blocks.iter_mut().flat_map(|block| &mut block.code) {
-                code.colored = None;
+            for block in &mut self.blocks {
+                block.doubt_heights();
+                for code in &mut block.code {
+                    code.colored = None;
+                }
             }
         }
-        self.measure_for(pane, ui.available_width());
+        let view = self.view(pane);
+        if (view.width - width).abs() >= 0.5 {
+            view.width = width;
+            for height in self.blocks.iter_mut().flat_map(|block| &mut block.heights) {
+                height.measured &= height.pane != pane;
+            }
+        }
         if let Some(arrived) = self.pictures.receive(ui.ctx()) {
             for block in &mut self.blocks {
                 let has = |image: &Image| {
                     pictures::path(files, &image.address).as_ref() == Some(&arrived)
                 };
                 if block.images().any(has) {
-                    block.heights.clear();
+                    block.doubt_heights();
                 }
-            }
-        }
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let view = ui.clip_rect().y_range();
-        let mut first = true;
-        for (index, block) in self.blocks.iter_mut().enumerate() {
-            if block.shown.is_none() {
-                continue;
-            }
-            if !std::mem::take(&mut first) {
-                ui.add_space(GAP);
-            }
-            let top = ui.cursor().top();
-            let known = block.height(pane);
-            if let Some(height) = known
-                && !view.intersects(egui::Rangef::new(top, top + height))
-            {
-                ui.allocate_space(egui::vec2(ui.available_width(), height));
-                continue;
-            }
-            // Out of view only the height counts, which the colors do not change.
-            let colored = if top <= view.max {
-                block.colored(colors, look.code_size)
-            } else {
-                Rc::default()
-            };
-            let drawn = ui.push_id(index, |ui| {
-                block.draw(ui, cache, colored, (&self.pictures, files));
-            });
-            if view.intersects(drawn.response.rect.y_range()) {
-                for image in block.images() {
-                    self.pictures.want(ui.ctx(), files, &image.address);
-                }
-            }
-            let height = drawn.response.rect.height();
-            if known != Some(height) {
-                block.heights.retain(|(id, _)| *id != pane);
-                block.heights.push((pane, height));
             }
         }
     }
 
-    /// Forgets the heights in this pane if it was as wide as this when they were measured.
-    fn measure_for(&mut self, pane: PaneId, width: f32) {
-        let same = self
-            .widths
-            .iter()
-            .any(|(id, measured)| *id == pane && (measured - width).abs() < 0.5);
-        if same {
+    /// Lays out blocks at places out of view, where nothing of them is shown. Their heights
+    /// count from the next frame.
+    fn measure(
+        &mut self,
+        ui: &mut Ui,
+        cache: &mut CommonMarkCache,
+        pane: PaneId,
+        (unknown, files): (&[(usize, f32)], Files<'_>),
+    ) {
+        if unknown.is_empty() {
             return;
         }
-        self.widths.retain(|(id, _)| *id != pane);
-        self.widths.push((pane, width));
-        for block in &mut self.blocks {
-            block.heights.retain(|(id, _)| *id != pane);
+        ui.ctx().request_repaint();
+        // A frame can be drawn twice, but has time for this only once.
+        let frame = ui.ctx().cumulative_frame_nr();
+        if ui.ctx().will_discard() || self.view(pane).measured_in == Some(frame) {
+            return;
         }
+        self.view(pane).measured_in = Some(frame);
+        let mut length = 0;
+        for (index, top) in unknown {
+            let block = &mut self.blocks[*index];
+            length += block.source.len();
+            // One that is longer is laid out all the same, alone.
+            if length > MEASURED_PER_FRAME && length > block.source.len() {
+                break;
+            }
+            let place = ui.available_rect_before_wrap().with_min_y(*top);
+            let builder = egui::UiBuilder::new().id_salt(*index).max_rect(place);
+            let mut hidden = ui.new_child(builder);
+            // The colors of code do not change its height.
+            block.draw(&mut hidden, cache, Rc::default(), (&self.pictures, files));
+            block.set_height(Height {
+                pane,
+                points: hidden.min_rect().height(),
+                measured: true,
+            });
+        }
+    }
+
+    fn view(&mut self, pane: PaneId) -> &mut View {
+        let known = self.views.iter().position(|view| view.pane == pane);
+        let index = known.unwrap_or_else(|| {
+            // No text is this wide, so every height is taken for a guess.
+            self.views.push(View::new(pane, 0.0));
+            self.views.len() - 1
+        });
+        &mut self.views[index]
     }
 }
 
@@ -375,31 +465,6 @@ impl Colors<'_> {
             None => plain(code, size),
         }
     }
-}
-
-/// The grammar named by the first word after a fence, as in `rust,ignore`.
-fn grammar<'a>(
-    defaults: &'a SyntaxSet,
-    fence: &str,
-) -> Option<(&'a SyntaxReference, &'a SyntaxSet)> {
-    let word = fence
-        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | ':'))
-        .find(|word| !word.is_empty())?;
-    let extension = match word.to_ascii_lowercase().as_str() {
-        "typescript" => "ts".to_owned(),
-        "csharp" => "cs".to_owned(),
-        "shell" | "console" => "sh".to_owned(),
-        other => other.to_owned(),
-    };
-    let file = format!("code.{extension}");
-    let file = Path::new(&file);
-    let set = crate::grammars::set_for(defaults, file);
-    let plain = set.find_syntax_plain_text();
-    let syntax = Some(crate::ui::editor::syntax_for(set, file))
-        .filter(|syntax| syntax.name != plain.name)
-        .or_else(|| set.find_syntax_by_token(&extension))
-        .filter(|syntax| syntax.name != plain.name)?;
-    Some((syntax, set))
 }
 
 fn plain(code: &str, size: f32) -> LayoutJob {
@@ -479,26 +544,34 @@ mod tests {
     use super::*;
     use crate::RunUiQuiet as _;
     use egui::{Context, Event, OutputCommand, PointerButton, Pos2, Shape, vec2};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use syntect::highlighting::ThemeSet;
 
-    struct Harness {
-        ctx: Context,
+    pub(super) struct Harness {
+        pub(super) ctx: Context,
         cache: CommonMarkCache,
-        prepared: Prepared,
+        pub(super) prepared: Prepared,
         syntax: SyntaxSet,
         themes: ThemeSet,
-        output: egui::FullOutput,
+        pub(super) output: egui::FullOutput,
         /// The folder with the pictures.
         root: PathBuf,
     }
 
     impl Harness {
-        fn new(text: &str) -> Self {
+        pub(super) fn new(text: &str) -> Self {
             Self::with_pictures(text, Path::new("missing"))
         }
 
         fn with_pictures(text: &str, root: &Path) -> Self {
+            let mut harness = Self::unopened(text, root);
+            harness.frame(vec![]);
+            harness.frame(vec![]);
+            harness
+        }
+
+        /// A text that no frame was drawn of yet.
+        pub(super) fn unopened(text: &str, root: &Path) -> Self {
             let mut harness = Self {
                 ctx: Context::default(),
                 cache: CommonMarkCache::default(),
@@ -509,17 +582,15 @@ mod tests {
                 root: root.to_path_buf(),
             };
             harness.prepared.update(text);
-            harness.frame(vec![]);
-            harness.frame(vec![]);
             harness
         }
 
         /// One frame of a pane; the first pane has a window 400 points wide and high.
-        fn frame(&mut self, events: Vec<Event>) {
+        pub(super) fn frame(&mut self, events: Vec<Event>) {
             self.pane(PaneId::FIRST, 400.0, events);
         }
 
-        fn pane(&mut self, pane: PaneId, width: f32, events: Vec<Event>) {
+        pub(super) fn pane(&mut self, pane: PaneId, width: f32, events: Vec<Event>) {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 400.0))),
                 events,
@@ -538,9 +609,10 @@ mod tests {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new())
                     .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| prepared.draw(ui, cache, pane, (&colors, files)));
+                        let salt = egui::IdSalt::new("preview");
+                        prepared.show(ui, (salt, pane), |ui, prepared| {
+                            prepared.draw(ui, cache, pane, (&colors, files));
+                        });
                     });
             });
         }
@@ -594,7 +666,7 @@ mod tests {
 
         /// The places of the texts and pictures that are in view, with an empty text for a
         /// picture.
-        fn places(&self) -> Vec<(String, Rect)> {
+        pub(super) fn places(&self) -> Vec<(String, Rect)> {
             fn collect(shape: &Shape, found: &mut Vec<(String, Rect)>) {
                 match shape {
                     Shape::Vec(shapes) => {
@@ -665,7 +737,7 @@ mod tests {
             opened
         }
 
-        fn shows(&self, text: &str) -> bool {
+        pub(super) fn shows(&self, text: &str) -> bool {
             self.texts().iter().any(|(shown, _)| shown.contains(text))
         }
 
@@ -745,7 +817,9 @@ mod tests {
             .update(&text.replace("Paragraph 250.", "Changed.\n\nAnd added."));
         let unknown = |prepared: &Prepared| {
             let blocks = prepared.blocks.iter();
-            blocks.filter(|block| block.heights.is_empty()).count()
+            blocks
+                .filter(|block| block.height(PaneId::FIRST).is_none())
+                .count()
         };
         assert_eq!(unknown(&harness.prepared), 2);
         harness.frame(vec![]);
@@ -796,6 +870,18 @@ mod tests {
         }
         let harness = Harness::new("- item\n\n  ```php\n  <?php echo 'a'; // b\n  ```\n");
         assert!(harness.colors_of("<?php echo 'a'; // b") > 1);
+    }
+
+    #[test]
+    fn fenced_markdown_is_colored_but_not_the_code_in_it() {
+        let code = "# Head\n\n**bold** `code`";
+        let harness = Harness::new(&format!("```markdown\n{code}\n```\n"));
+        assert!(harness.colors_of(code) > 2);
+        // The line breaks have a color of their own, as in every text of several lines.
+        for code in ["text\nmore", "text\n```\nfn a() { \"b\" } // c\n```"] {
+            let harness = Harness::new(&format!("~~~md\n{code}\n~~~\n"));
+            assert_eq!(harness.colors_of(code), 2, "{code}");
+        }
     }
 
     #[test]
@@ -992,7 +1078,8 @@ mod tests {
     #[test]
     fn a_picture_in_a_link_can_be_clicked() {
         let (_folder, root) = folder_with("a.png", [40, 40]);
-        let mut harness = Harness::with_pictures("[![Logo](a.png)](guide.md)\n", &root);
+        let mut harness = Harness::unopened("[![Logo](a.png)](guide.md)\n", &root);
+        harness.frame(vec![]);
         assert!(harness.shows("Logo"), "its description, until it was read");
         let place = harness.wait_for_picture();
         assert_eq!(harness.click(place.center()), ["guide.md"]);
