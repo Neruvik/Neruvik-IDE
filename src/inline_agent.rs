@@ -82,7 +82,7 @@ impl App {
         let Some(index) = self.active else {
             return;
         };
-        if self.inline.busy() {
+        if self.inline.busy() || !self.can_edit() {
             return;
         }
         let tab = &self.tabs[index];

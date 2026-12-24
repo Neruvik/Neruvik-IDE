@@ -101,7 +101,7 @@ fn request_language(
 impl App {
     pub(crate) fn ready_server(&self, index: usize) -> Option<(&'static str, String)> {
         let tab = &self.tabs[index];
-        if tab.external() {
+        if tab.external() || !tab.editable() {
             return None;
         }
         let (lang, default) = language::server(&tab.relative)?;
@@ -343,6 +343,10 @@ impl App {
     }
 
     pub(crate) fn request(&mut self, operation: Operation, ctx: &Context, quiet: bool) {
+        let editable = self.active.is_none_or(|index| self.tabs[index].editable());
+        if !editable && (quiet || !self.can_edit()) {
+            return;
+        }
         match operation {
             Operation::Complete
                 if self

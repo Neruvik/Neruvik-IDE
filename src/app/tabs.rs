@@ -1,35 +1,30 @@
 //! The tabs of open files: loading, selecting, moving and closing them.
 
+use super::document::{FileText, invalid};
+use crate::encoding::Encoding;
 use crate::{
-    App, Closing, Document, Location, MAX_FILE, Operation, language, open_problem,
-    split_line_endings,
+    App, Closing, Document, Location, MAX_FILE, Operation, language, large_file, open_problem,
 };
+use large_file::Opened;
 use std::{fs, io, path::Path};
 
-/// Reads a text file the editor can show: its text, what is on disk, and whether its lines end
-/// in `\r\n`.
+/// Reads the file of an open tab again. `expected` is the encoding it had before.
 ///
 /// # Errors
 ///
-/// Fails when the file cannot be read, is too large, or is not UTF-8 text.
+/// Fails when the file cannot be read, is too large, or is not text.
 pub(crate) fn read_document(
     full: &Path,
     metadata: &fs::Metadata,
-) -> io::Result<(String, String, bool)> {
-    let unsuitable = |kind| io::Error::new(io::ErrorKind::InvalidData, kind);
+    expected: Encoding,
+) -> io::Result<FileText> {
     if !metadata.is_file() {
-        return Err(io::Error::other(t!("single.error.too_large")));
+        return Err(io::Error::other(t!("app.error.not_a_file")));
     }
     if metadata.len() > MAX_FILE {
-        return Err(unsuitable(open_problem::Kind::TooLarge));
+        return Err(invalid(open_problem::Kind::TooLarge));
     }
-    let disk = String::from_utf8(fs::read(full)?)
-        .map_err(|error| unsuitable(open_problem::Kind::of_bytes(error.as_bytes())))?;
-    let (text, crlf) = split_line_endings(disk.clone());
-    if text.contains('\0') {
-        return Err(unsuitable(open_problem::Kind::Binary));
-    }
-    Ok((text, disk, crlf))
+    FileText::from_disk_like(fs::read(full)?, expected).map_err(invalid)
 }
 
 impl App {
@@ -53,11 +48,14 @@ impl App {
             let metadata = full.metadata()?;
             seen_size = Some(metadata.len());
             if let Some(kind) = open_problem::Kind::by_name(&full) {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, kind));
+                return Err(invalid(kind));
             }
-            let (text, disk, crlf) = read_document(&full, &metadata)?;
+            let document = match large_file::open(&full, &metadata)? {
+                Opened::Text(file) => Document::new(relative, file),
+                Opened::Large => Document::large(relative),
+            };
             let index = self.tabs.len();
-            self.tabs.push(Document::new(relative, text, disk, crlf));
+            self.tabs.push(document);
             Ok(index)
         })();
         match result {
@@ -246,14 +244,7 @@ impl App {
         self.requests.retain(|request| {
             request.operation != Operation::FoldingRange || request.path != tab.relative
         });
-        if let Some(workspace) = &self.workspace
-            && let Some((_, cmd)) = language::server(&tab.relative)
-        {
-            let key = self.server_key(&tab.relative, cmd[0]);
-            if let Some(client) = self.clients.get_mut(&key) {
-                let _ = client.close(&workspace.root().join(tab.relative));
-            }
-        }
+        self.close_in_server(&tab.relative);
         self.active = self.active.and_then(|active| {
             if front {
                 self.panes.front().and_then(|path| self.tab_of(path))
@@ -266,6 +257,27 @@ impl App {
         if let (Some(keys), Some(view)) = (keys, self.editor_view_mut()) {
             view.carets.take_keys(keys);
         }
+    }
+
+    /// Tells the language server that a file is not edited here any more.
+    pub(crate) fn close_in_server(&mut self, relative: &Path) {
+        if let Some(workspace) = &self.workspace
+            && let Some((_, cmd)) = language::server(relative)
+        {
+            let key = self.server_key(relative, cmd[0]);
+            if let Some(client) = self.clients.get_mut(&key) {
+                let _ = client.close(&workspace.root().join(relative));
+            }
+        }
+    }
+
+    /// Whether the file in front can be changed. Says so when it cannot.
+    pub(crate) fn can_edit(&mut self) -> bool {
+        let editable = self.active.is_none_or(|index| self.tabs[index].editable());
+        if !editable {
+            self.status = t!("large_file.status.read_only").into_owned();
+        }
+        editable
     }
 
     pub(crate) fn revert(&mut self) {
@@ -313,8 +325,12 @@ impl App {
             self.persist_session();
             if let Some(index) = self.active {
                 let tab = &mut self.tabs[index];
-                let start = language::offset(&tab.text, position);
-                tab.queue_jump(start..start + length);
+                if let Some(large) = &mut tab.large {
+                    large.select(position, length);
+                } else {
+                    let start = language::offset(&tab.text, position);
+                    tab.queue_jump(start..start + length);
+                }
             }
             self.focus_editor = true;
         }

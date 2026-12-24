@@ -5,7 +5,7 @@
 use crate::diff_view::Whitespace;
 use crate::git::operation::{self, Conflict, Conflicted};
 use crate::merge::{Merge, Side, Which};
-use crate::{App, Context, Path, PathBuf, git, name, read_text, tools, workspace};
+use crate::{App, Context, FileText, Format, Path, PathBuf, git, name, tools, workspace};
 
 mod columns;
 mod deletion;
@@ -131,7 +131,7 @@ pub struct View {
     pub path: PathBuf,
     kind: Conflict,
     labels: Labels,
-    crlf: bool,
+    format: Format,
     body: Body,
 }
 
@@ -210,7 +210,7 @@ impl App {
             }
             return;
         };
-        let crlf = read_text(&root.join(path)).is_ok_and(|(_, crlf)| crlf);
+        let format = FileText::read(&root.join(path)).map_or(Format::default(), |file| file.format);
         let operation = operation::operation(root);
         let labels = match (&operation, task) {
             (_, Some(_)) => Labels {
@@ -264,7 +264,7 @@ impl App {
                     .map(Option::unwrap_or_default);
                 if [&base, &local, &incoming]
                     .iter()
-                    .any(|text| text.contains('\0'))
+                    .any(|text| text.contains(['\0', '\u{fffd}']))
                 {
                     self.status = t!("conflicts.status.binary", name = name(path)).into_owned();
                     return;
@@ -281,7 +281,7 @@ impl App {
             path: path.to_path_buf(),
             kind,
             labels,
-            crlf,
+            format,
             body,
         };
         if let Body::Text(editor) = &mut view.body {
@@ -322,18 +322,14 @@ impl App {
                 if editor.merge.unresolved_count() > 0 {
                     return;
                 }
-                let text = editor.merge.text();
-                let disk = if view.crlf {
-                    text.replace('\n', "\r\n")
-                } else {
-                    text
-                };
+                let disk = view.format.encode(&editor.merge.text());
                 let change = git::Change {
                     path: path.clone(),
                     original: None,
                     mark: '!',
                 };
-                workspace::write_atomic(&root.join(&path), disk.as_bytes())
+                disk.map_err(std::io::Error::other)
+                    .and_then(|disk| workspace::write_atomic(&root.join(&path), &disk))
                     .map_err(|error| error.to_string())
                     .and_then(|()| git::stage(&root, &change))
             }

@@ -316,6 +316,14 @@ impl App {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
+        let size = root
+            .join(path)
+            .metadata()
+            .map_or(0, |metadata| metadata.len());
+        if size > crate::MAX_FILE {
+            self.status = t!("large_file.status.no_compare").into_owned();
+            return;
+        }
         let head = git::head(&root).unwrap_or_default();
         let short = head.chars().take(7).collect();
         let mut compare = Compare::new(path.to_path_buf(), short);
@@ -404,7 +412,10 @@ impl App {
                     .iter()
                     .find(|tab| tab.relative == compare.path)
                     .map(|tab| tab.text.clone())
-                    .or_else(|| std::fs::read_to_string(root.join(&compare.path)).ok());
+                    .or_else(|| {
+                        let file = crate::FileText::read(&root.join(&compare.path));
+                        file.ok().map(|file| file.text)
+                    });
                 let text = text.unwrap_or_default().replace("\r\n", "\n");
                 compare.sides.set_text(which, &text);
             }

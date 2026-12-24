@@ -3,8 +3,9 @@
 use egui::{Align2, Button, Color32, FontId, RichText, Stroke, Ui, vec2};
 
 use crate::file_kind::paint_outline;
+use crate::large_file::MAX_LARGE_FILE;
 use crate::open_problem::{Kind, OpenProblem, human_size};
-use crate::{App, Context, MAX_FILE, name, pal};
+use crate::{App, Context, name, pal};
 
 /// What the person picked on the card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +19,7 @@ enum Choice {
 
 fn tone(kind: Kind) -> Color32 {
     match kind {
-        Kind::Unsupported | Kind::TooLarge | Kind::NotUtf8 => pal().amber,
+        Kind::Unsupported | Kind::TooLarge | Kind::UnknownEncoding => pal().amber,
         Kind::Binary => pal().blue,
         Kind::Denied | Kind::Missing => pal().error,
     }
@@ -60,7 +61,7 @@ fn illustration(ui: &mut Ui, kind: Kind) {
         Kind::Unsupported => None,
         Kind::Binary => Some("01"),
         Kind::TooLarge | Kind::Denied => Some("!"),
-        Kind::NotUtf8 => Some("?"),
+        Kind::UnknownEncoding => Some("?"),
         Kind::Missing => Some("×"),
     };
     if let Some(text) = glyph {
@@ -190,7 +191,7 @@ impl App {
             return;
         };
         let mut chosen = None;
-        let limit = human_size(MAX_FILE);
+        let limit = human_size(MAX_LARGE_FILE);
         let size = problem.size.map_or_default(human_size);
         ui.vertical_centered(|ui| {
             ui.add_space(((ui.available_height() - 330.0) / 2.0).max(16.0));
@@ -267,16 +268,16 @@ mod tests {
     #[test]
     fn each_way_a_file_fails_to_open_is_told_apart() {
         let (dir, mut app, _) = project();
-        let big = vec![b'a'; usize::try_from(MAX_FILE).expect("limit") + 1];
-        fs::write(dir.path().join("big.txt"), &big).expect("file");
+        let big = fs::File::create(dir.path().join("big.txt")).expect("file");
+        big.set_len(MAX_LARGE_FILE + 1).expect("size");
         fs::write(dir.path().join("logo.psd"), [0, 1, 2]).expect("file");
         fs::write(dir.path().join("blob"), [0xFF, 0, 1]).expect("file");
-        fs::write(dir.path().join("latin.txt"), [b'z', 0xE4]).expect("file");
+        fs::write(dir.path().join("latin.txt"), [b'z', 0x81]).expect("file");
         for (file, kind, size) in [
-            ("big.txt", Kind::TooLarge, Some(MAX_FILE + 1)),
+            ("big.txt", Kind::TooLarge, Some(MAX_LARGE_FILE + 1)),
             ("logo.psd", Kind::Unsupported, Some(3)),
             ("blob", Kind::Binary, Some(3)),
-            ("latin.txt", Kind::NotUtf8, Some(2)),
+            ("latin.txt", Kind::UnknownEncoding, Some(2)),
             ("gone.txt", Kind::Missing, None),
         ] {
             app.open_tab(Path::new(file));

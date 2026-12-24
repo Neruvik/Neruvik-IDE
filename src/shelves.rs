@@ -1,6 +1,5 @@
 use super::{
-    App, Context, Frame, Path, PathBuf, RichText, Stroke, caption, fs, io, pal, read_text,
-    workspace,
+    App, Context, Frame, Path, PathBuf, RichText, Stroke, caption, fs, io, pal, workspace,
 };
 use crate::i18n::plural;
 use serde::{Deserialize, Serialize};
@@ -124,9 +123,9 @@ pub fn plan(
         {
             continue;
         }
-        let disk = read_text(&root.join(&entry.path))
+        let disk = crate::FileText::read(&root.join(&entry.path))
             .ok()
-            .map(|(text, _)| text);
+            .map(|file| file.text);
         let edited = entry.text != entry.base;
         let open_differs = open(&entry.path).is_some_and(|current| current != entry.text);
         let disk_moved = disk.as_ref().is_none_or(|disk| *disk != entry.base);

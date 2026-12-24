@@ -138,7 +138,7 @@ impl Host {
                 .send(json!({"method":"textDocument/didClose","params":{"documentId":id}}))?;
             self.closed.pop_front();
         }
-        for tab in tabs.iter().filter(|tab| !tab.external()) {
+        for tab in tabs.iter().filter(|tab| !tab.external() && tab.editable()) {
             let language =
                 language::server(&tab.relative).map_or("plaintext", |(language, _)| language);
             self.synchronize_document(project, tab, language, next_document)?;

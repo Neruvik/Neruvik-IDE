@@ -876,8 +876,11 @@ diff.index_changed:
   en: "The staged file changed in the meantime. Try again."
   pl: "Plik w indeksie zmienił się w międzyczasie. Spróbuj ponownie."
 diff.index_not_text:
-  en: "The staged file is not UTF-8 text, so single changes cannot be staged."
-  pl: "Plik w indeksie nie jest tekstem UTF-8, więc nie można dodawać pojedynczych zmian."
+  en: "The staged file is not text the editor can read, so single changes cannot be staged."
+  pl: "Plik w indeksie nie jest tekstem, który edytor potrafi odczytać, więc nie można dodawać pojedynczych zmian."
+diff.patch_not_utf8:
+  en: "The change has text that is not UTF-8. Use the side-by-side view, which keeps the encoding of the file."
+  pl: "Zmiana zawiera tekst inny niż UTF-8. Użyj widoku obok siebie, który zachowuje kodowanie pliku."
 diff.apply_change:
   en: "Apply this change to the working directory"
   pl: "Zastosuj tę zmianę w katalogu roboczym"

@@ -31,6 +31,7 @@ mod drop;
 mod editing;
 mod elastic_workspace;
 mod elasticsearch;
+mod encoding;
 mod execution;
 mod extension_host;
 mod file_kind;
@@ -50,6 +51,7 @@ mod i18n;
 mod images;
 mod inline_agent;
 mod language;
+mod large_file;
 mod make;
 mod map;
 mod map_graph;
@@ -96,7 +98,7 @@ mod welcome;
 mod workspace;
 mod worktree;
 
-use app::document::{read_text, split_line_endings, with_line_endings};
+use app::document::{FileText, Format};
 #[cfg(test)]
 use app::lsp::reports_folding_with;
 use app::lsp::server_error;
@@ -165,7 +167,8 @@ struct Document {
     viewed: u64,
     text: String,
     saved: String,
-    disk: String,
+    /// The file exactly as last read or written, to notice a change made elsewhere.
+    disk: Vec<u8>,
     disk_generation: u64,
     changes: u64,
     /// What the editor on screen shows of it.
@@ -174,7 +177,8 @@ struct Document {
     cached_line_count: Cell<Option<(u64, usize)>>,
     pending_jump: Option<PendingJump>,
     formatted_cursor: Option<usize>,
-    crlf: bool,
+    /// How the text goes to disk.
+    format: Format,
     undo: undo::Undo,
     /// The text prepared for the rendered preview, while one is shown.
     preview: Option<preview::Prepared>,
@@ -182,6 +186,8 @@ struct Document {
     pending_save: Option<save::PendingSave>,
     pending_write: Option<save::PendingWrite>,
     server_edit_requires_save: bool,
+    /// The file is too large to edit: `text` is empty, and this has what is shown.
+    large: Option<large_file::LargeFile>,
     /// What happened to the file outside the editor, until the person decides about it.
     outside: Option<watch::Outside>,
 }
@@ -884,6 +890,12 @@ impl App {
             return;
         }
         if let Some(tab) = self.active.map(|index| &mut self.tabs[index]) {
+            if let Some(large) = &mut tab.large {
+                if !large.find_next(&self.find.text) {
+                    self.status = t!("app.status.no_matches").into_owned();
+                }
+                return;
+            }
             let after = byte_at(&tab.text, tab.view.cursor)
                 .saturating_add(1)
                 .min(tab.text.len());

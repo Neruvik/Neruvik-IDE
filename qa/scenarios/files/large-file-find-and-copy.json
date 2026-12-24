@@ -1,0 +1,73 @@
+{
+  "name": "Find and copy work in a file too large to edit",
+  "feature": "files.large",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "repeated_files": {
+    "big.log": [
+      "entry number ${N}\n",
+      40000
+    ]
+  },
+  "steps": [
+    {
+      "open": "big.log"
+    },
+    {
+      "expect": {
+        "text_contains": "entry number 40000\n"
+      }
+    },
+    {
+      "keys": "Mod+F"
+    },
+    {
+      "type": "number 31234"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          31234,
+          19
+        ]
+      }
+    },
+    {
+      "keys": "Escape"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "keys": "Mod+C"
+    },
+    {
+      "expect": {
+        "clipboard": "number 31234"
+      }
+    },
+    {
+      "keys": "Home"
+    },
+    {
+      "keys": "Shift+ArrowDown"
+    },
+    {
+      "keys": "Mod+C"
+    },
+    {
+      "expect": {
+        "clipboard": "entry number 31234\n",
+        "cursor": [
+          31235,
+          1
+        ]
+      }
+    }
+  ]
+}

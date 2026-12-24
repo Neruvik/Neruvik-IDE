@@ -227,12 +227,10 @@ impl App {
     }
 }
 
-/// Whether the editor can open the file: text, not binary, within its size limit.
+/// Whether the editor can open the file: text, within its size limit.
 fn is_text(path: &Path) -> bool {
     path.metadata()
-        .is_ok_and(|metadata| metadata.len() <= super::MAX_FILE)
-        && fs::read(path)
-            .is_ok_and(|bytes| !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok())
+        .is_ok_and(|metadata| crate::large_file::open(path, &metadata).is_ok())
 }
 
 #[cfg(test)]

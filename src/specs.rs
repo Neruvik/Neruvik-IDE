@@ -194,10 +194,10 @@ impl App {
             return false;
         }
         self.specs.cache = None;
-        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.relative == spec) {
-            let disk = text.to_owned();
-            let (text, crlf) = crate::split_line_endings(disk.clone());
-            tab.set_disk_text(text, crlf, disk);
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.relative == spec)
+            && let Ok(file) = crate::FileText::from_disk(text.into())
+        {
+            tab.set_disk_text(file);
         }
         true
     }

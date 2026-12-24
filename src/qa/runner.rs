@@ -509,6 +509,11 @@ pub fn prepare_project(file: &Path, scenario: &Scenario) -> Result<Project, Stri
         )
         .map_err(|e| format!("{}: {e}", path.display()))?;
     }
+    for (path, (text, count)) in &scenario.repeated_files {
+        let copies = (1..=*count).map(|number| text.replace("${N}", &number.to_string()));
+        write(&root.join(probe::native(path)), &copies.collect::<String>())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     if scenario.git {
         init_git(&root)?;
     }

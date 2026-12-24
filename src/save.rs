@@ -1,5 +1,6 @@
 //! Manual and automatic saves, including the wait for format-on-save replies.
 
+use crate::app::document::FileText;
 use crate::watch::Outside;
 use crate::{App, Closing, name, preferences::AutoSave, workspace};
 use egui::Context;
@@ -40,9 +41,9 @@ pub(super) struct PendingWrite {
 }
 
 pub(super) struct SaveSnapshot {
-    pub(super) text: String,
-    pub(super) disk: String,
-    pub(super) previous_disk: String,
+    /// What is written.
+    pub(super) file: FileText,
+    pub(super) previous_disk: Vec<u8>,
     pub(super) formatted: bool,
     pub(super) warning: Option<String>,
     pub(super) conflict: String,
@@ -107,9 +108,9 @@ impl SaveSnapshot {
             Ok(())
         };
         check_path()?;
-        workspace::write_atomic_checked(full, self.disk.as_bytes(), || {
+        workspace::write_atomic_checked(full, &self.file.disk, || {
             check_path()?;
-            if fs::read_to_string(full)? != self.previous_disk {
+            if fs::read(full)? != self.previous_disk {
                 return Err(io::Error::other(self.conflict.clone()));
             }
             Ok(())
@@ -131,6 +132,12 @@ impl App {
     }
 
     fn save_tab(&mut self, index: usize, ctx: &Context, trigger: SaveTrigger) {
+        if !self.tabs[index].editable() {
+            if trigger == SaveTrigger::Manual {
+                self.status = t!("large_file.status.read_only").into_owned();
+            }
+            return;
+        }
         match (&self.tabs[index].outside, trigger) {
             // Whose version stays is for the person to say.
             (Some(_), SaveTrigger::Automatic) => return,
@@ -289,9 +296,19 @@ impl App {
         let disk_generation = tab.disk_generation;
         let is_formatted = formatted.is_some();
         let text = formatted.unwrap_or_else(|| tab.text.clone());
+        let file = match tab.format.encode(&text) {
+            Ok(disk) => FileText {
+                text,
+                disk,
+                format: tab.format,
+            },
+            Err(error) => {
+                self.complete_write(index, changes, Err(io::Error::other(error)), ctx);
+                return;
+            }
+        };
         let snapshot = SaveSnapshot {
-            disk: tab.on_disk(&text),
-            text,
+            file,
             previous_disk: tab.disk.clone(),
             formatted: is_formatted,
             warning,
@@ -364,26 +381,34 @@ impl App {
             return false;
         };
         let tab = &mut self.tabs[index];
-        let disk = match fs::read_to_string(workspace.root().join(&tab.relative)) {
+        let disk = match fs::read(workspace.root().join(&tab.relative)) {
             Ok(disk) => disk,
             Err(error) => {
                 self.status = format!("{} · {error}", name(&tab.relative));
                 return true;
             }
         };
-        if result.as_ref().is_ok_and(|written| written.disk == disk)
+        if result
+            .as_ref()
+            .is_ok_and(|written| written.file.disk == disk)
             || (result.is_err() && tab.disk == disk)
         {
             return false;
         }
-        let (text, crlf) = crate::split_line_endings(disk.clone());
+        let file = match FileText::from_disk_like(disk, tab.format.encoding) {
+            Ok(file) => file,
+            Err(error) => {
+                self.status = format!("{} · {}", name(&tab.relative), error);
+                return true;
+            }
+        };
         if tab.changes == revision {
-            tab.set_disk_text(text, crlf, disk);
+            tab.set_disk_text(file);
             if self.active == Some(index) {
                 self.reset_suggestions();
             }
         } else {
-            tab.set_disk_baseline(text, crlf, disk);
+            tab.set_disk_baseline(file);
         }
         true
     }
@@ -406,7 +431,7 @@ impl App {
         };
         if self.tabs[index].changes == changes {
             if written.formatted {
-                self.apply_formatted_text(index, written.text.clone());
+                self.apply_formatted_text(index, written.file.text.clone());
             }
             let tab = &mut self.tabs[index];
             tab.server_edit_requires_save = false;
@@ -416,7 +441,7 @@ impl App {
 
         let server = self.ready_server(index);
         let tab = &mut self.tabs[index];
-        tab.set_disk_baseline(written.text, tab.crlf, written.disk);
+        tab.set_disk_baseline(written.file);
         if let (Some((lang, key)), Some(workspace)) = (server, &self.workspace) {
             let full = workspace.root().join(&tab.relative);
             if let Some(client) = self.clients.get_mut(&key)
@@ -661,7 +686,7 @@ mod tests {
         app.poll_pending_saves(&ctx);
 
         assert!(!app.tabs[0].saving());
-        assert_eq!(app.tabs[0].disk, "original");
+        assert_eq!(app.tabs[0].disk, b"original");
         assert_eq!(app.tabs[0].saved, "original");
         assert_eq!(app.tabs[0].text, "edited");
         assert!(app.tabs[0].dirty());
@@ -719,8 +744,7 @@ mod tests {
         tab.changes = 2;
         tab.reload(&file)?;
         let written = super::SaveSnapshot {
-            text: "edited".into(),
-            disk: "edited".into(),
+            file: "edited".into(),
             previous_disk: "original".into(),
             formatted: false,
             warning: None,
@@ -732,7 +756,7 @@ mod tests {
 
         let tab = &app.tabs[0];
         assert!(!tab.saving());
-        assert_eq!(tab.disk, "edited");
+        assert_eq!(tab.disk, b"edited");
         assert_eq!(tab.saved, "edited");
         assert_eq!(tab.text, "original");
         assert!(tab.dirty());

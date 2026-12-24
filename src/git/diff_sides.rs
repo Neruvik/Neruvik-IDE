@@ -525,7 +525,7 @@ mod tests {
         harness.settle();
         assert!(harness.app.git.view.two_views());
         assert_eq!(harness.buttons(), []);
-        fs::write(harness.project.path().join(FILE), b"\xff\xfe")?;
+        fs::write(harness.project.path().join(FILE), b"\x00\x01")?;
         harness.open(Place::Work);
         assert!(!harness.app.git.view.two_views(), "not text");
         Ok(())

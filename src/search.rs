@@ -1,7 +1,8 @@
 use super::{
-    App, Context, Document, Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, MAX_FILE,
-    Path, PathBuf, Receiver, RichText, Stroke, TextFormat, TryRecvError, Ui, Workspace, chrome,
-    file_badge, fs, language, mpsc, name, pal, workspace,
+    App, Context, Document, Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, Path,
+    PathBuf, Receiver, RichText, Stroke, TextFormat, TryRecvError, Ui, Workspace, chrome,
+    encoding::{self, Encoding},
+    file_badge, fs, language, mpsc, name, open_problem, pal, workspace,
 };
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
@@ -12,6 +13,11 @@ use std::sync::{
 
 pub const LIMIT: usize = 1000;
 const PREVIEW: usize = 80;
+
+/// The largest file that is searched, and whose matches are replaced. Larger than what the editor
+/// edits, so that logs and data are found, and small enough that a few of them do not hold a
+/// search up.
+const SEARCHED_FILE: u64 = 10 * 1024 * 1024;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Options {
@@ -44,7 +50,7 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skip {
     TooLarge,
-    NotUtf8,
+    UnknownEncoding,
     Unreadable,
 }
 
@@ -52,7 +58,7 @@ impl std::fmt::Display for Skip {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&match self {
             Self::TooLarge => t!("search.skip.too_large"),
-            Self::NotUtf8 => t!("search.skip.not_utf8"),
+            Self::UnknownEncoding => t!("search.skip.unknown_encoding"),
             Self::Unreadable => t!("search.skip.unreadable"),
         })
     }
@@ -89,8 +95,9 @@ impl Skipped {
 
 /// A file as the search and the replacement see it.
 enum Contents {
-    Text(String),
-    /// Has a NUL byte: an image, an archive, a compiled file. Left out silently.
+    /// With the line endings it has on disk.
+    Text(String, Encoding),
+    /// Not text: an image, an archive, a compiled file. Left out silently.
     Binary,
     Skipped(Skip),
 }
@@ -261,7 +268,7 @@ fn starts_binary(path: &Path) -> Option<bool> {
 
 fn read(path: &Path) -> Contents {
     match path.metadata() {
-        Ok(metadata) if metadata.len() > MAX_FILE => {
+        Ok(metadata) if metadata.len() > SEARCHED_FILE => {
             return match starts_binary(path) {
                 Some(true) => Contents::Binary,
                 Some(false) => Contents::Skipped(Skip::TooLarge),
@@ -274,10 +281,11 @@ fn read(path: &Path) -> Contents {
     let Ok(bytes) = fs::read(path) else {
         return Contents::Skipped(Skip::Unreadable);
     };
-    if bytes.contains(&0) {
-        return Contents::Binary;
+    match encoding::decode(&bytes) {
+        Ok((text, encoding)) => Contents::Text(text, encoding),
+        Err(open_problem::Kind::Binary) => Contents::Binary,
+        Err(_) => Contents::Skipped(Skip::UnknownEncoding),
     }
-    String::from_utf8(bytes).map_or(Contents::Skipped(Skip::NotUtf8), Contents::Text)
 }
 
 /// Wake the UI at most this often while a search streams results.
@@ -310,7 +318,7 @@ pub fn start(
             let text = match open.get(&path) {
                 Some(text) => text,
                 None => match read(&root.join(&path)) {
-                    Contents::Text(text) => {
+                    Contents::Text(text, _) => {
                         owned = text;
                         &owned
                     }
@@ -594,7 +602,7 @@ impl App {
                 let open = self
                     .tabs
                     .iter()
-                    .filter(|tab| panel.scope.includes_open_tab(&tab.relative))
+                    .filter(|tab| tab.editable() && panel.scope.includes_open_tab(&tab.relative))
                     .map(|tab| (tab.relative.clone(), tab.text.clone()))
                     .collect();
                 panel.running = Some(start(
@@ -690,8 +698,8 @@ impl App {
                 continue;
             }
             let full = root.join(path);
-            let text = match read(&full) {
-                Contents::Text(text) => text,
+            let (text, encoding) = match read(&full) {
+                Contents::Text(text, encoding) => (text, encoding),
                 Contents::Binary => continue,
                 Contents::Skipped(why) => {
                     skipped.push(path.clone(), why);
@@ -702,7 +710,11 @@ impl App {
             if count == 0 {
                 continue;
             }
-            if let Err(error) = workspace::write_atomic(&full, text.as_bytes()) {
+            let written = encoding
+                .encode(&text)
+                .map_err(std::io::Error::other)
+                .and_then(|disk| workspace::write_atomic(&full, &disk));
+            if let Err(error) = written {
                 failed.push(format!("{}: {error}", path.display()));
                 continue;
             }
@@ -1663,12 +1675,12 @@ mod tests {
     }
 
     #[test]
-    fn replace_reports_files_that_are_not_utf8() -> io::Result<()> {
+    fn replace_reports_files_in_unknown_encodings() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         fs::write(root.join("a.php"), "old\n")?;
-        // "old" and "ą" in Windows-1250.
-        let latin = b"old \xb9\n";
+        // Windows-1250 has no character for the last byte.
+        let latin = b"old \x81\n";
         fs::write(root.join("latin.php"), latin)?;
         let ctx = Context::default();
         let mut editor = open_indexed(root, &ctx);
@@ -1684,7 +1696,66 @@ mod tests {
         );
         assert_eq!(
             editor.status,
-            "Replaced 1 occurrence in 1 file; skipped: latin.php (not UTF-8)"
+            "Replaced 1 occurrence in 1 file; skipped: latin.php (unknown encoding)"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn replace_keeps_the_encoding_of_each_file() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let windows = b"old \xb9\x9c\r\n";
+        fs::write(root.join("a.txt"), windows)?;
+        fs::write(root.join("b.txt"), windows)?;
+        let ctx = Context::default();
+        let mut editor = open_indexed(root, &ctx);
+        editor.search.query = "OLD ą".into();
+        editor.search.replace = Some("new ż".into());
+        editor.replace_in_project(&ctx);
+        assert_eq!(fs::read(root.join("a.txt"))?, b"new \xbf\x9c\r\n");
+
+        editor.search.query = "new".into();
+        editor.search.replace = Some("🦀".into());
+        editor.replace_in_project(&ctx);
+        assert_eq!(fs::read(root.join("b.txt"))?, b"new \xbf\x9c\r\n");
+        assert!(editor.status.contains("“🦀”"), "{}", editor.status);
+        Ok(())
+    }
+
+    #[test]
+    fn files_too_large_to_edit_are_searched_and_replaced_in() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let filler = "line\n".repeat(200_000);
+        fs::write(root.join("big.log"), format!("{filler}needle\n"))?;
+        let ctx = Context::default();
+        let mut editor = open_indexed(root, &ctx);
+        // The open tab has no text to search in.
+        editor.open_tab(Path::new("big.log"));
+        assert!(!editor.tabs[0].editable());
+        editor.search.open = true;
+        editor.search.kind = Kind::Code;
+        editor.search.query = "needle".into();
+        editor.restart_search(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while editor.search.running.is_some() {
+            assert!(Instant::now() < deadline, "the search did not finish");
+            editor.poll_search();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let lines: Vec<_> = editor
+            .search
+            .hits
+            .iter()
+            .map(|hit| hit.position.line)
+            .collect();
+        assert_eq!(lines, [200_000]);
+        editor.search.replace = Some("thread".into());
+        editor.replace_in_project(&ctx);
+        assert_eq!(
+            fs::read_to_string(root.join("big.log"))?,
+            format!("{filler}thread\n")
         );
         Ok(())
     }
@@ -1735,10 +1806,10 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         fs::write(root.join("a.txt"), "needle\n")?;
-        fs::write(root.join("latin.txt"), b"needle \xb9\n")?;
-        fs::write(root.join("big.txt"), "needle\n".repeat(80_000))?;
+        fs::write(root.join("latin.txt"), b"needle \x81\n")?;
+        fs::write(root.join("big.txt"), "needle ".repeat(1_600_000))?;
         fs::write(root.join("image.png"), b"\x89PNG\0\0needle")?;
-        let mut big_binary = vec![0_u8; usize::try_from(MAX_FILE).unwrap() + 1];
+        let mut big_binary = vec![0_u8; usize::try_from(SEARCHED_FILE).unwrap() + 1];
         big_binary.extend_from_slice(b"needle");
         fs::write(root.join("big.bin"), big_binary)?;
         let files = ["a.txt", "latin.txt", "big.txt", "image.png", "big.bin"].map(PathBuf::from);
@@ -1762,7 +1833,7 @@ mod tests {
         assert_eq!(
             skipped.sample,
             [
-                (PathBuf::from("latin.txt"), Skip::NotUtf8),
+                (PathBuf::from("latin.txt"), Skip::UnknownEncoding),
                 (PathBuf::from("big.txt"), Skip::TooLarge),
             ]
         );
@@ -1778,7 +1849,7 @@ mod tests {
         panel.skipped.total = 1;
         assert_eq!(
             skipped_list(&panel.skipped),
-            "Skipped files:\nlatin.txt (not UTF-8)"
+            "Skipped files:\nlatin.txt (unknown encoding)"
         );
         Ok(())
     }
@@ -1787,7 +1858,7 @@ mod tests {
     fn skipped_files_keep_an_exact_count_and_a_bounded_sample() {
         let mut skipped = Skipped::default();
         for n in 0..Skipped::SAMPLE + 30 {
-            skipped.push(PathBuf::from(format!("f{n}")), Skip::NotUtf8);
+            skipped.push(PathBuf::from(format!("f{n}")), Skip::UnknownEncoding);
         }
         assert_eq!(skipped.total, Skipped::SAMPLE + 30);
         assert_eq!(skipped.sample.len(), Skipped::SAMPLE);

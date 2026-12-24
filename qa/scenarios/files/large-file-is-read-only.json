@@ -1,0 +1,60 @@
+{
+  "name": "A file too large to edit opens for reading only",
+  "feature": "files.large",
+  "fixture": "rust-basic",
+  "repeated_files": {
+    "big.log": [
+      "entry number ${N}\n",
+      40000
+    ]
+  },
+  "steps": [
+    {
+      "open": "big.log"
+    },
+    {
+      "expect": {
+        "active": "big.log",
+        "text_contains": "entry number 40000\n"
+      }
+    },
+    {
+      "type": "x"
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "status_contains": "reading only",
+        "text_lacks": "x"
+      }
+    },
+    {
+      "keys": "Mod+L"
+    },
+    {
+      "type": "39999"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "cursor": [
+          39999,
+          1
+        ]
+      }
+    },
+    {
+      "keys": "ArrowDown End"
+    },
+    {
+      "expect": {
+        "cursor": [
+          40000,
+          19
+        ]
+      }
+    }
+  ]
+}

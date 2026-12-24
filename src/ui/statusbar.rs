@@ -62,8 +62,16 @@ impl App {
                             status_separator(ui);
                             let language::Position { line, character } = tab.cursor_position();
                             status_text(ui, &self.language_label(&tab.relative));
-                            status_text(ui, if tab.crlf { "CRLF" } else { "LF" });
-                            status_text(ui, "UTF-8");
+                            if tab.editable() {
+                                status_text(ui, if tab.format.crlf { "CRLF" } else { "LF" });
+                            }
+                            let encoding = tab.large.as_ref().map_or_else(
+                                || tab.format.encoding.to_string(),
+                                |large| large.encoding().map_or_default(|name| name.to_string()),
+                            );
+                            status_text(ui, &encoding).widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Label, true, &encoding)
+                            });
                             status_text(ui, &format!("{}:{}", line + 1, character + 1));
                             if tab.view.carets.is_multi() {
                                 status_text(ui, &caret_count(tab.view.carets.len()));
@@ -197,17 +205,18 @@ impl App {
     }
 }
 
-fn status_text(ui: &mut Ui, text: &str) {
+fn status_text(ui: &mut Ui, text: &str) -> egui::Response {
     let galley =
         ui.painter()
             .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), pal().muted);
-    let (rect, _) = ui.allocate_exact_size(
+    let (rect, response) = ui.allocate_exact_size(
         egui::vec2(galley.size().x + 12.0, 22.0),
         egui::Sense::hover(),
     );
     let y = rect.center().y - galley.size().y / 2.0 - STATUS_TEXT_LIFT;
     ui.painter()
         .galley(egui::pos2(rect.left() + 6.0, y), galley, pal().muted);
+    response
 }
 
 fn status_separator(ui: &mut Ui) {

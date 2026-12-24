@@ -14,8 +14,8 @@ pub(crate) enum Kind {
     Binary,
     /// Larger than the editor opens.
     TooLarge,
-    /// Text in an encoding other than UTF-8.
-    NotUtf8,
+    /// Text in an encoding that the editor does not know.
+    UnknownEncoding,
     /// The system refused to read it.
     Denied,
     /// It is not there any more.
@@ -44,7 +44,7 @@ impl Kind {
             Self::Unsupported => t!("problem.unsupported.title"),
             Self::Binary => t!("problem.binary.title"),
             Self::TooLarge => t!("problem.too_large.title"),
-            Self::NotUtf8 => t!("problem.not_utf8.title"),
+            Self::UnknownEncoding => t!("problem.unknown_encoding.title"),
             Self::Denied => t!("problem.denied.title"),
             Self::Missing => t!("problem.missing.title"),
         }
@@ -55,7 +55,7 @@ impl Kind {
             Self::Unsupported => t!("problem.unsupported.description"),
             Self::Binary => t!("problem.binary.description"),
             Self::TooLarge => t!("problem.too_large.description", size = size, limit = limit),
-            Self::NotUtf8 => t!("problem.not_utf8.description"),
+            Self::UnknownEncoding => t!("problem.unknown_encoding.description"),
             Self::Denied => t!("problem.denied.description"),
             Self::Missing => t!("problem.missing.description"),
         }
@@ -81,16 +81,6 @@ impl Kind {
             io::ErrorKind::NotFound => Some(Self::Missing),
             io::ErrorKind::PermissionDenied => Some(Self::Denied),
             _ => None,
-        }
-    }
-
-    /// Text that is not UTF-8: a NUL byte near the start means binary data, anything else
-    /// is another encoding.
-    pub fn of_bytes(bytes: &[u8]) -> Self {
-        if bytes.iter().take(8192).any(|byte| *byte == 0) {
-            Self::Binary
-        } else {
-            Self::NotUtf8
         }
     }
 }
@@ -143,12 +133,6 @@ mod tests {
         assert_eq!(Kind::of_error(&denied), Some(Kind::Denied));
         assert_eq!(Kind::of_error(&io::Error::other("disk on fire")), None);
         Ok(())
-    }
-
-    #[test]
-    fn bytes_that_are_not_utf8_are_binary_or_another_encoding() {
-        assert_eq!(Kind::of_bytes(&[0xFF, 0, 1]), Kind::Binary);
-        assert_eq!(Kind::of_bytes(&[b'z', 0xE4, b'b']), Kind::NotUtf8);
     }
 
     #[test]

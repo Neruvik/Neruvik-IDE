@@ -2,6 +2,7 @@
 
 use super::view::DisplayLines;
 use super::{SPACE_ABOVE, editor_selection, refresh_folds, set_editor_selection};
+use crate::app::document::FileText;
 use crate::carets::{Caret, Lines};
 use crate::foldview::FoldView;
 use crate::undo::Snapshot;
@@ -77,14 +78,14 @@ pub(crate) fn replace_text(
     ctx: &Context,
     id: egui::Id,
     tab: &mut Document,
-    (text, crlf, disk): (String, bool, String),
+    file: FileText,
     row_height: f32,
 ) {
-    if tab.text == text {
-        tab.set_disk_baseline(text, crlf, disk);
+    if tab.text == file.text {
+        tab.set_disk_baseline(file);
         return;
     }
-    let moved = Moved::between(&tab.text, &text);
+    let moved = Moved::between(&tab.text, &file.text);
     let (anchor, head) =
         editor_selection(ctx, id, &tab.view.folds).unwrap_or((tab.view.cursor, tab.view.cursor));
     tab.undo
@@ -109,7 +110,7 @@ pub(crate) fn replace_text(
     });
 
     let (anchor, head) = (moved.offset(anchor), moved.offset(head));
-    tab.set_disk_text(text, crlf, disk);
+    tab.set_disk_text(file);
     tab.view.cursor = head;
     refresh_folds(ctx, id, tab);
     set_editor_selection(ctx, id, &tab.view.folds, anchor, head);

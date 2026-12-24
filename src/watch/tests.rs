@@ -108,7 +108,7 @@ fn line_endings_follow_the_disk_too() {
     let mut project = Project::new("one\ntwo\n");
     project.write("a.txt", "one\r\ntwo\r\n");
     project.told(&[("a.txt", Entry::File)]);
-    assert!(project.app.tabs[0].crlf && !project.app.tabs[0].dirty());
+    assert!(project.app.tabs[0].format.crlf && !project.app.tabs[0].dirty());
 }
 
 #[test]

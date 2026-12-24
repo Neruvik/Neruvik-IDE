@@ -246,6 +246,10 @@ impl App {
         };
         let request = self.editor_toolbar(ui, (index, pane), &mut actions);
         let decided = self.outside_bar(ui, ctx, index, &mut actions);
+        if !self.tabs[index].editable() {
+            self.large_file_ui(ui, ctx, (index, pane));
+            return actions;
+        }
         // The toolbar may have changed what the pane shows.
         let front = self.panes.get(pane);
         if front.is_some_and(|pane| pane.previews(&self.tabs[index].relative)) {
@@ -265,6 +269,35 @@ impl App {
             outline_match(ui, &self.tabs[index], &self.find.text);
         }
         actions
+    }
+
+    /// The file of a tab that is too large to edit.
+    fn large_file_ui(&mut self, ui: &mut Ui, ctx: &Context, (index, pane): (usize, PaneId)) {
+        let front = pane == self.panes.focused() && self.tool_focused().is_none();
+        if front {
+            // Editors beside it do not take its place as the one that commands act on.
+            self.front_pass = Some(ctx.cumulative_pass_nr());
+        }
+        let look = crate::large_file::Look {
+            font: egui::FontId::monospace(self.preferences.font_size),
+            row_height: self.preferences.row_height(),
+            line_numbers: self.preferences.line_numbers,
+            take_focus: front && std::mem::take(&mut self.focus_editor),
+            front,
+        };
+        let tab = &mut self.tabs[index];
+        let Some((large, workspace)) = tab.large.as_mut().zip(self.workspace.as_ref()) else {
+            return;
+        };
+        let id = egui::Id::unique(("large-file", pane));
+        if large.ui(
+            ui,
+            id.with(&tab.relative),
+            &workspace.root().join(&tab.relative),
+            &look,
+        ) {
+            self.status = t!("large_file.status.read_only").into_owned();
+        }
     }
 
     /// The lines between the panes; dragging one changes their sizes.

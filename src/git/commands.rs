@@ -1,6 +1,7 @@
 //! The Git commands behind staging, commits, history, and the texts and patches of files.
 
 use super::{Change, Done, Path, Place, PullStrategy, PushOptions, git, history, remote, run};
+use crate::encoding;
 
 /// Push the current branch, setting `origin` as its upstream the first time. Returns what git
 /// and the `pre-push` hook printed.
@@ -344,6 +345,17 @@ pub fn blame(root: &Path, path: &Path) -> Result<String, String> {
     run(command, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
+/// The text of a version of `file` with `\n` line endings. What is not text has replacement
+/// characters in it.
+pub(super) fn shown_text(blob: &[u8], file: &Path) -> String {
+    encoding::decode_version(blob, file)
+        .map_or_else(
+            |_| String::from_utf8_lossy(blob).into_owned(),
+            |(text, _)| text,
+        )
+        .replace("\r\n", "\n")
+}
+
 /// File contents in the index (`Place::Work`) or in HEAD (`Place::Head`), empty when the file is new there.
 pub fn base_text(root: &Path, path: &Path, place: Place) -> Result<String, String> {
     let relative = path.to_string_lossy().replace('\\', "/");
@@ -358,7 +370,7 @@ pub fn base_text(root: &Path, path: &Path, place: Place) -> Result<String, Strin
     }
     let mut command = git(root);
     command.args(["cat-file", "blob", "--end-of-options", &spec]);
-    run(command, &[]).map(|out| String::from_utf8_lossy(&out).replace("\r\n", "\n"))
+    run(command, &[]).map(|out| shown_text(&out, &root.join(path)))
 }
 
 /// File contents in any version, empty when the file does not exist there.
@@ -372,7 +384,7 @@ pub fn version_text(root: &Path, path: &Path, spec: &str) -> Result<String, Stri
     }
     let mut command = git(root);
     command.args(["cat-file", "blob", "--end-of-options", &spec]);
-    run(command, &[]).map(|out| String::from_utf8_lossy(&out).replace("\r\n", "\n"))
+    run(command, &[]).map(|out| shown_text(&out, &root.join(path)))
 }
 
 /// Tag names.

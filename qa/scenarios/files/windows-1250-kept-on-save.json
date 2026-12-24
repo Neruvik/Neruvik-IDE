@@ -1,0 +1,54 @@
+{
+  "name": "A Windows-1250 file stays in Windows-1250 on save",
+  "feature": "files.encodings",
+  "fixture": "encodings",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "windows-1250.txt"
+    },
+    {
+      "expect": {
+        "text": "Zażółć gęślą jaźń\n",
+        "visible": "Windows-1250"
+      }
+    },
+    {
+      "caret": [
+        1,
+        1
+      ]
+    },
+    {
+      "type": "Śnij, "
+    },
+    {
+      "keys": "Mod+S"
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "status_contains": "windows-1250.txt"
+      }
+    },
+    {
+      "keys": "Mod+W"
+    },
+    {
+      "expect": {
+        "tabs": []
+      }
+    },
+    {
+      "open": "windows-1250.txt"
+    },
+    {
+      "expect": {
+        "text": "Śnij, Zażółć gęślą jaźń\n",
+        "visible": "Windows-1250"
+      }
+    }
+  ]
+}

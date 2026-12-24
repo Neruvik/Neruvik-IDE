@@ -1,9 +1,12 @@
 //! Open files that changed, moved or went away outside the editor.
 
 use super::skipped;
+use crate::app::document::FileText;
 use crate::app::tabs::read_document;
+use crate::encoding::Encoding;
+use crate::open_problem::Kind;
 use crate::ui::editor::{replace_text, view_id};
-use crate::{App, Context, Document, Workspace, git, tools};
+use crate::{App, Context, Document, MAX_FILE, Workspace, git, tools};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -12,24 +15,24 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outside {
     /// Another program wrote this, and the tab has unsaved changes.
-    Changed(String),
+    Changed(FileText),
     Deleted,
     /// The file is there but is nothing the editor can show, for this reason.
     Unreadable(String),
 }
 
-/// What is on disk at the path of a tab.
-fn read(full: &Path) -> io::Result<(String, String, bool)> {
+/// What is on disk at the path of a tab in this encoding.
+fn read(full: &Path, encoding: Encoding) -> io::Result<FileText> {
     let metadata = fs::symlink_metadata(full)?;
     // As when it was opened: a link must not lead a tab out of the project.
     if dunce::canonicalize(full)? != full {
         return Err(io::Error::other(t!("app.error.outside_project")));
     }
-    read_document(full, &metadata)
+    read_document(full, &metadata, encoding)
 }
 
 /// Creates the file again with its directories, without replacing one that came back.
-fn create(root: &Path, relative: &Path, disk: &str) -> io::Result<()> {
+fn create(root: &Path, relative: &Path, disk: &[u8]) -> io::Result<()> {
     let full = root.join(relative);
     let parent = full
         .parent()
@@ -45,7 +48,7 @@ fn create(root: &Path, relative: &Path, disk: &str) -> io::Result<()> {
         .write(true)
         .create_new(true)
         .open(&full)?
-        .write_all(disk.as_bytes())
+        .write_all(disk)
 }
 
 fn busy(tab: &Document) -> bool {
@@ -104,25 +107,73 @@ impl App {
             self.watch.waiting.insert(tab.relative.clone());
             return;
         }
-        match read(&workspace.root().join(&tab.relative)) {
+        let full = workspace.root().join(&tab.relative);
+        if tab.large.is_some() {
+            self.check_large_tab(index, &full);
+            return;
+        }
+        match read(&full, tab.format.encoding) {
             // Also what the editor wrote itself.
-            Ok((_, disk, _)) if disk == tab.disk => tab.outside = None,
-            Ok((text, disk, crlf)) if !tab.dirty() || tab.text == text => {
-                self.take_disk(index, (text, crlf, disk), ctx);
+            Ok(file) if file.disk == tab.disk => tab.outside = None,
+            Ok(file) if !tab.dirty() || tab.text == file.text => {
+                self.take_disk(index, file, ctx);
             }
-            Ok((_, disk, _)) => tab.outside = Some(Outside::Changed(disk)),
+            Ok(file) => tab.outside = Some(Outside::Changed(file)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 tab.outside = Some(Outside::Deleted);
+            }
+            // It grew: what was written here stays, anything else is shown for reading.
+            Err(error) if Kind::of_error(&error) == Some(Kind::TooLarge) && !tab.dirty() => {
+                if fs::read(&full).is_ok_and(|disk| disk == tab.disk) {
+                    tab.outside = None;
+                    return;
+                }
+                tab.make_large();
+                let relative = tab.relative.clone();
+                self.close_in_server(&relative);
+                if self.active == Some(index) {
+                    self.reset_suggestions();
+                }
             }
             Err(error) => tab.outside = Some(Outside::Unreadable(error.to_string())),
         }
     }
 
-    fn take_disk(&mut self, index: usize, disk: (String, bool, String), ctx: &Context) {
+    /// Compares a file that is only shown with the disk. One that is small enough now can be
+    /// edited.
+    fn check_large_tab(&mut self, index: usize, full: &Path) {
+        let tab = &mut self.tabs[index];
+        let Some(large) = &mut tab.large else {
+            return;
+        };
+        tab.outside = None;
+        // As in `read`: a link must not lead a tab out of the project.
+        let metadata = dunce::canonicalize(full).and_then(|real| {
+            if real == full {
+                real.metadata()
+            } else {
+                Err(io::Error::other(t!("app.error.outside_project")))
+            }
+        });
+        match metadata {
+            Ok(metadata) if metadata.len() <= MAX_FILE => match read(full, tab.format.encoding) {
+                Ok(file) => {
+                    tab.large = None;
+                    tab.set_disk_text(file);
+                }
+                Err(error) => tab.outside = Some(Outside::Unreadable(error.to_string())),
+            },
+            Ok(metadata) if large.changed(&metadata) => large.reload(),
+            Ok(_) => {}
+            Err(error) => tab.outside = Some(Outside::Unreadable(error.to_string())),
+        }
+    }
+
+    fn take_disk(&mut self, index: usize, file: FileText, ctx: &Context) {
         let row_height = self.preferences.row_height();
         let root = self.workspace.as_ref().map(Workspace::root);
         let tab = &mut self.tabs[index];
-        replace_text(ctx, view_id(root, tab), tab, disk, row_height);
+        replace_text(ctx, view_id(root, tab), tab, file, row_height);
         if self.active == Some(index) {
             self.reset_suggestions();
         }
@@ -133,8 +184,15 @@ impl App {
         let Some(workspace) = &self.workspace else {
             return;
         };
-        match read(&workspace.root().join(&self.tabs[index].relative)) {
-            Ok((text, disk, crlf)) => self.take_disk(index, (text, crlf, disk), ctx),
+        let tab = &mut self.tabs[index];
+        if let Some(large) = &mut tab.large {
+            large.reload();
+            tab.outside = None;
+            return;
+        }
+        let full = workspace.root().join(&tab.relative);
+        match read(&full, tab.format.encoding) {
+            Ok(file) => self.take_disk(index, file, ctx),
             Err(error) => {
                 self.status = format!("{} · {error}", crate::name(&self.tabs[index].relative));
                 self.check_tab(index, ctx);
@@ -144,21 +202,20 @@ impl App {
 
     /// Goes on with the text of the tab: the next save replaces what the other program wrote,
     /// unless that changes once more.
-    pub(super) fn keep_mine(&mut self, index: usize) {
+    pub(crate) fn keep_mine(&mut self, index: usize) {
         let tab = &mut self.tabs[index];
-        if let Some(Outside::Changed(disk)) = tab.outside.take() {
-            let (text, _) = crate::split_line_endings(disk.clone());
-            tab.set_disk_baseline(text, tab.crlf, disk);
+        if let Some(Outside::Changed(file)) = tab.outside.take() {
+            let format = tab.format;
+            tab.set_disk_baseline(FileText { format, ..file });
         }
     }
 
     /// Shows what the other program wrote beside the text of the tab.
     pub(super) fn compare_outside(&mut self, index: usize) {
         let tab = &self.tabs[index];
-        if let Some(Outside::Changed(disk)) = &tab.outside {
-            let (disk, _) = crate::split_line_endings(disk.clone());
+        if let Some(Outside::Changed(file)) = &tab.outside {
             let title = t!("watch.diff_title", name = crate::name(&tab.relative));
-            let diff = git::texts_diff(&tab.relative, &title, &disk, &tab.text);
+            let diff = git::texts_diff(&tab.relative, &title, &file.text, &tab.text);
             self.set_diff(diff);
             self.show_tool(tools::Tool::Diff);
         }
@@ -170,10 +227,18 @@ impl App {
             return;
         };
         let tab = &mut self.tabs[index];
-        let disk = tab.on_disk(&tab.text);
-        match create(workspace.root(), &tab.relative, &disk) {
-            Ok(()) => {
-                tab.set_disk_baseline(tab.text.clone(), tab.crlf, disk);
+        let written = tab
+            .format
+            .encode(&tab.text)
+            .map_err(io::Error::other)
+            .and_then(|disk| create(workspace.root(), &tab.relative, &disk).map(|()| disk));
+        match written {
+            Ok(disk) => {
+                tab.set_disk_baseline(FileText {
+                    text: tab.text.clone(),
+                    disk,
+                    format: tab.format,
+                });
                 self.status =
                     t!("app.status.saved", name = crate::name(&tab.relative)).into_owned();
                 self.reload_project(ctx);

@@ -33,6 +33,9 @@ const SPACE_ABOVE: f32 = 12.0;
 impl App {
     pub(crate) fn selected_text(&self, ctx: &Context) -> Option<String> {
         let tab = self.active.and_then(|index| self.tabs.get(index))?;
+        if let Some(large) = &tab.large {
+            return large.selected_text();
+        }
         let id = view_id(self.workspace.as_ref().map(Workspace::root), tab);
         let (anchor, head) = editor_selection(ctx, id, &tab.view.folds)?;
         let (a, b) = (anchor.min(head), anchor.max(head));
@@ -1191,11 +1194,17 @@ impl App {
         };
         let atlas = self.icon_atlas.as_ref();
         let offered = Offered {
-            compare: changed,
-            trace: self.can_trace(index),
-            blame: (!tab.external() && self.git.status.is_some()).then_some(self.blame.on),
+            access: if tab.editable() {
+                Access::Front
+            } else {
+                Access::Read
+            },
+            compare: changed && tab.editable(),
+            trace: tab.editable() && self.can_trace(index),
+            blame: (!tab.external() && tab.editable() && self.git.status.is_some())
+                .then_some(self.blame.on),
             history: self.git.status.is_some() && !tab.external(),
-            preview: crate::preview::offered(&tab.relative).then(|| {
+            preview: (crate::preview::offered(&tab.relative) && tab.editable()).then(|| {
                 let pane = self.panes.get(pane);
                 pane.is_some_and(|pane| pane.previews(&tab.relative))
             }),
@@ -2279,6 +2288,7 @@ fn toolbar_toggle(ui: &mut Ui, on: bool, label: &str, hint: &str) -> bool {
 
 /// The toolbar actions that only some files have.
 struct Offered {
+    access: Access,
     /// The file differs from the last commit.
     compare: bool,
     /// The file's server can answer a trace.
@@ -2316,18 +2326,22 @@ fn toolbar_buttons(
             action = Some(ToolbarAction::Preview);
         }
     }
-    if toolbar_text(
-        ui,
-        &t!("editor.toolbar.to_agent"),
-        &t!("editor.toolbar.to_agent.tooltip"),
-    ) {
+    if offered.access != Access::Read
+        && toolbar_text(
+            ui,
+            &t!("editor.toolbar.to_agent"),
+            &t!("editor.toolbar.to_agent.tooltip"),
+        )
+    {
         action = Some(ToolbarAction::Attach);
     }
-    if toolbar_text(
-        ui,
-        &t!("editor.toolbar.explain"),
-        &t!("editor.toolbar.explain.tooltip"),
-    ) {
+    if offered.access != Access::Read
+        && toolbar_text(
+            ui,
+            &t!("editor.toolbar.explain"),
+            &t!("editor.toolbar.explain.tooltip"),
+        )
+    {
         action = Some(ToolbarAction::Explain);
     }
     if offered.trace
@@ -3171,6 +3185,7 @@ mod caret_tests {
     fn toolbar_shows_trace_only_where_it_can_work() {
         let shown = |trace| {
             let offered = Offered {
+                access: Access::Front,
                 compare: false,
                 trace,
                 blame: None,
@@ -3197,6 +3212,7 @@ mod caret_tests {
     #[test]
     fn file_toolbar_keeps_breadcrumbs_without_code_or_usages() {
         let offered = Offered {
+            access: Access::Front,
             compare: false,
             trace: true,
             blame: None,
@@ -4074,7 +4090,7 @@ mod caret_tests {
             3,
         );
         let tab = &mut harness.app.tabs[0];
-        tab.set_disk_text("new first\n".into(), false, "new first\n".into());
+        tab.set_disk_text("new first\n".into());
         assert!(tab.pending_destination().is_none());
         harness.app.panels.maximized = false;
         harness.frame(vec![], Modifiers::NONE);
