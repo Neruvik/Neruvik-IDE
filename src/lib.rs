@@ -49,7 +49,7 @@ pub struct Directory {
 /// The project-local folder for Neruvik's data.
 pub const DATA_DIR: &str = ".neruvik";
 /// The same folder under the name it had before the rename.
-const LEGACY_DATA_DIR: &str = ".kern";
+pub const LEGACY_DATA_DIR: &str = ".kern";
 
 impl Project {
     /// Open a directory and initialize the project-local scratch directory.

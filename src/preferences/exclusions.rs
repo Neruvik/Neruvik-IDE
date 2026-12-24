@@ -5,12 +5,13 @@ use super::widgets::{COLUMN, button, hover_fill, inset_block, note, text_field};
 use crate::chrome::paint_icon;
 use crate::exclusions::{Change, Exclusion, Kind};
 use crate::file_kind::{self, FileKind};
-use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{App, Color32, Context, FontId, RichText, Stroke, Ui, Workspace, caption, pal};
-use egui::{Rect, Role, Sense, WidgetInfo, pos2, vec2};
+use egui::{Rect, Role, Sense, Vec2, WidgetInfo, pos2, vec2};
 
 /// The height of a line of the lists.
 const ROW: f32 = 36.0;
+/// The side of the button that removes a line, as large as the line allows with some room around.
+const REMOVE: f32 = 30.0;
 
 /// What a line has in front of its name.
 enum Icon {
@@ -62,7 +63,12 @@ impl App {
             removed = self.exclusion_list(ui, rows).or(removed);
             ui.add_space(24.0);
         }
-        let always = neruvik::HIDDEN_DIRECTORIES.join(", ");
+        // The old name of Neruvik's own folder would only raise questions.
+        let always: Vec<&str> = neruvik::HIDDEN_DIRECTORIES
+            .into_iter()
+            .filter(|name| *name != neruvik::LEGACY_DATA_DIR)
+            .collect();
+        let always = always.join(", ");
         let always = t!("exclusions.always", names = always);
         ui.label(RichText::new(always).size(12.0).color(pal().muted));
         if let Some(exclusion) = removed {
@@ -134,7 +140,7 @@ impl App {
     /// One line of a list. True when its button was clicked.
     fn exclusion_row(&self, ui: &Ui, rect: Rect, row: &Row) -> bool {
         let middle = rect.center().y;
-        let remove = Rect::from_center_size(pos2(rect.right() - 21.0, middle), vec2(24.0, 24.0));
+        let remove = Rect::from_center_size(pos2(rect.right() - 21.0, middle), Vec2::splat(REMOVE));
         let id = ui.scope_id().with(("remove-exclusion", &row.name));
         let response = ui.interact(remove, id, Sense::click());
         let label = t!("exclusions.remove", name = row.name);
@@ -142,9 +148,19 @@ impl App {
         if response.hovered() || response.has_focus() {
             ui.painter().rect_filled(remove, 6.0, hover_fill());
         }
+        if response.has_focus() {
+            let ring = Stroke::new(1.5_f32, pal().accent);
+            ui.painter()
+                .rect_stroke(remove, 6.0, ring, egui::StrokeKind::Inside);
+        }
+        let ink = if response.hovered() || response.has_focus() {
+            pal().ink
+        } else {
+            pal().muted
+        };
         let atlas = self.icon_atlas.as_ref();
-        paint_icon(ui, atlas, 11, remove.center(), 11.0, pal().muted);
-        let mut right = remove.left() - 8.0;
+        paint_icon(ui, atlas, 11, remove.center(), 14.0, ink);
+        let mut right = remove.left() - 6.0;
         if let Some((detail, color)) = &row.detail {
             let font = FontId::proportional(12.0);
             let anchor = egui::Align2::RIGHT_CENTER;
@@ -157,7 +173,7 @@ impl App {
         let place = Rect::from_center_size(pos2(left + 7.0, middle), vec2(14.0, 14.0));
         match row.icon {
             Icon::None => {}
-            Icon::Directory => menu_icons::paint(ui, place, MenuIcon::Folder, pal().muted),
+            Icon::Directory => paint_icon(ui, atlas, 8, place.center(), 14.0, pal().muted),
             Icon::File(kind) => file_kind::paint(ui, place.center(), kind, 1.0),
         }
         if !matches!(row.icon, Icon::None) {
