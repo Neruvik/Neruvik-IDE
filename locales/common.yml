@@ -30,3 +30,18 @@ common.files.few:
 common.files.many:
   en: "%{n} files"
   pl: "%{n} plików"
+query_file.save_as:
+  en: "Save as…"
+  pl: "Zapisz jako…"
+query_file.copy:
+  en: "Save a copy as…"
+  pl: "Zapisz kopię jako…"
+query_file.open:
+  en: "Open query file…"
+  pl: "Otwórz plik zapytania…"
+query_file.extension:
+  en: "Choose a file with the .%{ext} extension."
+  pl: "Wybierz plik z rozszerzeniem .%{ext}."
+query_file.exists:
+  en: "File already exists. Choose a new name."
+  pl: "Plik już istnieje. Wybierz nową nazwę."

@@ -157,6 +157,7 @@ pub(super) struct ResultView {
 
 struct Editor {
     draft: Draft,
+    file: Option<PathBuf>,
     result: Option<ResultView>,
     error: Option<String>,
     title: String,
@@ -168,6 +169,7 @@ impl Default for Editor {
     fn default() -> Self {
         Self {
             draft: Draft::default(),
+            file: None,
             result: None,
             error: None,
             title: t!("es.queries.new").into_owned(),
@@ -328,6 +330,9 @@ impl Workbench {
         let run = card(ui, |ui| {
             let action = self.controls(ui, indices, root);
             let editor = &mut self.editors[self.active];
+            if let Some(file) = &editor.file {
+                ui.label(RichText::new(file.display().to_string()).color(pal().muted));
+            }
             let edit = editor.text_edit(ui, source);
             completion::show(
                 ui,
@@ -359,6 +364,13 @@ impl Workbench {
                     ui.close();
                 }
             });
+            if ui.button(t!("query_file.open")).clicked()
+                && let Some(file) = crate::query_files::pick(ui.ctx(), root, "es", false)
+                && let Some(editor) = self.read_editor(&file)
+            {
+                self.notice.clear();
+                self.open(editor);
+            }
             if profile {
                 Some(Run::Profile)
             } else {
@@ -369,11 +381,14 @@ impl Workbench {
     }
 
     fn save(&mut self, ui: &mut Ui, root: &Path) -> bool {
+        let save_as = ui.button(t!("query_file.save_as")).clicked();
+        ui.separator();
         ui.label(t!("es_rest.query_name"));
         ui.add(field(&mut self.name, "", 160.0));
-        if !ui
-            .add(crate::theme::compact(t!("es_rest.save_es")))
-            .clicked()
+        if !save_as
+            && !ui
+                .add(crate::theme::compact(t!("es_rest.save_es")))
+                .clicked()
         {
             return false;
         }
@@ -382,19 +397,30 @@ impl Workbench {
             .draft
             .request(Run::Search)
             .and_then(|(method, path, body, _)| {
-                rest::save_query(root, self.name.trim(), &format!("{method} {path}\n{body}"))
+                let query = format!("{method} {path}\n{body}");
+                if save_as {
+                    rest::save_as(ui, root, &query)
+                } else {
+                    rest::save_query(root, self.name.trim(), &query).map(Some)
+                }
             });
         match result {
-            Ok(()) => {
-                editor.title = self.name.trim().to_owned();
-                self.name.clear();
-                self.library = Library::Saved;
+            Ok(Some(file)) => {
+                editor.title = file
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                editor.file = Some(file);
+                if !save_as {
+                    self.name.clear();
+                    self.library = Library::Saved;
+                }
                 self.reload_saved();
                 self.notice = t!("es_rest.saved").into_owned();
             }
-            Err(error) => {
-                self.notice = error;
-            }
+            Ok(None) => {}
+            Err(error) => self.notice = error,
         }
         true
     }
@@ -542,6 +568,11 @@ impl Workbench {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
             layout::list_item(ui, &name, false).clicked()
         })?;
+        let file = path.clone();
+        self.read_editor(&file)
+    }
+
+    fn read_editor(&mut self, path: &Path) -> Option<Editor> {
         match rest::read_query(path) {
             Ok(request) => {
                 if let Some(draft) = Draft::from_request(&request) {
@@ -552,6 +583,7 @@ impl Workbench {
                         .into_owned();
                     return Some(Editor {
                         draft,
+                        file: Some(path.to_owned()),
                         title,
                         ..Editor::default()
                     });
@@ -1049,4 +1081,30 @@ pub(super) fn query_clause(sent: &Value) -> Value {
     sent.get("query")
         .cloned()
         .unwrap_or_else(|| json!({"match_all": {}}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_files_round_trip_outside_the_library() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("my search.es");
+        let body = r#"{"query":{"match_all":{}}}"#;
+        let query = format!("POST /products/_search\n{body}");
+        crate::query_files::create(&file, "es", query.as_bytes())?;
+        let mut bench = Workbench::default();
+        let editor = bench.read_editor(&file).expect("search request");
+        assert_eq!(editor.file.as_deref(), Some(file.as_path()));
+        assert_eq!(editor.title, "my search");
+        assert_eq!(editor.draft.target, "products");
+        assert_eq!(editor.draft.method, reqwest::Method::POST);
+        assert_eq!(editor.draft.body, body);
+
+        std::fs::write(&file, "GET /_cluster/health")?;
+        assert!(bench.read_editor(&file).is_none());
+        assert_eq!(bench.editors.len(), 1);
+        Ok(())
+    }
 }

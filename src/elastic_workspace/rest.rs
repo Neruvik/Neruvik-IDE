@@ -5,7 +5,7 @@ use neruvik_plugin_api::ui::Action;
 use neruvik_plugin_host::Host;
 use std::collections::VecDeque;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 const EXAMPLES: [(&str, &str); 4] = [
@@ -98,9 +98,10 @@ impl Console {
             Some(Action::ElasticsearchRequest { query }) => Some(query),
             Some(Action::SaveElasticsearchQuery { name, query }) => {
                 if let Some(root) = root {
-                    self.status = save_query(root, &name, &query)
-                        .err()
-                        .unwrap_or_else(|| t!("es_rest.saved").into_owned());
+                    self.status = save_query(root, &name, &query).map_or_else(
+                        |error| error,
+                        |path| format!("{} · {}", t!("es_rest.saved"), path.display()),
+                    );
                 }
                 None
             }
@@ -111,8 +112,45 @@ impl Console {
             )
             | None => None,
         };
+        if let Some(root) = root {
+            self.query_files(ui, root);
+        }
         self.response(ui);
         query
+    }
+
+    fn draft(&self) -> Option<String> {
+        let method = self.view.field("method")?;
+        let path = self.view.field("path")?.trim();
+        let body = self.view.field("body")?;
+        Some(format!("{method} {path}\n{body}"))
+    }
+
+    fn query_files(&mut self, ui: &mut Ui, root: &Path) {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    self.view.field("method").is_some(),
+                    egui::Button::new(t!("query_file.save_as")),
+                )
+                .clicked()
+                && let Some(query) = self.draft()
+            {
+                match save_as(ui, root, &query) {
+                    Ok(Some(file)) => self.status = file.display().to_string(),
+                    Err(error) => self.status = error,
+                    Ok(None) => {}
+                }
+            }
+            if ui.button(t!("query_file.open")).clicked()
+                && let Some(file) = crate::query_files::pick(ui.ctx(), root, "es", false)
+            {
+                self.status = read_query(&file)
+                    .map_err(|error| t!("es_rest.read_error", error = error).into_owned())
+                    .and_then(|query| self.set_query(&query))
+                    .map_or_else(|error| error, |()| file.display().to_string());
+            }
+        });
     }
 
     fn response(&mut self, ui: &mut Ui) {
@@ -238,7 +276,25 @@ pub(super) fn read_query(path: &Path) -> io::Result<String> {
     Ok(query)
 }
 
-pub(super) fn save_query(root: &Path, name: &str, query: &str) -> Result<(), String> {
+fn validate(query: &str) -> Result<(), String> {
+    crate::elasticsearch::parse_query(query)?;
+    if query.len() as u64 > MAX_FILE {
+        return Err(t!("es_rest.error.too_large").into_owned());
+    }
+    Ok(())
+}
+
+pub(super) fn save_as(ui: &Ui, root: &Path, query: &str) -> Result<Option<PathBuf>, String> {
+    validate(query)?;
+    let Some(file) = crate::query_files::pick(ui.ctx(), root, "es", true) else {
+        return Ok(None);
+    };
+    crate::query_files::create(&file, "es", query.as_bytes())
+        .map_err(|error| format!("{} · {error}", file.display()))?;
+    Ok(Some(file))
+}
+
+pub(super) fn save_query(root: &Path, name: &str, query: &str) -> Result<PathBuf, String> {
     if name.is_empty()
         || !name
             .chars()
@@ -246,10 +302,7 @@ pub(super) fn save_query(root: &Path, name: &str, query: &str) -> Result<(), Str
     {
         return Err(t!("es_rest.error.name").into_owned());
     }
-    crate::elasticsearch::parse_query(query)?;
-    if query.len() as u64 > MAX_FILE {
-        return Err(t!("es_rest.error.too_large").into_owned());
-    }
+    validate(query)?;
     let directory = root.join(".neruvik/elasticsearch");
     match fs::symlink_metadata(&directory) {
         Ok(meta) if meta.is_dir() => {}
@@ -260,17 +313,8 @@ pub(super) fn save_query(root: &Path, name: &str, query: &str) -> Result<(), Str
         Err(error) => return Err(error.to_string()),
     }
     let path = directory.join(format!("{name}.es"));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|error| error.to_string())?;
-    if let Err(error) = file.write_all(query.as_bytes()) {
-        drop(file);
-        let _ = fs::remove_file(path);
-        return Err(error.to_string());
-    }
-    Ok(())
+    crate::query_files::create(&path, "es", query.as_bytes()).map_err(|error| error.to_string())?;
+    Ok(path)
 }
 
 pub(super) fn saved_queries(root: &Path) -> Vec<PathBuf> {
@@ -309,6 +353,21 @@ mod tests {
             .iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn rest_draft_round_trips_through_a_chosen_file() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("cluster health.es");
+        let mut console = Console::default();
+        let query = "POST /products/_search\n{\n  \"size\": 1\n}";
+        console.set_query(query).unwrap();
+        let draft = console.draft().expect("REST fields");
+        crate::query_files::create(&file, "es", draft.as_bytes())?;
+        let mut reopened = Console::default();
+        reopened.set_query(&read_query(&file)?).unwrap();
+        assert_eq!(reopened.draft().as_deref(), Some(query));
+        Ok(())
     }
 
     #[test]
