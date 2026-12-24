@@ -750,6 +750,19 @@ mod tests {
     }
 
     #[test]
+    fn a_markdown_body_is_colored_like_a_file() {
+        let app = App::new(&egui::Context::default(), None);
+        let text = "# Head\n\nSome `code`.\n\n```rust\nfn a() {}\n```\n";
+        let lines = app.color_body(Path::new("response.md"), text);
+        let shown: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(shown, text.lines().collect::<Vec<_>>());
+        let color = |line: usize, section: usize| lines[line].sections[section].format.color;
+        assert_ne!(color(0, 0), color(2, 0), "the heading");
+        assert_ne!(color(2, 0), color(2, 1), "the code in the line");
+        assert!(lines[5].sections.len() > 1, "the code of the block");
+    }
+
+    #[test]
     fn the_search_ignores_case_and_finds_lines() {
         let lines = [
             "{",

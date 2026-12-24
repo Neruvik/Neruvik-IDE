@@ -228,30 +228,28 @@ impl App {
         };
         let cache = &mut self.markdown;
         let links = documentation::with_web_links(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt(("markdown-preview", &*relative))
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    egui::Frame::new()
-                        .inner_margin(egui::Margin::symmetric(24, 16))
-                        .show(ui, |ui| {
-                            ui.set_max_width(ui.available_width().min(WIDTH));
-                            // The viewer sizes headings between these two.
-                            let styles = &mut ui.style_mut().text_styles;
-                            for (style, size) in [
-                                (egui::TextStyle::Heading, 28.0),
-                                (egui::TextStyle::Body, 14.5),
-                            ] {
-                                if let Some(font) = styles.get_mut(&style) {
-                                    font.size = size;
-                                }
+            let salt = egui::IdSalt::new(("markdown-preview", &*relative));
+            prepared.show(ui, (salt, pane), |ui, prepared| {
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(24, 16))
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width().min(WIDTH));
+                        // The viewer sizes headings between these two.
+                        let styles = &mut ui.style_mut().text_styles;
+                        for (style, size) in [
+                            (egui::TextStyle::Heading, 28.0),
+                            (egui::TextStyle::Body, 14.5),
+                        ] {
+                            if let Some(font) = styles.get_mut(&style) {
+                                font.size = size;
                             }
-                            if prepared.is_empty() {
-                                ui.colored_label(pal().muted, t!("editor.preview.empty"));
-                            }
-                            prepared.draw(ui, cache, pane, (&colors, files));
-                        });
-                });
+                        }
+                        if prepared.is_empty() {
+                            ui.colored_label(pal().muted, t!("editor.preview.empty"));
+                        }
+                        prepared.draw(ui, cache, pane, (&colors, files));
+                    });
+            });
         });
         let from = relative.clone();
         if let Some(link) = links.first() {

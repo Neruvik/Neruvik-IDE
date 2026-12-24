@@ -1,5 +1,6 @@
 Neruvik changes to egui's TextEdit, applied by scripts/vendor-text-edit.sh.
-Each change is marked "// neruvik" and only calls into crate::text_edit::Extension.
+Each change is marked "// neruvik" and only calls into crate::text_edit::Extension,
+or satisfies clippy.
 
 diff -ru a/crates/editor/src/text_edit/upstream/builder.rs b/crates/editor/src/text_edit/upstream/builder.rs
 --- a/crates/editor/src/text_edit/upstream/builder.rs
@@ -20,6 +21,25 @@ diff -ru a/crates/editor/src/text_edit/upstream/builder.rs b/crates/editor/src/t
              background_color: None,
              classes: Classes::default(),
          }
+@@ -424,16 +426,16 @@
+     }
+ 
+     /// Set the horizontal align of the inner text.
+-    #[deprecated = "Use `align` instead"]
++    #[deprecated(since = "0.37.0", note = "Use `align` instead")] // neruvik: clippy wants a version
+     #[inline]
+     pub fn horizontal_align(mut self, align: Align) -> Self {
+         let default_align = default_align(self.multiline);
+         self.align.get_or_insert(default_align).set_x(align);
+         self
+     }
+ 
+     /// Set the vertical align of the inner text.
+-    #[deprecated = "Use `align` instead"]
++    #[deprecated(since = "0.37.0", note = "Use `align` instead")] // neruvik: clippy wants a version
+     #[inline]
+     pub fn vertical_align(mut self, align: Align) -> Self {
+         let default_align = default_align(self.multiline);
 @@ -459,6 +461,13 @@
          self.return_key = return_key.into();
          self
