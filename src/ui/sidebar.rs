@@ -185,9 +185,6 @@ impl App {
             .id_salt(workspace.root())
             .auto_shrink(false)
             .show(ui, |ui| {
-                if workspace.indexing.is_some() || busy {
-                    ui.spinner();
-                }
                 match command {
                     Some(ProjectAction::ExpandAll) => {
                         workspace.tree.set_expanded(ui, Path::new(""), true);
@@ -216,6 +213,12 @@ impl App {
                     &self.shortcut_registry,
                 ))
             });
+        if workspace.indexing.is_some() || busy {
+            // In a corner and not above the rows: they must not move under the pointer.
+            let corner = tree.inner_rect.right_bottom() - egui::vec2(24.0, 24.0);
+            let area = egui::Rect::from_min_size(corner, egui::Vec2::splat(16.0));
+            egui::Spinner::new().paint_at(ui, area);
+        }
         let action = tree.inner;
         tree_menu::drag_label(ctx);
         self.tree_state.area = Some(tree.inner_rect);
@@ -508,6 +511,7 @@ impl App {
         #[cfg(feature = "marketplace")]
         self.marketplace_panel(ui);
         ui.separator();
+        self.watch_status(ui);
         let Some(workspace) = &mut self.workspace else {
             ui.label(t!("sidebar.plugins.open_folder"));
             return;

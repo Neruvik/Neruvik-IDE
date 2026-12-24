@@ -1,0 +1,33 @@
+[package]
+name = "neruvik-watch"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+neruvik-plugin-api = { path = "../plugin-api" }
+neruvik-plugin-sdk = { path = "../plugin-sdk", optional = true }
+notify = { version = "9.0.1", optional = true }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+neruvik-plugin-host = { path = "../plugin-host" }
+tempfile = "3"
+dunce = "1"
+
+[features]
+worker = ["dep:neruvik-plugin-sdk", "dep:notify"]
+
+[[bin]]
+name = "neruvik-watch"
+path = "src/main.rs"
+required-features = ["worker"]
+
+[[test]]
+name = "worker"
+required-features = ["worker"]

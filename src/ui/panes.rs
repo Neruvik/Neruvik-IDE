@@ -245,6 +245,7 @@ impl App {
             return actions;
         };
         let request = self.editor_toolbar(ui, (index, pane), &mut actions);
+        let decided = self.outside_bar(ui, ctx, index, &mut actions);
         // The toolbar may have changed what the pane shows.
         let front = self.panes.get(pane);
         if front.is_some_and(|pane| pane.previews(&self.tabs[index].relative)) {
@@ -258,6 +259,8 @@ impl App {
             self.active = active;
         }
         self.code_editor(ui, ctx, (index, pane), request);
+        // The click took the keyboard from the text just drawn; what is typed next goes there.
+        self.focus_editor |= decided;
         if self.find.open && pane == self.panes.focused() {
             outline_match(ui, &self.tabs[index], &self.find.text);
         }
@@ -442,6 +445,41 @@ mod tests {
             self.app.split_pane(direction);
             self.rest();
         }
+    }
+
+    #[test]
+    fn the_lines_in_view_stay_when_a_program_adds_some_above() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        let lines = |range: std::ops::Range<usize>| -> String {
+            range
+                .map(|line| format!("let line_{line} = {line};\n"))
+                .collect()
+        };
+        let path = dunce::canonicalize(harness.project.path())?.join("a.rs");
+        fs::write(&path, lines(10..400))?;
+        let ctx = harness.ctx.clone();
+        harness.app.select(0);
+        harness.app.check_tab(0, &ctx);
+        harness.app.tabs[0].jump_to(5000);
+        harness.rest();
+        harness.split(Direction::Right);
+        // Jumps scroll with an animation.
+        for _ in 0..10 {
+            harness.rest();
+        }
+        let scrolled = harness.app.tabs[0].view.scrolled;
+        assert!(scrolled > 500.0, "{scrolled}");
+
+        fs::write(&path, lines(0..400))?;
+        harness.app.check_tab(0, &ctx);
+        harness.rest();
+        let moved = 10.0 * harness.app.preferences.row_height();
+        for _pane in 0..2 {
+            let now = harness.app.tabs[0].view.scrolled;
+            assert!((now - scrolled - moved).abs() < 1.0, "{scrolled} to {now}");
+            harness.key(Modifiers::NONE, Key::F6);
+        }
+        Ok(())
     }
 
     #[test]

@@ -1,0 +1,35 @@
+{
+  "name": "A file made outside the editor appears in the project tree",
+  "feature": "files.reload",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {
+      "frames": 60
+    },
+    {
+      "expect": {
+        "hidden": "outside.txt"
+      }
+    },
+    {
+      "write_file": {
+        "path": "outside.txt",
+        "text": "hello\n"
+      }
+    },
+    {
+      "expect": {
+        "visible": "outside.txt"
+      }
+    },
+    {
+      "delete_file": "outside.txt"
+    },
+    {
+      "expect": {
+        "hidden": "outside.txt"
+      }
+    }
+  ]
+}

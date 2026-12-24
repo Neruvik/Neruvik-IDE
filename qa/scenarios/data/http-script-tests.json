@@ -2,6 +2,7 @@
   "name": "A response handler stores a token and its tests are listed",
   "feature": "data.http-scripts",
   "fixture": "rust-basic",
+  "modes": ["headless"],
   "files": {
     "requests.http": "### Login\n< {% request.variables.set(\"ts\", Date.now()) %}\nPOST ${HTTP}/api/login\nContent-Type: application/json\n\n{ \"user\": \"ada\" }\n\n> {%\n  client.global.set(\"token\", response.body.token)\n  client.test(\"Status 200\", () => client.assert(response.status === 200))\n  client.test(\"Returns the user\", () => client.assert(response.body.user))\n  client.log(\"token stored in client.global\")\n%}\n"
   },

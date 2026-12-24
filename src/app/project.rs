@@ -3,8 +3,8 @@
 use crate::{
     App, Closing, Dock, Document, Execution, Project, Session, Settings, Stream, Tree, Workspace,
     agent, database, elastic_workspace, elasticsearch, execution, extension_host, git, http,
-    recipes, review, runs, search, specs, tasks, testing, trace, trust, usage, welcome, workspace,
-    worktree,
+    recipes, review, runs, search, specs, tasks, testing, trace, trust, usage, watch, welcome,
+    workspace, worktree,
 };
 use egui::Context;
 use std::{
@@ -211,6 +211,8 @@ impl App {
         self.reviews = review::Panel::default();
         self.http_host.close_project();
         self.framework_host.close_project();
+        self.watch_host.close_project();
+        self.watch = watch::Watch::default();
         self.http = http::Panel::default();
         self.db.reset();
         self.trace = trace::Trace::default();
@@ -368,6 +370,7 @@ impl App {
             .and_then(|name| opened.runs.iter().position(|config| &config.name == name))
             .unwrap_or(0);
         self.workspace = Some(opened);
+        self.start_watch(ctx);
         self.load_map();
         self.command_history = execution::History::from_entries(session.terminal_history);
         // Every file that did not open is reported, after what opening the project said.
@@ -397,6 +400,11 @@ impl App {
         if let Some(layout) = session.panes {
             self.restore_panes(layout);
         }
+        self.remember_recent(root);
+    }
+
+    /// Puts the project first in the list of recent ones.
+    fn remember_recent(&mut self, root: PathBuf) {
         // A project in a temporary folder is not worth coming back to: one already in the
         // list goes, and this one is not added.
         self.recent.retain(|p| p != &root);

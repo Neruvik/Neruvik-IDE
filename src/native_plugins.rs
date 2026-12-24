@@ -8,6 +8,7 @@ pub(super) fn bundled(plugin: BundledPlugin, enabled: bool) -> Host {
         BundledPlugin::elastic(),
         http_registration(),
         framework_registration(),
+        watch_registration(),
     ]
     .into_iter()
     .chain(
@@ -39,6 +40,11 @@ pub(super) fn http_registration() -> BundledPlugin {
 
 pub(super) fn framework_registration() -> BundledPlugin {
     BundledPlugin::new(neruvik_framework::PLUGIN, neruvik_framework::identity())
+        .with_permissions(&[Permission::WorkspaceRead])
+}
+
+pub(super) fn watch_registration() -> BundledPlugin {
+    BundledPlugin::new(neruvik_watch::PLUGIN, neruvik_watch::identity())
         .with_permissions(&[Permission::WorkspaceRead])
 }
 

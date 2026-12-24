@@ -40,6 +40,7 @@ impl App {
         self.git.compare_from = Some(from);
         self.git.compare_to = to;
         self.git.compare_files = None;
+        self.git.compare_stale = true;
         self.git.wanted = true;
     }
 
@@ -89,6 +90,8 @@ impl App {
         }
         if changed {
             self.git.compare_files = None;
+            // A listing on its way is of what was compared before.
+            self.git.compare_stale = true;
         }
         self.compare_listing(ui, ctx, busy);
         None
@@ -96,7 +99,9 @@ impl App {
 
     /// The files that differ, or what went wrong, and the footer under them.
     fn compare_listing(&mut self, ui: &mut Ui, ctx: &Context, busy: bool) {
-        if self.git.compare_files.is_none() && self.git.side_job.is_none() {
+        let wanted = self.git.compare_files.is_none() || self.git.compare_stale;
+        if wanted && self.git.side_job.is_none() {
+            self.git.compare_stale = false;
             self.request_compare(ctx);
         }
         let listing = match &self.git.compare_files {

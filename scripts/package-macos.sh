@@ -6,31 +6,31 @@ binary_dir=target/release
 if [ "${1:-}" = "--universal" ]; then
     rustup target add aarch64-apple-darwin x86_64-apple-darwin
     cargo build --release --locked -p neruvik --target aarch64-apple-darwin
-    cargo build --release --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker --target aarch64-apple-darwin
+    cargo build --release --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker --target aarch64-apple-darwin
     cargo build --release --locked -p neruvik --target x86_64-apple-darwin
-    cargo build --release --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker --target x86_64-apple-darwin
+    cargo build --release --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker --target x86_64-apple-darwin
     binary_dir=target/universal
     mkdir -p "$binary_dir"
-    for executable in neruvik neruvik-elastic neruvik-http-script neruvik-http-client neruvik-framework neruvik-sqlite neruvik-postgres neruvik-mysql; do
+    for executable in neruvik neruvik-elastic neruvik-http-script neruvik-http-client neruvik-framework neruvik-watch neruvik-sqlite neruvik-postgres neruvik-mysql; do
         lipo -create -output "$binary_dir/$executable" \
             "target/aarch64-apple-darwin/release/$executable" \
             "target/x86_64-apple-darwin/release/$executable"
     done
 else
     cargo build --release --locked -p neruvik
-    cargo build --release --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker
+    cargo build --release --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
 fi
 bundle="target/Neruvik.app"
 rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-for executable in neruvik neruvik-elastic neruvik-http-script neruvik-http-client neruvik-framework neruvik-sqlite neruvik-postgres neruvik-mysql; do
+for executable in neruvik neruvik-elastic neruvik-http-script neruvik-http-client neruvik-framework neruvik-watch neruvik-sqlite neruvik-postgres neruvik-mysql; do
     install -m 755 "$binary_dir/$executable" "$bundle/Contents/MacOS/$executable"
 done
 sh scripts/stage-elastic-plugin.sh "$bundle/Contents/MacOS"
 sh scripts/stage-optional-plugins.sh "$bundle/Contents/MacOS"
 mv "$bundle/Contents/MacOS/"*.json "$bundle/Contents/Resources/"
 codesign --force --sign - "$bundle/Contents/MacOS/neruvik-elastic"
-for executable in neruvik-http-script neruvik-http-client neruvik-framework neruvik-sqlite neruvik-postgres neruvik-mysql; do
+for executable in neruvik-http-script neruvik-http-client neruvik-framework neruvik-watch neruvik-sqlite neruvik-postgres neruvik-mysql; do
     codesign --force --sign - "$bundle/Contents/MacOS/$executable"
 done
 install -m 644 assets/neruvik.icns "$bundle/Contents/Resources/neruvik.icns"

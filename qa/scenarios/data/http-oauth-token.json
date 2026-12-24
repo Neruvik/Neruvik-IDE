@@ -2,6 +2,7 @@
   "name": "A request gets an OAuth token from the environment and the log hides its secrets",
   "feature": "data.http-oauth",
   "fixture": "rust-basic",
+  "modes": ["headless"],
   "files": {
     "http-client.env.json": "{\"dev\": {\"base_url\": \"${HTTP}\", \"client_secret\": \"very-secret-value\", \"Security\": {\"Auth\": {\"example-api\": {\"Grant Type\": \"Client Credentials\", \"Token URL\": \"${HTTP}/oauth/token\", \"Client ID\": \"kern-ide\", \"Client Secret\": \"{{client_secret}}\", \"Scope\": \"repo read:user\"}}}}}",
     "requests.http": "### List repositories\nGET {{base_url}}/v1/repos\nAuthorization: Bearer {{$auth.token(\"example-api\")}}\nAccept: application/json\n"
