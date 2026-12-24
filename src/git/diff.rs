@@ -34,12 +34,15 @@ impl Text<'_> {
                 if !metadata.is_file() || metadata.len() > MAX_FILE {
                     return None;
                 }
-                fs::read_to_string(file).ok()?.replace("\r\n", "\n")
+                crate::FileText::read(&file)
+                    .ok()?
+                    .text
+                    .replace("\r\n", "\n")
             }
             Self::Unsaved(text) => (*text).to_owned(),
             Self::Missing => String::new(),
         };
-        // Bytes that are not UTF-8 come from git as replacement characters.
+        // What is not text comes from git with replacement characters.
         let shown = text.len() as u64 <= MAX_FILE && !text.contains(['\0', '\u{fffd}']);
         shown.then_some(text)
     }

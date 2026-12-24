@@ -1,6 +1,6 @@
 use super::{
     App, Context, Frame, HashMap, Location, Path, PathBuf, RichText, Ui, Value, dataflow, git,
-    json, language, pal, read_text, tools,
+    json, language, pal, tools,
 };
 
 const MAX_DEPTH: usize = 16;
@@ -345,8 +345,8 @@ impl App {
             .as_ref()
             .ok_or_else(|| t!("trace.error.open_project").into_owned())?
             .root();
-        read_text(&root.join(relative))
-            .map(|(text, _)| text)
+        crate::FileText::read(&root.join(relative))
+            .map(|file| file.text)
             .map_err(|error| error.to_string())
     }
 

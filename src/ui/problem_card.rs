@@ -18,7 +18,7 @@ enum Choice {
 
 fn tone(kind: Kind) -> Color32 {
     match kind {
-        Kind::Unsupported | Kind::TooLarge | Kind::NotUtf8 => pal().amber,
+        Kind::Unsupported | Kind::TooLarge | Kind::UnknownEncoding => pal().amber,
         Kind::Binary => pal().blue,
         Kind::Denied | Kind::Missing => pal().error,
     }
@@ -60,7 +60,7 @@ fn illustration(ui: &mut Ui, kind: Kind) {
         Kind::Unsupported => None,
         Kind::Binary => Some("01"),
         Kind::TooLarge | Kind::Denied => Some("!"),
-        Kind::NotUtf8 => Some("?"),
+        Kind::UnknownEncoding => Some("?"),
         Kind::Missing => Some("×"),
     };
     if let Some(text) = glyph {
@@ -271,12 +271,12 @@ mod tests {
         fs::write(dir.path().join("big.txt"), &big).expect("file");
         fs::write(dir.path().join("logo.psd"), [0, 1, 2]).expect("file");
         fs::write(dir.path().join("blob"), [0xFF, 0, 1]).expect("file");
-        fs::write(dir.path().join("latin.txt"), [b'z', 0xE4]).expect("file");
+        fs::write(dir.path().join("latin.txt"), [b'z', 0x81]).expect("file");
         for (file, kind, size) in [
             ("big.txt", Kind::TooLarge, Some(MAX_FILE + 1)),
             ("logo.psd", Kind::Unsupported, Some(3)),
             ("blob", Kind::Binary, Some(3)),
-            ("latin.txt", Kind::NotUtf8, Some(2)),
+            ("latin.txt", Kind::UnknownEncoding, Some(2)),
             ("gone.txt", Kind::Missing, None),
         ] {
             app.open_tab(Path::new(file));

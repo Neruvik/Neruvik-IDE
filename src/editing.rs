@@ -3,10 +3,11 @@
 //!
 //! Offsets are char indices, as in the editor; a selection is an anchor and a head.
 use super::{
-    App, Context, Key, Operation, Path, PathBuf, RichText, Value, Workspace, language, name, pal,
-    read_text, tools, ui, with_line_endings, workspace,
+    App, Context, FileText, Format, Key, Operation, Path, PathBuf, RichText, Value, Workspace,
+    language, name, pal, tools, ui, workspace,
 };
 use crate::language::Range;
+use std::io;
 
 /// The text after an edit and the selection to restore.
 #[derive(Debug, PartialEq)]
@@ -723,20 +724,21 @@ impl App {
                 .tabs
                 .iter()
                 .position(|tab| tab.relative == relative && (tab.dirty() || tab.saving()));
-            let (text, crlf) = match open {
-                Some(index) => (self.tabs[index].text.clone(), false),
-                None => read_text(&root.join(&relative))
+            let (text, format) = match open {
+                Some(index) => (self.tabs[index].text.clone(), Format::default()),
+                None => FileText::read(&root.join(&relative))
+                    .map(|file| (file.text, file.format))
                     .map_err(|error| format!("{}: {error}", relative.display()))?,
             };
             let new = apply_edits(&text, edits)
                 .map_err(|error| format!("{}: {error}", relative.display()))?;
-            planned.push((relative, open, new, crlf, edits.len()));
+            planned.push((relative, open, new, format, edits.len()));
         }
         if planned.is_empty() {
             return Err(t!("editing.error.no_changes").into_owned());
         }
         let mut applied = Applied::default();
-        for (relative, open, text, crlf, edits) in planned {
+        for (relative, open, text, format, edits) in planned {
             if let Some(index) = open {
                 let tab = &mut self.tabs[index];
                 if text != tab.text {
@@ -746,16 +748,23 @@ impl App {
                     tab.server_edit_requires_save |= origin == EditOrigin::Server;
                 }
             } else {
-                let disk = with_line_endings(&text, crlf);
-                if let Err(error) = workspace::write_atomic(&root.join(&relative), disk.as_bytes())
-                {
-                    applied
-                        .failed
-                        .push(format!("{}: {error}", relative.display()));
-                    continue;
-                }
+                let written = format
+                    .encode(&text)
+                    .map_err(io::Error::other)
+                    .and_then(|disk| {
+                        workspace::write_atomic(&root.join(&relative), &disk).map(|()| disk)
+                    });
+                let disk = match written {
+                    Ok(disk) => disk,
+                    Err(error) => {
+                        applied
+                            .failed
+                            .push(format!("{}: {error}", relative.display()));
+                        continue;
+                    }
+                };
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.relative == relative) {
-                    tab.set_disk_text(text, crlf, disk);
+                    tab.set_disk_text(FileText { text, disk, format });
                 }
             }
             applied.edits += edits;

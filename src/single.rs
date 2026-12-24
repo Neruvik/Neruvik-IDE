@@ -2,15 +2,14 @@
 //! `.neruvik` and no project features.
 
 use super::{
-    App, Closing, Context, FontId, Frame, Key, MAX_FILE, Path, PathBuf, RichText, Stroke, Ui, pal,
+    App, Closing, Context, FileText, FontId, Format, Frame, Key, MAX_FILE, Path, PathBuf, RichText,
+    Stroke, Ui, pal,
     preferences::AutoSave,
     save::{SaveSnapshot, SaveTrigger},
-    split_line_endings,
     ui::editor,
-    with_line_endings,
 };
 use std::{
-    fs, io,
+    io,
     sync::mpsc::{Receiver, TryRecvError},
 };
 
@@ -20,8 +19,8 @@ pub struct File {
     text: String,
     saved: String,
     /// The file exactly as last read or written, to notice a change made elsewhere.
-    disk: String,
-    crlf: bool,
+    disk: Vec<u8>,
+    format: Format,
     highlight: Option<editor::Highlight>,
     changes: u64,
     auto_save: crate::autosave::State,
@@ -46,17 +45,13 @@ impl File {
         if !metadata.is_file() || metadata.len() > MAX_FILE {
             return Err(io::Error::other(t!("single.error.too_large")));
         }
-        let disk = fs::read_to_string(&path)?;
-        let (text, crlf) = split_line_endings(disk.clone());
-        if text.contains('\0') {
-            return Err(io::Error::other(t!("single.error.binary")));
-        }
+        let FileText { text, disk, format } = FileText::read(&path)?;
         Ok(Self {
             path,
             saved: text.clone(),
             disk,
             text,
-            crlf,
+            format,
             highlight: None,
             changes: 0,
             auto_save: crate::autosave::State::default(),
@@ -72,26 +67,31 @@ impl File {
         self.pending_write.is_some()
     }
 
-    fn snapshot(&self) -> SaveSnapshot {
-        SaveSnapshot {
-            disk: with_line_endings(&self.text, self.crlf),
-            text: self.text.clone(),
+    fn snapshot(&self) -> io::Result<SaveSnapshot> {
+        let disk = self.format.encode(&self.text).map_err(io::Error::other)?;
+        Ok(SaveSnapshot {
+            file: FileText {
+                text: self.text.clone(),
+                disk,
+                format: self.format,
+            },
             previous_disk: self.disk.clone(),
             formatted: false,
             warning: None,
             conflict: t!("single.error.changed_on_disk").into_owned(),
-        }
+        })
     }
 
     /// Write the text back, refusing when the file changed on disk since it was read.
     ///
     /// # Errors
     ///
-    /// Fails when the file changed on disk or cannot be written.
+    /// Fails when the file changed on disk or cannot be written, or when its encoding lacks a
+    /// character of the text.
     pub fn save(&mut self) -> io::Result<()> {
-        let written = self.snapshot().write(&self.path)?;
-        self.saved = written.text;
-        self.disk = written.disk;
+        let written = self.snapshot()?.write(&self.path)?;
+        self.saved = written.file.text;
+        self.disk = written.file.disk;
         Ok(())
     }
 }
@@ -198,8 +198,8 @@ impl App {
         let result = if trigger == SaveTrigger::Manual {
             file.save()
         } else {
-            self.save_writer
-                .queue(file.path.clone(), file.snapshot(), ctx)
+            file.snapshot()
+                .and_then(|snapshot| self.save_writer.queue(file.path.clone(), snapshot, ctx))
                 .map(|result| {
                     file.pending_write = Some(PendingWrite {
                         revision: file.changes,
@@ -230,8 +230,8 @@ impl App {
         file.pending_write = None;
         self.status = match result {
             Ok(written) => {
-                file.saved = written.text;
-                file.disk = written.disk;
+                file.saved = written.file.text;
+                file.disk = written.file.disk;
                 String::new()
             }
             Err(error) => t!("single.status.save_failed", error = error).into_owned(),
@@ -380,6 +380,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn background_save_keeps_newer_standalone_edits_dirty() -> io::Result<()> {

@@ -284,6 +284,9 @@ app.error.binary:
 app.error.changed_on_disk:
   en: "The file changed on disk. Use Discard Changes to load the current version."
   pl: "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję."
+app.error.cannot_encode:
+  en: "Not saved: %{encoding}, the encoding of the file, has no character “%{character}”"
+  pl: "Nie zapisano: %{encoding}, kodowanie pliku, nie ma znaku „%{character}”"
 app.status.saving:
   en: "A file is still being saved."
   pl: "Trwa zapisywanie pliku."
@@ -455,9 +458,6 @@ editor.toolbar.file_history:
 editor.toolbar.file_history.tooltip:
   en: "List the commits that changed this file"
   pl: "Pokaż commity, które zmieniły ten plik"
-single.error.binary:
-  en: "Binary file"
-  pl: "Plik binarny"
 editing.no_line_comment:
   en: "%{name}: this file type has no line comment"
   pl: "%{name}: ten typ pliku nie ma komentarza wierszowego"

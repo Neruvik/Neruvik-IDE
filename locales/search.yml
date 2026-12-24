@@ -41,9 +41,9 @@ search.skipped_files.many:
 search.skip.too_large:
   en: "larger than 512 KiB"
   pl: "większy niż 512 KiB"
-search.skip.not_utf8:
-  en: "not UTF-8"
-  pl: "nie jest w UTF-8"
+search.skip.unknown_encoding:
+  en: "unknown encoding"
+  pl: "nieznane kodowanie"
 search.skip.unreadable:
   en: "cannot be read"
   pl: "nie da się odczytać"

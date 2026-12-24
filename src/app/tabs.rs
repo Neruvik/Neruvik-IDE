@@ -1,35 +1,33 @@
 //! The tabs of open files: loading, selecting, moving and closing them.
 
-use crate::{
-    App, Closing, Document, Location, MAX_FILE, Operation, language, open_problem,
-    split_line_endings,
-};
+use super::document::{FileText, invalid};
+use crate::encoding::Encoding;
+use crate::{App, Closing, Document, Location, MAX_FILE, Operation, language, open_problem};
 use std::{fs, io, path::Path};
 
-/// Reads a text file the editor can show: its text, what is on disk, and whether its lines end
-/// in `\r\n`.
+/// Reads a text file the editor can show. `expected` is the encoding it had when it was read
+/// before.
 ///
 /// # Errors
 ///
-/// Fails when the file cannot be read, is too large, or is not UTF-8 text.
+/// Fails when the file cannot be read, is too large, or is not text.
 pub(crate) fn read_document(
     full: &Path,
     metadata: &fs::Metadata,
-) -> io::Result<(String, String, bool)> {
-    let unsuitable = |kind| io::Error::new(io::ErrorKind::InvalidData, kind);
+    expected: Option<Encoding>,
+) -> io::Result<FileText> {
     if !metadata.is_file() {
         return Err(io::Error::other(t!("single.error.too_large")));
     }
     if metadata.len() > MAX_FILE {
-        return Err(unsuitable(open_problem::Kind::TooLarge));
+        return Err(invalid(open_problem::Kind::TooLarge));
     }
-    let disk = String::from_utf8(fs::read(full)?)
-        .map_err(|error| unsuitable(open_problem::Kind::of_bytes(error.as_bytes())))?;
-    let (text, crlf) = split_line_endings(disk.clone());
-    if text.contains('\0') {
-        return Err(unsuitable(open_problem::Kind::Binary));
-    }
-    Ok((text, disk, crlf))
+    let disk = fs::read(full)?;
+    let file = match expected {
+        Some(expected) => FileText::from_disk_like(disk, expected),
+        None => FileText::from_disk(disk),
+    };
+    file.map_err(invalid)
 }
 
 impl App {
@@ -53,11 +51,11 @@ impl App {
             let metadata = full.metadata()?;
             seen_size = Some(metadata.len());
             if let Some(kind) = open_problem::Kind::by_name(&full) {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, kind));
+                return Err(invalid(kind));
             }
-            let (text, disk, crlf) = read_document(&full, &metadata)?;
+            let file = read_document(&full, &metadata, None)?;
             let index = self.tabs.len();
-            self.tabs.push(Document::new(relative, text, disk, crlf));
+            self.tabs.push(Document::new(relative, file));
             Ok(index)
         })();
         match result {

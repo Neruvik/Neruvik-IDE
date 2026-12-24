@@ -404,7 +404,10 @@ impl App {
                     .iter()
                     .find(|tab| tab.relative == compare.path)
                     .map(|tab| tab.text.clone())
-                    .or_else(|| std::fs::read_to_string(root.join(&compare.path)).ok());
+                    .or_else(|| {
+                        let file = crate::FileText::read(&root.join(&compare.path));
+                        file.ok().map(|file| file.text)
+                    });
                 let text = text.unwrap_or_default().replace("\r\n", "\n");
                 compare.sides.set_text(which, &text);
             }

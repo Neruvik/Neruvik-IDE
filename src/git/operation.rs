@@ -1,6 +1,7 @@
 //! Merges, rebases, cherry-picks and reverts that stopped on conflicts: what is in progress,
 //! the three versions of a conflicted file, and how to go on, skip or abort.
 
+use super::commands::shown_text;
 use super::{git, run};
 use crate::{Path, PathBuf, workspace};
 
@@ -213,7 +214,7 @@ fn merged_name(message: &str) -> Option<String> {
 
 /// The version of a conflicted file at a stage of the index: 1 is the base, 2 the local side,
 /// 3 the incoming one.
-fn stage_text(root: &Path, path: &Path, stage: u8) -> Option<String> {
+fn stage_blob(root: &Path, path: &Path, stage: u8) -> Option<Vec<u8>> {
     let relative = path.to_string_lossy().replace('\\', "/");
     let spec = format!(":{stage}:./{relative}");
     let mut exists = git(root);
@@ -221,9 +222,11 @@ fn stage_text(root: &Path, path: &Path, stage: u8) -> Option<String> {
     run(exists, &[]).ok()?;
     let mut command = git(root);
     command.args(["cat-file", "blob", "--end-of-options", &spec]);
-    run(command, &[])
-        .ok()
-        .map(|out| String::from_utf8_lossy(&out).replace("\r\n", "\n"))
+    run(command, &[]).ok()
+}
+
+fn stage_text(root: &Path, path: &Path, stage: u8) -> Option<String> {
+    stage_blob(root, path, stage).map(|blob| shown_text(&blob, &root.join(path)))
 }
 
 pub fn versions(root: &Path, path: &Path) -> Versions {
@@ -365,10 +368,10 @@ pub fn settle_deletion(root: &Path, conflict: &Conflicted, keep: bool) -> Result
             Conflict::DeletedByUs => 3,
             _ => 2,
         };
-        let text = stage_text(root, &conflict.path, present).ok_or_else(|| {
+        let blob = stage_blob(root, &conflict.path, present).ok_or_else(|| {
             t!("conflicts.error.missing", name = conflict.path.display()).into_owned()
         })?;
-        workspace::write_atomic(&root.join(&conflict.path), text.as_bytes())
+        workspace::write_atomic(&root.join(&conflict.path), &blob)
             .map_err(|error| error.to_string())?;
         command.args(["add", "--"]).arg(&conflict.path);
     } else {
@@ -380,10 +383,9 @@ pub fn settle_deletion(root: &Path, conflict: &Conflicted, keep: bool) -> Result
 /// Take the file out of Git but leave the copy of the side that still has it in the work tree,
 /// untracked. `present` is the stage of that side.
 pub fn untrack(root: &Path, path: &Path, present: u8) -> Result<(), String> {
-    let text = stage_text(root, path, present)
+    let blob = stage_blob(root, path, present)
         .ok_or_else(|| t!("conflicts.error.missing", name = path.display()).into_owned())?;
-    workspace::write_atomic(&root.join(path), text.as_bytes())
-        .map_err(|error| error.to_string())?;
+    workspace::write_atomic(&root.join(path), &blob).map_err(|error| error.to_string())?;
     let mut command = git(root);
     command.args(["rm", "--cached", "-q", "--"]).arg(path);
     run(command, &[]).map(drop)

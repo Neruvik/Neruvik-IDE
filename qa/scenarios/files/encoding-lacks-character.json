@@ -1,0 +1,48 @@
+{
+  "name": "A character the file's encoding lacks stops the save",
+  "feature": "files.encodings",
+  "fixture": "encodings",
+  "steps": [
+    {
+      "open": "iso-8859-2.txt"
+    },
+    {
+      "expect": {
+        "text": "Zażółć gęślą jaźń\n"
+      }
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "type": "🦀"
+    },
+    {
+      "keys": "Mod+S"
+    },
+    {
+      "expect": {
+        "dirty": true,
+        "status_contains": "ISO-8859-2"
+      }
+    },
+    {
+      "keys": "Backspace"
+    },
+    {
+      "type": "ś"
+    },
+    {
+      "keys": "Mod+S"
+    },
+    {
+      "expect": {
+        "dirty": false,
+        "text": "Zażółć gęślą jaźń\nś"
+      }
+    }
+  ]
+}

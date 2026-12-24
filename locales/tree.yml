@@ -110,12 +110,12 @@ problem.too_large.title:
 problem.too_large.description:
   en: "It is %{size}, and the editor opens files up to %{limit}. A larger file would slow the whole application down."
   pl: "Ma %{size}, a edytor otwiera pliki do %{limit}. Większy plik spowolniłby całą aplikację."
-problem.not_utf8.title:
-  en: "The encoding is not UTF-8"
-  pl: "Kodowanie inne niż UTF-8"
-problem.not_utf8.description:
-  en: "The text is not valid UTF-8, so opening it could garble its characters."
-  pl: "Tekst nie jest poprawnym UTF-8, więc otwarcie go mogłoby zniekształcić znaki."
+problem.unknown_encoding.title:
+  en: "The encoding is unknown"
+  pl: "Nieznane kodowanie"
+problem.unknown_encoding.description:
+  en: "The editor reads UTF-8, UTF-16, Windows-1250 and ISO-8859-2. The text is in none of them, so opening it would garble its characters."
+  pl: "Edytor czyta UTF-8, UTF-16, Windows-1250 i ISO-8859-2. Tekst nie jest w żadnym z nich, więc otwarcie go zniekształciłoby znaki."
 problem.denied.title:
   en: "No access to the file"
   pl: "Brak dostępu do pliku"

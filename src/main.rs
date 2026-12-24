@@ -31,6 +31,7 @@ mod drop;
 mod editing;
 mod elastic_workspace;
 mod elasticsearch;
+mod encoding;
 mod execution;
 mod extension_host;
 mod file_kind;
@@ -96,7 +97,7 @@ mod welcome;
 mod workspace;
 mod worktree;
 
-use app::document::{read_text, split_line_endings, with_line_endings};
+use app::document::{FileText, Format};
 #[cfg(test)]
 use app::lsp::reports_folding_with;
 use app::lsp::server_error;
@@ -165,7 +166,8 @@ struct Document {
     viewed: u64,
     text: String,
     saved: String,
-    disk: String,
+    /// The file exactly as last read or written, to notice a change made elsewhere.
+    disk: Vec<u8>,
     disk_generation: u64,
     changes: u64,
     /// What the editor on screen shows of it.
@@ -174,7 +176,8 @@ struct Document {
     cached_line_count: Cell<Option<(u64, usize)>>,
     pending_jump: Option<PendingJump>,
     formatted_cursor: Option<usize>,
-    crlf: bool,
+    /// How the text goes to disk.
+    format: Format,
     undo: undo::Undo,
     /// The text prepared for the rendered preview, while one is shown.
     preview: Option<preview::Prepared>,

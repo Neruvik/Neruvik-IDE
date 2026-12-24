@@ -231,8 +231,7 @@ impl App {
 fn is_text(path: &Path) -> bool {
     path.metadata()
         .is_ok_and(|metadata| metadata.len() <= super::MAX_FILE)
-        && fs::read(path)
-            .is_ok_and(|bytes| !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok())
+        && super::FileText::read(path).is_ok()
 }
 
 #[cfg(test)]

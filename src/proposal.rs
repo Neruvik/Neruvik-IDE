@@ -1,6 +1,6 @@
 use super::{
-    App, Context, Duration, Frame, Instant, Path, PathBuf, RichText, Stroke, Ui, agent, fs, pal,
-    read_text, tools, workspace,
+    App, Context, Duration, FileText, Format, Frame, Instant, Path, PathBuf, RichText, Stroke, Ui,
+    agent, fs, io, pal, tools, workspace,
 };
 use serde::Deserialize;
 
@@ -64,7 +64,7 @@ pub fn parse(root: &Path, request: &str, answer: &str) -> Result<Proposal, Strin
                 t!("proposal.error.outside", path = path.display().to_string()).into_owned(),
             );
         }
-        let before = read_text(&root.join(&path)).ok().map(|(text, _)| text);
+        let before = FileText::read(&root.join(&path)).ok().map(|file| file.text);
         if before.as_deref() != Some(file.content.as_str()) {
             files.push(FileChange {
                 path,
@@ -88,7 +88,10 @@ impl Proposal {
         self.files
             .iter()
             .filter(|file| {
-                read_text(&root.join(&file.path)).ok().map(|(text, _)| text) != file.before
+                FileText::read(&root.join(&file.path))
+                    .ok()
+                    .map(|disk| disk.text)
+                    != file.before
             })
             .map(|file| file.path.clone())
             .collect()
@@ -109,19 +112,18 @@ impl Proposal {
         }
         for file in &self.files {
             let full = root.join(&file.path);
-            let crlf = fs::read_to_string(&full).is_ok_and(|text| {
-                text.contains("\r\n") && !text.replace("\r\n", "").contains('\n')
-            });
-            let data = if crlf {
-                file.after.replace("\r\n", "\n").replace('\n', "\r\n")
-            } else {
-                file.after.clone()
+            let failed =
+                |error: &dyn std::fmt::Display| format!("{}: {error}", file.path.display());
+            let format = match FileText::read(&full) {
+                Ok(disk) => disk.format,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Format::default(),
+                Err(error) => return Err(failed(&error)),
             };
+            let data = format.encode(&file.after).map_err(|error| failed(&error))?;
             if let Some(parent) = full.parent() {
                 fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
-            workspace::write_atomic(&full, data.as_bytes())
-                .map_err(|error| format!("{}: {error}", file.path.display()))?;
+            workspace::write_atomic(&full, &data).map_err(|error| failed(&error))?;
         }
         Ok(())
     }

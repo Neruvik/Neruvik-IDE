@@ -533,7 +533,7 @@ mod tests {
                 path: path.to_path_buf(),
                 kind: Conflict::BothModified,
                 labels: Labels::default(),
-                crlf: false,
+                format: crate::Format::default(),
                 body: Body::Text(Box::new(Editor::new(merge, path))),
             });
             app.show_tool(tools::Tool::Conflicts);

@@ -1,7 +1,8 @@
 use super::{
     App, Context, Document, Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, MAX_FILE,
     Path, PathBuf, Receiver, RichText, Stroke, TextFormat, TryRecvError, Ui, Workspace, chrome,
-    file_badge, fs, language, mpsc, name, pal, workspace,
+    encoding::{self, Encoding},
+    file_badge, fs, language, mpsc, name, open_problem, pal, workspace,
 };
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
@@ -44,7 +45,7 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skip {
     TooLarge,
-    NotUtf8,
+    UnknownEncoding,
     Unreadable,
 }
 
@@ -52,7 +53,7 @@ impl std::fmt::Display for Skip {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&match self {
             Self::TooLarge => t!("search.skip.too_large"),
-            Self::NotUtf8 => t!("search.skip.not_utf8"),
+            Self::UnknownEncoding => t!("search.skip.unknown_encoding"),
             Self::Unreadable => t!("search.skip.unreadable"),
         })
     }
@@ -89,8 +90,9 @@ impl Skipped {
 
 /// A file as the search and the replacement see it.
 enum Contents {
-    Text(String),
-    /// Has a NUL byte: an image, an archive, a compiled file. Left out silently.
+    /// With the line endings it has on disk.
+    Text(String, Encoding),
+    /// Not text: an image, an archive, a compiled file. Left out silently.
     Binary,
     Skipped(Skip),
 }
@@ -274,10 +276,11 @@ fn read(path: &Path) -> Contents {
     let Ok(bytes) = fs::read(path) else {
         return Contents::Skipped(Skip::Unreadable);
     };
-    if bytes.contains(&0) {
-        return Contents::Binary;
+    match encoding::decode(&bytes) {
+        Ok((text, encoding)) => Contents::Text(text, encoding),
+        Err(open_problem::Kind::Binary) => Contents::Binary,
+        Err(_) => Contents::Skipped(Skip::UnknownEncoding),
     }
-    String::from_utf8(bytes).map_or(Contents::Skipped(Skip::NotUtf8), Contents::Text)
 }
 
 /// Wake the UI at most this often while a search streams results.
@@ -310,7 +313,7 @@ pub fn start(
             let text = match open.get(&path) {
                 Some(text) => text,
                 None => match read(&root.join(&path)) {
-                    Contents::Text(text) => {
+                    Contents::Text(text, _) => {
                         owned = text;
                         &owned
                     }
@@ -690,8 +693,8 @@ impl App {
                 continue;
             }
             let full = root.join(path);
-            let text = match read(&full) {
-                Contents::Text(text) => text,
+            let (text, encoding) = match read(&full) {
+                Contents::Text(text, encoding) => (text, encoding),
                 Contents::Binary => continue,
                 Contents::Skipped(why) => {
                     skipped.push(path.clone(), why);
@@ -702,7 +705,11 @@ impl App {
             if count == 0 {
                 continue;
             }
-            if let Err(error) = workspace::write_atomic(&full, text.as_bytes()) {
+            let written = encoding
+                .encode(&text)
+                .map_err(std::io::Error::other)
+                .and_then(|disk| workspace::write_atomic(&full, &disk));
+            if let Err(error) = written {
                 failed.push(format!("{}: {error}", path.display()));
                 continue;
             }
@@ -1663,12 +1670,12 @@ mod tests {
     }
 
     #[test]
-    fn replace_reports_files_that_are_not_utf8() -> io::Result<()> {
+    fn replace_reports_files_in_unknown_encodings() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         fs::write(root.join("a.php"), "old\n")?;
-        // "old" and "ą" in Windows-1250.
-        let latin = b"old \xb9\n";
+        // Windows-1250 has no character for the last byte.
+        let latin = b"old \x81\n";
         fs::write(root.join("latin.php"), latin)?;
         let ctx = Context::default();
         let mut editor = open_indexed(root, &ctx);
@@ -1684,8 +1691,30 @@ mod tests {
         );
         assert_eq!(
             editor.status,
-            "Replaced 1 occurrence in 1 file; skipped: latin.php (not UTF-8)"
+            "Replaced 1 occurrence in 1 file; skipped: latin.php (unknown encoding)"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn replace_keeps_the_encoding_of_each_file() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let windows = b"old \xb9\x9c\r\n";
+        fs::write(root.join("a.txt"), windows)?;
+        fs::write(root.join("b.txt"), windows)?;
+        let ctx = Context::default();
+        let mut editor = open_indexed(root, &ctx);
+        editor.search.query = "OLD ą".into();
+        editor.search.replace = Some("new ż".into());
+        editor.replace_in_project(&ctx);
+        assert_eq!(fs::read(root.join("a.txt"))?, b"new \xbf\x9c\r\n");
+
+        editor.search.query = "new".into();
+        editor.search.replace = Some("🦀".into());
+        editor.replace_in_project(&ctx);
+        assert_eq!(fs::read(root.join("b.txt"))?, b"new \xbf\x9c\r\n");
+        assert!(editor.status.contains("“🦀”"), "{}", editor.status);
         Ok(())
     }
 
@@ -1735,7 +1764,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         fs::write(root.join("a.txt"), "needle\n")?;
-        fs::write(root.join("latin.txt"), b"needle \xb9\n")?;
+        fs::write(root.join("latin.txt"), b"needle \x81\n")?;
         fs::write(root.join("big.txt"), "needle\n".repeat(80_000))?;
         fs::write(root.join("image.png"), b"\x89PNG\0\0needle")?;
         let mut big_binary = vec![0_u8; usize::try_from(MAX_FILE).unwrap() + 1];
@@ -1762,7 +1791,7 @@ mod tests {
         assert_eq!(
             skipped.sample,
             [
-                (PathBuf::from("latin.txt"), Skip::NotUtf8),
+                (PathBuf::from("latin.txt"), Skip::UnknownEncoding),
                 (PathBuf::from("big.txt"), Skip::TooLarge),
             ]
         );
@@ -1778,7 +1807,7 @@ mod tests {
         panel.skipped.total = 1;
         assert_eq!(
             skipped_list(&panel.skipped),
-            "Skipped files:\nlatin.txt (not UTF-8)"
+            "Skipped files:\nlatin.txt (unknown encoding)"
         );
         Ok(())
     }
@@ -1787,7 +1816,7 @@ mod tests {
     fn skipped_files_keep_an_exact_count_and_a_bounded_sample() {
         let mut skipped = Skipped::default();
         for n in 0..Skipped::SAMPLE + 30 {
-            skipped.push(PathBuf::from(format!("f{n}")), Skip::NotUtf8);
+            skipped.push(PathBuf::from(format!("f{n}")), Skip::UnknownEncoding);
         }
         assert_eq!(skipped.total, Skipped::SAMPLE + 30);
         assert_eq!(skipped.sample.len(), Skipped::SAMPLE);

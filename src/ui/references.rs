@@ -1,6 +1,6 @@
 //! The editor's location results and the handoff from references to the Usages dock.
 
-use crate::{App, Dock, Document, Location, MAX_FILE, byte_at, language, pal, read_text, search};
+use crate::{App, Dock, Document, FileText, Location, MAX_FILE, byte_at, language, pal, search};
 use egui::{Context, Frame, Pos2, Stroke, Ui, Vec2};
 use serde_json::Value;
 use std::{
@@ -217,8 +217,8 @@ fn source<'a>(tabs: &'a [Document], displayed: &Path, location: &Location) -> Op
     if !metadata.is_file() || metadata.len() > MAX_FILE {
         return None;
     }
-    let (text, _) = read_text(&path).ok()?;
-    (!text.contains('\0')).then(|| Source::new(Cow::Owned(text)))
+    let file = FileText::read(&path).ok()?;
+    Some(Source::new(Cow::Owned(file.text)))
 }
 
 struct Source<'a> {

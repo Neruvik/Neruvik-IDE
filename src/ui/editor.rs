@@ -4074,7 +4074,7 @@ mod caret_tests {
             3,
         );
         let tab = &mut harness.app.tabs[0];
-        tab.set_disk_text("new first\n".into(), false, "new first\n".into());
+        tab.set_disk_text("new first\n".into());
         assert!(tab.pending_destination().is_none());
         harness.app.panels.maximized = false;
         harness.frame(vec![], Modifiers::NONE);

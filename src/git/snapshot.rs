@@ -2,6 +2,7 @@
 //! directory or the index.
 
 use super::{Change, Diff, Path, PathBuf, fs, git, io, run};
+use crate::encoding;
 use std::process::Stdio;
 
 /// Record the project's working tree as a git tree object, without touching HEAD,
@@ -174,11 +175,12 @@ pub fn edit_index(root: &Path, path: &Path, edit: &IndexEdit) -> Result<(), Stri
     };
     let mut blob = git(root);
     blob.args(["cat-file", "blob", object]);
-    let staged = String::from_utf8(run(blob, &[])?)
+    let (staged, encoding) = encoding::decode_version(&run(blob, &[])?, &root.join(path))
         .map_err(|_error| t!("diff.index_not_text").into_owned())?;
     let text = replace_lines(&staged, edit).ok_or_else(changed)?;
     let mut write = git(root);
     write.args(["hash-object", "-w", "--stdin"]);
+    let text = encoding.encode(&text).map_err(|error| error.to_string())?;
     let object = pipe(write, &text)?;
     let object = String::from_utf8_lossy(&object).trim().to_owned();
     let mut update = git(root);
@@ -223,16 +225,20 @@ fn replace_lines(staged: &str, edit: &IndexEdit) -> Option<String> {
 }
 
 fn apply_patch(root: &Path, patch: &str, args: &[String]) -> Result<(), String> {
+    // Patches are shown as UTF-8: bytes in another encoding are lost in them.
+    if patch.contains(char::REPLACEMENT_CHARACTER) {
+        return Err(t!("diff.patch_not_utf8").into_owned());
+    }
     let mut command = git(root);
     command
         .args(["apply", "--whitespace=nowarn"])
         .args(args)
         .arg("-");
-    pipe(command, patch).map(drop)
+    pipe(command, patch.as_bytes()).map(drop)
 }
 
 /// Run a git command with `input` on its standard input, and give what it printed.
-fn pipe(mut command: std::process::Command, input: &str) -> Result<Vec<u8>, String> {
+fn pipe(mut command: std::process::Command, input: &[u8]) -> Result<Vec<u8>, String> {
     use std::io::Write as _;
     command
         .stdin(Stdio::piped())
@@ -242,9 +248,7 @@ fn pipe(mut command: std::process::Command, input: &str) -> Result<Vec<u8>, Stri
         .spawn()
         .map_err(|error| t!("git.error.spawn", error = error).into_owned())?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(input.as_bytes())
-            .map_err(|error| error.to_string())?;
+        stdin.write_all(input).map_err(|error| error.to_string())?;
     }
     let output = child
         .wait_with_output()
@@ -343,6 +347,37 @@ mod tests {
         // The staged text is another one now.
         assert!(edit_index(&root, Path::new("a.txt"), &edit).is_err());
         assert!(edit_index(&root, Path::new("none.txt"), &edit).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_is_staged_in_the_encoding_of_the_file() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        init_repo(root, &[]);
+        let path = Path::new("a.txt");
+        // Alone, the staged "my\u{161}" could be Windows-1250 as well.
+        fs::write(root.join(path), b"my\xb9\n")?;
+        git_in(root, &["add", "-A"]);
+        fs::write(root.join(path), b"my\xb9\n\xbeena \xf8eka\n")?;
+        assert_eq!(
+            crate::git::base_text(root, path, crate::git::Place::Work).as_deref(),
+            Ok("myš\n")
+        );
+        let edit = IndexEdit {
+            expected: "myš\n".into(),
+            lines: 1..1,
+            with: vec!["žena".into()],
+        };
+        edit_index(root, path, &edit).unwrap();
+        let mut staged = git(root);
+        staged.args(["cat-file", "blob", ":./a.txt"]);
+        let staged = run(staged, &[]).unwrap();
+        assert!(staged.starts_with(b"my\xb9\n\xbeena"), "{staged:?}");
+
+        // A patch is UTF-8 and would put other characters in their place.
+        let patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-my\u{fffd}\n+x\n";
+        assert!(apply_hunk(root, patch, HunkAction::Apply).is_err());
         Ok(())
     }
 

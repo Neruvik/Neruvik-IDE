@@ -1,15 +1,95 @@
 //! An open document: its caret, its text on disk and its line endings.
 
-use crate::{Document, PendingJump, autosave, language, ui, undo};
+use crate::encoding::{self, EncodeError, Encoding};
+use crate::{Document, PendingJump, autosave, language, open_problem, ui, undo};
 use std::{
     cell::Cell,
     fs, io,
     path::{Path, PathBuf},
 };
 
+/// How the text of a file is written to disk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Format {
+    /// Every line ends in `\r\n`.
+    pub crlf: bool,
+    pub encoding: Encoding,
+}
+
+impl Format {
+    /// The bytes of a file with this text.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the encoding lacks a character of the text.
+    pub(crate) fn encode(self, text: &str) -> Result<Vec<u8>, EncodeError> {
+        self.encoding.encode(&with_line_endings(text, self.crlf))
+    }
+}
+
+/// A text file as it is on disk and as the editor shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FileText {
+    /// The text with `\n` line endings.
+    pub text: String,
+    pub disk: Vec<u8>,
+    pub format: Format,
+}
+
+impl FileText {
+    /// # Errors
+    ///
+    /// Says why the bytes are not text that the editor can show.
+    pub(crate) fn from_disk(disk: Vec<u8>) -> Result<Self, open_problem::Kind> {
+        let decoded = encoding::decode(&disk)?;
+        Ok(Self::decoded(disk, decoded))
+    }
+
+    /// As [`Self::from_disk`], for a file whose encoding was known before it changed.
+    ///
+    /// # Errors
+    ///
+    /// Says why the bytes are not text that the editor can show.
+    pub(crate) fn from_disk_like(
+        disk: Vec<u8>,
+        expected: Encoding,
+    ) -> Result<Self, open_problem::Kind> {
+        let decoded = encoding::decode_like(&disk, expected)?;
+        Ok(Self::decoded(disk, decoded))
+    }
+
+    fn decoded(disk: Vec<u8>, (text, encoding): (String, Encoding)) -> Self {
+        let (text, crlf) = split_line_endings(text);
+        Self {
+            text,
+            disk,
+            format: Format { crlf, encoding },
+        }
+    }
+
+    /// # Errors
+    ///
+    /// Fails when the file cannot be read or is not text that the editor can show.
+    pub(crate) fn read(path: &Path) -> io::Result<Self> {
+        Self::from_disk(fs::read(path)?).map_err(invalid)
+    }
+}
+
+/// The problem as the error of reading a file, for `open_problem::Kind::of_error`.
+pub(crate) fn invalid(kind: open_problem::Kind) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, kind)
+}
+
+#[cfg(test)]
+impl From<&str> for FileText {
+    fn from(text: &str) -> Self {
+        Self::from_disk(text.into()).expect("a text")
+    }
+}
+
 impl Document {
-    /// A file as it was read: `text` is `disk` with `\n` line endings.
-    pub(crate) fn new(relative: PathBuf, text: String, disk: String, crlf: bool) -> Self {
+    pub(crate) fn new(relative: PathBuf, file: FileText) -> Self {
+        let FileText { text, disk, format } = file;
         Self {
             relative,
             viewed: 0,
@@ -23,7 +103,7 @@ impl Document {
             cached_line_count: Cell::default(),
             pending_jump: None,
             formatted_cursor: None,
-            crlf,
+            format,
             undo: undo::Undo::default(),
             preview: None,
             auto_save: autosave::State::default(),
@@ -38,9 +118,10 @@ impl Document {
     pub(crate) fn reading(relative: &Path, text: &str) -> Self {
         Self::new(
             relative.to_path_buf(),
-            text.to_owned(),
-            String::new(),
-            false,
+            FileText {
+                text: text.to_owned(),
+                ..FileText::default()
+            },
         )
     }
 
@@ -102,33 +183,29 @@ impl Document {
         self.pending_write.is_some()
     }
 
-    pub(crate) fn on_disk(&self, text: &str) -> String {
-        with_line_endings(text, self.crlf)
-    }
-
     /// Update the editor and its disk snapshot after a successful reload or edit.
-    pub(crate) fn set_disk_text(&mut self, text: String, crlf: bool, disk: String) {
+    pub(crate) fn set_disk_text(&mut self, file: FileText) {
         if let Some(jump) = self
             .pending_jump
             .as_mut()
-            .filter(|jump| jump.revision == self.changes && self.text == text)
+            .filter(|jump| jump.revision == self.changes && self.text == file.text)
         {
             jump.revision += 1;
         }
-        self.text.clone_from(&text);
-        self.set_disk_baseline(text, crlf, disk);
+        self.text.clone_from(&file.text);
+        self.set_disk_baseline(file);
         self.server_edit_requires_save = false;
         self.changes += 1;
         self.formatted_cursor = None;
         self.view.highlight = None;
     }
 
-    pub(crate) fn set_disk_baseline(&mut self, text: String, crlf: bool, disk: String) {
-        self.saved = text;
-        self.disk = disk;
+    pub(crate) fn set_disk_baseline(&mut self, file: FileText) {
+        self.saved = file.text;
+        self.disk = file.disk;
         self.disk_generation += 1;
         self.outside = None;
-        self.crlf = crlf;
+        self.format = file.format;
     }
 
     pub(crate) fn reload(&mut self, path: &Path) -> io::Result<()> {
@@ -136,16 +213,15 @@ impl Document {
             write.reload_revision = Some(self.changes);
             return Ok(());
         }
-        let disk = fs::read_to_string(path)?;
-        let (text, crlf) = split_line_endings(disk.clone());
-        self.set_disk_text(text, crlf, disk);
+        let file = FileText::from_disk_like(fs::read(path)?, self.format.encoding);
+        self.set_disk_text(file.map_err(invalid)?);
         Ok(())
     }
 }
 
 /// `text` as it goes to disk: with `crlf`, every line ends in `\r\n`, including lines
 /// that already had one, such as text pasted from elsewhere.
-pub(crate) fn with_line_endings(text: &str, crlf: bool) -> String {
+fn with_line_endings(text: &str, crlf: bool) -> String {
     if crlf {
         text.replace("\r\n", "\n").replace('\n', "\r\n")
     } else {
@@ -153,13 +229,9 @@ pub(crate) fn with_line_endings(text: &str, crlf: bool) -> String {
     }
 }
 
-pub(crate) fn read_text(path: &Path) -> io::Result<(String, bool)> {
-    Ok(split_line_endings(fs::read_to_string(path)?))
-}
-
 /// Text as read from disk, with `\r\n` turned into `\n` when every line ends that
 /// way, and whether it did.
-pub(crate) fn split_line_endings(text: String) -> (String, bool) {
+fn split_line_endings(text: String) -> (String, bool) {
     let crlf = text.contains("\r\n") && text.matches('\n').count() == text.matches("\r\n").count();
     if crlf {
         (text.replace("\r\n", "\n"), true)
@@ -188,7 +260,7 @@ mod tests {
         editor.open_project(root, &ctx);
 
         editor.open_tab(Path::new("windows.php"));
-        assert!(editor.tabs[0].crlf);
+        assert!(editor.tabs[0].format.crlf);
         assert_eq!(editor.tabs[0].text, "<?php\necho 1;\n");
         editor.tabs[0].text = "<?php\necho 1;\r\necho 2;\n".into();
         editor.save(&ctx);
@@ -199,7 +271,7 @@ mod tests {
         assert!(!editor.tabs[0].dirty());
 
         editor.open_tab(Path::new("mixed.txt"));
-        assert!(!editor.tabs[1].crlf);
+        assert!(!editor.tabs[1].format.crlf);
         editor.tabs[1].text.push_str("c\n");
         editor.save(&ctx);
         assert_eq!(fs::read_to_string(root.join("mixed.txt"))?, "a\r\nb\nc\n");
@@ -242,6 +314,70 @@ mod tests {
             fs::read_to_string(root.join("notes.txt"))?,
             "a\r\r\nb\r\nc\r\n"
         );
+        Ok(())
+    }
+
+    /// An app with one file, "zażółć" with `\r\n` in Windows-1250.
+    fn windows_1250(root: &Path) -> io::Result<(Context, App)> {
+        fs::write(root.join("a.txt"), b"za\xbf\xf3\xb3\xe6\r\n\x9c\r\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(root, &ctx);
+        editor.open_tab(Path::new("a.txt"));
+        assert_eq!(editor.tabs[0].text, "zażółć\nś\n", "{}", editor.status);
+        Ok((ctx, editor))
+    }
+
+    #[test]
+    fn saving_keeps_the_encoding_and_refuses_to_lose_a_character() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("a.txt");
+        let (ctx, mut editor) = windows_1250(temp.path())?;
+        assert_eq!(editor.tabs[0].format.encoding.to_string(), "Windows-1250");
+        editor.tabs[0].text.push('ą');
+        editor.save(&ctx);
+        let saved = b"za\xbf\xf3\xb3\xe6\r\n\x9c\r\n\xb9";
+        assert_eq!(fs::read(&file)?, saved);
+        assert!(!editor.tabs[0].dirty());
+
+        editor.tabs[0].text.push('🦀');
+        editor.tabs[0].changes += 1;
+        editor.save(&ctx);
+        assert!(editor.status.contains("“🦀”"), "{}", editor.status);
+        assert!(editor.tabs[0].dirty());
+        editor.save_automatically(0, &ctx);
+        crate::save::wait_for_writes(&mut editor, &ctx);
+        assert!(editor.tabs[0].dirty());
+        assert_eq!(fs::read(&file)?, saved);
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_from_outside_is_read_in_the_encoding_of_the_tab() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("a.txt");
+        // "ž" and "š": the second alone would read as "ą" in Windows-1250.
+        fs::write(&file, b"\xe8e\xb9tina, \xbeena\n")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.open_project(temp.path(), &ctx);
+        editor.open_tab(Path::new("a.txt"));
+        assert_eq!(editor.tabs[0].text, "čeština, žena\n");
+        fs::write(&file, b"my\xb9\n")?;
+        editor.check_tab(0, &ctx);
+        assert_eq!(editor.tabs[0].text, "myš\n");
+        assert_eq!(editor.tabs[0].format.encoding.to_string(), "ISO-8859-2");
+
+        // Its unsaved text goes on in the encoding of the tab.
+        editor.tabs[0].text.push('š');
+        editor.tabs[0].changes += 1;
+        fs::write(&file, "ascii\n")?;
+        editor.check_tab(0, &ctx);
+        editor.keep_mine(0);
+        editor.save(&ctx);
+        assert_eq!(fs::read(&file)?, b"my\xb9\n\xb9");
         Ok(())
     }
 
