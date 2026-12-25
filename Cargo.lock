@@ -3261,6 +3261,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "neruvik-docker"
+version = "0.1.0"
+dependencies = [
+ "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
+ "neruvik-plugin-sdk",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "neruvik-editor"
 version = "0.1.0"
 dependencies = [

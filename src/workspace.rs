@@ -1,5 +1,6 @@
-use crate::run_targets::Cancel;
+use crate::run_targets::{Cancel, process::Stops};
 use neruvik_framework::Detected;
+use neruvik_plugin_api::targets::Exit;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::cell::RefCell;
 use std::{
@@ -246,10 +247,15 @@ pub fn set_tools_dir(dir: Option<PathBuf>) {
     TOOLS_DIR.set(dir);
 }
 
+/// Where this thread takes programs from first, for a thread that works for it.
+pub fn tools_dir() -> Option<PathBuf> {
+    TOOLS_DIR.with_borrow(Clone::clone)
+}
+
 /// Resolve a program through the cached directories; only hits are remembered.
 fn resolve(name: &str) -> Option<PathBuf> {
     static FOUND: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
-    if let Some(dir) = TOOLS_DIR.with_borrow(Clone::clone) {
+    if let Some(dir) = tools_dir() {
         let agent = crate::agent::ENGINES
             .iter()
             .any(|engine| engine.program() == name);
@@ -509,8 +515,19 @@ pub struct Prepared {
     pub target: String,
     pub label: String,
     pub command: Command,
-    /// Commands that end what it started in another place, before it is ended itself.
-    pub stops: Vec<Command>,
+    /// Commands that end what it started in another place.
+    pub stops: Stops,
+    /// What its exit codes mean there.
+    pub exits: Vec<Exit>,
+}
+
+/// What a step that runs in another place needs besides its command.
+#[derive(Default)]
+struct Elsewhere {
+    /// The name of the run target.
+    target: Option<String>,
+    stops: Stops,
+    exits: Vec<Exit>,
 }
 
 /// One program of a job.
@@ -577,17 +594,23 @@ fn start(
     let elsewhere = steps
         .iter()
         .any(|step| matches!(step.work, Work::Prepare(_)));
+    let tools = tools_dir();
     std::thread::spawn(move || {
+        set_tools_dir(tools);
         let mut status = JobResult::NoResult;
         for step in steps {
             let prepared = match step.work {
-                Work::Command(command) => Ok((step.label, command, Vec::new(), None)),
+                Work::Command(command) => Ok((step.label, command, Elsewhere::default())),
                 Work::Prepare(prepare) => prepare(&cancel_steps).map(|ready| {
-                    let target = Some(ready.target);
-                    (Some(ready.label), ready.command, ready.stops, target)
+                    let place = Elsewhere {
+                        target: Some(ready.target),
+                        stops: ready.stops,
+                        exits: ready.exits,
+                    };
+                    (Some(ready.label), ready.command, place)
                 }),
             };
-            let (label, command, stops, target) = match prepared {
+            let (label, command, place) = match prepared {
                 Ok(_) if cancel_steps.is_set() => {
                     status = JobResult::Stopped;
                     break;
@@ -603,12 +626,20 @@ fn start(
             }
             let program = command.get_program().to_string_lossy().into_owned();
             let input = (input.clone(), more.take());
-            let finished = execute(command, input, stops, &tx, &stopped, &ctx);
+            let target = place.target;
+            let finished = execute(command, input, place.stops, &tx, &stopped, &ctx);
             status = finished.unwrap_or_else(|error| match target {
                 // The client of the target is missing: the project is not to blame.
                 Some(target) => JobResult::NotStarted(format!("{target}: {program}: {error}")),
                 None => JobResult::Failed(error.to_string()),
             });
+            let meaning = |exit: &&Exit| match &status {
+                JobResult::Exited(status) => status.code() == Some(exit.code),
+                _ => false,
+            };
+            if let Some(exit) = place.exits.iter().find(meaning) {
+                let _ = tx.send(JobEvent::Output(format!("\n› {}\n", exit.message)));
+            }
             let succeeded = status.success();
             if !succeeded {
                 break;
@@ -640,7 +671,7 @@ pub(crate) fn own_group(command: &mut Command) {
 fn execute(
     mut command: Command,
     (input, more): (Option<String>, Option<Receiver<String>>),
-    stops: Vec<Command>,
+    stops: Stops,
     tx: &mpsc::SyncSender<JobEvent>,
     stopped: &Receiver<()>,
     ctx: &egui::Context,
@@ -725,11 +756,10 @@ fn execute(
             .recv_timeout(std::time::Duration::from_millis(60))
             .is_ok()
         {
-            if !crate::run_targets::process::stop_elsewhere(stops) {
+            if !stops.run(&mut child) {
                 let notice = t!("targets.stop.may_run");
                 let _ = tx.send(JobEvent::Output(format!("\n› {notice}\n")));
             }
-            stop_process_tree(&mut child);
             return Ok(JobResult::Stopped);
         }
         if let Some(status) = child.try_wait()? {

@@ -29,6 +29,7 @@ const MAX_FIELDS: usize = 256;
 const MAX_ARGUMENTS: usize = 4096;
 const MAX_COMMAND_BYTES: usize = 1024 * 1024;
 const MAX_STOPS: usize = 8;
+const MAX_EXITS: usize = 16;
 const MAX_PATHS: usize = 64;
 const MAX_TEXT: usize = 4096;
 const MAX_NAME: usize = 256;
@@ -405,6 +406,21 @@ pub struct Launch {
     /// Commands that end the process, run in order before its local client is ended.
     #[serde(default)]
     pub stop: Vec<Command>,
+    /// Commands for when a stop command failed, for example because the program was just starting.
+    /// They run once the client has ended and can start nothing more. When they succeed, nothing
+    /// of the program is left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleanup: Vec<Command>,
+    /// What exit codes of the command mean, shown after its output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exits: Vec<Exit>,
+}
+
+/// What an exit code means when it can come from the target and not from the program.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Exit {
+    pub code: i32,
+    pub message: String,
 }
 
 fn short(text: &str, limit: usize) -> bool {
@@ -535,6 +551,10 @@ impl CommandReply {
                     && Command::new("display").args(&launch.display).is_valid()
                     && launch.stop.len() <= MAX_STOPS
                     && launch.stop.iter().all(Command::is_valid)
+                    && launch.cleanup.len() <= MAX_STOPS
+                    && launch.cleanup.iter().all(Command::is_valid)
+                    && launch.exits.len() <= MAX_EXITS
+                    && launch.exits.iter().all(|exit| valid_message(&exit.message))
             }
             Self::Failed { message } => valid_message(message),
         }
@@ -554,7 +574,7 @@ mod tests {
         CommandReply::Launch(Launch {
             command,
             display: vec!["docker".into()],
-            stop: vec![],
+            ..Launch::default()
         })
     }
 
@@ -615,6 +635,31 @@ mod tests {
         assert!(!valid_probes(&[probe.clone(), probe]));
         assert!(!Check::Probes { probes: vec![] }.is_valid());
         assert!(!Form::default().is_valid(), "a form has a view");
+    }
+
+    #[test]
+    fn what_a_launch_can_leave_out_is_left_out() {
+        let old = json!({"status": "launch", "command": {"program": "a"}, "display": ["a"]});
+        let CommandReply::Launch(mut launch) = serde_json::from_value(old).unwrap() else {
+            panic!("a launch");
+        };
+        assert!(launch.stop.is_empty() && launch.cleanup.is_empty() && launch.exits.is_empty());
+        let value = serde_json::to_value(&launch).unwrap();
+        assert!(value.get("cleanup").is_none() && value.get("exits").is_none());
+        launch.exits.push(Exit {
+            code: 127,
+            message: "Not found".into(),
+        });
+        launch.cleanup.push(Command::new("docker"));
+        let reply = serde_json::to_value(CommandReply::Launch(launch.clone())).unwrap();
+        assert_eq!(
+            reply["exits"],
+            json!([{"code": 127, "message": "Not found"}])
+        );
+        let read = serde_json::from_value::<CommandReply>(reply).unwrap();
+        assert!(read.is_valid());
+        launch.exits[0].message.clear();
+        assert!(!CommandReply::Launch(launch).is_valid());
     }
 
     #[test]

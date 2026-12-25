@@ -98,6 +98,20 @@ impl Host for Fake {
             command,
             display: shown.into_iter().chain(request.args.clone()).collect(),
             stop: vec![Command::new(plugin).args(["stop", &request.run])],
+            cleanup: if plugin == "inner" {
+                vec![Command::new(plugin).args(["clean", &request.run])]
+            } else {
+                Vec::new()
+            },
+            exits: [
+                (127, "not found"),
+                (if plugin == "inner" { 126 } else { 255 }, "own"),
+            ]
+            .map(|(code, text)| Exit {
+                code,
+                message: format!("{plugin} {text}"),
+            })
+            .into(),
         }))
     }
 
@@ -185,7 +199,12 @@ fn a_target_through_another_is_wrapped_twice_and_stopped_from_the_far_end() {
         format!("outer run {outer} inner run {inner} php test")
     );
     assert_eq!(ready.display.join(" "), "outer run inner run php test");
-    let stops: Vec<_> = ready.stops.iter().map(line).collect();
+    let stops: Vec<_> = ready
+        .stops
+        .before
+        .iter()
+        .map(|stop| line(&stop.command))
+        .collect();
     assert_eq!(stops.len(), 2, "{stops:?}");
     assert!(
         stops[0].ends_with(&format!("inner stop {inner}")),
@@ -195,6 +214,31 @@ fn a_target_through_another_is_wrapped_twice_and_stopped_from_the_far_end() {
     assert_eq!(stops[1], format!("outer stop {outer}"));
     // The command that stops has a mark of its own: it must not be stopped with the program.
     assert!(!stops[0].contains(outer) && inner != outer);
+
+    // Only the target with a cleanup makes up for a stop command that failed.
+    let repaired: Vec<_> = ready
+        .stops
+        .before
+        .iter()
+        .map(|stop| stop.repaired)
+        .collect();
+    assert_eq!(repaired, [true, false]);
+    let [cleanup] = &ready.stops.after[..] else {
+        panic!("one cleanup")
+    };
+    assert!(line(cleanup).starts_with("outer run "));
+    assert!(line(cleanup).ends_with(&format!("inner clean {inner}")));
+    let exits: Vec<_> = ready
+        .exits
+        .iter()
+        .map(|exit| (exit.code, exit.message.as_str()))
+        .collect();
+    let expected = [
+        (127, "inner not found"),
+        (126, "inner own"),
+        (255, "outer own"),
+    ];
+    assert_eq!(exits, expected);
 }
 
 #[test]
@@ -415,6 +459,7 @@ fn a_plugin_can_read_again_after_it_changed_something() {
                     command: Command::new("run"),
                     display: vec!["run".into()],
                     stop: vec![],
+                    ..Launch::default()
                 })),
             }
         }

@@ -162,6 +162,7 @@ impl Launcher {
                     label: crate::runs::command_line(&ready.display),
                     command: ready.command,
                     stops: ready.stops,
+                    exits: ready.exits,
                 })
             })),
         }

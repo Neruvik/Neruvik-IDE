@@ -4,12 +4,12 @@
 //! target, whose plugin wraps it in turn, until the command is one for this computer. What a
 //! plugin asks to run first, and the commands that stop a program, go the same way.
 
-use super::process::Runnable;
+use super::process::{Runnable, Stop, Stops};
 use super::{Target, plugins::Error as PluginError};
 use crate::workspace;
 use neruvik_plugin_api::targets::{
-    Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Form, FormRequest, Kind,
-    Launch, Offer, Os, Outcome, Place, Probe, ProbeResult, Target as Request, Value,
+    Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Exit, Form, FormRequest,
+    Kind, Launch, Offer, Os, Outcome, Place, Probe, ProbeResult, Target as Request, Value,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -80,7 +80,9 @@ pub(crate) struct Ready {
     /// The program and arguments to show.
     pub display: Vec<String>,
     /// The commands that end it, that of the farthest target first.
-    pub stops: Vec<std::process::Command>,
+    pub stops: Stops,
+    /// What its exit codes mean. A target farther away explains a code before a closer one.
+    pub exits: Vec<Exit>,
 }
 
 /// Results of probes that only read, by the target, what it runs through, and the command.
@@ -397,13 +399,26 @@ impl<'a> Engine<'a> {
         let run = token().map_err(|error| failed(&chain[0].saved.name, error))?;
         let launch = self.launch(chain, invocation, &run)?;
         let mut ready = self.local(chain, &launch.command)?;
-        let mut stops = Vec::new();
+        let mut stops = Stops::default();
+        // What would stop a stop command itself is not needed: it has a deadline.
         for stop in &launch.stop {
-            // What would stop the stop command itself is not needed: it has a deadline.
-            stops.push(self.local(chain, stop)?.command);
+            stops.before.push(Stop {
+                command: self.local(chain, stop)?.command,
+                repaired: !launch.cleanup.is_empty(),
+            });
         }
-        stops.append(&mut ready.stops);
+        for cleanup in &launch.cleanup {
+            stops.after.push(self.local(chain, cleanup)?.command);
+        }
+        stops.before.append(&mut ready.stops.before);
+        stops.after.append(&mut ready.stops.after);
         ready.stops = stops;
+        let mut exits = launch.exits;
+        ready
+            .exits
+            .retain(|exit| !exits.iter().any(|known| known.code == exit.code));
+        exits.append(&mut ready.exits);
+        ready.exits = exits;
         ready.display = if show && chain.len() > 1 {
             // The other target shows what this one shows, not what this one runs.
             self.shown(&chain[1..], launch.display)?
@@ -507,7 +522,8 @@ impl<'a> Engine<'a> {
         Ok(Ready {
             command: local,
             display: Vec::new(),
-            stops: Vec::new(),
+            stops: Stops::default(),
+            exits: Vec::new(),
         })
     }
 

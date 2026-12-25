@@ -321,7 +321,8 @@ fn a_missing_client_of_a_target_is_not_the_projects_fault() {
                 target: "place".into(),
                 label: "docker exec".into(),
                 command: std::process::Command::new("neruvik-no-such-client"),
-                stops: Vec::new(),
+                stops: process::Stops::default(),
+                exits: Vec::new(),
             })
         })),
     };
@@ -334,6 +335,34 @@ fn a_missing_client_of_a_target_is_not_the_projects_fault() {
         message.starts_with("place: neruvik-no-such-client: "),
         "{message}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_exit_code_of_a_target_is_explained_after_the_output() {
+    let step = |code: i32| Step {
+        label: None,
+        work: Work::Prepare(Box::new(move |_| {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", &format!("echo printed; exit {code}")]);
+            Ok(Prepared {
+                target: "place".into(),
+                label: "docker exec".into(),
+                command,
+                stops: process::Stops::default(),
+                exits: vec![neruvik_plugin_api::targets::Exit {
+                    code: 127,
+                    message: "There is no such program there.".into(),
+                }],
+            })
+        })),
+    };
+    for (code, explained) in [(127, true), (1, false), (0, false)] {
+        let job = crate::workspace::run_prepared(vec![step(code)], &egui::Context::default());
+        let (output, _) = read(&job, None);
+        let note = "printed\n\n› There is no such program there.\n";
+        assert_eq!(output.ends_with(note), explained, "{code}: {output}");
+    }
 }
 
 /// A worker that always dies, and then one that answers in its place.

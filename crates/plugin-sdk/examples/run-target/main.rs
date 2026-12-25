@@ -85,6 +85,7 @@ impl Example {
                 .chain(request.args.iter().cloned())
                 .collect(),
             stop: vec![self.tool(&["--stop", &request.run])],
+            ..Launch::default()
         })
     }
 
