@@ -2,13 +2,16 @@
 
 use super::{TEMPLATES, make_targets, template_name, validate};
 use crate::preferences::Page as Preferences;
-use crate::run_targets::session::Session;
-use crate::run_targets::{Launcher, Saved, Target, Typed};
+use crate::run_targets::session::{Answer, Look, Session, Trigger};
+use crate::run_targets::{Launcher, Saved, Secret, Secrets, Target, Typed};
 use crate::workspace::{self, RunConfig};
 use crate::{App, Context, RunTarget, Workspace, tools};
 use egui::Ui;
 use neruvik_plugin_api::targets::{Form, Kind, PathPair, Store};
-use std::collections::BTreeSet;
+use neruvik_plugin_api::ui::View;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 /// What the right side of the tab shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,16 +44,40 @@ pub(crate) struct Editor {
     pub error: Option<String>,
     /// The targets of the project's Makefile.
     pub(super) make: Vec<String>,
-    /// Secrets typed and not saved yet. An empty one is removed.
+    /// Secrets typed or removed and not saved yet.
     pub(super) typed: Typed,
     /// Pairs of paths that the plugins found last, by target.
-    found: std::collections::BTreeMap<String, Vec<PathPair>>,
+    found: BTreeMap<String, Vec<PathPair>>,
     pub(super) path: Option<PathDraft>,
     /// A field was typed in at this time, and the plugin has not heard of it.
     pub(super) typing: Option<(String, String, f64)>,
     pub session: Session,
     /// The tab is being closed with unsaved changes.
     pub closing: bool,
+    /// The drafts are being saved: their secrets are on the way to the credential store.
+    pub(super) saving: Option<Saving>,
+}
+
+/// What is being saved. The person can go on editing meanwhile.
+pub(super) struct Saving {
+    drafts: Vec<RunConfig>,
+    /// The targets as they were typed.
+    typed_targets: Vec<Target>,
+    /// The same with each value where it is kept.
+    targets: Vec<Target>,
+    typed: Typed,
+    then: Then,
+    result: Receiver<Result<(), String>>,
+}
+
+/// What happens once the drafts are saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Then {
+    Stay,
+    /// Run this configuration.
+    Run(usize),
+    /// Close the tab.
+    Close,
 }
 
 /// What the person did in the tab.
@@ -68,10 +95,9 @@ pub(crate) enum Action {
     Add(String, Box<Kind>),
     DeleteTarget(String),
     Check(String),
-    /// A button of the target's form, or the offer of a failed check.
-    Form(String, String),
-    /// A field changed; the plugin describes the form again.
-    Changed(String, String),
+    /// Fields of the target's form changed, or a button of it or the offer of a failed check was
+    /// clicked. The plugin describes the form again after each one.
+    Ask(String, Vec<Trigger>),
     EnablePlugin(String),
     /// Allows an installed Marketplace plugin to run.
     AllowPlugin(String),
@@ -142,16 +168,40 @@ fn put(target: &mut Target, field: &str, value: String, store: Store) {
 /// Moves values that the project's file should not have to where their fields are kept. What the
 /// plugin does not know stays as it is.
 fn settle(target: &mut Target, form: &Form) {
-    for (field, store) in &form.stores {
-        if let Some(value) = target.saved.settings.get(field).cloned() {
-            let known = target.local.values.get(field).cloned();
-            match store {
-                Store::Project => {}
-                Store::Computer => put(target, field, known.unwrap_or(value), *store),
-                Store::Secret => put(target, field, value, *store),
-            }
+    let values = target.saved.settings.iter();
+    let values: Vec<_> = values
+        .map(|(field, value)| (field.clone(), value.clone()))
+        .collect();
+    for (field, value) in values {
+        let known = target.local.values.get(&field).cloned();
+        match form.store(&field) {
+            Store::Project => {}
+            store => put(target, &field, known.unwrap_or(value), store),
         }
     }
+}
+
+/// Writes secrets to the credential store on another thread. Without a value one is removed.
+fn write_secrets(
+    secrets: Secrets,
+    root: &Path,
+    changes: Vec<((String, String), Option<Secret>)>,
+    ctx: &Context,
+) -> Receiver<Result<(), String>> {
+    let (sender, result) = mpsc::channel();
+    if changes.is_empty() {
+        let _ = sender.send(Ok(()));
+        return result;
+    }
+    let (root, ctx) = (root.to_path_buf(), ctx.clone());
+    std::thread::spawn(move || {
+        let written = changes.iter().try_for_each(|((target, field), value)| {
+            secrets.write(&root, target, field, value.as_ref().map(Secret::expose))
+        });
+        let _ = sender.send(written);
+        ctx.request_repaint();
+    });
+    result
 }
 
 impl Editor {
@@ -170,16 +220,20 @@ impl Editor {
             error: None,
             make: make_targets(workspace.root()),
             typed: Typed::new(),
-            found: std::collections::BTreeMap::new(),
+            found: BTreeMap::new(),
             path: None,
             typing: None,
             session: Session::default(),
             closing: false,
+            saving: None,
         }
     }
 
     pub(crate) fn dirty(&self) -> bool {
-        self.drafts != self.saved || self.targets != self.saved_targets || !self.typed.is_empty()
+        self.drafts != self.saved
+            || self.targets != self.saved_targets
+            || !self.typed.is_empty()
+            || self.saving.is_some()
     }
 
     pub(super) fn target(&self, id: &str) -> Option<&Target> {
@@ -196,7 +250,7 @@ impl Editor {
         for ((id, field), value) in &self.typed {
             let target = targets.iter_mut().find(|target| target.saved.id == *id);
             if let Some(target) = target {
-                if value.is_empty() {
+                if value.is_none() {
                     target.local.secrets.remove(field);
                 } else {
                     target.local.secrets.insert(field.clone());
@@ -231,14 +285,11 @@ impl Editor {
 
     /// Sets the value of a field of a target's form.
     pub(super) fn set(&mut self, id: &str, field: &str, value: String) {
-        let store = self
-            .session
-            .look(id)
-            .and_then(|look| look.form.as_ref()?.stores.get(field))
-            .copied()
-            .unwrap_or_default();
+        let form = self.session.look(id).and_then(|look| look.form.as_ref());
+        let store = form.map_or(Store::Project, |form| form.store(field));
         if store == Store::Secret {
-            self.typed.insert((id.into(), field.into()), value.clone());
+            let secret = Secret::new(value.clone());
+            self.typed.insert((id.into(), field.into()), Some(secret));
         }
         if let Some(target) = self.target_mut(id) {
             put(target, field, value, store);
@@ -247,13 +298,18 @@ impl Editor {
 
     /// Takes the answers of plugins into the drafts.
     fn poll(&mut self, base: &Launcher, ctx: &Context) {
-        for id in self.session.poll(&base.plugins, ctx) {
-            let Some(form) = self.session.look(&id).and_then(|look| look.form.clone()) else {
-                continue;
-            };
-            self.adopt(&id, &form);
-            let launcher = self.launcher(base);
-            self.session.look_mut(&id).check(&id, launcher, false, ctx);
+        for (id, news) in self.session.poll(&base.plugins, ctx) {
+            if let Some(answer) = news.answer {
+                self.take_answer(&id, answer);
+            }
+            if self.session.look(&id).is_some_and(Look::idles) {
+                let launcher = self.launcher(base);
+                self.session.look_mut(&id).go_on(&id, launcher, ctx);
+            }
+            if news.check {
+                let launcher = self.launcher(base);
+                self.session.look_mut(&id).check(&id, launcher, false, ctx);
+            }
         }
         // Pairs of paths can change with any answer, not only with those that lead to a check.
         let forms: Vec<_> = self
@@ -270,30 +326,66 @@ impl Editor {
         }
     }
 
-    /// The first form of a new target gives its fields the values that the plugin starts with.
-    fn adopt(&mut self, id: &str, form: &Form) {
-        use neruvik_plugin_api::ui::ControlKind;
-        if self
-            .saved_targets
-            .iter()
-            .any(|target| target.saved.id == id)
+    /// Takes the values that an answer has for the fields: those that the plugin sets, and the
+    /// first ones of fields that are new.
+    fn take_answer(&mut self, id: &str, mut answer: Answer) {
+        let saved = |target: &Target| target.saved.id == id;
+        let new = !self.saved_targets.iter().any(saved);
+        let changed = answer.trigger != Trigger::Shown;
+        for form in &answer.forms {
+            if changed {
+                self.obey(id, form, &answer.trigger, &mut answer.settings);
+            }
+        }
+        if let Some(form) = answer.forms.last().filter(|_| answer.done)
+            && (new || changed)
         {
+            self.adopt(id, form);
+        }
+        self.session.look_mut(id).gave(answer.settings);
+    }
+
+    /// Gives fields the values that the plugin sets in its answer. `asked` has the values that
+    /// it knew: what the person entered since then stays.
+    fn obey(
+        &mut self,
+        id: &str,
+        form: &Form,
+        trigger: &Trigger,
+        asked: &mut BTreeMap<String, String>,
+    ) {
+        let Some(now) = self.target(id).map(Target::settings) else {
+            return;
+        };
+        if let Trigger::Changed(field) = trigger
+            && now.get(field) != asked.get(field)
+        {
+            // It depends on a value that is gone. The plugin hears of the new one next.
             return;
         }
+        for (field, value) in form.view.iter().flat_map(|view| &view.set) {
+            let free = now.get(field) == asked.get(field);
+            if free && let Some(target) = self.target_mut(id) {
+                put(target, field, value.clone(), form.store(field));
+                asked.insert(field.clone(), value.clone());
+            }
+        }
+    }
+
+    /// Gives fields without a value the one that the plugin starts with.
+    fn adopt(&mut self, id: &str, form: &Form) {
         let Some(target) = self.target_mut(id) else {
             return;
         };
         let known = target.settings();
-        let sections = form.view.iter().flat_map(|view| &view.sections);
-        for control in sections.flat_map(|section| &section.controls) {
-            let (ControlKind::Text { initial, .. } | ControlKind::Select { initial, .. }) =
-                &control.kind
-            else {
-                continue;
-            };
-            let store = form.stores.get(&control.id).copied().unwrap_or_default();
-            if !initial.is_empty() && !known.contains_key(&control.id) && store != Store::Secret {
-                put(target, &control.id, initial.clone(), store);
+        for control in form.view.iter().flat_map(View::controls) {
+            let store = form.store(&control.id);
+            let initial = control.initial().filter(|initial| !initial.is_empty());
+            if let Some(initial) = initial
+                && !known.contains_key(&control.id)
+                && store != Store::Secret
+            {
+                put(target, &control.id, initial, store);
             }
         }
     }
@@ -392,6 +484,7 @@ impl Editor {
                     left => Page::Config(index.min(left - 1)),
                 };
             }
+            Action::Discard if self.saving.is_some() => {}
             Action::Discard => {
                 self.drafts.clone_from(&self.saved);
                 self.targets.clone_from(&self.saved_targets);
@@ -438,15 +531,36 @@ impl App {
     /// Closes the tab, or asks first when it has unsaved changes.
     pub(crate) fn close_run_editor(&mut self) {
         match &mut self.run_editor {
+            Some(Editor {
+                saving: Some(saving),
+                ..
+            }) => saving.then = Then::Close,
             Some(editor) if editor.dirty() => editor.closing = true,
             _ => self.run_editor = None,
         }
     }
 
-    pub(crate) fn save_run_configurations(&mut self) -> Result<(), String> {
-        let (Some(workspace), Some(editor)) = (&mut self.workspace, &mut self.run_editor) else {
+    /// Saves the drafts, and then does what is asked. The credential store can take long or ask
+    /// the person, so secrets are written on another thread, and the files once they are kept.
+    /// Without secrets the files are written at once.
+    ///
+    /// # Errors
+    /// Fails when a draft is not valid or a file cannot be written.
+    pub(crate) fn save_run_configurations(
+        &mut self,
+        then: Then,
+        ctx: &Context,
+    ) -> Result<(), String> {
+        let (Some(workspace), Some(editor)) = (&self.workspace, &mut self.run_editor) else {
             return Ok(());
         };
+        if let Some(saving) = &mut editor.saving {
+            // A configuration to run would be one of the drafts, not of what is being saved.
+            if !matches!(then, Then::Run(_)) {
+                saving.then = then;
+            }
+            return Ok(());
+        }
         if let Err((index, message)) = validate(&editor.drafts) {
             editor.page = Page::Config(index);
             return Err(message);
@@ -455,44 +569,127 @@ impl App {
             editor.page = Page::Target(id);
             return Err(message);
         }
-        let root = workspace.root().to_path_buf();
         let mut targets = editor.targets.clone();
         for target in &mut targets {
-            let look = editor.session.look(&target.saved.id);
-            if let Some(form) = look.and_then(|look| look.form.as_ref()) {
-                settle(target, form);
-            }
-        }
-        for ((id, field), value) in &editor.typed {
-            let value = (!value.is_empty()).then_some(value.as_str());
-            self.target_storage.secrets.write(&root, id, field, value)?;
-            if let Some(target) = targets.iter_mut().find(|target| target.saved.id == *id) {
+            let id = &target.saved.id;
+            for ((_, field), value) in editor.typed.iter().filter(|((typed, _), _)| typed == id) {
                 if value.is_some() {
                     target.local.secrets.insert(field.clone());
                 } else {
                     target.local.secrets.remove(field);
                 }
             }
+            let look = editor.session.look(id);
+            if let Some(form) = look.and_then(|look| look.form.as_ref()) {
+                settle(target, form);
+            }
         }
+        let changes: Vec<_> = editor.typed.clone().into_iter().collect();
+        let done = changes.is_empty();
+        let secrets = self.target_storage.secrets.clone();
+        let result = write_secrets(secrets, workspace.root(), changes, ctx);
+        editor.saving = Some(Saving {
+            drafts: editor.drafts.clone(),
+            typed_targets: editor.targets.clone(),
+            targets,
+            typed: editor.typed.clone(),
+            then,
+            result,
+        });
+        if done {
+            return self.finish_saving(ctx);
+        }
+        Ok(())
+    }
+
+    /// Goes on with saving once the credential store answered.
+    fn finish_saving(&mut self, ctx: &Context) -> Result<(), String> {
+        let Some(editor) = &mut self.run_editor else {
+            return Ok(());
+        };
+        let Some(saving) = &editor.saving else {
+            return Ok(());
+        };
+        let result = match saving.result.try_recv() {
+            Err(TryRecvError::Empty) => return Ok(()),
+            Err(TryRecvError::Disconnected) => Err(t!("targets.error.store_lost").into_owned()),
+            Ok(result) => result,
+        };
+        let Some(saving) = editor.saving.take() else {
+            return Ok(());
+        };
+        result?;
+        let then = saving.then;
+        self.write_drafts(saving, ctx)?;
+        match then {
+            Then::Stay => {}
+            Then::Run(index) => {
+                self.task = index;
+                self.persist_session();
+                self.launch_config(RunTarget::Configured(index), ctx);
+            }
+            // What was typed meanwhile is not lost.
+            Then::Close => self.close_run_editor(),
+        }
+        Ok(())
+    }
+
+    /// Writes the files of what is saved, and takes it over. Later edits stay in the drafts.
+    fn write_drafts(&mut self, saving: Saving, ctx: &Context) -> Result<(), String> {
+        let (Some(workspace), Some(editor)) = (&mut self.workspace, &mut self.run_editor) else {
+            return Ok(());
+        };
+        let Saving {
+            drafts,
+            typed_targets,
+            targets,
+            typed,
+            ..
+        } = saving;
+        let root = workspace.root().to_path_buf();
         self.target_storage.save(&root, &targets)?;
         let current = workspace
             .runs
             .get(self.task)
             .map(|config| config.name.clone());
         let mut settings = workspace.settings.clone();
-        if editor.drafts != editor.saved {
+        if drafts != editor.saved {
             // Saving a target alone does not fix the configurations found in the project.
-            settings.run_configurations = editor.drafts.clone();
+            settings.run_configurations.clone_from(&drafts);
         }
         settings.run_targets = targets.iter().map(|target| target.saved.clone()).collect();
         workspace::write_json(&root.join(".neruvik/config.json"), &settings)
             .map_err(|error| error.to_string())?;
         workspace.settings = settings;
-        workspace.runs = editor.drafts.clone();
-        editor.saved = editor.drafts.clone();
-        editor.targets.clone_from(&targets);
+        workspace.runs.clone_from(&drafts);
+        editor.saved = drafts;
+        for target in &mut editor.targets {
+            let find = |other: &&Target| other.saved.id == target.saved.id;
+            if let Some(saved) = targets.iter().find(find) {
+                if typed_targets.iter().find(find) == Some(target) {
+                    target.clone_from(saved);
+                } else {
+                    target.local.secrets.clone_from(&saved.local.secrets);
+                }
+            }
+        }
+        editor
+            .typed
+            .retain(|key, value| typed.get(key) != Some(value));
         let before = std::mem::replace(&mut editor.saved_targets, targets.clone());
-        editor.typed.clear();
+        // Nothing uses the secrets of targets that are gone from the files now.
+        let gone = before
+            .iter()
+            .filter(|old| !targets.iter().any(|kept| kept.saved.id == old.saved.id));
+        let gone: Vec<_> = gone
+            .flat_map(|old| old.local.secrets.iter().map(|field| (&old.saved.id, field)))
+            .map(|(id, field)| ((id.clone(), field.clone()), None))
+            .collect();
+        if !gone.is_empty() {
+            let secrets = self.target_storage.secrets.clone();
+            self.old_secrets
+                .push(write_secrets(secrets, &root, gone, ctx));
+        }
         self.run_targets = targets;
         let selected = match editor.page {
             Page::Config(index) => index,
@@ -502,28 +699,41 @@ impl App {
             .and_then(|name| workspace.runs.iter().position(|config| config.name == name))
             .unwrap_or(selected.min(workspace.runs.len().saturating_sub(1)));
         self.persist_session();
-        for target in &before {
-            let gone = !self
-                .run_targets
-                .iter()
-                .any(|kept| kept.saved.id == target.saved.id);
-            for field in target.local.secrets.iter().filter(|_| gone) {
-                let secrets = &self.target_storage.secrets;
-                secrets.write(&root, &target.saved.id, field, None)?;
-            }
-        }
         self.status = t!("runs.status.saved").into_owned();
         Ok(())
     }
 
-    /// Saves the drafts; whether it worked. The tab shows why not.
-    fn save_runs(&mut self) -> bool {
-        let result = self.save_run_configurations();
-        let saved = result.is_ok();
+    /// Saves the drafts. The tab shows why it did not work.
+    fn save_runs(&mut self, then: Then, ctx: &Context) {
+        let result = self.save_run_configurations(then, ctx);
+        self.show_saved(result);
+    }
+
+    /// Takes the answer of the credential store, also while the tab is not shown.
+    pub(crate) fn poll_run_editor(&mut self, ctx: &Context) {
+        self.old_secrets.retain(|work| match work.try_recv() {
+            Err(TryRecvError::Empty) => true,
+            Err(TryRecvError::Disconnected) | Ok(Ok(())) => false,
+            Ok(Err(error)) => {
+                self.status = error;
+                false
+            }
+        });
+        if self
+            .run_editor
+            .as_ref()
+            .is_some_and(|editor| editor.saving.is_some())
+        {
+            let result = self.finish_saving(ctx);
+            self.show_saved(result);
+        }
+    }
+
+    fn show_saved(&mut self, result: Result<(), String>) {
         if let Some(editor) = &mut self.run_editor {
+            editor.closing &= result.is_ok() && editor.saving.is_none();
             editor.error = result.err();
         }
-        saved
     }
 
     /// The tab with run configurations and run targets.
@@ -552,36 +762,37 @@ impl App {
 
     fn run_editor_action(&mut self, action: Action, launcher: &Launcher, ctx: &Context) {
         match action {
-            Action::Save => {
-                self.save_runs();
-            }
+            Action::Save => self.save_runs(Then::Stay, ctx),
             Action::Run(index) => {
                 let clean = self
                     .run_editor
                     .as_ref()
                     .is_some_and(|editor| !editor.dirty());
-                if clean || self.save_runs() {
+                if clean {
                     self.task = index;
                     self.persist_session();
                     self.launch_config(RunTarget::Configured(index), ctx);
+                } else {
+                    self.save_runs(Then::Run(index), ctx);
                 }
             }
-            Action::Close { save } => {
-                if !save || self.save_runs() {
-                    self.run_editor = None;
-                } else if let Some(editor) = &mut self.run_editor {
+            Action::Close { save: true } => {
+                if let Some(editor) = &mut self.run_editor {
                     editor.closing = false;
                 }
+                self.save_runs(Then::Close, ctx);
             }
+            Action::Close { save: false } => self.run_editor = None,
             Action::Check(id) => self.ask_target(&id, launcher, |look, launcher| {
                 look.check(&id, launcher, true, ctx);
             }),
-            Action::Form(id, button) => self.ask_target(&id, launcher, |look, launcher| {
-                look.ask(&id, launcher, (None, Some(button)), ctx);
-            }),
-            Action::Changed(id, field) => self.ask_target(&id, launcher, |look, launcher| {
-                look.ask(&id, launcher, (Some(field), None), ctx);
-            }),
+            Action::Ask(id, triggers) => {
+                for trigger in triggers {
+                    self.ask_target(&id, launcher, |look, launcher| {
+                        look.ask(&id, launcher, trigger, ctx);
+                    });
+                }
+            }
             Action::EnablePlugin(id) => self.enable_target_plugin(&id),
             Action::Plugins => self.open_preferences(Preferences::Plugins),
             #[cfg(feature = "marketplace")]

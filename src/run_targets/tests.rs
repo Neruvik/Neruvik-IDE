@@ -390,3 +390,58 @@ fn a_target_whose_plugin_dies_is_only_shown_until_it_answers_again() {
         look.form.is_some() && !look.unknown() && !look.loading()
     });
 }
+
+/// What the plugin answered until it is done, as the trigger and whether it set the directory.
+fn answers(
+    session: &mut session::Session,
+    launcher: &Launcher,
+    ctx: &egui::Context,
+) -> Vec<(session::Trigger, bool)> {
+    let limit = Instant::now() + LIMIT;
+    let mut answers = Vec::new();
+    while session.look("place").is_some_and(session::Look::loading) {
+        assert!(Instant::now() < limit);
+        for (id, news) in session.poll(&launcher.plugins, ctx) {
+            if let Some(answer) = news.answer.filter(|answer| answer.done) {
+                let form = answer.forms.last().and_then(|form| form.view.as_ref());
+                let set = form.is_some_and(|view| view.set.contains_key("folder"));
+                answers.push((answer.trigger, set));
+            }
+            if session.look(&id).is_some_and(session::Look::idles) {
+                session.look_mut(&id).go_on(&id, launcher.clone(), ctx);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    answers
+}
+
+#[test]
+fn no_change_is_lost_and_an_action_goes_on_to_its_end() {
+    use session::Trigger;
+    let mode = [("mode", "second")];
+    let Some(project) = Project::new(vec![target("place", "showcase", &mode)]) else {
+        return;
+    };
+    let (launcher, ctx) = (&project.launcher, egui::Context::default());
+    let mut session = session::Session::default();
+    session.poll(&launcher.plugins, &ctx);
+    let changed = |field: &str| Trigger::Changed(field.into());
+    let start = Trigger::Action("start".into());
+    let mut ask = |triggers: &[Trigger]| {
+        for trigger in triggers {
+            let look = session.look_mut("place");
+            look.ask("place", launcher.clone(), trigger.clone(), &ctx);
+        }
+        answers(&mut session, launcher, &ctx)
+    };
+    // The list takes a while, so the second question comes before the answer to the first one.
+    assert_eq!(
+        ask(&[Trigger::Shown, changed("mode"), changed("folder")]),
+        [(changed("mode"), true), (changed("folder"), false)]
+    );
+    assert_eq!(
+        ask(&[start.clone(), changed("folder"), changed("folder")]),
+        [(start, true), (changed("folder"), false)]
+    );
+}

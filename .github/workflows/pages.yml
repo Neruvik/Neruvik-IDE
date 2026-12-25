@@ -37,6 +37,8 @@ jobs:
           rsync -a --exclude build-pl.mjs --exclude pl.json site/ _site/
           cp crates/plugin-sdk/examples/echo.rs _site/plugins/main.rs.txt
           cp crates/plugin-sdk/examples/counter.rs _site/plugins/counter.rs.txt
+          cp crates/plugin-sdk/examples/settings.rs _site/plugins/settings.rs.txt
+          cp crates/plugin-sdk/examples/run-target/showcase.rs _site/plugins/showcase.rs.txt
       - name: Check both plugin guides and build the SDK examples
         run: |
           python3 scripts/check-plugin-guides.py _site

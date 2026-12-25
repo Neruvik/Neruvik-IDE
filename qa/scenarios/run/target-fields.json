@@ -1,0 +1,40 @@
+{
+  "name": "A field of a target's form replaces others and sets one, and what was typed elsewhere stays",
+  "feature": "run.target-fields",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"--version\"}],\"run_targets\":[{\"id\":\"form1\",\"name\":\"form\",\"plugin\":\"example.run-target\",\"kind\":\"showcase\",\"kind_name\":\"Showcase\",\"settings\":{}}]}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"click": "form (Showcase)"},
+    {"expect": {"values": {"List": "neruvik-php-cli-1", "Choice": "First", "Switch": "true", "Text": "value"}, "timeout_ms": 20000}},
+    {"expect": {"visible": "There is no such directory in the container.", "hidden": "Unsaved changes"}},
+    {"click": "List"},
+    {"click": "neruvik-db-1"},
+    {"click": "Text"},
+    {"keys": "Mod+A"},
+    {"type": "mine"},
+    {"click": "Second"},
+    {"expect": {"values": {"Field with an error": "/app", "List": "27ab"}, "visible": "The engine does not answer. Type the name.", "timeout_ms": 20000}},
+    {"click": "List"},
+    {"keys": "Mod+A"},
+    {"type": "typed-by-hand"},
+    {"click": "Third"},
+    {"expect": {"values": {"Field with an error": "/srv/app", "Text": "mine", "User": "www-data", "Directory": "/app"}, "hidden": "List", "timeout_ms": 20000}},
+    {"scroll_to": "Field with an error"},
+    {"click": "Field with an error"},
+    {"keys": "Mod+A"},
+    {"type": "/nowhere"},
+    {"expect": {"values": {"Field with an error": "/nowhere"}, "visible": "There is no such directory in the container.", "timeout_ms": 5000}},
+    {"type": "/more"},
+    {"expect": {"values": {"Field with an error": "/nowhere/more"}}},
+    {"click": "First"},
+    {"expect": {"values": {"List": "typed-by-hand", "Field with an error": "/app"}, "hidden": "User", "timeout_ms": 20000}},
+    {"scroll_to": "Save"},
+    {"click": "Save"},
+    {"expect": {"hidden": "Unsaved changes", "values": {"List": "typed-by-hand", "Text": "mine"}}}
+  ]
+}

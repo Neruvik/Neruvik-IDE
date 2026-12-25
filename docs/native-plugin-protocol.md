@@ -29,7 +29,8 @@ The Marketplace can register third-party SDK plugin IDs from a subscribed,
 signature-verified catalog. A native release binds its publisher and ID to the
 source, version, OS, architecture, protocol, declarations and executable hash.
 The `neruvik.` namespace stays reserved for IDE integrations. Third-party
-releases support the current wire protocol, the `neruvik.ui.v1` and
+releases support the current wire protocol, the `neruvik.ui.v1`,
+`neruvik.ui.fields.v1` (only together with the former) and
 `neruvik.run-targets.v1` declarations and custom method declarations prefixed by `publisher/` (for example,
 `example/echo`). Each method name uses letters, digits, dots, underscores or
 hyphens. The generic slot currently grants no IDE permissions and has no
@@ -44,8 +45,9 @@ configuration supplies neither an installation root nor a launcher.
 verifies the package again. The host checks the worker identity at the
 handshake. After startup, **Open plugin panel** mounts the default view of a
 third-party worker that declares `neruvik.ui.v1`. Its view ID is the plugin ID
-and can contain up to 96 bytes. The Marketplace renders text fields, selectors
-and buttons, and forwards explicit button events with the mounted revision.
+and can contain up to 96 bytes. The Marketplace renders text fields, selectors,
+buttons and [settings forms](#settings-form-fields), and forwards button events
+and changes of fields with `refresh` with the mounted revision.
 **Close plugin panel** releases that revision and leaves the worker running.
 Named regions, integration output tabs and host actions are reserved for bundled
 integrations. Closing the project or choosing **Stop plugin** stops the worker.
@@ -258,13 +260,87 @@ indices, shards, version, stats, and fallback stats paths. The IDE uses the
 active connection for these requests and retains responsibility for destructive
 action confirmation, credential lookup, and result rendering.
 
+## Settings form fields
+
+A control of the kind `field` belongs to a settings form. The types are in
+`crates/plugin-api/src/ui/fields.rs`, the builders in
+`neruvik_plugin_sdk::fields`. The IDE draws the same rows in the forms of
+[run targets](#run-targets-v1) and in mounted panels.
+
+```json
+{"id":"container","kind":"field","label":"Container","description":"From the engine.","error":"","refresh":true,
+ "input":{"type":"select","initial":"app","options":[{"value":"app","label":"shop-app-1"}],"state":"ready","editable":true}}
+```
+
+`label` is required and is always the accessible name. `description`, `error`
+and `refresh` can be left out. An error replaces the description, and the field
+gets a red outline.
+
+| `input.type` | Other members | Value |
+| --- | --- | --- |
+| `text` | `initial`, `hint`, `rows` (1 to 24) | text |
+| `select` | `initial`, `options` (at most 2048, `value` and optional `label`), `state`, `editable` | one of the options, or another text |
+| `choice` | `initial`, `options` (2 to 6) | one of the options |
+| `switch` | `initial` (boolean) | `true` or `false` |
+| `path` | `initial`, `hint`, `pick` (`file` or `directory`) | a path: relative with `/` when it was picked inside the project, `.` for the project itself, absolute otherwise |
+| `secret` | `hint` | never sent to the plugin |
+| `target` | `initial` | the ID of a run target, empty for this computer |
+| `button` | `text` | none; the control ID is the action |
+
+A section with a field is a row. Its title is the visible label; without one it
+is the label of its first field. A row can have four controls, two of them with
+a value: the first is short and the second long, such as a user and a directory.
+
+**Compatibility.** The wire format of the older controls is unchanged. A panel
+needs the capability `neruvik.ui.fields.v1` besides `neruvik.ui.v1`. An IDE that
+does not know it refuses the plugin before starting it, and an IDE that does
+refuses a view with fields from a plugin that did not declare it with the
+message for incompatible plugins. Run targets need no other capability: every
+IDE that knows `neruvik.run-targets.v1` knows the fields.
+
+**Changes.** A change of a field with `refresh` asks for the form again, with
+all values: `changed` of `targets/form`, or `ui.event` whose `action` is the ID
+of the field. A field that is typed in is sent after half a second without a
+key, or when it loses the focus. A changed field without `refresh` is not sent
+until something else is. The answer replaces the form. Values, focus and caret
+of fields with the same ID stay, and the values of fields that are not shown now
+come back with them. Changes are answered in order. One that is not answered
+when another field changes is asked again with the newer values, and an action
+is never repeated or given up because of a change.
+
+**Dependent values.** `set` of a view, by field, gives fields a value:
+`"set":{"directory":"/srv/app"}`. It is left out when empty. Name only fields of
+the same view, and only values that they can have; a secret cannot be set.
+Describe the form as if these values were there already. The IDE uses `set` only
+in an answer to a change or an action. It drops all of it when the changed field
+has another value by now, and a single value when the person has edited its field
+since the question. A value set this way does not ask for the form again.
+
+**Options.** `state` of a select is `ready`, `loading` or
+`{"failed":"No answer."}`. `loading` is for a form of a run target that comes
+with probes: the IDE shows it while it is asking, and says that the list is not
+available when the answer never came, for example because the way to the target
+is broken. In a panel every answer is final. The value that is chosen stays and
+is shown while the options are loading, failed or do not have it; its last known
+label is kept. Give a select whose list can fail `editable`, so that a name can
+be typed. With it, use options whose label says the same as the value, because
+the field has the value.
+
+**Secrets and targets** are only for run targets; a panel with one is refused,
+because it has nothing to use them for. A secret is kept in the credential store
+of the system. The form only shows that it is set, and lets the person replace
+or remove it. It is written when the person saves, away from the thread that
+draws; when the store refuses, nothing is saved and the draft stays. The options
+of a `target` come from Neruvik: this computer, and the targets of the project
+except those that would lead back to this one.
+
 ## Run targets v1
 
 A plugin with the capability `neruvik.run-targets.v1` provides kinds of run
 targets: places other than this computer where programs of a project run. The
 wire types are in `crates/plugin-api/src/targets.rs`. `neruvik_plugin_sdk::targets`
 has the trait `Provider` and `serve`, and
-[`run-target.rs`](../crates/plugin-sdk/examples/run-target.rs) is a complete example.
+[`run-target`](../crates/plugin-sdk/examples/run-target/main.rs) is a complete example.
 
 A plugin never starts a program. It answers with commands and probes, and
 Neruvik runs them, owns their output, their deadline and their end. Every call
@@ -305,7 +381,8 @@ A **probe** is a command whose result the plugin needs: `id`, `command`,
 those without an effect side by side, and calls again with the `results`: `id`
 and an `outcome` with the `status` `exited` (`code`, `stdout`, `stderr`),
 `not_found`, `timed_out` or `failed` (`message`). A form with probes is shown at
-once. A reply may have 16 probes, a call eight rounds, a stream 256 KiB. A probe
+once. When the target that this one runs through cannot run a probe of a form, its
+outcome is `failed` with the reason. A reply may have 16 probes, a call eight rounds, a stream 256 KiB. A probe
 has 30 seconds, and five minutes with an effect. An editor session keeps the
 results of probes without an effect by target, ID and command until the person
 checks again. A probe with `effect` changes something, such as starting a
@@ -317,9 +394,10 @@ allow it.
 
 `stores` says which fields are not kept in the project: `computer` values stay
 in Neruvik's settings folder, and a `secret` in the credential store of the
-system. A plugin never gets a secret, only its name in `secrets`. It refers to
+system. A `secret` input is always kept there and need not be listed, and no
+other input of a settings form can be. A plugin never gets a secret, only its name in `secrets`. It refers to
 it as `{"secret": "field"}`, and Neruvik puts it into the environment of the
-process on this computer. A text control of a secret field is drawn as a
+process on this computer. An older text control of a secret field is drawn as a
 password field, and its initial value is ignored.
 
 A target that runs **through** another one is not told which plugin that is. Its
@@ -344,16 +422,19 @@ client, because others can read arguments. Only a plugin that needs a shell
 quotes, in one function with tests.
 
 The editor shows the saved value of a field. The initial value of its control
-is used while there is none, and becomes the value of a target that was just
-added; a reply does not replace what the person chose.
+is used while there is none. It becomes the value of a target that was just
+added, and of a field that is new after a change or an action. A reply replaces
+what the person chose only with [`set`](#settings-form-fields).
 
 When the way to a target is broken, for example because the target it runs
 through was deleted, `targets/form` is called with an empty `place`, and its
 probes are not run: answer with the settings, so that the person can repair them.
 
-A section of the form is a row: its title on the left and its controls on the
-right. Text fields, selectors and buttons are supported; `region`, `tabs` and
-`outputs` are refused.
+Every section of the form is a row, as described for
+[fields](#settings-form-fields). The older `text`, `select` and `button`
+controls are drawn as fields with the title of their section, and always ask for
+the form when they change; `region`, `tabs` and `outputs` are refused. The kind
+`showcase` of the example has every field.
 
 Bundled run target plugins are listed in `TARGETS` in `src/native_plugins.rs`,
 the only place in the IDE that names them. Each project can disable them in the
@@ -369,7 +450,8 @@ methods to `Views::mount_request`, `Views::event_request`, and
 `Views::unmount_request` to validate requests and write their protocol replies.
 The [Counter example](../crates/plugin-sdk/examples/counter.rs) shows a
 third-party panel changing its view after an action and retaining a draft
-across replacements. See the [English](../site/plugins/index.html)
+across replacements, and [settings.rs](../crates/plugin-sdk/examples/settings.rs)
+a panel with a settings form. See the [English](../site/plugins/index.html)
 and [Polish](../site/pl/plugins/index.html) guides for examples and the Cargo template.
 
 ## Optional integrations

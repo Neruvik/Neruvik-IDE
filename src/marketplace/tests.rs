@@ -411,6 +411,12 @@ fn the_marketplace_only_accepts_native_capabilities_supported_by_the_ide() {
     assert!(sdk.compatibility().is_err());
     sdk.capabilities = vec![neruvik_plugin_api::ui::CAPABILITY.into()];
     assert!(sdk.compatibility().is_ok());
+    let fields = neruvik_plugin_api::ui::FIELDS_CAPABILITY.to_owned();
+    sdk.capabilities.push(fields.clone());
+    assert!(sdk.compatibility().is_ok());
+    sdk.capabilities = vec![fields];
+    assert!(sdk.compatibility().is_err(), "there is no panel");
+    sdk.capabilities = vec![neruvik_plugin_api::ui::CAPABILITY.into()];
     sdk.arch = None;
     assert!(sdk.compatibility().is_err());
 }

@@ -88,11 +88,33 @@ pub(crate) struct Launcher {
     pub targets: Vec<Target>,
     pub plugins: Plugins,
     pub secrets: Secrets,
-    /// Secrets typed in the editor and not saved yet, by target and field.
+    /// Secrets typed in the editor and not saved yet.
     pub typed: Typed,
 }
 
-pub(crate) type Typed = BTreeMap<(String, String), String>;
+/// A secret, which no message or log can show by accident.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Secret(String);
+
+impl Secret {
+    pub(crate) fn new(text: String) -> Self {
+        Self(text)
+    }
+
+    /// The text itself, for the credential store and the environment of a process.
+    pub(crate) fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Secret(…)")
+    }
+}
+
+/// Secrets that are not saved yet, by target and field. None removes the one that is kept.
+pub(crate) type Typed = BTreeMap<(String, String), Option<Secret>>;
 
 impl Launcher {
     /// For programs that only run on this computer.

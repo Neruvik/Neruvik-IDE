@@ -385,10 +385,17 @@ impl Client {
     /// Returns lifecycle, transport or view validation failures.
     pub fn mount_view(&self, mount: &Mount) -> Result<View, Error> {
         let view: View = self.call(ui::MOUNT, mount, &mount.locale, false, STARTUP)?;
-        if view.id != mount.view || !view.is_valid() {
+        if view.id != mount.view || !view.is_valid() || !self.fits_panel(&view) {
             return Err(Error::Incompatible);
         }
         Ok(view)
+    }
+
+    /// Whether the plugin declared what the view uses.
+    fn fits_panel(&self, view: &View) -> bool {
+        self.control
+            .lock()
+            .is_ok_and(|control| view.fits_panel(&control.plugin.identity.capabilities))
     }
 
     /// Dispatches a UI action in the process generation that mounted the view.
@@ -404,7 +411,10 @@ impl Client {
             return Err(Error::StaleView);
         }
         if patch.replacement.as_ref().is_some_and(|view| {
-            view.id != event.view || view.revision <= event.revision || !view.is_valid()
+            view.id != event.view
+                || view.revision <= event.revision
+                || !view.is_valid()
+                || !self.fits_panel(view)
         }) {
             return Err(Error::Incompatible);
         }

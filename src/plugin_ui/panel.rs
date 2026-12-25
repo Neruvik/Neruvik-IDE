@@ -102,6 +102,13 @@ impl PluginView {
         }
     }
 
+    /// Makes the paths of the panel relative to this project.
+    #[cfg(feature = "marketplace")]
+    pub(crate) fn in_project(mut self, root: std::path::PathBuf) -> Self {
+        self.form.root = root;
+        self
+    }
+
     pub(crate) fn field(&self, name: &str) -> Option<&str> {
         self.form.fields.get(name).map(String::as_str)
     }
@@ -313,14 +320,14 @@ impl PluginView {
         self.job = None;
         match reply {
             Ok(Update::Snapshot(view)) => {
-                self.form.update(&view);
+                self.form.mount(&view);
                 self.view = Some(view);
                 self.mounted = true;
                 None
             }
             Ok(Update::Patch(patch)) => {
                 if let Some(view) = patch.replacement {
-                    self.form.update(&view);
+                    self.form.answer(&view);
                     self.view = Some(view);
                 }
                 patch.action

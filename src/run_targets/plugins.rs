@@ -452,7 +452,8 @@ impl EngineHost for Real {
 
     fn secret(&self, target: &str, field: &str) -> Result<String, String> {
         match self.typed.get(&(target.to_owned(), field.to_owned())) {
-            Some(typed) => Ok(typed.clone()),
+            Some(Some(typed)) => Ok(typed.expose().to_owned()),
+            Some(None) => Err(t!("targets.secret.removed").into_owned()),
             None => self.secrets.read(&self.root, target, field),
         }
     }

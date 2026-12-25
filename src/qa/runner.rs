@@ -63,6 +63,13 @@ pub struct Failure {
     pub labels: Vec<String>,
 }
 
+/// The widgets of a frame, by their accessible names.
+pub trait Screen {
+    fn visible(&self, label: &str) -> bool;
+    /// What a field, a list, a switch or a group of options has as its value.
+    fn value(&self, label: &str) -> Option<String>;
+}
+
 pub struct Runner {
     scenario: Scenario,
     file: PathBuf,
@@ -306,15 +313,9 @@ impl Runner {
         })
     }
 
-    /// Check a waiting `expect` step against the frame just drawn. `visible` answers
-    /// whether a labelled widget is on screen, when the driver can tell.
-    pub fn after_frame(
-        &mut self,
-        app: &App,
-        ctx: &Context,
-        now: f64,
-        visible: Option<&dyn Fn(&str) -> bool>,
-    ) {
+    /// Check a waiting `expect` step against the frame just drawn, with the widgets on it when
+    /// the driver can tell.
+    pub fn after_frame(&mut self, app: &App, ctx: &Context, now: f64, screen: Option<&dyn Screen>) {
         let (Some(since), Some(Step::Expect(expect))) =
             (self.waiting_since, self.scenario.steps.get(self.next))
         else {
@@ -331,17 +332,26 @@ impl Runner {
             ));
         }
         if let Some(label) = &expect.visible {
-            match visible {
-                Some(visible) if visible(label) => {}
+            match screen {
+                Some(screen) if screen.visible(label) => {}
                 Some(_) => problems.push(format!("no widget labelled {label:?} on screen")),
                 None => problems.push("`visible` runs only headless".into()),
             }
         }
         if let Some(label) = &expect.hidden {
-            match visible {
-                Some(visible) if !visible(label) => {}
+            match screen {
+                Some(screen) if !screen.visible(label) => {}
                 Some(_) => problems.push(format!("a widget labelled {label:?} is on screen")),
                 None => problems.push("`hidden` runs only headless".into()),
+            }
+        }
+        for (label, expected) in &expect.values {
+            match screen.map(|screen| screen.value(label)) {
+                Some(Some(value)) if value == *expected => {}
+                Some(value) => problems.push(format!(
+                    "the value of {label:?} is {value:?}, expected {expected:?}"
+                )),
+                None => problems.push("`values` runs only headless".into()),
             }
         }
         if problems.is_empty() {

@@ -24,6 +24,9 @@ targets.error.secret:
 targets.error.secret_through:
   en: "It needs a secret, which cannot be passed safely through %{through}"
   pl: "Wymaga sekretu, którego nie da się bezpiecznie przekazać przez %{through}"
+targets.error.store_lost:
+  en: "The secret was not saved. Try again."
+  pl: "Sekret nie został zapisany. Spróbuj ponownie."
 targets.error.no_preferences:
   en: "Neruvik has no settings folder on this computer to keep the values in"
   pl: "Neruvik nie ma na tym komputerze folderu ustawień na te wartości"
@@ -186,6 +189,12 @@ targets.paths.error:
 targets.secret.set:
   en: "Set. Type to replace it"
   pl: "Ustawiony. Wpisz, aby zmienić"
+targets.secret.removed:
+  en: "Removed when you save"
+  pl: "Zostanie usunięty po zapisaniu"
+targets.secret.keep:
+  en: "Keep the saved secret %{field}"
+  pl: "Zachowaj zapisany sekret %{field}"
 targets.secret.clear:
   en: "Remove the secret %{field}"
   pl: "Usuń sekret %{field}"

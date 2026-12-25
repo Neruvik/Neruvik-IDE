@@ -9,7 +9,7 @@ use neruvik_plugin_sdk::targets::{
     Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Form, FormRequest, Kind,
     Launch, Offer, Outcome, PathPair, Probe, Provider, Store, Summary, Target,
 };
-use neruvik_plugin_sdk::{Control, ControlKind, Panel, targets};
+use neruvik_plugin_sdk::{Control, ControlKind, Panel, fields, targets};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{self, ExitCode};
@@ -25,6 +25,9 @@ const HOST: &str = "host";
 const TOKEN: &str = "token";
 const THROUGH: &str = "through";
 const CREATE: &str = "create";
+
+/// A kind with every field that a settings form can have.
+mod showcase;
 
 struct Example {
     executable: String,
@@ -65,9 +68,9 @@ impl Example {
             command = command
                 .variable("EXAMPLE_PROFILE", profile(target))
                 .variable("EXAMPLE_HOST", target.setting(HOST));
-            if target.secrets.contains(TOKEN) {
-                command = command.secret("EXAMPLE_TOKEN", TOKEN);
-            }
+        }
+        if target.secrets.contains(TOKEN) {
+            command = command.secret("EXAMPLE_TOKEN", TOKEN);
         }
         let shown = if target.kind == RELAY {
             "relay"
@@ -114,7 +117,7 @@ fn text(id: &str, hint: &str, target: &Target) -> Control {
 }
 
 impl Provider for Example {
-    fn kinds(&self, _locale: &str) -> Vec<Kind> {
+    fn kinds(&self, locale: &str) -> Vec<Kind> {
         let kind = |id: &str, name: &str, description: &str, badge: &str| Kind {
             id: id.into(),
             name: name.into(),
@@ -133,19 +136,20 @@ impl Provider for Example {
                 unavailable: Some("Another system".into()),
                 ..kind("absent", "Absent", "Not on this computer", "A")
             },
+            showcase::kind(locale),
         ]
     }
 
     fn form(&self, request: &FormRequest) -> Result<Form, String> {
         let target = &request.target;
+        if target.kind == showcase::KIND {
+            return Ok(showcase::form(self, request));
+        }
         if target.kind == RELAY {
-            let view = Panel::new(RELAY, 1)
-                .section(
-                    "through-row",
-                    "Run through",
-                    vec![text(THROUGH, "Target ID", target)],
-                )
-                .build();
+            let through = fields::target(THROUGH, "Run through")
+                .description("Where this target runs its programs")
+                .refresh();
+            let view = Panel::new(RELAY, 1).field(through).build();
             return Ok(Form {
                 view: Some(view),
                 summary: Summary {
@@ -347,6 +351,15 @@ fn act(args: &[String]) -> io::Result<ExitCode> {
         ["--profiles"] => {
             print!("default\nsecond\n");
             true
+        }
+        ["--names"] => {
+            print!("{}", showcase::NAMES);
+            true
+        }
+        // As an engine that does not answer.
+        ["--no-names"] => {
+            thread::sleep(Duration::from_millis(400));
+            false
         }
         ["--check", path] => fs::exists(path)?,
         ["--create", path] => fs::write(path, "").is_ok(),

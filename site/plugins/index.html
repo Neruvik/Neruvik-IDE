@@ -50,7 +50,37 @@ python3 scripts/package-sdk-counter.py ../my-plugin/target/debug/my-neruvik-plug
     <p>For a panel, advertise <code>neruvik.ui.v1</code> and use the plugin ID as its view ID. Build the view with <code>Panel</code> and dispatch <code>ui.mount</code>, <code>ui.event</code> and <code>ui.unmount</code> to the corresponding <code>Views</code> helpers. An event identifies the button, mount revision and fields at the time of the click. A replacement patch moves the mount to a newer revision. Keep IDs and control types stable for inputs that should keep their local drafts.</p>
     <h2 id="run-targets">Provide run targets</h2>
     <p>A plugin can add places where the run configurations of a project run, such as a container or another computer. Declare the capability <code>neruvik.run-targets.v1</code>, implement <code>neruvik_plugin_sdk::targets::Provider</code> and call <code>targets::serve</code>. The four methods list the kinds of targets, describe the settings, check the target, and turn a program with its arguments, directory and variables into a command. A plugin never starts a program: it returns commands, and Neruvik runs them. When it needs to know something first, such as the list of containers, it returns a probe and is asked again with the result.</p>
-    <p>The example <code>crates/plugin-sdk/examples/run-target.rs</code> runs programs through a small wrapper on this computer. The <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md#run-targets-v1">protocol</a> describes the messages, their limits and how a program is stopped.</p>
+    <p>The example <code>crates/plugin-sdk/examples/run-target/</code> runs programs through a small wrapper on this computer. The <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md#run-targets-v1">protocol</a> describes the messages, their limits and how a program is stopped.</p>
+    <h2 id="settings-form">Describe a settings form</h2>
+    <p>A form consists of rows. Each field has a label and can have a description and an error. The kinds are text, a list, a choice of a few options, a switch, a file or directory, a secret, another run target and a button. Neruvik draws them, so the forms of all plugins look and behave the same. The example <a href="settings.rs.txt" download="settings.rs">settings.rs</a> is a panel with a form, and <a href="showcase.rs.txt" download="showcase.rs">showcase.rs</a>, a part of the run target example, has every kind of field.</p>
+    <pre id="settings-form-code"><code>use neruvik_plugin_sdk::{Panel, fields};
+
+let view = Panel::new("container", 1)
+    .field(
+        fields::choice("mode", "Run in", [("running", "Running container"), ("new", "New one")])
+            .initial("running")
+            .refresh(),
+    )
+    .field(
+        fields::select("container", "Container")
+            .description("The list comes from the engine.")
+            .loading(),
+    )
+    .row(
+        "place",
+        "User and directory",
+        [fields::text("user", "User"), fields::text("directory", "Directory").initial("/app")],
+    )
+    .build();
+assert!(view.is_valid());</code></pre>
+    <ul>
+      <li><strong>Capabilities.</strong> The form of a run target can have fields. A panel needs <code>neruvik.ui.fields.v1</code> besides <code>neruvik.ui.v1</code>; an IDE without it refuses the plugin instead of showing half of the form. Plugins that only declare <code>neruvik.ui.v1</code> work as before.</li>
+      <li><strong>Values</strong> are texts, <code>true</code> or <code>false</code> for a switch. The initial value counts while the person has not entered another one.</li>
+      <li><strong>Changes.</strong> With <code>refresh</code> a change of the field asks for the form again: <code>changed</code> in <code>targets/form</code>, or <code>ui.event</code> with the ID of the field as <code>action</code> in a panel. Text is sent once the person stops typing or leaves the field. The answer can have other fields. What was entered stays, also for a field that is not shown now.</li>
+      <li><strong>Dependent values.</strong> Name them with <code>Panel::set</code> in the answer to a change or an action. A field that the person has changed since then keeps its value.</li>
+      <li><strong>Lists.</strong> Use <code>loading</code> while a probe reads the options and <code>failed</code> with the reason when it did not work. The chosen value stays and is shown also when it is not among the options. With <code>editable</code> another value can be typed.</li>
+      <li><strong>Secrets</strong> go to the credential store of the system. The plugin only learns that one is set, and names it in a command. Secrets and run targets are for run target plugins, not for panels.</li>
+    </ul>
     <h2>Rebuild the Elasticsearch panel</h2>
     <ol>
       <li>Build and stage the worker with <code>cargo build --locked -p neruvik-elastic</code> and <code>sh scripts/stage-elastic-plugin.sh target/debug</code>.</li>

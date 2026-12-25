@@ -383,6 +383,9 @@ runs.editor.duplicate:
 runs.editor.delete:
   en: "Delete"
   pl: "Usuń"
+runs.editor.saving:
+  en: "Saving…"
+  pl: "Zapisywanie…"
 runs.editor.unsaved:
   en: "Unsaved changes"
   pl: "Niezapisane zmiany"

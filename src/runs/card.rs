@@ -8,7 +8,7 @@ use egui::{Align, Align2, Layout, Rect, Response, Role, Sense, UiBuilder, Widget
 /// The space between the edge of a card and what is in it.
 const PAD: f32 = 16.0;
 /// The height of fields and buttons.
-const CONTROL: f32 = 32.0;
+pub(crate) const CONTROL: f32 = 32.0;
 /// The space above and below a control in its row.
 const MARGIN: f32 = 8.0;
 pub(super) const RADIUS: f32 = 10.0;
@@ -18,7 +18,7 @@ pub(super) fn line() -> Stroke {
 }
 
 /// The frame of a card. A red one says that something in it failed.
-pub(super) fn frame(failed: bool) -> Frame {
+pub(crate) fn frame(failed: bool) -> Frame {
     let color = if failed { pal().error } else { pal().line };
     Frame::new()
         .fill(pal().rail)
@@ -55,16 +55,16 @@ fn separator(ui: &Ui, top: Rect) {
     ui.painter().hline(top.x_range(), top.top() + 0.5, stroke);
 }
 
-/// A row of a card: a label with a hint below it on the left, and controls on the right. They are
-/// added from the right edge to the left, and the highest of them has this height.
-pub(super) fn row(
+/// A row of a card: a label with a hint in its color below it on the left, and controls on the
+/// right. They are added from the right edge to the left, and the highest of them has this height.
+pub(crate) fn row(
     ui: &mut Ui,
     label: &str,
-    hint: Option<&str>,
+    hint: Option<(&str, Color32)>,
     height: f32,
     controls: impl FnOnce(&mut Ui),
 ) {
-    let text = if hint.is_some() { 39.0 } else { 16.0 };
+    let text = if hint.is_some() { 40.0 } else { 16.0 };
     let inner = height.max(text);
     let full = vec2(ui.available_width(), inner + 2.0 * MARGIN);
     let (rect, _) = ui.allocate_exact_size(full, Sense::hover());
@@ -95,9 +95,9 @@ pub(super) fn row(
     left.add_space((inner.min(text.max(CONTROL)) - text) / 2.0);
     let ink = RichText::new(label).size(13.0).color(pal().ink);
     left.add(egui::Label::new(ink).truncate());
-    if let Some(hint) = hint {
-        let muted = RichText::new(hint).size(12.0).color(pal().muted);
-        left.add(egui::Label::new(muted).truncate());
+    if let Some((hint, color)) = hint {
+        let text = RichText::new(hint).size(12.0).color(color);
+        left.add(egui::Label::new(text).truncate());
     }
 }
 
@@ -116,7 +116,7 @@ pub(super) fn bare_row(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
 }
 
 /// How wide the controls of a card are: this much, or half of a narrow card.
-pub(super) fn control_width(ui: &Ui, wide: f32) -> f32 {
+pub(crate) fn control_width(ui: &Ui, wide: f32) -> f32 {
     wide.min(ui.available_width() * 0.55)
 }
 
@@ -192,7 +192,7 @@ pub(super) fn link(ui: &mut Ui, text: &str) -> Response {
 }
 
 /// A small quiet button with one character.
-pub(super) fn glyph(ui: &mut Ui, text: &str, name: &str, chosen: bool) -> Response {
+pub(crate) fn glyph(ui: &mut Ui, text: &str, name: &str, chosen: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, name));
     if chosen {

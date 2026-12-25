@@ -358,6 +358,28 @@ fn a_broken_way_keeps_the_form_and_names_the_step_at_fault() {
 }
 
 #[test]
+fn a_form_is_described_also_when_its_probes_cannot_be_run() {
+    let list = Probe::new("list", Command::new("docker").secret("TOKEN", "token"));
+    let fake = Fake {
+        probes: BTreeMap::from([("inner".into(), vec![list])]),
+        ..Fake::default()
+    };
+    let targets = [
+        target("app", "inner", "build"),
+        target("build", "outer", ""),
+    ];
+    let engine = Engine::new(root(), &targets, &fake, false);
+    let (form, broken) = engine.form("app", None, None, &mut |_| {}).unwrap();
+    assert_eq!((form.probes.len(), broken), (0, None));
+    assert_eq!(fake.asked.get(), 2, "the plugin hears of the failure");
+    assert!(fake.ran.borrow().is_empty());
+    // A run ends with the reason instead.
+    let refused = message(engine.prepare("app", &program()));
+    let reason = t!("targets.error.secret_through", through = "BUILD");
+    assert_eq!(refused, format!("APP: {reason}"));
+}
+
+#[test]
 fn a_plugin_can_read_again_after_it_changed_something() {
     /// Lists, starts what is missing, and lists again.
     struct Service(RefCell<Vec<String>>);

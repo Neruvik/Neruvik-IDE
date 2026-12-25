@@ -95,6 +95,25 @@ enum Answer<T> {
     Done(T),
 }
 
+/// What probes may do for a question.
+#[derive(Clone, Copy)]
+struct Rules {
+    /// They may change something.
+    effects: bool,
+    /// One that cannot be run is a result for the plugin, not the end: a form is there to repair
+    /// the settings.
+    lenient: bool,
+}
+
+impl Rules {
+    fn strict(effects: bool) -> Self {
+        Self {
+            effects,
+            lenient: false,
+        }
+    }
+}
+
 pub(crate) struct Engine<'a> {
     root: &'a Path,
     targets: &'a [Target],
@@ -250,7 +269,7 @@ impl<'a> Engine<'a> {
     fn ask<T>(
         &self,
         chain: &Chain<'_>,
-        effects: bool,
+        rules: Rules,
         mut call: impl FnMut(&str, Request) -> Result<Answer<T>, PluginError>,
     ) -> Result<T, Failure> {
         let target = chain[0];
@@ -271,10 +290,10 @@ impl<'a> Engine<'a> {
             if probes.is_empty() || self.started.elapsed() > MAX_TIME {
                 break;
             }
-            if !effects && probes.iter().any(|probe| probe.effect) {
+            if !rules.effects && probes.iter().any(|probe| probe.effect) {
                 return Err(failed(name, t!("targets.error.effect")));
             }
-            let results = self.run_probes(chain, &probes)?;
+            let results = self.run_probes(chain, &probes, rules.lenient)?;
             if probes.iter().any(|probe| probe.effect) {
                 // What was read before something changed is old, and may be asked again.
                 answered.retain(|probe| probe.effect);
@@ -298,21 +317,36 @@ impl<'a> Engine<'a> {
         &self,
         chain: &Chain<'_>,
         probes: &'p [Probe],
+        lenient: bool,
     ) -> Result<Vec<(&'p Probe, Outcome)>, Failure> {
         let (effects, reads): (Vec<_>, Vec<_>) = probes.iter().partition(|probe| probe.effect);
         let mut results = Vec::new();
+        // Without a way to the place of a probe the plugin learns that it could not be run.
+        let prepare = |probe| match self.runnable(chain, probe) {
+            Ok(ready) => Ok(Ok(ready)),
+            Err(failure @ Failure::Failed { .. }) if lenient => Ok(Err(Outcome::Failed {
+                message: failure.to_string(),
+            })),
+            Err(failure) => Err(failure),
+        };
         // Probes that change something run one after another, and what was read before is old.
         for probe in effects {
-            let outcome = self.host.run(vec![self.runnable(chain, probe)?]).pop();
+            let outcome = match prepare(probe)? {
+                Ok(ready) => self.host.run(vec![ready]).pop().ok_or(Failure::Stopped)?,
+                Err(outcome) => outcome,
+            };
             self.cached(BTreeMap::clear);
-            results.push((probe, outcome.ok_or(Failure::Stopped)?));
+            results.push((probe, outcome));
         }
         let mut missing = Vec::new();
         for probe in reads {
             let key = cache_key(chain, probe);
             match self.cached(|cache| cache.get(&key).cloned()) {
                 Some(outcome) => results.push((probe, outcome)),
-                None => missing.push((probe, key, self.runnable(chain, probe)?)),
+                None => match prepare(probe)? {
+                    Ok(ready) => missing.push((probe, key, ready)),
+                    Err(outcome) => results.push((probe, outcome)),
+                },
             }
         }
         let (asked, commands): (Vec<_>, Vec<_>) = missing
@@ -386,7 +420,7 @@ impl<'a> Engine<'a> {
         run: &str,
     ) -> Result<Launch, Failure> {
         let name = &chain[0].saved.name;
-        let reply = self.ask(chain, self.effects, |plugin, target| {
+        let reply = self.ask(chain, Rules::strict(self.effects), |plugin, target| {
             let request = CommandRequest {
                 target,
                 run: run.to_owned(),
@@ -504,7 +538,7 @@ impl<'a> Engine<'a> {
     }
 
     fn check_step(&self, chain: &Chain<'_>) -> Result<String, Failure> {
-        self.ask(chain, false, |plugin, target| {
+        self.ask(chain, Rules::strict(false), |plugin, target| {
             let request = CheckRequest { target };
             Ok(match self.host.check(plugin, &request)? {
                 Check::Probes { probes } => Answer::Probes(probes),
@@ -547,7 +581,11 @@ impl<'a> Engine<'a> {
             form.probes.clear();
             return Ok((form, Some(failure)));
         }
-        let form = self.ask(&chain, action.is_some(), |plugin, target| {
+        let rules = Rules {
+            effects: action.is_some(),
+            lenient: true,
+        };
+        let form = self.ask(&chain, rules, |plugin, target| {
             let mut form = self.host.form(plugin, &request(target))?;
             let probes = std::mem::take(&mut form.probes);
             if probes.is_empty() {

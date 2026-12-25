@@ -50,7 +50,37 @@ python3 scripts/package-sdk-counter.py ../my-plugin/target/debug/my-neruvik-plug
     <p>Panel deklaruje <code>neruvik.ui.v1</code> i używa identyfikatora wtyczki jako identyfikatora widoku. Zbuduj widok za pomocą <code>Panel</code> i przekaż <code>ui.mount</code>, <code>ui.event</code> oraz <code>ui.unmount</code> do odpowiednich metod <code>Views</code>. Zdarzenie zawiera przycisk, rewizję widoku i wartości pól z chwili kliknięcia. Aktualizacja zastępująca widok otrzymuje nowszą rewizję. Pola zachowują szkice, gdy ich identyfikatory i typy kontrolek są zgodne.</p>
     <h2 id="run-targets">Dodaj miejsca uruchomienia</h2>
     <p>Wtyczka może dodać miejsca, w których działają konfiguracje uruchamiania projektu, np. kontener albo inny komputer. Zadeklaruj możliwość <code>neruvik.run-targets.v1</code>, zaimplementuj <code>neruvik_plugin_sdk::targets::Provider</code> i wywołaj <code>targets::serve</code>. Cztery metody podają rodzaje miejsc, opisują ustawienia, sprawdzają miejsce oraz zamieniają program z argumentami, katalogiem i zmiennymi na polecenie. Wtyczka nigdy nie uruchamia programu: zwraca polecenia, a uruchamia je Neruvik. Gdy musi najpierw coś wiedzieć, np. znać listę kontenerów, zwraca sondę i dostaje następne wywołanie z jej wynikiem.</p>
-    <p>Przykład <code>crates/plugin-sdk/examples/run-target.rs</code> uruchamia programy przez mały program pośredni na tym komputerze. <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md#run-targets-v1">Protokół</a> opisuje komunikaty, ich limity i sposób zatrzymywania programu.</p>
+    <p>Przykład <code>crates/plugin-sdk/examples/run-target/</code> uruchamia programy przez mały program pośredni na tym komputerze. <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md#run-targets-v1">Protokół</a> opisuje komunikaty, ich limity i sposób zatrzymywania programu.</p>
+    <h2 id="settings-form">Opisz formularz ustawień</h2>
+    <p>Formularz składa się z wierszy. Każde pole ma etykietę i może mieć opis oraz błąd. Rodzaje pól to tekst, lista, wybór z kilku opcji, przełącznik, plik albo katalog, sekret, inne miejsce uruchomienia i przycisk. Rysuje je Neruvik, więc formularze wszystkich wtyczek wyglądają i działają tak samo. Przykład <a href="../../plugins/settings.rs.txt" download="settings.rs">settings.rs</a> to panel z formularzem, a <a href="../../plugins/showcase.rs.txt" download="showcase.rs">showcase.rs</a>, część przykładu miejsc uruchomienia, ma wszystkie rodzaje pól.</p>
+    <pre id="settings-form-code"><code>use neruvik_plugin_sdk::{Panel, fields};
+
+let view = Panel::new("container", 1)
+    .field(
+        fields::choice("mode", "Run in", [("running", "Running container"), ("new", "New one")])
+            .initial("running")
+            .refresh(),
+    )
+    .field(
+        fields::select("container", "Container")
+            .description("The list comes from the engine.")
+            .loading(),
+    )
+    .row(
+        "place",
+        "User and directory",
+        [fields::text("user", "User"), fields::text("directory", "Directory").initial("/app")],
+    )
+    .build();
+assert!(view.is_valid());</code></pre>
+    <ul>
+      <li><strong>Możliwości.</strong> Formularz miejsca uruchomienia może mieć pola. Panel wymaga <code>neruvik.ui.fields.v1</code> obok <code>neruvik.ui.v1</code>; IDE bez tej możliwości odrzuca wtyczkę, zamiast pokazywać część formularza. Wtyczki, które deklarują tylko <code>neruvik.ui.v1</code>, działają jak dotąd.</li>
+      <li><strong>Wartości</strong> są tekstami, a w przełączniku to <code>true</code> albo <code>false</code>. Wartość początkowa obowiązuje, dopóki użytkownik nie poda innej.</li>
+      <li><strong>Zmiany.</strong> Z <code>refresh</code> zmiana pola powoduje ponowne pytanie o formularz: <code>changed</code> w <code>targets/form</code>, a w panelu <code>ui.event</code> z identyfikatorem pola jako <code>action</code>. Tekst jest wysyłany, gdy użytkownik przestanie pisać albo opuści pole. Odpowiedź może mieć inne pola. Wpisane wartości zostają, także w polu, którego teraz nie widać.</li>
+      <li><strong>Wartości zależne.</strong> Podaj je przez <code>Panel::set</code> w odpowiedzi na zmianę albo akcję. Pole zmienione od tego czasu przez użytkownika zachowuje swoją wartość.</li>
+      <li><strong>Listy.</strong> Użyj <code>loading</code>, gdy sonda odczytuje opcje, i <code>failed</code> z powodem, gdy to się nie udało. Wybrana wartość zostaje i jest widoczna także wtedy, gdy nie ma jej wśród opcji. Z <code>editable</code> można wpisać inną wartość.</li>
+      <li><strong>Sekrety</strong> trafiają do magazynu haseł systemu. Wtyczka wie tylko, że sekret jest ustawiony, i podaje jego nazwę w poleceniu. Sekrety i miejsca uruchomienia są dla wtyczek z miejscami uruchomienia, nie dla paneli.</li>
+    </ul>
     <h2>Przebuduj panel Elasticsearch</h2>
     <ol>
       <li>Zbuduj proces poleceniem <code>cargo build --locked -p neruvik-elastic</code> i przygotuj manifest poleceniem <code>sh scripts/stage-elastic-plugin.sh target/debug</code>.</li>

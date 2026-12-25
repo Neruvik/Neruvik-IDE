@@ -4,7 +4,7 @@
 //! commands; Neruvik runs them, owns their output, their deadline and their end. Every call is
 //! stateless and carries the kind, the settings and the results of the probes so far.
 
-use crate::ui::{ControlKind, View, valid_id};
+use crate::ui::{Control, ControlKind, Input, View, valid_id};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -307,7 +307,8 @@ pub struct FormRequest {
 pub struct Form {
     /// The controls. Their initial values are the values of the fields.
     pub view: Option<View>,
-    /// Fields that are not kept in the project.
+    /// Fields that are not kept in the project. A [`crate::ui::Input::Secret`] never is, also when
+    /// it is left out here.
     #[serde(default)]
     pub stores: BTreeMap<String, Store>,
     #[serde(default)]
@@ -461,21 +462,39 @@ pub fn valid_project_path(path: &str) -> bool {
 }
 
 impl Form {
+    /// Where the value of a field is kept.
+    pub fn store(&self, field: &str) -> Store {
+        let secret = |control: &Control| control.id == field && control.is_secret();
+        if self.view.iter().flat_map(View::controls).any(secret) {
+            return Store::Secret;
+        }
+        self.stores.get(field).copied().unwrap_or_default()
+    }
+
+    /// Whether a form can have the control, and its store fits it.
+    fn keeps(&self, control: &Control) -> bool {
+        let store = self.stores.get(&control.id).copied();
+        match &control.kind {
+            ControlKind::Region { .. } | ControlKind::Tabs { .. } => false,
+            ControlKind::Field(field) if matches!(field.input, Input::Secret { .. }) => {
+                store.is_none_or(|store| store == Store::Secret)
+            }
+            // Only a secret input hides what is typed.
+            ControlKind::Field(_) => store != Some(Store::Secret),
+            _ => true,
+        }
+    }
+
     /// Checks the view, the fields it names, and what comes with it.
     pub fn is_valid(&self) -> bool {
         let view = self.view.as_ref().is_some_and(|view| {
             view.is_valid()
                 && view.outputs.is_empty()
+                && view.controls().all(|control| self.keeps(control))
                 && view
-                    .sections
-                    .iter()
-                    .flat_map(|section| &section.controls)
-                    .all(|control| {
-                        !matches!(
-                            control.kind,
-                            ControlKind::Region { .. } | ControlKind::Tabs { .. }
-                        )
-                    })
+                    .set
+                    .keys()
+                    .all(|field| self.store(field) != Store::Secret)
         });
         view && self.stores.len() <= MAX_FIELDS
             && self.stores.keys().all(|field| valid_id(field))
@@ -596,6 +615,26 @@ mod tests {
         assert!(!valid_probes(&[probe.clone(), probe]));
         assert!(!Check::Probes { probes: vec![] }.is_valid());
         assert!(!Form::default().is_valid(), "a form has a view");
+    }
+
+    #[test]
+    fn a_secret_field_is_never_kept_anywhere_else() {
+        let form = |input: &str, stores: serde_json::Value| {
+            let control =
+                json!({"id": "a", "kind": "field", "label": "A", "input": {"type": input}});
+            let section = json!({"id": "row", "title": "", "controls": [control]});
+            let view = json!({"id": "form", "revision": 1, "sections": [section]});
+            serde_json::from_value::<Form>(json!({"view": view, "stores": stores})).unwrap()
+        };
+        let secret = form("secret", json!({}));
+        assert!(secret.is_valid());
+        assert_eq!(secret.store("a"), Store::Secret);
+        assert!(!form("secret", json!({"a": "project"})).is_valid());
+        assert!(!form("text", json!({"a": "secret"})).is_valid());
+        assert_eq!(
+            form("text", json!({"a": "computer"})).store("a"),
+            Store::Computer
+        );
     }
 
     #[test]
