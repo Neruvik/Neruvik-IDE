@@ -5,14 +5,18 @@ set -eu
 
 directory=${1:?Usage: stage-example-target.sh BINARY_DIRECTORY}
 basename=neruvik-example-target
-suffix=
-if [ ! -f "$directory/examples/run-target" ]; then suffix=.exe; fi
+# Git Bash finds run-target.exe under the name run-target too, so the system decides first.
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) suffix=.exe ;;
+    *) if [ -f "$directory/examples/run-target" ]; then suffix=; else suffix=.exe; fi ;;
+esac
 if [ ! -f "$directory/examples/run-target$suffix" ]; then
     echo "Build it first: cargo build -p neruvik-plugin-sdk --example run-target" >&2
     exit 1
 fi
-# A new file, so that a running copy does not stop it.
-executable=$(mktemp "$directory/.$basename.XXXXXX")
+# A new file, so that a running copy does not stop it. It has the suffix already: Git Bash can add
+# one by itself when it copies an executable to a name without it.
+executable=$(mktemp "$directory/.$basename.XXXXXX$suffix")
 manifest=$(mktemp "$directory/.$basename.XXXXXX")
 trap 'rm -f "$executable" "$manifest"' EXIT
 cp "$directory/examples/run-target$suffix" "$executable"

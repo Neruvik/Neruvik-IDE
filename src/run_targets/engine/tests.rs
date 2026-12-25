@@ -17,8 +17,11 @@ struct Fake {
     asked: Cell<usize>,
 }
 
+/// The words of a command. Its program is only a name here: one that happens to be installed was
+/// resolved to its path, such as `C:\Program Files\Git\usr\bin\start.exe`.
 fn line(command: &std::process::Command) -> String {
-    std::iter::once(command.get_program())
+    let program = std::path::Path::new(command.get_program());
+    std::iter::once(program.file_stem().unwrap_or_default())
         .chain(command.get_args())
         .map(|word| word.to_string_lossy().into_owned())
         .collect::<Vec<_>>()
