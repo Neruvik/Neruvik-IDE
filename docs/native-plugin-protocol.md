@@ -352,7 +352,7 @@ once. A plugin must answer without waiting: a call has ten seconds.
 | `targets/kinds` | only `locale` | `kinds`: `id`, `name`, `description`, `badge` (one or two letters), optional `unavailable` (why it cannot be used on this computer) and `through_field` (the setting with the ID of the target to run through) |
 | `targets/form` | optional `changed` (field) and `action` (button) | `view` (a [declarative view](#declarative-ui-v1)), `stores`, `summary` (`title`, `variant`, `step`), `paths`, `probes` |
 | `targets/check` | none | `status`: `probes`, `ok` with `detail`, or `failed` with `message` and an optional `offer` (`action`, `label`) |
-| `targets/command` | `run`, `program`, `args`, `directory`, `variables`, `paths` | `status`: `probes`, `launch` with `command`, `display` and `stop`, or `failed` with `message` |
+| `targets/command` | `run`, `program`, `args`, `directory`, `variables`, `paths` | `status`: `probes`, `launch` with `command`, `display`, `stop` and optional `cleanup` and `exits`, or `failed` with `message` |
 
 Each call about a target carries `kind`, `settings` (texts by field),
 `secrets` (the names of secret fields that have a value), `place`, `results` and
@@ -411,9 +411,17 @@ cannot go through another target. At most eight targets can follow each other.
 To stop a program, Neruvik runs the `stop` commands, those of the target
 farthest from this computer first, each with eight seconds, and then ends the
 local process tree. All of them are known before the program starts, so a run
-can be stopped without its plugin. When one fails, the output says that the
-program may still be running. Mark the process with `run`, end it with its
+can be stopped without its plugin. `cleanup` has commands for when one of them
+fails, for example because the program was just starting: they run after the
+local client has ended, when it can start nothing more. They succeed when nothing
+of the program is left. When a stop command of a target without `cleanup` fails,
+or a cleanup command, the output says that the program may still be running. Mark the process with `run`, end it with its
 children, and ask it to end before you kill it.
+
+`exits` explains exit codes that can come from the target and not from the
+program: `[{"code": 127, "message": "…"}]`. The message is shown after the output
+when the command ends with that code. For a target through another one, the
+messages of the farthest target come first.
 
 The project's file is not trusted. Refuse a value that starts with `-` where an
 option could be read, and use `--` where the program supports it. Prefer the
@@ -439,6 +447,32 @@ the form when they change; `region`, `tabs` and `outputs` are refused. The kind
 Bundled run target plugins are listed in `TARGETS` in `src/native_plugins.rs`,
 the only place in the IDE that names them. Each project can disable them in the
 plugin panel. A Marketplace release can declare the capability too.
+
+### Docker
+
+`neruvik-docker` (`crates/docker`, ID `neruvik.docker`, kind `docker`) answers
+with `docker` commands only, so contexts, TLS and logins work as in a terminal. A
+value that starts with `-` is refused, and every command has `--context` when one
+is chosen.
+
+- A **running container** gets `docker exec`. Docker cannot end such a program, so
+  it has the variable `NERUVIK_RUN_<run>`. The stop command runs a script in the
+  container as the same user. It finds the processes with that variable in `/proc`,
+  their children and the sessions that they lead, sends TERM, and KILL after three
+  seconds. It uses `sh`, `sleep` and `/proc`, and writes no file. A container without
+  `sh` is refused before anything starts. What escapes is a process that cleared its
+  environment, has its own session and lost its parent, or one that the user of the
+  run may not signal.
+- A **new container** gets `docker run --init` with the name `neruvik-<run>` and,
+  unless it is turned off, `--rm`. It is ended with `docker stop`. The project is
+  mounted with `--mount`, which fails when there is no such directory, where `-v`
+  would make an empty one. With an engine on another computer nothing is mounted.
+  The entry point of the image stays in effect.
+- Values of variables stay in the environment of the client. The exceptions are
+  variables that the client itself reads, such as `DOCKER_HOST`, `HOME`, `PATH` and
+  those of proxies: they are arguments.
+- `.` of the project is the directory of the target. Directories below it follow the
+  pairs of paths, and without one the directory of the target.
 
 ## Rust SDK
 

@@ -8,7 +8,7 @@ use egui::os::OperatingSystem;
 use egui::{Event, Key, Modifiers};
 use serde::Deserialize;
 
-use super::fakes::{AgentTurn, HttpReply};
+use super::fakes::{AgentTurn, CommandReply, HttpReply};
 
 /// How long an `expect` step waits for the app to reach the expected state by default.
 pub const DEFAULT_TIMEOUT_MS: u64 = 3000;
@@ -42,6 +42,9 @@ pub struct Scenario {
     /// result they give for each method. Without any, language servers are off.
     #[serde(default)]
     pub language_servers: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    /// Programs that answer by their arguments, such as `docker`.
+    #[serde(default)]
+    pub commands: BTreeMap<String, Vec<CommandReply>>,
     /// Replies of a local HTTP server, by method and path, such as `GET /users`.
     #[serde(default)]
     pub http: BTreeMap<String, HttpReply>,

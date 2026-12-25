@@ -4,7 +4,7 @@ use super::Cancel;
 use crate::workspace::{self, stop_process_tree};
 use neruvik_plugin_api::targets::{MAX_OUTPUT, Outcome};
 use std::io::{self, Read};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,41 @@ const OUTPUT_GRACE: Duration = Duration::from_millis(300);
 /// A command on this computer, with those that end what it started elsewhere.
 pub(crate) struct Runnable {
     pub command: Command,
-    pub stops: Vec<Command>,
+    pub stops: Stops,
+}
+
+/// The commands that end a program in its target.
+#[derive(Default)]
+pub(crate) struct Stops {
+    /// Run before the local client is ended, those of the farthest target first.
+    pub before: Vec<Stop>,
+    /// Run when one of them failed, once the client has ended and can start nothing more.
+    pub after: Vec<Command>,
+}
+
+pub(crate) struct Stop {
+    pub command: Command,
+    /// Its target has a command in [`Stops::after`] that makes up for a failure.
+    pub repaired: bool,
+}
+
+impl Stops {
+    /// Ends the program and its local client. False when it may still be running elsewhere.
+    pub(crate) fn run(self, client: &mut Child) -> bool {
+        let (mut stopped, mut failed) = (true, false);
+        for Stop { command, repaired } in self.before {
+            let ended = succeeds(command);
+            failed |= !ended;
+            stopped &= ended || repaired;
+        }
+        stop_process_tree(client);
+        if failed {
+            for command in self.after {
+                stopped &= succeeds(command);
+            }
+        }
+        stopped
+    }
 }
 
 /// Collects a stream up to the limit and reads the rest away.
@@ -85,8 +119,7 @@ pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) ->
                 std::thread::sleep(Duration::from_millis(15));
             }
             Ok(None) => {
-                stop_elsewhere(stops);
-                stop_process_tree(&mut child);
+                stops.run(&mut child);
                 return Outcome::TimedOut;
             }
             Err(error) => {
@@ -109,18 +142,14 @@ pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) ->
     }
 }
 
-/// Runs the commands that end a program elsewhere, each with a deadline. Whether all did it.
-pub(crate) fn stop_elsewhere(stops: Vec<Command>) -> bool {
-    let mut stopped = true;
-    for command in stops {
-        let runnable = Runnable {
-            command,
-            stops: Vec::new(),
-        };
-        let outcome = capture(runnable, STOP_LIMIT, &Cancel::default());
-        stopped &= outcome.output().is_some();
-    }
-    stopped
+/// Whether a command that ends a program does it before the deadline.
+fn succeeds(command: Command) -> bool {
+    let runnable = Runnable {
+        command,
+        stops: Stops::default(),
+    };
+    let outcome = capture(runnable, STOP_LIMIT, &Cancel::default());
+    outcome.output().is_some()
 }
 
 #[cfg(all(test, unix))]
@@ -132,7 +161,7 @@ mod tests {
         command.args(["-c", script]);
         Runnable {
             command,
-            stops: Vec::new(),
+            stops: Stops::default(),
         }
     }
 
@@ -158,7 +187,7 @@ mod tests {
     fn a_missing_program_is_not_found() {
         let runnable = Runnable {
             command: Command::new("neruvik-no-such-program"),
-            stops: Vec::new(),
+            stops: Stops::default(),
         };
         let outcome = capture(runnable, LONG, &Cancel::default());
         assert_eq!(outcome, Outcome::NotFound);
@@ -174,6 +203,36 @@ mod tests {
         cancel.set();
         assert_eq!(capture(sh("sleep 30"), LONG, &cancel), Outcome::TimedOut);
         assert!(started.elapsed() < LONG);
+    }
+
+    #[test]
+    fn a_failed_stop_is_repaired_once_the_client_has_ended() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let run = |stop: &str, repaired: bool, after: &str| {
+            let mut client = sh("exec sleep 30").command;
+            workspace::own_group(&mut client);
+            let mut client = client.spawn().expect("a client");
+            let gone = format!("! kill -0 {} 2>/dev/null && ", client.id());
+            let after = sh(&format!("{gone}{after}")).command;
+            let stops = Stops {
+                before: vec![Stop {
+                    command: sh(stop).command,
+                    repaired,
+                }],
+                after: vec![after],
+            };
+            let stopped = stops.run(&mut client);
+            assert!(client.try_wait().expect("a status").is_some());
+            stopped
+        };
+        let ran = directory.path().join("ran");
+        let touch = format!("touch '{}'", ran.display());
+        assert!(run("true", true, &touch));
+        assert!(!ran.exists(), "nothing to repair");
+        assert!(run("false", true, &touch));
+        assert!(ran.exists());
+        assert!(!run("false", true, "false"));
+        assert!(!run("false", false, "true"));
     }
 
     #[test]

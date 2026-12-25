@@ -65,7 +65,7 @@ jobs:
         shell: bash
         working-directory: ${{ env.WORKDIR }}
         run: |
-          cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+          cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-docker --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
           cargo build --locked -p neruvik-plugin-sdk --example counter --example run-target
           sh scripts/stage-elastic-plugin.sh target/debug
           sh scripts/stage-optional-plugins.sh target/debug
@@ -95,7 +95,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker --no-default-features --features minimal -- -D warnings
       - name: Stage Elasticsearch for integration QA
         run: |
-          cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+          cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-docker --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
           cargo build --locked -p neruvik-plugin-sdk --example run-target
           sh scripts/stage-elastic-plugin.sh target/debug
           sh scripts/stage-optional-plugins.sh target/debug

@@ -58,7 +58,7 @@ pub(super) struct TargetPlugin {
 
 /// The run target plugins that Neruvik ships: basename, ID and name. This list is the only place
 /// that knows them.
-const TARGETS: &[(&str, &str, &str)] = &[];
+const TARGETS: &[(&str, &str, &str)] = &[("neruvik-docker", "neruvik.docker", "Docker")];
 
 /// The example of the SDK, for tests and QA. It is in no package.
 const EXAMPLE_TARGET: (&str, &str, &str) = (

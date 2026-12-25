@@ -1,0 +1,33 @@
+{
+  "name": "Stop ends the program in its container",
+  "feature": "run.docker",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"docker1\", \"name\": \"php-cli\", \"plugin\": \"neruvik.docker\", \"kind\": \"docker\", \"kind_name\": \"Docker\", \"settings\": {\"container\": \"neruvik-php-cli-1\", \"directory\": \"/app\"}}]}"
+  },
+  "modes": ["headless"],
+  "notes": "The stand-in fails for a command that no reply fits, so a Stop without the command that ends the program in the container shows that it may still be running.",
+  "commands": {
+    "docker": [
+      {"args": ["context", "ls"], "stdout": [{"Name": "default", "Current": true, "DockerEndpoint": "unix:///var/run/docker.sock"}, {"Name": "build", "Current": false, "DockerEndpoint": "tcp://build.example.com:2376"}]},
+      {"args": ["version"], "stdout": {"Client": {"Version": "29.0.0"}, "Server": {"Version": "29.0.0"}}},
+      {"args": ["ps"], "stdout": [{"Names": "neruvik-php-cli-1"}, {"Names": "neruvik-db-1"}]},
+      {"args": ["inspect", "neruvik-php-cli-1"], "stdout": {"status": "running", "directory": "/srv", "mounts": [{"Type": "bind", "Source": "${PROJECT}", "Destination": "/app"}]}},
+      {"args": ["inspect", "neruvik-db-1"], "stdout": {"status": "exited", "directory": "/srv", "mounts": [{"Type": "bind", "Source": "${PROJECT}", "Destination": "/app"}]}},
+      {"args": ["network", "ls"], "stdout": [{"Name": "bridge"}, {"Name": "neruvik_default"}]},
+      {"args": ["network", "inspect", "neruvik_default"], "stdout": "neruvik_default\n"},
+      {"args": ["exec", "neruvik-php-cli-1", "sh", "-c", "sh", "/app"]},
+      {"args": ["exec", "neruvik-php-cli-1", "sh", "-c", "sh", "1"], "marks": "stopped"},
+      {"args": ["exec", "neruvik-php-cli-1", "php"], "stdout": "Waiting in the container\n", "waits_for": "stopped"}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"click": "PHPUnit (php-cli)"},
+    {"click": "Run"},
+    {"expect": {"visible": "Waiting in the container", "timeout_ms": 20000}},
+    {"click": "Stop"},
+    {"expect": {"visible": "Stopped.", "hidden": "› The program could not be stopped in its target. It may still be running there.", "timeout_ms": 20000}}
+  ]
+}

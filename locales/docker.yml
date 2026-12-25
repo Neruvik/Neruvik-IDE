@@ -1,0 +1,155 @@
+_version: 2
+# The run target plugins that use the docker command.
+docker.description:
+  en: "A running container or a new one from an image"
+  pl: "Działający kontener albo nowy z obrazu"
+docker.through:
+  en: "Run through"
+  pl: "Uruchamiaj przez"
+docker.through.note:
+  en: "The place that has the docker command."
+  pl: "Miejsce, w którym jest polecenie docker."
+docker.context:
+  en: "Docker context"
+  pl: "Kontekst Docker"
+docker.context.current:
+  en: "Current"
+  pl: "Bieżący"
+docker.context.remote:
+  en: "The engine is elsewhere: files from here are not mounted."
+  pl: "Silnik jest gdzie indziej: pliki stąd nie są montowane."
+docker.mode:
+  en: "Run in"
+  pl: "Uruchamiaj w"
+docker.mode.running:
+  en: "Running container"
+  pl: "Działającym kontenerze"
+docker.mode.new:
+  en: "New from an image"
+  pl: "Nowym z obrazu"
+docker.container:
+  en: "Container"
+  pl: "Kontener"
+docker.container.note:
+  en: "The list comes from the Docker engine."
+  pl: "Lista z silnika Docker."
+docker.image:
+  en: "Image"
+  pl: "Obraz"
+docker.network:
+  en: "Network"
+  pl: "Sieć"
+docker.network.default:
+  en: "Default"
+  pl: "Domyślna"
+docker.remove:
+  en: "Remove when it ends"
+  pl: "Usuń po zakończeniu"
+docker.place:
+  en: "User and directory"
+  pl: "Użytkownik i katalog"
+docker.user:
+  en: "User"
+  pl: "Użytkownik"
+docker.directory:
+  en: "Directory"
+  pl: "Katalog"
+docker.summary.running:
+  en: "Running container on this computer"
+  pl: "Działający kontener na tym komputerze"
+docker.summary.elsewhere:
+  en: "Running container in another place"
+  pl: "Działający kontener w innym miejscu"
+docker.summary.new:
+  en: "New container for each run"
+  pl: "Nowy kontener dla każdego uruchomienia"
+docker.step.running:
+  en: "container"
+  pl: "kontener"
+docker.step.new:
+  en: "new container"
+  pl: "nowy kontener"
+docker.paths.mount:
+  en: "from a mount"
+  pl: "z montowania"
+docker.paths.new:
+  en: "mounted by Neruvik"
+  pl: "montuje Neruvik"
+docker.ready:
+  en: "Docker %{version}"
+  pl: "Docker %{version}"
+docker.error.option:
+  en: "It cannot start with a dash."
+  pl: "Nie może zaczynać się od myślnika."
+docker.error.missing:
+  en: "The docker command was not found."
+  pl: "Nie znaleziono polecenia docker."
+docker.error.context:
+  en: "There is no Docker context %{name}."
+  pl: "Nie ma kontekstu Docker %{name}."
+docker.error.denied:
+  en: "This user has no permission to use the Docker engine."
+  pl: "Ten użytkownik nie ma uprawnień do silnika Docker."
+docker.error.engine:
+  en: "The Docker engine is not running or cannot be reached: %{reason}"
+  pl: "Silnik Docker nie działa albo nie da się z nim połączyć: %{reason}"
+docker.error.silent:
+  en: "The Docker engine does not answer."
+  pl: "Silnik Docker nie odpowiada."
+docker.error.no_container:
+  en: "Choose a container."
+  pl: "Wybierz kontener."
+docker.error.gone:
+  en: "There is no container %{name}."
+  pl: "Nie ma kontenera %{name}."
+docker.error.stopped:
+  en: "The container %{name} is stopped."
+  pl: "Kontener %{name} jest zatrzymany."
+docker.error.paused:
+  en: "The container %{name} is paused."
+  pl: "Kontener %{name} jest wstrzymany."
+docker.error.restarting:
+  en: "The container %{name} is restarting."
+  pl: "Kontener %{name} uruchamia się ponownie."
+docker.error.shell:
+  en: "The container %{name} has no sh and /proc, which Neruvik needs to stop a program there. Choose a new container from the image."
+  pl: "Kontener %{name} nie ma sh i /proc, których Neruvik potrzebuje, żeby zatrzymać w nim program. Wybierz nowy kontener z obrazu."
+docker.error.exec:
+  en: "Docker does not run programs in the container %{name}: %{reason}"
+  pl: "Docker nie uruchamia programów w kontenerze %{name}: %{reason}"
+docker.error.user:
+  en: "There is no user %{user} in the container."
+  pl: "W kontenerze nie ma użytkownika %{user}."
+docker.error.missing_directory:
+  en: "There is no directory %{directory} in the container, or the user cannot open it."
+  pl: "W kontenerze nie ma katalogu %{directory} albo użytkownik nie może go otworzyć."
+docker.error.unmapped:
+  en: "The directory %{path} has no place in the container. Add a pair of paths or a directory of the target."
+  pl: "Katalog %{path} nie ma miejsca w kontenerze. Dodaj parę ścieżek albo katalog miejsca uruchomienia."
+docker.error.directory:
+  en: "The directory in the container has to start with /."
+  pl: "Katalog w kontenerze musi zaczynać się od /."
+docker.error.no_image:
+  en: "Enter an image."
+  pl: "Podaj obraz."
+docker.error.image:
+  en: "The name of an image has no spaces."
+  pl: "Nazwa obrazu nie ma spacji."
+docker.error.no_directory:
+  en: "Enter the directory for the project, such as /app."
+  pl: "Podaj katalog na projekt, na przykład /app."
+docker.error.no_root:
+  en: "The project has no directory in the place that has the docker command, so it cannot be mounted."
+  pl: "Projekt nie ma katalogu w miejscu, w którym jest polecenie docker, więc nie da się go zamontować."
+docker.error.network:
+  en: "There is no Docker network %{name}."
+  pl: "Nie ma sieci Docker %{name}."
+docker.exit.not_run:
+  en: "Code 126 usually means that %{program} cannot be run in the container."
+  pl: "Kod 126 zwykle oznacza, że %{program} nie da się uruchomić w kontenerze."
+docker.exit.not_found:
+  en: "Code 127 usually means that %{program} is not in the container."
+  pl: "Kod 127 zwykle oznacza, że w kontenerze nie ma %{program}."
+docker.exit.engine:
+  en: "Code 125 usually means that Docker did not start the container. The reason is above."
+  pl: "Kod 125 zwykle oznacza, że Docker nie uruchomił kontenera. Powód jest wyżej."

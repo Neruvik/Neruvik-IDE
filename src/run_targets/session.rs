@@ -8,6 +8,7 @@ use super::engine::{Cache, Failure, Invocation, StepState};
 use super::plugins::Plugins;
 use super::{Cancel, Launcher, Target};
 use crate::plugin_ui::fields::Labels;
+use crate::workspace;
 use egui::Context;
 use neruvik_plugin_api::targets::{Form, Kind};
 use std::collections::{BTreeMap, VecDeque};
@@ -33,7 +34,9 @@ impl<T: Send + 'static> Work<T> {
         let (sender, events) = mpsc::channel();
         let cancel = Cancel::default();
         let (ctx, cancelled) = (ctx.clone(), cancel.clone());
+        let tools = workspace::tools_dir();
         std::thread::spawn(move || {
+            workspace::set_tools_dir(tools);
             work(&cancelled, &mut |event| {
                 let _ = sender.send(event);
                 ctx.request_repaint();
