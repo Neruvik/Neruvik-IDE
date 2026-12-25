@@ -743,7 +743,13 @@ impl App {
 }
 
 /// A line that is dragged, lit up while it is held. It is upright or level.
-fn line(ui: &Ui, id: Id, place: Rect, upright: bool, cursor: egui::CursorIcon) -> Response {
+pub(crate) fn line(
+    ui: &Ui,
+    id: Id,
+    place: Rect,
+    upright: bool,
+    cursor: egui::CursorIcon,
+) -> Response {
     let response = ui.interact(place, id, Sense::drag());
     if response.hovered() || response.dragged() {
         let stroke = Stroke::new(2.0_f32, pal().accent);

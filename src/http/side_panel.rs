@@ -2,7 +2,11 @@
 //! variables, the secrets and the OAuth tokens.
 
 use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
-use crate::{App, Color32, Frame, PathBuf, RichText, Ui, language, pal};
+use crate::{
+    App, Color32, Frame, PathBuf, RichText, Ui,
+    chrome::{cut_text, text_cell},
+    language, pal,
+};
 use egui::{FontId, Rect, Response, Sense, Stroke, vec2};
 
 /// The height of the buttons at the head and the foot of the panel.
@@ -42,7 +46,7 @@ pub(super) fn section_header(ui: &mut Ui, folded: &mut bool, title: &str, right:
         pal().muted,
     );
     let room = rect.right() - 6.0 - shown.right() - 8.0;
-    let right_text = cut(ui, right, room, FontId::proportional(11.0), pal().muted);
+    let right_text = cut_text(ui, right, room, FontId::proportional(11.0), pal().muted);
     let at = egui::Align2::RIGHT_CENTER.anchor_size(
         egui::pos2(rect.right() - 6.0, rect.center().y),
         right_text.size(),
@@ -73,29 +77,6 @@ fn method_color(method: &str) -> Color32 {
         "PUT" | "PATCH" => pal().amber,
         _ => pal().purple,
     }
-}
-
-/// `text` on one line, ending in `…` when it is wider than `width`.
-fn cut(
-    ui: &Ui,
-    text: &str,
-    width: f32,
-    font: FontId,
-    color: Color32,
-) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
-    ui.painter().layout_job(job)
-}
-
-/// Paints `text` in the row `rect`, from `left` and at most `width` wide; whether it was cut.
-fn cell(ui: &Ui, rect: Rect, (left, width): (f32, f32), text: (&str, FontId, Color32)) -> bool {
-    let (text, font, color) = text;
-    let galley = cut(ui, text, width, font, color);
-    let elided = galley.elided;
-    let at = egui::pos2(left, rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(at, galley, color);
-    elided
 }
 
 /// How wide the names of the variables are in a row this wide: as wide as the longest one, but
@@ -435,13 +416,13 @@ fn variable_row(
     let left = rect.left() + 10.0;
     let names = name_width(longest, rect.width());
     let font = FontId::proportional(12.0);
-    cell(ui, rect, (left, names), (name, font, pal().ink));
+    text_cell(ui, rect, (left, names), (name, font, pal().ink));
     let values = left + names + 12.0;
     let room = rect.right() - MARK - values;
     let mono = FontId::monospace(11.0);
     // A value can hold line breaks, and a row is one line.
     let line = shown.lines().next().unwrap_or_default();
-    cell(ui, rect, (values, room), (line, mono, pal().muted));
+    text_cell(ui, rect, (values, room), (line, mono, pal().muted));
     let at = egui::pos2(rect.right() - 12.0, rect.center().y);
     let mark = |ui: &Ui, text: &str| {
         let font = FontId::proportional(10.0);
@@ -490,7 +471,7 @@ fn file_row(ui: &mut Ui, path: &std::path::Path) -> bool {
     let shown = path.to_string_lossy();
     let font = FontId::proportional(12.0);
     let place = (rect.left() + 10.0, rect.width() - 16.0);
-    cell(ui, rect, place, (&shown, font, pal().ink));
+    text_cell(ui, rect, place, (&shown, font, pal().ink));
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open file: {shown}"))
     });
@@ -522,7 +503,7 @@ fn request_row(ui: &mut Ui, summary: &super::Summary, selected: bool) -> bool {
     let color = if selected { pal().accent } else { pal().ink };
     let font = FontId::proportional(12.0);
     let place = (rect.left() + 76.0, rect.width() - 82.0);
-    let elided = cell(ui, rect, place, (&summary.name, font, color));
+    let elided = text_cell(ui, rect, place, (&summary.name, font, color));
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::Role::Button,

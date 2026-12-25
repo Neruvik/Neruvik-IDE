@@ -37,7 +37,9 @@ impl App {
             return;
         };
         for message in handle.drain() {
-            if let Up::Socket(websocket::Event::Connecting(url)) = &message {
+            if let Up::Sent(sent) = message {
+                self.http.sent = Some(sent);
+            } else if let Up::Socket(websocket::Event::Connecting(url)) = &message {
                 self.http.socket = Some(websocket::View::new(url.clone()));
                 self.panels.show(Dock::Http);
             } else if let Some(socket) = &mut self.http.socket {

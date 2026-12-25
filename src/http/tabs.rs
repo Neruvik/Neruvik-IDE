@@ -5,6 +5,10 @@
 pub enum Tab {
     #[default]
     Response,
+    /// What was sent.
+    Request,
+    /// The earlier exchanges of the same request.
+    History,
     Tests,
     Pre,
     Post,

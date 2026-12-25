@@ -16,7 +16,10 @@ use super::{
 };
 use std::{
     collections::VecDeque,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -72,6 +75,8 @@ pub struct Closing {
 /// What the thread of a session tells the interface.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Up {
+    /// The request is on its way: what the dock says about it.
+    Sent(Arc<super::sent::Sent>),
     /// The headers are in: the server answers with a stream.
     Opened(Response),
     /// What one piece of the body brought.
@@ -327,7 +332,7 @@ impl View {
                     self.state = State::Receiving;
                 }
             }
-            Up::Socket(_) => {}
+            Up::Sent(_) | Up::Socket(_) => {}
             Up::Closed(closing) => {
                 self.bytes = closing.bytes;
                 self.count = closing.events;

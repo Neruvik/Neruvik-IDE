@@ -37,7 +37,7 @@
       "keys": "Mod+Enter"
     },
     {
-      "click": "Headers 3"
+      "click": "Response headers 3"
     },
     {
       "frames": 2

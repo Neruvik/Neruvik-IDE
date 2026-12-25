@@ -1,0 +1,94 @@
+{
+  "name": "The response says what was sent and lists the earlier responses of the request",
+  "feature": "data.http-request",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET ${HTTP}/users\nX-Trace: 42\n\n### Other\nGET ${HTTP}/other\n"
+  },
+  "http": {
+    "GET /users": {
+      "body": [
+        {
+          "name": "Ada"
+        }
+      ]
+    },
+    "GET /other": {
+      "body": {
+        "ok": true
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        6,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "Response headers 3",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "Request sent: Users",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Response headers 3",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "click": "Response tab: Request"
+    },
+    {
+      "expect": {
+        "visible": "X-Trace: 42"
+      }
+    },
+    {
+      "click": "Response tab: History"
+    },
+    {
+      "expect": {
+        "visible": "1 saved response of this request"
+      }
+    },
+    {
+      "click": "200 — /users"
+    },
+    {
+      "expect": {
+        "visible": "GET /users",
+        "hidden": "GET /other"
+      }
+    }
+  ]
+}

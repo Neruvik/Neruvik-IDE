@@ -176,7 +176,7 @@ pub(super) fn header_line(name: &str, value: &str) -> LayoutJob {
 }
 
 /// Below this height the dock drops what it can do without.
-const LOW_DOCK: f32 = 260.0;
+pub(super) const LOW_DOCK: f32 = 260.0;
 
 /// How far the body is set in from the dock's edge.
 const ROW_INDENT: f32 = 16.0;
@@ -261,6 +261,7 @@ impl App {
     }
 
     fn single_response(&mut self, ui: &mut Ui, text: &str) {
+        self.request_line(ui);
         if self.http.socket.is_some() {
             let ctx = ui.ctx().clone();
             self.socket_response(ui, &ctx);
@@ -296,7 +297,7 @@ impl App {
             can_edit: info.is_none_or(|info| info.kind == body_file::Kind::Text),
             can_search: info.is_none_or(|info| info.kind == body_file::Kind::Text),
         };
-        let action = Self::status_row(ui, &parsed, status, state);
+        let action = Self::status_row(ui, &parsed, status, state, self.http.low);
         self.apply_row_action(ui.ctx(), action, &parsed);
         if tabs {
             self.tab_strip(ui);
@@ -305,7 +306,7 @@ impl App {
             self.http_tab_content(ui);
             return;
         }
-        Self::header_rows(ui, &parsed);
+        Self::header_rows(ui, &parsed, self.http.low);
         self.response_foot(ui);
         let errors = self.http.graphql_errors.take();
         if let Some(errors) = &errors {
@@ -432,6 +433,7 @@ impl App {
         parsed: &Parsed<'_>,
         status: &Status<'_>,
         state: RowState,
+        low: bool,
     ) -> Option<RowAction> {
         let mut action = None;
         let buttons = [
@@ -453,7 +455,7 @@ impl App {
             ),
         ];
         let row = Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 7))
+            .inner_margin(egui::Margin::symmetric(16, if low { 3 } else { 7 }))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 // The buttons keep their room on the right; the facts take what is left and are
@@ -531,11 +533,13 @@ impl App {
                         ui.set_width(ui.available_width());
                         // The card of a large body has the buttons that open the file already.
                         if !(low && large)
-                            && let Some(clicked) = Self::file_row(ui, &info)
+                            && let Some(clicked) = Self::file_row(ui, &info, notes, low)
                         {
                             card = Some(clicked);
                         }
-                        Self::note_lines(ui, notes, low);
+                        if !low || large {
+                            Self::note_lines(ui, notes, low);
+                        }
                     });
                 let _ = band;
             });
@@ -555,8 +559,14 @@ impl App {
         }
     }
 
-    /// The path of the file of the body, and the link that opens it.
-    fn file_row(ui: &mut Ui, info: &body_file::Info) -> Option<response_body::Card> {
+    /// The path of the file of the body, and the link that opens it. In a low dock the notes take
+    /// the place of the path, which the one about the history has too.
+    fn file_row(
+        ui: &mut Ui,
+        info: &body_file::Info,
+        notes: &[String],
+        low: bool,
+    ) -> Option<response_body::Card> {
         let mut card = None;
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -567,23 +577,33 @@ impl App {
                         response_body::Card::OpenWithSystem
                     });
                 }
-                let path = RichText::new(info.file.display().to_string())
-                    .monospace()
-                    .size(11.5);
-                ui.add(egui::Label::new(path.color(pal().muted)).truncate());
+                let text = if low && !notes.is_empty() {
+                    notes.join("  ·  ")
+                } else {
+                    info.file.display().to_string()
+                };
+                let text = RichText::new(text).monospace().size(11.5);
+                let label = egui::Label::new(text.color(pal().muted)).truncate();
+                if low {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(label);
+                    });
+                } else {
+                    ui.add(label);
+                }
             });
         });
         card
     }
 
     /// The headers, folded under their count.
-    fn header_rows(ui: &mut Ui, parsed: &Parsed<'_>) {
+    fn header_rows(ui: &mut Ui, parsed: &Parsed<'_>, low: bool) {
         if parsed.headers.is_empty() {
             return;
         }
         let title = headers_title(parsed.headers.len());
         let section = Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, 4))
+            .inner_margin(egui::Margin::symmetric(12, if low { 1 } else { 4 }))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 egui::CollapsingHeader::new(title)
@@ -591,7 +611,8 @@ impl App {
                     .show(ui, |ui| {
                         egui::ScrollArea::both()
                             .id_salt("http-response-header-list")
-                            .max_height(ui.available_height() * 0.5)
+                            .min_scrolled_height(24.0)
+                            .max_height(ui.available_height() * if low { 0.3 } else { 0.5 })
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
                                 for (name, value) in &parsed.headers {

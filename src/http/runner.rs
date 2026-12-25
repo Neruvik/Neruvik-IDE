@@ -96,6 +96,8 @@ pub struct Row {
     pub protocol: super::Protocol,
     /// The file of the body of the response, and how the view shows it.
     pub body: Option<super::body_file::Info>,
+    /// What was sent; none when nothing was.
+    pub sent: Option<std::sync::Arc<super::sent::Sent>>,
 }
 
 /// The requests of one run and what came of them.
@@ -158,6 +160,7 @@ impl Batch {
             auth: Vec::new(),
             protocol: super::Protocol::default(),
             body: None,
+            sent: None,
         });
     }
 
@@ -195,6 +198,7 @@ impl Batch {
                 super::Protocol::default()
             },
             body: None,
+            sent: None,
         });
         self.skipped_live |= socket;
     }
@@ -468,6 +472,7 @@ impl App {
         let batch = Batch::new(title, steps, multi, selected.map(str::to_owned));
         self.http.batch = Some(batch);
         self.http.notes.clear();
+        self.http.sent = None;
         self.http.stream = None;
         self.http.socket = None;
         self.panels.show(Dock::Http);
@@ -743,6 +748,7 @@ impl App {
 
     /// Adds the finished request to the results, then goes on or ends the run.
     pub(super) fn finish_http_request(&mut self, finished: Finished, ctx: &Context) {
+        self.http.past.expire();
         self.refresh_http_history();
         let Some(batch) = self.http.batch.as_mut() else {
             return;
@@ -782,6 +788,7 @@ impl App {
             auth: finished.effects.auth,
             protocol: meta.protocol,
             body: finished.body,
+            sent: finished.sent,
         });
         if transport_error {
             let error = match &batch.rows.last().map(|row| &row.state) {
@@ -866,6 +873,7 @@ impl App {
                 self.http.response = super::response_body::Shown::new(row.body.clone());
                 let protocol = row.protocol;
                 self.http.notes = row.notes.clone();
+                self.http.sent.clone_from(&row.sent);
                 self.http.tab =
                     super::script_view::failed_tab(&scripts).unwrap_or(super::tabs::Tab::Response);
                 self.http.scripts = scripts;
@@ -977,6 +985,7 @@ fn send_one(
                 meta: Meta::default(),
                 effects,
                 refused: true,
+                sent: None,
                 history: None,
                 body: None,
             },
@@ -990,6 +999,7 @@ fn send_one(
         meta: outcome.meta,
         effects: outcome.effects,
         refused: outcome.refused,
+        sent: outcome.sent,
         history: outcome.history,
         body: outcome.body,
     }

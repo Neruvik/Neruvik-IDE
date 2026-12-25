@@ -38,7 +38,7 @@
     },
     {
       "expect": {
-        "visible": "Headers 3",
+        "visible": "Response headers 3",
         "timeout_ms": 5000
       }
     },

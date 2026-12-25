@@ -5,13 +5,16 @@ use super::{
     plan::{self, Item},
     runner::Step,
     socket_view,
-    syntax::Protocol,
+    syntax::{Origin, Protocol},
     view::{header_line, json_line_indented, mono, plain_line_indented, status_color},
 };
-use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, pal, tools};
+use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, chrome::text_cell, pal, tools};
 use egui::{Align2, FontId, Sense, Stroke};
 use neruvik::DATA_DIR;
-use std::{collections::BTreeSet, time::SystemTime};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::SystemTime,
+};
 
 const ROW: f32 = 32.0;
 
@@ -89,6 +92,8 @@ pub struct View {
     entries: Vec<Summary>,
     filter: String,
     file: Option<String>,
+    /// Only the exchanges of this request.
+    request: Option<Origin>,
     status: StatusFilter,
     checked: BTreeSet<PathBuf>,
     selected: Option<PathBuf>,
@@ -109,9 +114,16 @@ impl View {
                     .is_none_or(|file| *file == entry.origin.file)
             })
             .filter(|entry| {
+                self.request
+                    .as_ref()
+                    .is_none_or(|request| entry.origin.is_same_request(request))
+            })
+            .filter(|entry| {
                 needle.is_empty()
                     || format!(
-                        "{} {} {} {}",
+                        "{} {} {} {} {} {}",
+                        entry.origin.title(),
+                        entry.origin.environment.as_deref().unwrap_or_default(),
                         entry.method,
                         entry.label(),
                         entry.url,
@@ -123,6 +135,25 @@ impl View {
             .collect()
     }
 
+    /// The addresses in the list.
+    #[cfg(test)]
+    pub(super) fn shown_urls(&self) -> Vec<&str> {
+        self.visible()
+            .iter()
+            .map(|entry| entry.url.as_str())
+            .collect()
+    }
+
+    /// Shows an entry beside the list.
+    fn select(&mut self, path: PathBuf) {
+        self.detail = history::read(&path);
+        self.tab = self
+            .detail
+            .as_ref()
+            .map_or_default(|detail| DetailTab::first_for(detail.summary.protocol));
+        self.selected = Some(path);
+    }
+
     fn files(&self) -> Vec<String> {
         let files: BTreeSet<&String> = self
             .entries
@@ -131,6 +162,19 @@ impl View {
             .filter(|file| !file.is_empty())
             .collect();
         files.into_iter().cloned().collect()
+    }
+
+    /// The requests of the file that is picked, or of every file, each once.
+    fn requests(&self) -> Vec<&Origin> {
+        let mut requests: BTreeMap<(&str, &str), &Origin> = BTreeMap::new();
+        for entry in &self.entries {
+            let origin = &entry.origin;
+            let picked = self.file.as_ref().is_none_or(|file| *file == origin.file);
+            if picked && !origin.title().is_empty() {
+                requests.insert((&origin.file, origin.title()), origin);
+            }
+        }
+        requests.into_values().collect()
     }
 }
 
@@ -149,7 +193,7 @@ enum Action {
     ExportHar,
 }
 
-fn history_dir(root: &std::path::Path) -> PathBuf {
+pub(super) fn history_dir(root: &std::path::Path) -> PathBuf {
     root.join(DATA_DIR).join(super::har::HISTORY_DIR)
 }
 
@@ -171,6 +215,21 @@ impl App {
             }
         }
         self.show_tool(tools::Tool::HttpHistory);
+    }
+
+    /// Opens the history tab with the exchanges of one request, and one of them.
+    pub(super) fn open_http_history_of(&mut self, origin: &Origin, entry: Option<PathBuf>) {
+        self.open_http_history();
+        let Some(view) = self.http.history.as_mut() else {
+            return;
+        };
+        view.filter.clear();
+        view.file = None;
+        view.status = StatusFilter::Any;
+        view.request = Some(origin.clone());
+        if let Some(path) = entry {
+            view.select(path);
+        }
     }
 
     /// Lists the history again when its tab is open: a request just added to it.
@@ -197,15 +256,34 @@ impl App {
         let mut action = None;
         filter_bar(ui, view, &mut action);
         let selected = view.selected.clone();
-        let width = (ui.available_width() * 0.42).clamp(340.0, 600.0);
+        let room = ui.available_rect_before_wrap();
+        let width = detail_width(self.preferences.http.history_detail, room.width());
         egui::Panel::right("http-history-detail")
             .exact_size(width)
             .frame(Frame::new().fill(pal().base))
             .show_separator_line(true)
             .show(ui, |ui| detail_panel(ui, view, &mut action));
         entry_list(ui, view, &limit, selected.as_ref(), &mut action);
+        self.detail_edge(ui, room, width);
         if let Some(action) = action {
             self.apply_history_action(action, ctx);
+        }
+    }
+
+    /// The line between the list and the entry, by which the entry gets wider or narrower.
+    fn detail_edge(&mut self, ui: &Ui, room: egui::Rect, width: f32) {
+        let x = room.right() - width;
+        let place = egui::Rect::from_x_y_ranges(x - 3.0..=x + 3.0, room.y_range());
+        let id = egui::Id::unique("http-history-detail-edge");
+        let cursor = egui::CursorIcon::ResizeHorizontal;
+        let edge = crate::ui::tool_windows::line(ui, id, place, true, cursor);
+        if let Some(pointer) = edge.interact_pointer_pos().filter(|_| edge.dragged()) {
+            let width = detail_width(Some(points(room.right() - pointer.x)), room.width());
+            self.preferences.http.history_detail = Some(points(width));
+            ui.ctx().request_repaint();
+        }
+        if edge.drag_stopped() {
+            self.save_preferences();
         }
     }
 
@@ -214,14 +292,7 @@ impl App {
             return;
         };
         match action {
-            Action::Select(path) => {
-                view.detail = history::read(&path);
-                view.tab = view
-                    .detail
-                    .as_ref()
-                    .map_or_default(|detail| DetailTab::first_for(detail.summary.protocol));
-                view.selected = Some(path);
-            }
+            Action::Select(path) => view.select(path),
             Action::Toggle(path) => {
                 if !view.checked.remove(&path) {
                     view.checked.insert(path);
@@ -327,6 +398,7 @@ impl App {
             return;
         };
         let removed = history::clear(&history_dir(&root));
+        self.http.past.expire();
         if let Some(view) = self.http.history.as_mut() {
             *view = View::default();
         }
@@ -481,55 +553,134 @@ fn locate(text: &str, name: &str, line: usize) -> Option<usize> {
         .map(|(at, _)| *at)
 }
 
-fn filter_bar(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
+/// The least width of the entry beside the list, and of the list.
+const LEAST_DETAIL: f32 = 280.0;
+const LEAST_LIST: f32 = 320.0;
+
+/// How wide the entry beside the list is in a tab this wide.
+fn detail_width(set: Option<u16>, room: f32) -> f32 {
+    let usual = (room * 0.42).clamp(340.0, 600.0);
+    let most = (room - LEAST_LIST).max(LEAST_DETAIL);
+    set.map_or(usual, f32::from).clamp(LEAST_DETAIL, most)
+}
+
+/// A width in whole points, as the preferences keep it.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a width on the screen, clamped to what the type holds"
+)]
+fn points(width: f32) -> u16 {
+    width.round().clamp(0.0, f32::from(u16::MAX)) as u16
+}
+
+/// The list of the requests to choose from, or all of them.
+fn request_filter(ui: &mut Ui, view: &mut View) {
+    let requests: Vec<Origin> = view.requests().into_iter().cloned().collect();
+    let all = t!("http.history.all_requests");
+    let shown = view.request.as_ref().map_or(all.as_ref(), Origin::title);
+    let combo = egui::ComboBox::from_id_salt("http-history-request")
+        .truncate()
+        .selected_text(shown.to_owned());
+    combo.show_ui(ui, |ui| {
+        if ui
+            .selectable_label(view.request.is_none(), all.as_ref())
+            .clicked()
+        {
+            view.request = None;
+        }
+        for request in requests {
+            let picked = view
+                .request
+                .as_ref()
+                .is_some_and(|picked| picked.is_same_request(&request));
+            let label = ui.selectable_label(picked, request.title());
+            if label.on_hover_text(&request.file).clicked() {
+                view.request = Some(request);
+            }
+        }
+    });
+}
+
+/// The filters of the list: the text, the file, the request and the status.
+fn filters(ui: &mut Ui, view: &mut View, typed: f32) {
     let files = view.files();
+    ui.add(
+        crate::theme::input(&mut view.filter)
+            .hint_text(t!("http.history.filter"))
+            .desired_width(typed),
+    );
+    egui::ComboBox::from_id_salt("http-history-file")
+        .selected_text(
+            view.file
+                .clone()
+                .unwrap_or_else(|| t!("http.history.all_files").into_owned()),
+        )
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut view.file, None, t!("http.history.all_files"));
+            for file in files {
+                ui.selectable_value(&mut view.file, Some(file.clone()), file);
+            }
+        });
+    // A request of another file would leave the list empty.
+    if let (Some(file), Some(request)) = (&view.file, &view.request)
+        && request.file != *file
+    {
+        view.request = None;
+    }
+    // A long name is cut, so that the box keeps its place.
+    let size = egui::vec2(170.0, ui.spacing().interact_size.y);
+    ui.allocate_ui(size, |ui| request_filter(ui, view));
+    egui::ComboBox::from_id_salt("http-history-status")
+        .selected_text(view.status.label())
+        .show_ui(ui, |ui| {
+            for status in StatusFilter::ALL {
+                ui.selectable_value(&mut view.status, status, status.label());
+            }
+        });
+}
+
+/// The buttons at the right end of the filters: compare and clear.
+fn list_buttons(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let clear = if view.confirm_clear {
+            t!("http.history.clear_confirm")
+        } else {
+            t!("http.history.clear")
+        };
+        if ui.button(clear).clicked() {
+            *action = Some(Action::Clear);
+        }
+        let picked = view.checked.len();
+        let label = t!("http.history.compare", count = picked);
+        let button = crate::theme::primary(egui::Button::new(label));
+        if ui.add_enabled(picked == 2, button).clicked() {
+            *action = Some(Action::Compare);
+        }
+    });
+}
+
+fn filter_bar(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
+    /// What the lists and the buttons need beside the text.
+    const LISTS: f32 = 470.0;
+    const BUTTONS: f32 = 290.0;
     let bar = Frame::new()
         .inner_margin(egui::Margin::symmetric(16, 8))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+            let room = ui.available_width();
+            ui.set_width(room);
+            let one_row = room >= LISTS + BUTTONS + 110.0;
+            let taken = if one_row { LISTS + BUTTONS } else { LISTS };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                ui.add(
-                    crate::theme::input(&mut view.filter)
-                        .hint_text(t!("http.history.filter"))
-                        .desired_width(230.0),
-                );
-                egui::ComboBox::from_id_salt("http-history-file")
-                    .selected_text(
-                        view.file
-                            .clone()
-                            .unwrap_or_else(|| t!("http.history.all_files").into_owned()),
-                    )
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut view.file, None, t!("http.history.all_files"));
-                        for file in files {
-                            ui.selectable_value(&mut view.file, Some(file.clone()), file);
-                        }
-                    });
-                egui::ComboBox::from_id_salt("http-history-status")
-                    .selected_text(view.status.label())
-                    .show_ui(ui, |ui| {
-                        for status in StatusFilter::ALL {
-                            ui.selectable_value(&mut view.status, status, status.label());
-                        }
-                    });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let clear = if view.confirm_clear {
-                        t!("http.history.clear_confirm")
-                    } else {
-                        t!("http.history.clear")
-                    };
-                    if ui.button(clear).clicked() {
-                        *action = Some(Action::Clear);
-                    }
-                    let picked = view.checked.len();
-                    let label = t!("http.history.compare", count = picked);
-                    let button = crate::theme::primary(egui::Button::new(label));
-                    if ui.add_enabled(picked == 2, button).clicked() {
-                        *action = Some(Action::Compare);
-                    }
-                });
+                filters(ui, view, (room - taken).clamp(90.0, 260.0));
+                if one_row {
+                    list_buttons(ui, view, action);
+                }
             });
+            if !one_row {
+                ui.horizontal(|ui| list_buttons(ui, view, action));
+            }
         });
     crate::chrome::bottom_border(ui, bar.response.rect, pal().soft_line);
     if !view.confirm_clear {
@@ -541,12 +692,12 @@ fn filter_bar(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
     }
 }
 
-fn clock_text(started: u64) -> String {
+pub(super) fn clock_text(started: u64) -> String {
     let (_, _, _, hour, minute, second) = history::local_time(started);
     format!("{hour:02}:{minute:02}:{second:02}")
 }
 
-fn date_text(started: u64) -> String {
+pub(super) fn date_text(started: u64) -> String {
     let (year, month, day, ..) = history::local_time(started);
     format!("{year:04}-{month:02}-{day:02}")
 }
@@ -566,7 +717,7 @@ fn day_label(started: u64, today: i64) -> String {
 
 /// How long an exchange took: milliseconds, and `mm:ss` for a stream or a session, which last
 /// seconds.
-fn duration_text(entry: &Summary) -> String {
+pub(super) fn duration_text(entry: &Summary) -> String {
     if matches!(entry.protocol, Protocol::Sse | Protocol::WebSocket) {
         super::stream_view::clock_text(std::time::Duration::from_millis(entry.elapsed_ms))
     } else {
@@ -574,7 +725,7 @@ fn duration_text(entry: &Summary) -> String {
     }
 }
 
-fn size_text(bytes: u64) -> String {
+pub(super) fn size_text(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else {
@@ -649,37 +800,97 @@ fn entry_list(
     });
 }
 
-fn columns_at(width: f32) -> [f32; 5] {
-    let status = (width * 0.6).clamp(300.0, 800.0);
-    [40.0, 128.0, 196.0, status, status + 80.0]
+/// Where the columns of the list start.
+struct Columns {
+    time: f32,
+    method: f32,
+    name: f32,
+    /// None in a list too narrow for it: the name says which request it is.
+    url: Option<f32>,
+    /// None when even the name has too little room.
+    environment: Option<f32>,
+    status: f32,
+    /// None in a narrow list: the entry beside it says how long it took.
+    elapsed: Option<f32>,
+    end: f32,
+}
+
+impl Columns {
+    /// Where the column of the status ends.
+    fn status_end(&self) -> f32 {
+        self.elapsed.unwrap_or(self.end)
+    }
+
+    /// Where the column of the address ends.
+    fn url_end(&self) -> f32 {
+        self.environment.unwrap_or(self.status)
+    }
+
+    /// Where the column of the name ends.
+    fn name_end(&self) -> f32 {
+        self.url.unwrap_or_else(|| self.url_end())
+    }
+
+    fn new(rect: egui::Rect) -> Self {
+        let width = rect.width();
+        let elapsed = (width >= 420.0).then_some(width - 74.0);
+        let status = elapsed.unwrap_or(width) - 54.0;
+        let name = 166.0;
+        let environment = status - (width * 0.12).clamp(60.0, 130.0);
+        let environment = Some(environment).filter(|left| left - name >= 90.0);
+        let room = environment.unwrap_or(status) - name;
+        let at = |x: f32| rect.left() + x;
+        Self {
+            time: at(40.0),
+            method: at(110.0),
+            name: at(name),
+            url: (room >= 220.0).then(|| at(name + room * 0.42)),
+            environment: environment.map(at),
+            status: at(status),
+            elapsed: elapsed.map(at),
+            end: rect.right(),
+        }
+    }
 }
 
 fn list_header(ui: &mut Ui, all: bool, action: &mut Option<Action>) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, pal().panel);
-    let at = |x: f32| egui::pos2(rect.left() + x, rect.center().y);
-    let [time, method, url, status, elapsed] = columns_at(rect.width());
-    for (x, key) in [
-        (time, "http.history.col.time"),
-        (method, "http.history.col.method"),
-        (url, "http.history.col.url"),
-        (status, "http.history.col.status"),
-        (elapsed, "http.history.col.elapsed"),
-    ] {
-        ui.painter().text(
-            at(x),
-            Align2::LEFT_CENTER,
-            t!(key).to_uppercase(),
+    let at = Columns::new(rect);
+    let titles = [
+        (Some(at.time), at.method, t!("http.history.col.time")),
+        (Some(at.method), at.name, t!("http.history.col.method")),
+        (Some(at.name), at.name_end(), t!("http.history.col.name")),
+        (at.url, at.url_end(), t!("http.history.col.url")),
+        (
+            at.environment,
+            at.status,
+            t!("http.history.col.environment"),
+        ),
+        (
+            Some(at.status),
+            at.status_end(),
+            t!("http.history.col.status"),
+        ),
+        (at.elapsed, at.end, t!("http.history.col.elapsed")),
+    ];
+    for (left, right, title) in titles {
+        let Some(left) = left else {
+            continue;
+        };
+        let text = (
+            title.to_uppercase(),
             FontId::proportional(10.5),
             pal().muted,
         );
+        let place = (left, right - left - 6.0);
+        text_cell(ui, rect, place, (&text.0, text.1, text.2));
     }
-    if checkbox(
-        ui,
-        egui::Rect::from_center_size(at(24.0), egui::vec2(14.0, 14.0)),
-        all,
-        "all",
-    ) {
+    let box_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 24.0, rect.center().y),
+        egui::vec2(14.0, 14.0),
+    );
+    if checkbox(ui, box_rect, all, "all") {
         *action = Some(Action::ToggleAll(!all));
     }
 }
@@ -718,7 +929,7 @@ fn day_row(ui: &mut Ui, label: &str) {
     );
 }
 
-fn method_color(method: &str) -> Color32 {
+pub(super) fn method_color(method: &str) -> Color32 {
     match method {
         "GET" => pal().blue,
         "POST" | "SSE" => pal().green,
@@ -751,63 +962,16 @@ fn entry_row(
     } else if response.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal().hover);
     }
-    let at = |x: f32| egui::pos2(rect.left() + x, rect.center().y);
-    let [time, method, url, status, elapsed] = columns_at(rect.width());
-    let painter = ui.painter();
-    painter.text(
-        at(time),
-        Align2::LEFT_CENTER,
-        clock_text(entry.started),
-        mono(11.5),
-        pal().muted,
-    );
-    painter.text(
-        at(method),
-        Align2::LEFT_CENTER,
-        entry.label(),
-        FontId::monospace(10.5),
-        method_color(entry.label()),
-    );
-    let target = entry.target();
-    let url_width = (status - url - 12.0).max(40.0);
-    let shown = fit(ui, &target, url_width);
-    let weight = if is_selected {
-        pal().ink
-    } else {
-        pal().ink.gamma_multiply(0.85)
-    };
-    ui.painter()
-        .text(at(url), Align2::LEFT_CENTER, shown, mono(12.0), weight);
-    let (text, color) = if entry.status == 0 {
-        (t!("http.run.error").into_owned(), pal().error)
-    } else {
-        (entry.status.to_string(), status_color(entry.status))
-    };
-    ui.painter().text(
-        at(status),
-        Align2::LEFT_CENTER,
-        text,
-        FontId::proportional(12.0),
-        color,
-    );
-    let duration = if entry.status == 0 {
-        "—".to_owned()
-    } else {
-        duration_text(entry)
-    };
-    ui.painter().text(
-        at(elapsed),
-        Align2::LEFT_CENTER,
-        duration,
-        FontId::proportional(12.0),
-        pal().muted,
-    );
+    entry_cells(ui, rect, entry, is_selected);
     ui.painter().hline(
         rect.x_range(),
         rect.bottom(),
         Stroke::new(1.0, pal().soft_line),
     );
-    let box_rect = egui::Rect::from_center_size(at(24.0), egui::vec2(14.0, 14.0));
+    let box_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 24.0, rect.center().y),
+        egui::vec2(14.0, 14.0),
+    );
     if checkbox(ui, box_rect, checked, &entry.path.to_string_lossy()) {
         *action = Some(Action::Toggle(entry.path.clone()));
     } else if response.clicked() {
@@ -815,29 +979,58 @@ fn entry_row(
     }
 }
 
-/// `text` cut to fit `width` with an ellipsis.
-fn fit(ui: &Ui, text: &str, width: f32) -> String {
-    let font = mono(12.0);
-    let fits = |candidate: &str| {
-        ui.fonts_mut(|fonts| {
-            fonts
-                .layout_no_wrap(candidate.to_owned(), font.clone(), Color32::WHITE)
-                .size()
-                .x
-                <= width
-        })
+/// The texts of an entry's row.
+fn entry_cells(ui: &Ui, rect: egui::Rect, entry: &Summary, selected: bool) {
+    let at = Columns::new(rect);
+    let target = entry.target();
+    // An entry of another tool has no name.
+    let name = Some(entry.origin.title())
+        .filter(|title| !title.is_empty())
+        .unwrap_or(&target);
+    let ink = if selected {
+        pal().ink
+    } else {
+        pal().ink.gamma_multiply(0.85)
     };
-    if fits(text) {
-        return text.to_owned();
+    let small = FontId::proportional(12.0);
+    let (status, status_ink) = if entry.status == 0 {
+        (t!("http.run.error").into_owned(), pal().error)
+    } else {
+        (entry.status.to_string(), status_color(entry.status))
+    };
+    let elapsed = if entry.status == 0 {
+        "—".to_owned()
+    } else {
+        duration_text(entry)
+    };
+    let time = clock_text(entry.started);
+    let environment = entry.origin.environment.as_deref().unwrap_or("—");
+    let method = (
+        entry.label(),
+        FontId::monospace(10.5),
+        method_color(entry.label()),
+    );
+    let cell = |left: f32, right: f32, text| {
+        text_cell(ui, rect, (left, right - left - 8.0), text);
+    };
+    cell(at.time, at.method, (&time, mono(11.5), pal().muted));
+    cell(at.method, at.name, method);
+    cell(at.name, at.name_end(), (name, small.clone(), ink));
+    if let Some(url) = at.url {
+        cell(url, at.url_end(), (&target, mono(12.0), pal().muted));
     }
-    let mut cut: String = text.chars().collect();
-    while cut.pop().is_some() {
-        let candidate = format!("{cut}…");
-        if fits(&candidate) {
-            return candidate;
-        }
+    let muted = pal().muted;
+    if let Some(left) = at.environment {
+        cell(left, at.status, (environment, small.clone(), muted));
     }
-    "…".to_owned()
+    cell(
+        at.status,
+        at.status_end(),
+        (&status, small.clone(), status_ink),
+    );
+    if let Some(left) = at.elapsed {
+        cell(left, at.end, (&elapsed, small, muted));
+    }
 }
 
 /// The foot of the detail: what the exchange is called on disk, and the links that show its files.
@@ -903,14 +1096,17 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let socket = summary.protocol == Protocol::WebSocket;
+            // Without a name the request is called by its address, which comes next.
+            if summary.origin.template.is_empty() && !summary.origin.name.is_empty() {
+                let name = RichText::new(&summary.origin.name).strong().size(15.0);
+                ui.add(egui::Label::new(name).truncate());
+            }
             let title = if socket {
                 format!("{} {}", super::syntax::WEBSOCKET, summary.url)
             } else {
                 format!("{} {}", summary.label(), summary.target())
             };
-            ui.add(
-                egui::Label::new(RichText::new(title).monospace().strong().size(15.0)).truncate(),
-            );
+            ui.add(egui::Label::new(RichText::new(title).monospace().size(13.0)).truncate());
             let (year, month, day, ..) = history::local_time(summary.started);
             let mut facts = vec![format!(
                 "{year:04}-{month:02}-{day:02} {}",
@@ -1080,6 +1276,19 @@ fn detail_text(ui: &mut Ui, tab: DetailTab, detail: &Detail) {
     ui.add(egui::Label::new(RichText::new(first).monospace().size(12.0).color(color)).wrap());
     for (name, value) in headers {
         ui.add(egui::Label::new(header_line(name, value)).wrap());
+    }
+    let written = |(name, _): &(String, String)| name.eq_ignore_ascii_case("cookie");
+    if tab == DetailTab::Request
+        && !detail.request_cookies.is_empty()
+        && !headers.iter().any(written)
+    {
+        // The cookie jar added them.
+        let cookies: Vec<String> = detail
+            .request_cookies
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        ui.add(egui::Label::new(header_line("Cookie", &cookies.join("; "))).wrap());
     }
     if !body.is_empty() {
         ui.add_space(8.0);
@@ -1330,6 +1539,68 @@ mod tests {
         websocket_tests::{project, until_closed},
     };
     use std::io;
+
+    #[test]
+    fn the_entry_beside_the_list_leaves_room_for_both() {
+        assert_eq!(detail_width(None, 1000.0), 420.0);
+        assert_eq!(detail_width(Some(500), 1000.0), 500.0);
+        assert_eq!(detail_width(Some(900), 1000.0), 1000.0 - LEAST_LIST);
+        assert_eq!(detail_width(Some(10), 1000.0), LEAST_DETAIL);
+        assert_eq!(detail_width(Some(900), 400.0), LEAST_DETAIL);
+    }
+
+    /// The titles of the list stay apart in every width, and the address goes when there is no
+    /// room for it.
+    #[test]
+    fn the_columns_of_the_list_stay_in_order() {
+        for width in [LEAST_LIST, 480.0, 700.0, 1600.0] {
+            let size = egui::vec2(width, ROW);
+            let at = Columns::new(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+            let mut lefts = vec![at.time, at.method, at.name];
+            lefts.extend(at.url);
+            lefts.extend(at.environment);
+            lefts.push(at.status);
+            lefts.extend(at.elapsed);
+            lefts.push(at.end);
+            assert!(lefts.windows(2).all(|pair| pair[0] < pair[1]), "{lefts:?}");
+            assert_eq!(at.url.is_some(), width > 600.0, "{width}");
+        }
+    }
+
+    #[test]
+    fn the_filter_finds_requests_by_name_and_environment() {
+        let entry = |name: &str, environment: &str| Summary {
+            path: PathBuf::from(name),
+            started: 0,
+            method: "GET".into(),
+            url: "http://a.test/".into(),
+            status: 200,
+            error: None,
+            elapsed_ms: 1,
+            size: 1,
+            origin: Origin {
+                file: "api.http".into(),
+                name: name.into(),
+                environment: Some(environment.into()),
+                ..Origin::default()
+            },
+            protocol: Protocol::Http,
+            events: None,
+            messages: None,
+        };
+        let mut view = View {
+            entries: vec![entry("Library", "dev"), entry("Details", "prod")],
+            ..View::default()
+        };
+        for (needle, count) in [("librar", 1), ("PROD", 1), ("a.test", 2), ("nothing", 0)] {
+            view.filter = needle.into();
+            assert_eq!(view.visible().len(), count, "{needle}");
+        }
+        view.filter.clear();
+        assert_eq!(view.requests().len(), 2);
+        view.request = Some(entry("Library", "prod").origin);
+        assert_eq!(view.visible().len(), 1);
+    }
 
     /// A closed session of the history is read back as a session: it opens on its messages, can
     /// be written into a `.http` file, and starts again from the file it came from.

@@ -853,6 +853,33 @@ pub fn show_rows<R>(
     output
 }
 
+/// `text` on one line, ending in `…` when it is wider than `width`.
+pub fn cut_text(
+    ui: &Ui,
+    text: &str,
+    width: f32,
+    font: FontId,
+    color: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    ui.painter().layout_job(job)
+}
+
+/// Paints `text` in the row `rect`, from `left` and at most `width` wide; whether it was cut.
+pub fn text_cell(
+    ui: &Ui,
+    rect: egui::Rect,
+    (left, width): (f32, f32),
+    (text, font, color): (&str, FontId, Color32),
+) -> bool {
+    let galley = cut_text(ui, text, width, font, color);
+    let elided = galley.elided;
+    let at = egui::pos2(left, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, color);
+    elided
+}
+
 pub fn paint_clipped(
     ui: &Ui,
     rect: egui::Rect,

@@ -162,8 +162,8 @@ http.compare.tab:
   en: "Comparison"
   pl: "Porównanie"
 http.history.filter:
-  en: "Filter: URL, method, status"
-  pl: "Filtruj: adres, metoda, status"
+  en: "Filter: name, URL, method, status"
+  pl: "Filtruj: nazwa, adres, metoda, status"
 http.history.all_files:
   en: "All files"
   pl: "Wszystkie pliki"
@@ -236,6 +236,15 @@ http.history.col.time:
 http.history.col.method:
   en: "Method"
   pl: "Metoda"
+http.history.col.name:
+  en: "Name"
+  pl: "Nazwa"
+http.history.col.environment:
+  en: "Environment"
+  pl: "Środowisko"
+http.history.all_requests:
+  en: "All requests"
+  pl: "Wszystkie żądania"
 http.history.col.url:
   en: "URL"
   pl: "Adres"
@@ -374,6 +383,42 @@ http.script.stopped.killed:
 http.tab.response:
   en: "Response"
   pl: "Odpowiedź"
+http.tab.request:
+  en: "Request"
+  pl: "Żądanie"
+http.tab.history:
+  en: "History"
+  pl: "Historia"
+http.request.access:
+  en: "Request sent: %{name}"
+  pl: "Wysłane żądanie: %{name}"
+http.request.copy_url:
+  en: "Copy URL"
+  pl: "Kopiuj URL"
+http.request.environment:
+  en: "Environment: %{name}"
+  pl: "Środowisko: %{name}"
+http.request.cut:
+  en: "The body is long: only its start is shown."
+  pl: "Treść jest długa: widać tylko jej początek."
+http.request.note:
+  en: "Values from secrets and responses are masked (***). Headers the HTTP client adds itself, such as Host, are not listed."
+  pl: "Wartości z sekretów i odpowiedzi są zamaskowane (***). Nagłówków, które dodaje sam klient HTTP, np. Host, nie ma na liście."
+http.past.count.one:
+  en: "%{n} saved response of this request"
+  pl: "%{n} zapisane wywołanie tego żądania"
+http.past.count.few:
+  en: "%{n} saved responses of this request"
+  pl: "%{n} zapisane wywołania tego żądania"
+http.past.count.many:
+  en: "%{n} saved responses of this request"
+  pl: "%{n} zapisanych wywołań tego żądania"
+http.past.open:
+  en: "Show in the HTTP history"
+  pl: "Pokaż w historii HTTP"
+http.past.empty:
+  en: "Nothing saved yet. A request with # @no-log is never saved."
+  pl: "Nic jeszcze nie zapisano. Żądanie z # @no-log nigdy nie jest zapisywane."
 http.tab.tests:
   en: "Tests"
   pl: "Testy"

@@ -183,8 +183,8 @@ http.sending:
   en: "Sending…"
   pl: "Wysyłanie…"
 http.response.headers:
-  en: "Headers"
-  pl: "Nagłówki"
+  en: "Response headers"
+  pl: "Nagłówki odpowiedzi"
 http.panel.intro:
   en: "Requests from .http files · project variables %{environment}"
   pl: "Żądania z plików .http · zmienne projektu %{environment}"
