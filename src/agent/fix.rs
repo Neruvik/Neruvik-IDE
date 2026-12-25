@@ -22,10 +22,10 @@ impl App {
             return;
         }
         let variables = self.variables();
-        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
+        let Some(workspace) = &self.workspace else {
             return;
         };
-        match runs::launch(&root, config, &variables, ctx) {
+        match runs::launch(&self.launcher(workspace), config, &variables, ctx) {
             Ok(job) => {
                 self.execution.start(Stream::Output, job, &config.name);
                 self.panels.show(Dock::Process(Stream::Output));
@@ -83,6 +83,13 @@ impl App {
     }
 
     pub(crate) fn run_finished(&mut self, result: &crate::workspace::JobResult, ctx: &Context) {
+        if let crate::workspace::JobResult::NotStarted(message) = result {
+            // There is nothing in the project for the agent to repair.
+            self.fix = None;
+            self.views.failed_run = None;
+            self.status.clone_from(message);
+            return;
+        }
         let success = result.success();
         let Some(fix) = self.fix.as_ref().filter(|fix| fix.running) else {
             let current = self

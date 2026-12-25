@@ -1,3 +1,4 @@
+use crate::run_targets::Cancel;
 use neruvik_framework::Detected;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::cell::RefCell;
@@ -23,6 +24,8 @@ pub struct Settings {
     pub language_servers: BTreeMap<String, Vec<String>>,
     pub environments: BTreeMap<String, BTreeMap<String, String>>,
     pub run_configurations: Vec<RunConfig>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub run_targets: Vec<crate::run_targets::Saved>,
     pub elasticsearch: BTreeMap<String, crate::elasticsearch::Config>,
     pub databases: BTreeMap<String, Vec<crate::database::Source>>,
     pub agent: String,
@@ -51,6 +54,9 @@ pub struct RunConfig {
     pub directory: String,
     pub variables: String,
     pub before: String,
+    /// The ID of the run target; without one it runs on this computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 impl Settings {
@@ -439,6 +445,9 @@ pub enum JobResult {
     Stopped,
     NoResult,
     Failed(String),
+    /// What the program needs to start was not there, such as its run target. The program is not
+    /// to blame.
+    NotStarted(String),
 }
 
 impl JobResult {
@@ -453,7 +462,7 @@ impl std::fmt::Display for JobResult {
             Self::Exited(status) => write!(f, "{status}"),
             Self::Stopped => f.write_str(&t!("job.stopped")),
             Self::NoResult => f.write_str(&t!("job.no_result")),
-            Self::Failed(error) => f.write_str(error),
+            Self::Failed(error) | Self::NotStarted(error) => f.write_str(error),
         }
     }
 }
@@ -461,6 +470,10 @@ impl std::fmt::Display for JobResult {
 pub struct Job {
     pub events: Receiver<JobEvent>,
     cancel: mpsc::Sender<()>,
+    /// The same for what is prepared before a program starts.
+    cancelled: Cancel,
+    /// The program runs in another place, and ending it there takes a while.
+    pub elsewhere: bool,
     /// Lines for the program's stdin, while it is open.
     input: Option<mpsc::Sender<String>>,
 }
@@ -477,10 +490,49 @@ impl Job {
     pub fn close_input(&mut self) {
         self.input = None;
     }
+
+    /// Ends the program. Unlike dropping the job, this lets the rest of the events be read.
+    pub fn stop(&self) {
+        self.cancelled.set();
+        let _ = self.cancel.send(());
+    }
 }
 impl Drop for Job {
     fn drop(&mut self) {
-        let _ = self.cancel.send(());
+        self.stop();
+    }
+}
+
+/// A command with what is shown for it.
+pub struct Prepared {
+    /// The name of the run target.
+    pub target: String,
+    pub label: String,
+    pub command: Command,
+    /// Commands that end what it started in another place, before it is ended itself.
+    pub stops: Vec<Command>,
+}
+
+/// One program of a job.
+pub struct Step {
+    pub label: Option<String>,
+    pub work: Work,
+}
+
+type Prepare = Box<dyn FnOnce(&Cancel) -> Result<Prepared, JobResult> + Send>;
+
+pub enum Work {
+    Command(Command),
+    /// Finds the command out on the thread of the job.
+    Prepare(Prepare),
+}
+
+impl From<(Option<String>, Command)> for Step {
+    fn from((label, command): (Option<String>, Command)) -> Self {
+        Self {
+            label,
+            work: Work::Command(command),
+        }
     }
 }
 
@@ -496,8 +548,23 @@ pub fn run_steps(
     start_steps(steps, input, None, ctx)
 }
 
+/// Runs steps one after another until one fails. Some may be prepared on the job's thread.
+pub fn run_prepared(steps: Vec<Step>, ctx: &egui::Context) -> Job {
+    start(steps, None, None, ctx)
+}
+
 fn start_steps(
     steps: Vec<(Option<String>, Command)>,
+    input: Option<String>,
+    more: Option<Receiver<String>>,
+    ctx: &egui::Context,
+) -> Job {
+    let steps = steps.into_iter().map(Step::from).collect();
+    start(steps, input, more, ctx)
+}
+
+fn start(
+    steps: Vec<Step>,
     input: Option<String>,
     mut more: Option<Receiver<String>>,
     ctx: &egui::Context,
@@ -505,14 +572,43 @@ fn start_steps(
     let (tx, events) = mpsc::sync_channel(64);
     let (cancel, stopped) = mpsc::channel();
     let ctx = ctx.clone();
+    let cancelled = Cancel::default();
+    let cancel_steps = cancelled.clone();
+    let elsewhere = steps
+        .iter()
+        .any(|step| matches!(step.work, Work::Prepare(_)));
     std::thread::spawn(move || {
         let mut status = JobResult::NoResult;
-        for (label, command) in steps {
+        for step in steps {
+            let prepared = match step.work {
+                Work::Command(command) => Ok((step.label, command, Vec::new(), None)),
+                Work::Prepare(prepare) => prepare(&cancel_steps).map(|ready| {
+                    let target = Some(ready.target);
+                    (Some(ready.label), ready.command, ready.stops, target)
+                }),
+            };
+            let (label, command, stops, target) = match prepared {
+                Ok(_) if cancel_steps.is_set() => {
+                    status = JobResult::Stopped;
+                    break;
+                }
+                Ok(prepared) => prepared,
+                Err(result) => {
+                    status = result;
+                    break;
+                }
+            };
             if let Some(label) = label {
                 let _ = tx.send(JobEvent::Output(format!("› {label}\n")));
             }
-            let finished = execute(command, input.clone(), more.take(), &tx, &stopped, &ctx);
-            status = finished.unwrap_or_else(|e| JobResult::Failed(e.to_string()));
+            let program = command.get_program().to_string_lossy().into_owned();
+            let input = (input.clone(), more.take());
+            let finished = execute(command, input, stops, &tx, &stopped, &ctx);
+            status = finished.unwrap_or_else(|error| match target {
+                // The client of the target is missing: the project is not to blame.
+                Some(target) => JobResult::NotStarted(format!("{target}: {program}: {error}")),
+                None => JobResult::Failed(error.to_string()),
+            });
             let succeeded = status.success();
             if !succeeded {
                 break;
@@ -524,23 +620,32 @@ fn start_steps(
     Job {
         events,
         cancel,
+        cancelled,
+        elsewhere,
         input: None,
     }
 }
 
-fn execute(
-    mut command: Command,
-    input: Option<String>,
-    more: Option<Receiver<String>>,
-    tx: &mpsc::SyncSender<JobEvent>,
-    stopped: &Receiver<()>,
-    ctx: &egui::Context,
-) -> io::Result<JobResult> {
+/// Lets a program and what it starts be ended together.
+pub(crate) fn own_group(command: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    #[cfg(not(unix))]
+    let _ = command;
+}
+
+fn execute(
+    mut command: Command,
+    (input, more): (Option<String>, Option<Receiver<String>>),
+    stops: Vec<Command>,
+    tx: &mpsc::SyncSender<JobEvent>,
+    stopped: &Receiver<()>,
+    ctx: &egui::Context,
+) -> io::Result<JobResult> {
+    own_group(&mut command);
     command.env("NO_COLOR", "1");
     let mut agent_stderr = input.is_some().then(tempfile::tempfile).transpose()?;
     let stderr = if let Some(log) = &agent_stderr {
@@ -620,6 +725,10 @@ fn execute(
             .recv_timeout(std::time::Duration::from_millis(60))
             .is_ok()
         {
+            if !crate::run_targets::process::stop_elsewhere(stops) {
+                let notice = t!("targets.stop.may_run");
+                let _ = tx.send(JobEvent::Output(format!("\n› {notice}\n")));
+            }
             stop_process_tree(&mut child);
             return Ok(JobResult::Stopped);
         }
@@ -817,7 +926,7 @@ impl Utf8Decoder {
 
 /// Stops a task's process and everything it started: on Unix SIGTERM to the process
 /// group, [`STOP_GRACE`] to exit, then SIGKILL to whatever is left.
-fn stop_process_tree(child: &mut std::process::Child) {
+pub(crate) fn stop_process_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     if let Ok(group) = libc::pid_t::try_from(child.id()) {
         signal_group(group, libc::SIGTERM);
@@ -981,7 +1090,7 @@ mod tests {
             let tasks = tasks(&path, &plugins(&path), &Settings::default());
             let task = tasks.iter().find(|task| task.label == name).expect(name);
             let job = crate::runs::launch(
-                &path,
+                &crate::run_targets::Launcher::local(&path),
                 &crate::runs::from_task(&path, task),
                 &BTreeMap::new(),
                 &egui::Context::default(),

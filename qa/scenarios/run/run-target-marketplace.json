@@ -1,0 +1,23 @@
+{
+  "name": "Install a plugin with run targets from a catalog, allow it to run and use it",
+  "feature": "extensions.run-targets",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"--version\"}]}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"click": "New run target"},
+    {"expect": {"visible": "TO INSTALL", "hidden": "Add Example", "timeout_ms": 20000}},
+    {"click": "Install Example targets"},
+    {"expect": {"visible": "Waits for your permission", "hidden": "TO INSTALL", "timeout_ms": 20000}},
+    {"click": "Allow and run: Example targets"},
+    {"expect": {"visible": "Add Example", "timeout_ms": 20000}},
+    {"click": "Add Example"},
+    {"expect": {"visible": "Example: ready", "timeout_ms": 20000}},
+    {"click": "Save"},
+    {"expect": {"hidden": "Unsaved changes"}}
+  ]
+}

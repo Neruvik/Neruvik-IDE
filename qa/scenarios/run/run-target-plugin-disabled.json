@@ -1,0 +1,23 @@
+{
+  "name": "A target keeps its settings while its plugin is disabled, and nothing runs locally instead",
+  "feature": "run.targets",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"disabled_plugins\":[\"example.run-target\"],\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"--version\",\"target\":\"box1\"}],\"run_targets\":[{\"id\":\"box1\",\"name\":\"box\",\"plugin\":\"example.run-target\",\"kind\":\"wrapper\",\"kind_name\":\"Example\",\"settings\":{\"profile\":\"second\"}}]}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"keys": "Shift+F10"},
+    {"expect": {"status_contains": "Version: box: The Example targets plugin is disabled.", "hidden": "› git --version"}},
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"click": "box (Example)"},
+    {"expect": {"visible": "The Example targets plugin is disabled. Configurations of this target will not run."}},
+    {"expect": {"visible": "profile"}},
+    {"expect": {"visible": "second"}},
+    {"click": "Enable plugin"},
+    {"expect": {"visible": "box: ready", "timeout_ms": 20000}},
+    {"keys": "Shift+F10"},
+    {"expect": {"visible": "› wrapper run git --version", "timeout_ms": 20000}}
+  ]
+}

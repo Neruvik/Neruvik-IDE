@@ -129,7 +129,9 @@ impl App {
             Closing::Asking => None,
             _ => return,
         };
-        let unsaved = files.is_some() || self.tabs.iter().any(crate::Document::dirty);
+        let unsaved_files = files.is_some() || self.tabs.iter().any(crate::Document::dirty);
+        let unsaved_runs = files.is_none() && self.runs_dirty();
+        let unsaved = unsaved_files || unsaved_runs;
         let running = if files.is_some() {
             0
         } else {
@@ -152,7 +154,12 @@ impl App {
                 if let Some(count) = files {
                     ui.label(t!("editor.tab.confirm_close", count = count));
                 } else if unsaved {
-                    ui.label(t!("shell.closing.unsaved"));
+                    if unsaved_files {
+                        ui.label(t!("shell.closing.unsaved"));
+                    }
+                    if unsaved_runs {
+                        ui.label(t!("shell.closing.unsaved_runs"));
+                    }
                 } else if plain {
                     ui.label(t!("shell.closing.confirm"));
                     let mut silent = !self.preferences.confirm_quit;

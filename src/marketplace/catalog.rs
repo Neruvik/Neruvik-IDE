@@ -1,6 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use neruvik_database::Kind;
-use neruvik_plugin_api::{Dependency, Identity, Permission, VERSION, ui};
+use neruvik_plugin_api::{Dependency, Identity, Permission, VERSION, targets, ui};
 use neruvik_plugin_host::BundledPlugin;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use semver::Version;
@@ -179,6 +179,16 @@ impl Release {
         (!self.id.starts_with("neruvik.") && valid_release(self)).then_some(NativeKind::Sdk)
     }
 
+    /// Whether the plugin provides kinds of run targets.
+    pub(super) fn has_run_targets(&self) -> bool {
+        self.format == Format::Native
+            && matches!(self.native_kind(), Some(NativeKind::Sdk))
+            && self
+                .capabilities
+                .iter()
+                .any(|capability| capability == targets::CAPABILITY)
+    }
+
     fn native_compatible(&self, kind: NativeKind) -> bool {
         if self.platform.is_none() || self.arch.is_none() {
             return false;
@@ -188,7 +198,9 @@ impl Release {
             return self.protocol_version == Some(VERSION)
                 && self.capabilities.iter().all(|capability| {
                     seen.insert(capability.as_str())
-                        && (if capability == ui::CAPABILITY {
+                        && (if capability == targets::CAPABILITY {
+                            true
+                        } else if capability == ui::CAPABILITY {
                             self.id.len() <= ui::MAX_ID_BYTES
                         } else {
                             self.publisher_method(capability)

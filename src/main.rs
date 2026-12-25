@@ -73,6 +73,7 @@ mod qa;
 mod query_files;
 mod recipes;
 mod review;
+mod run_targets;
 mod runs;
 mod runtime;
 mod save;
@@ -445,6 +446,11 @@ struct App {
     closing: Closing,
     search: search::Panel,
     run_editor: Option<runs::Editor>,
+    /// The plugins that provide run targets.
+    target_plugins: run_targets::plugins::Registry,
+    target_storage: run_targets::Storage,
+    /// The run targets of the project, with the values of this computer.
+    run_targets: Vec<run_targets::Target>,
     shift_tap: Option<Instant>,
     shift_down: bool,
     elastic: elasticsearch::Panel,
@@ -498,6 +504,7 @@ impl App {
         preferences_path: Option<PathBuf>,
     ) -> Self {
         let recent_path = workspace::recent_path();
+        let target_storage = run_targets::Storage::beside(preferences_path.as_deref());
         let preferences = preferences::Preferences::load(preferences_path.as_deref());
         let elastic_host = native_plugins::bundled(
             neruvik_plugin_host::BundledPlugin::elastic(),
@@ -617,6 +624,9 @@ impl App {
             pane_rects: Vec::new(),
             search: search::Panel::default(),
             run_editor: None,
+            target_plugins: run_targets::plugins::Registry::default(),
+            target_storage,
+            run_targets: Vec::new(),
             shift_tap: None,
             shift_down: false,
             elastic: elasticsearch::Panel::default(),
@@ -686,12 +696,23 @@ impl App {
                 &script
             }
         };
-        match runs::launch(workspace.root(), config, &self.variables(), ctx) {
+        match runs::launch(&self.launcher(workspace), config, &self.variables(), ctx) {
             Ok(job) => {
                 self.execution.start(Stream::Output, job, &config.name);
                 self.panels.show(Dock::Process(Stream::Output));
             }
             Err(error) => self.status = format!("{}: {error}", config.name),
+        }
+    }
+
+    /// What it takes to run programs of the project in its targets.
+    fn launcher(&self, workspace: &Workspace) -> run_targets::Launcher {
+        run_targets::Launcher {
+            root: workspace.root().to_path_buf(),
+            targets: self.run_targets.clone(),
+            plugins: self.target_plugins.plugins(),
+            secrets: self.target_storage.secrets.clone(),
+            typed: run_targets::Typed::new(),
         }
     }
 
@@ -709,7 +730,12 @@ impl App {
             directory: ".".into(),
             ..RunConfig::default()
         };
-        match runs::launch(&root, &config, &self.variables(), ctx) {
+        match runs::launch(
+            &run_targets::Launcher::local(&root),
+            &config,
+            &self.variables(),
+            ctx,
+        ) {
             Ok(job) => {
                 self.execution.start(Stream::Output, job, "");
                 self.panels.show(Dock::Process(Stream::Output));
@@ -961,6 +987,7 @@ impl App {
 
     fn close_requires_confirmation(&self) -> bool {
         self.tabs.iter().any(Document::dirty)
+            || self.runs_dirty()
             || self.single.as_ref().is_some_and(single::File::dirty)
             || self.tasks.running() > 0
     }
@@ -995,6 +1022,8 @@ impl eframe::App for App {
 impl App {
     /// Stop the extension host and the language servers.
     fn shutdown(&mut self) {
+        self.execution.end();
+        self.target_plugins.stop();
         self.elastic_host.stop();
         self.watch_host.stop();
         self.extensions.stop();
@@ -1060,7 +1089,6 @@ impl App {
         self.dialogs(ctx);
         self.editing_dialogs(ctx);
         self.project_search(ctx);
-        self.run_editor_window(ctx);
         self.shelves_window(ctx);
         self.proposal_window(ctx);
         self.trace_window(ctx);
@@ -1073,6 +1101,7 @@ impl App {
                 tools::Tool::Elasticsearch
                     | tools::Tool::Agent
                     | tools::Tool::Settings
+                    | tools::Tool::Runs
                     | tools::Tool::Compare
                     | tools::Tool::Diff
             )

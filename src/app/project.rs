@@ -216,6 +216,8 @@ impl App {
         self.reviews = review::Panel::default();
         self.http_host.close_project();
         self.framework_host.close_project();
+        self.target_plugins.close_project();
+        self.run_targets.clear();
         self.watch_host.close_project();
         self.watch = watch::Watch::default();
         self.http = http::Panel::default();
@@ -227,6 +229,20 @@ impl App {
         self.prune_tools();
     }
 
+    /// Whether files or run configurations have unsaved changes, which leaving the project would
+    /// lose. Then the status bar says so.
+    fn keeps_unsaved(&mut self, message: &str) -> bool {
+        let runs = self.runs_dirty();
+        if !runs && !self.tabs.iter().any(Document::dirty) {
+            return false;
+        }
+        if runs {
+            self.show_tool(crate::tools::Tool::Runs);
+        }
+        message.clone_into(&mut self.status);
+        true
+    }
+
     pub(crate) fn close_project(&mut self) {
         if self.workspace.is_none() {
             return;
@@ -235,8 +251,7 @@ impl App {
             self.status = t!("app.status.saving").into_owned();
             return;
         }
-        if self.tabs.iter().any(Document::dirty) {
-            self.status = t!("app.status.save_before_close").into_owned();
+        if self.keeps_unsaved(&t!("app.status.save_before_close")) {
             return;
         }
         self.persist_session();
@@ -259,6 +274,7 @@ impl App {
 
     fn configure_optional_integrations(&mut self, settings: &Settings) {
         let disabled = &settings.disabled_plugins;
+        self.target_plugins.configure(disabled);
         self.http_host.set_enabled(
             !disabled
                 .iter()
@@ -293,8 +309,7 @@ impl App {
             self.status = t!("app.status.saving").into_owned();
             return;
         }
-        if self.tabs.iter().any(Document::dirty) {
-            self.status = t!("app.status.save_before_switch").into_owned();
+        if self.keeps_unsaved(&t!("app.status.save_before_switch")) {
             return;
         }
         if self.tasks.running() > 0 {
@@ -340,6 +355,7 @@ impl App {
         let framework_probe = self.start_framework_discovery(&root, ctx);
         self.extensions = extension_host::Extensions::load(&root);
         let runs = runs::configurations(&root, &[], &settings);
+        self.run_targets = self.target_storage.load(&root, &settings.run_targets);
         let trust = trust::load(trust::path().as_deref(), &root);
         let mut opened = Workspace {
             project,

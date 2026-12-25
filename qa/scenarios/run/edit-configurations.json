@@ -1,0 +1,31 @@
+{
+  "name": "Add a configuration from a template, duplicate and delete it, and keep unsaved changes",
+  "feature": "run.tasks",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"--version\"}]}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"click": "New configuration"},
+    {"click": "Go"},
+    {"expect": {"visible": "go test ./..."}},
+    {"click": "More actions"},
+    {"click": "Duplicate"},
+    {"expect": {"visible": "Go 2 (local)"}},
+    {"click": "More actions"},
+    {"click": "Delete"},
+    {"expect": {"hidden": "Go 2 (local)"}},
+    {"click": "Go (local)"},
+    {"keys": "Mod+W"},
+    {"expect": {"visible": "Unsaved run configurations"}},
+    {"click": "Cancel"},
+    {"expect": {"visible": "Go (local)"}},
+    {"click": "Save"},
+    {"expect": {"hidden": "Unsaved changes", "status_contains": "Run configurations saved"}},
+    {"keys": "Mod+W"},
+    {"expect": {"hidden": "Go (local)"}}
+  ]
+}

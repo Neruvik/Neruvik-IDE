@@ -10,6 +10,7 @@
 //! ```
 
 pub mod runtime;
+pub mod targets;
 mod views;
 
 pub use views::{EventError, Views};

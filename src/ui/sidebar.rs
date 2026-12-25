@@ -512,6 +512,7 @@ impl App {
         self.marketplace_panel(ui);
         ui.separator();
         self.watch_status(ui);
+        self.target_plugins_ui(ui);
         let Some(workspace) = &mut self.workspace else {
             ui.label(t!("sidebar.plugins.open_folder"));
             return;
@@ -579,6 +580,24 @@ impl App {
             self.servers_changed();
         }
         self.extension_panel(ui);
+    }
+}
+
+impl App {
+    /// The bundled plugins with run targets, each with a switch for this project.
+    fn target_plugins_ui(&mut self, ui: &mut Ui) {
+        if self.workspace.is_none() {
+            return;
+        }
+        let mut switched = None;
+        for (id, name, mut enabled) in self.target_plugins.bundled() {
+            if ui.checkbox(&mut enabled, name).changed() {
+                switched = Some((id.to_owned(), enabled));
+            }
+        }
+        if let Some((id, enabled)) = switched {
+            self.set_target_plugin(&id, enabled);
+        }
     }
 }
 

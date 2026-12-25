@@ -1,0 +1,26 @@
+{
+  "name": "A target whose kind cannot be used shows its values, and one that runs through a missing target can be repaired",
+  "feature": "run.targets",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"--version\"}],\"run_targets\":[{\"id\":\"old1\",\"name\":\"old\",\"plugin\":\"example.run-target\",\"kind\":\"absent\",\"kind_name\":\"Absent\",\"settings\":{\"image\":\"php:8\"}},{\"id\":\"near1\",\"name\":\"near\",\"plugin\":\"example.run-target\",\"kind\":\"wrapper\",\"kind_name\":\"Example\",\"settings\":{},\"paths\":[{\"project\":\".\",\"target\":\"/mapped\"}]},{\"id\":\"far1\",\"name\":\"far\",\"plugin\":\"example.run-target\",\"kind\":\"relay\",\"kind_name\":\"Relay\",\"settings\":{\"through\":\"gone\"}}]}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"click": "old (Absent)"},
+    {"expect": {"visible": "Another system. Configurations of this target will not run.", "timeout_ms": 20000}},
+    {"expect": {"visible": "image"}},
+    {"expect": {"visible": "php:8"}},
+    {"click": "far (Relay)"},
+    {"expect": {"visible": "The run target no longer exists", "timeout_ms": 20000}},
+    {"expect": {"visible": "far: failed"}},
+    {"click": "Run through"},
+    {"keys": "Mod+A"},
+    {"type": "near1"},
+    {"expect": {"visible": "near: not checked", "timeout_ms": 20000}},
+    {"click": "Check connection"},
+    {"expect": {"visible": "far: ready", "timeout_ms": 20000}}
+  ]
+}

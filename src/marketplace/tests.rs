@@ -143,6 +143,31 @@ pub(crate) fn seed_database_ui(profile: &Path, kind: neruvik_database::Kind) -> 
         .map(drop)
 }
 
+/// Subscribes to a catalog that offers the example plugin with run targets.
+pub(crate) fn seed_run_targets_ui(profile: &Path) -> Result<(), String> {
+    use super::store::io_error;
+    let workers = std::env::var_os("NERUVIK_QA_TARGETS_PLUGIN_DIR")
+        .ok_or("Set NERUVIK_QA_TARGETS_PLUGIN_DIR as docs/qa/README.md says")?;
+    let name = format!("neruvik-example-target{}", std::env::consts::EXE_SUFFIX);
+    let binary = fs::read(PathBuf::from(workers).join(name)).map_err(io_error)?;
+    let release = Release {
+        id: "example.run-target".into(),
+        name: "Example targets".into(),
+        summary: "Runs programs in a small wrapper".into(),
+        capabilities: vec![neruvik_plugin_api::targets::CAPABILITY.into()],
+        ..sdk_release(&binary)
+    };
+    let db = profile.join("marketplace/catalog.sqlite3");
+    let store = Store::open(&db)?;
+    let directory = db.parent().expect("marketplace path");
+    let key = signer(1);
+    fs::write(directory.join(&release.artifact), binary).map_err(io_error)?;
+    write_catalog(directory, &key, &catalog(1, release))?;
+    store
+        .subscribe(&source(directory, "QA fixture", &key))
+        .map(drop)
+}
+
 fn sdk_release(binary: &[u8]) -> Release {
     Release {
         id: "example.echo".into(),

@@ -1,6 +1,6 @@
 pub(super) mod languages;
 
-use neruvik_plugin_api::Permission;
+use neruvik_plugin_api::{Identity, Permission};
 use neruvik_plugin_host::{BundledPlugin, Host, ManifestError};
 
 pub(super) fn bundled(plugin: BundledPlugin, enabled: bool) -> Host {
@@ -46,6 +46,57 @@ pub(super) fn framework_registration() -> BundledPlugin {
 pub(super) fn watch_registration() -> BundledPlugin {
     BundledPlugin::new(neruvik_watch::PLUGIN, neruvik_watch::identity())
         .with_permissions(&[Permission::WorkspaceRead])
+}
+
+/// A plugin of this distribution that provides run targets.
+pub(super) struct TargetPlugin {
+    pub id: String,
+    /// The name in the list of plugins, and in messages when the plugin cannot say its own.
+    pub name: &'static str,
+    pub host: Host,
+}
+
+/// The run target plugins that Neruvik ships: basename, ID and name. This list is the only place
+/// that knows them.
+const TARGETS: &[(&str, &str, &str)] = &[];
+
+/// The example of the SDK, for tests and QA. It is in no package.
+const EXAMPLE_TARGET: (&str, &str, &str) = (
+    "neruvik-example-target",
+    "example.run-target",
+    "Example targets",
+);
+
+/// The registered run target plugins with their hosts.
+pub(super) fn targets() -> Vec<TargetPlugin> {
+    // Release builds, which people use, do not look at the variable.
+    let directory = if cfg!(any(test, debug_assertions)) {
+        std::env::var_os("NERUVIK_QA_TARGETS_PLUGIN_DIR").map(std::path::PathBuf::from)
+    } else {
+        None
+    };
+    let example = directory.is_some().then_some(&EXAMPLE_TARGET);
+    TARGETS
+        .iter()
+        .chain(example)
+        .map(|&(basename, id, name)| {
+            let identity = Identity {
+                id: id.into(),
+                protocol_version: neruvik_plugin_api::VERSION,
+                capabilities: vec![neruvik_plugin_api::targets::CAPABILITY.into()],
+            };
+            let registration = BundledPlugin::new(basename, identity);
+            let host = match &directory {
+                Some(directory) => Host::installed_bundled_at(registration, directory.clone()),
+                None => bundled(registration, true),
+            };
+            TargetPlugin {
+                id: id.into(),
+                name,
+                host,
+            }
+        })
+        .collect()
 }
 
 pub(super) fn manifest_error(error: ManifestError) -> String {

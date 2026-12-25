@@ -1,0 +1,159 @@
+//! Run targets: named places of a project in which its configurations run.
+//!
+//! Only this computer is built in. Every other kind comes from a plugin with the capability
+//! `neruvik.run-targets.v1`, which describes the settings of a target and answers with commands.
+//! [`engine`] turns a program into the command to run on this computer, for run configurations,
+//! the fix loop and anything else that starts programs of the project.
+
+pub(crate) mod engine;
+pub(crate) mod plugins;
+pub(crate) mod process;
+pub(crate) mod session;
+mod storage;
+
+pub(crate) use storage::{Secrets, Storage};
+
+use crate::workspace::{Prepared, Step, Work};
+use engine::{Engine, Failure, Host, Invocation};
+use neruvik_plugin_api::targets::PathPair;
+use plugins::Plugins;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// A target as the project's configuration has it. Values of one computer and secrets are never
+/// here; what this version does not know is kept.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub(crate) struct Saved {
+    pub id: String,
+    pub name: String,
+    pub plugin: String,
+    pub kind: String,
+    /// Shown when the plugin is not there.
+    pub kind_name: String,
+    pub settings: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<PathPair>,
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, serde_json::Value>,
+}
+
+/// What this computer knows about a target.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub(crate) struct Local {
+    pub values: BTreeMap<String, String>,
+    /// The fields with a secret in the credential store.
+    pub secrets: BTreeSet<String>,
+}
+
+/// A target with the values that only this computer has.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Target {
+    pub saved: Saved,
+    pub local: Local,
+}
+
+impl Target {
+    /// The values of all fields that are not secret. Those of this computer come first.
+    pub(crate) fn settings(&self) -> BTreeMap<String, String> {
+        let mut settings = self.saved.settings.clone();
+        settings.extend(self.local.values.clone());
+        settings.retain(|field, _| !self.local.secrets.contains(field));
+        settings
+    }
+}
+
+/// Tells work on other threads to end. It stays set.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub(crate) fn set(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Everything needed to run a program in a target, for a thread of its own.
+#[derive(Clone)]
+pub(crate) struct Launcher {
+    pub root: PathBuf,
+    pub targets: Vec<Target>,
+    pub plugins: Plugins,
+    pub secrets: Secrets,
+    /// Secrets typed in the editor and not saved yet, by target and field.
+    pub typed: Typed,
+}
+
+pub(crate) type Typed = BTreeMap<(String, String), String>;
+
+impl Launcher {
+    /// For programs that only run on this computer.
+    pub(crate) fn local(root: &std::path::Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            targets: Vec::new(),
+            plugins: Plugins::default(),
+            secrets: Secrets::default(),
+            typed: Typed::new(),
+        }
+    }
+
+    /// Why a target cannot be used, as far as this is known without asking its plugin.
+    pub(crate) fn problem(&self, id: &str) -> Option<String> {
+        let Some(target) = self.targets.iter().find(|target| target.saved.id == id) else {
+            return Some(t!("targets.error.missing").into_owned());
+        };
+        let problem = self.plugins.problem(&target.saved)?;
+        Some(format!("{}: {problem}", target.saved.name))
+    }
+
+    /// The engine for work that may start what the target needs, or only looks.
+    pub(crate) fn engine<'a>(&'a self, host: &'a dyn Host, effects: bool) -> Engine<'a> {
+        Engine::new(&self.root, &self.targets, host, effects)
+    }
+
+    /// The host that asks the real plugins and starts real programs.
+    pub(crate) fn host(&self, cancel: Cancel) -> plugins::Real {
+        plugins::Real::new(self, cancel)
+    }
+
+    /// The step of a job that runs a program in a target. The plugins are asked, and what they
+    /// need is run, on the thread of the job.
+    pub(crate) fn step(&self, id: &str, invocation: Invocation) -> Step {
+        let (launcher, id) = (self.clone(), id.to_owned());
+        Step {
+            label: None,
+            work: Work::Prepare(Box::new(move |cancel| {
+                let host = launcher.host(cancel.clone());
+                let ready = launcher.engine(&host, true).prepare(&id, &invocation)?;
+                let target = launcher.targets.iter().find(|target| target.saved.id == id);
+                Ok(Prepared {
+                    target: target.map_or_else(String::new, |target| target.saved.name.clone()),
+                    label: crate::runs::command_line(&ready.display),
+                    command: ready.command,
+                    stops: ready.stops,
+                })
+            })),
+        }
+    }
+}
+
+impl From<Failure> for crate::workspace::JobResult {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Stopped => Self::Stopped,
+            Failure::Failed { .. } => Self::NotStarted(failure.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

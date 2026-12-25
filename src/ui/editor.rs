@@ -81,6 +81,7 @@ impl App {
                 });
             }
             Some(tools::Tool::Settings) => self.settings_view(ui, ctx),
+            Some(tools::Tool::Runs) if self.run_editor.is_some() => self.runs_ui(ui, ctx),
             Some(tools::Tool::HttpHistory) => self.http_history_ui(ui, ctx),
             Some(tools::Tool::Compare) => self.compare_ui(ui, ctx),
             Some(tools::Tool::Diff) if self.git.diff.is_some() => self.diff_ui(ui, ctx),
@@ -1153,7 +1154,9 @@ impl App {
                 (true, false) => TabState::Beside,
                 (false, _) => TabState::Behind,
             };
-            let out = tool_tab(ui, self.icon_atlas.as_ref(), tool, &title, state);
+            let dirty = tool == tools::Tool::Runs && self.runs_dirty();
+            let label = (title.as_str(), dirty);
+            let out = tool_tab(ui, self.icon_atlas.as_ref(), tool, label, state);
             let place = tool_tab_rect_id(tool);
             ui.data_mut(|data| data.insert_temp(place, out.rect));
             match out.click {
@@ -1967,6 +1970,8 @@ enum TabGlyph {
     File(crate::file_kind::FileKind),
     /// The gear of the settings.
     Gear,
+    /// The green triangle of the run configurations.
+    Play,
     /// Nothing: the name starts at the tab's edge.
     None,
 }
@@ -1976,7 +1981,7 @@ impl TabGlyph {
     fn inset(&self) -> f32 {
         match self {
             Self::File(_) => 44.0,
-            Self::Gear => 34.0,
+            Self::Gear | Self::Play => 34.0,
             Self::None => 14.0,
         }
     }
@@ -2073,6 +2078,10 @@ fn closable_tab(
             0.9,
             if *active { pal().accent } else { pal().muted },
         ),
+        TabGlyph::Play => {
+            let center = egui::pos2(open_rect.left() + 21.0, open_rect.center().y);
+            chrome::paint_play(ui, center, 0.8, pal().green);
+        }
         TabGlyph::None => {}
     }
     paint_clipped(ui, open_rect, inset, label, FontId::proportional(13.0), ink);
@@ -2178,7 +2187,7 @@ fn tool_tab(
     ui: &mut Ui,
     atlas: Option<&egui::TextureHandle>,
     tool: tools::Tool,
-    title: &str,
+    (title, dirty): (&str, bool),
     state: TabState,
 ) -> TabOut {
     let hit = closable_tab(
@@ -2187,14 +2196,14 @@ fn tool_tab(
         ui.scope_id().with(("tool-tab", tool.id())),
         &TabLook {
             label: title,
-            glyph: if tool == tools::Tool::Settings {
-                TabGlyph::Gear
-            } else {
-                TabGlyph::None
+            glyph: match tool {
+                tools::Tool::Settings => TabGlyph::Gear,
+                tools::Tool::Runs => TabGlyph::Play,
+                _ => TabGlyph::None,
             },
             tooltip: title.to_string(),
             state,
-            dirty: false,
+            dirty,
         },
     );
     let mut picked = None;

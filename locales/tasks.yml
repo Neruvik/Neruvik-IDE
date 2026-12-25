@@ -366,20 +366,17 @@ runs.status.saved:
   en: "Run configurations saved"
   pl: "Zapisano konfiguracje uruchamiania"
 runs.editor.add_hint:
-  en: "Add a configuration with the New… button"
-  pl: "Dodaj konfigurację przyciskiem Nowa…"
+  en: "Add a configuration with the + button"
+  pl: "Dodaj konfigurację przyciskiem +"
 runs.editor.caption:
   en: "CONFIGURATIONS"
-  pl: "LISTA KONFIGURACJI"
+  pl: "KONFIGURACJE"
 runs.editor.unnamed:
   en: "(unnamed)"
   pl: "(bez nazwy)"
 runs.editor.empty:
   en: "No configurations"
   pl: "Brak konfiguracji"
-runs.editor.new:
-  en: "New…"
-  pl: "Nowa…"
 runs.editor.duplicate:
   en: "Duplicate"
   pl: "Duplikuj"
@@ -389,9 +386,6 @@ runs.editor.delete:
 runs.editor.unsaved:
   en: "Unsaved changes"
   pl: "Niezapisane zmiany"
-runs.editor.saved_in:
-  en: "Saved in .neruvik/config.json"
-  pl: "Zapis w .neruvik/config.json"
 runs.editor.discard:
   en: "Discard Changes"
   pl: "Odrzuć zmiany"
@@ -399,8 +393,8 @@ runs.form.name:
   en: "Name"
   pl: "Nazwa"
 runs.form.program:
-  en: "Program or Interpreter"
-  pl: "Program lub interpreter"
+  en: "Program"
+  pl: "Program"
 runs.form.args:
   en: "Arguments"
   pl: "Argumenty"
@@ -408,8 +402,8 @@ runs.form.directory:
   en: "Working Directory"
   pl: "Katalog roboczy"
 runs.form.variables:
-  en: "Environment Variables"
-  pl: "Zmienne środowiskowe"
+  en: "Variables"
+  pl: "Zmienne"
 runs.form.variables.hint:
   en: "NAME=value"
   pl: "NAZWA=wartość"
@@ -421,7 +415,7 @@ runs.form.before:
   pl: "Przed uruchomieniem"
 runs.form.no_make_target:
   en: "No Make target"
-  pl: "Brak celu Make"
+  pl: "Bez celu Make"
 runs.form.missing_target:
   en: "Target %{target} is missing from the Makefile"
   pl: "Brak celu %{target} w Makefile"

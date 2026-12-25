@@ -58,9 +58,10 @@ jobs:
         run: |
           cargo build --locked --all-targets -p neruvik
           cargo build --locked --all-targets -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
-          cargo build --locked -p neruvik-plugin-sdk --example counter
+          cargo build --locked -p neruvik-plugin-sdk --example counter --example run-target
           sh scripts/stage-elastic-plugin.sh target/debug
           sh scripts/stage-optional-plugins.sh target/debug
+          sh scripts/stage-example-target.sh target/debug
       - name: Headless scenarios, three runs
         shell: bash
         run: |
@@ -71,6 +72,7 @@ jobs:
               NERUVIK_QA_HTTP_PLUGIN_DIR="$PWD/target/debug" \
               NERUVIK_QA_FRAMEWORK_PLUGIN_DIR="$PWD/target/debug" \
               NERUVIK_QA_WATCH_PLUGIN_DIR="$PWD/target/debug" \
+              NERUVIK_QA_TARGETS_PLUGIN_DIR="$PWD/target/debug" \
               NERUVIK_QA_REPORT="qa-out/headless-$run.json" \
               cargo test --locked --bin neruvik qa_scenarios || true
           done

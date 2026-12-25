@@ -1,0 +1,19 @@
+{
+  "name": "A configuration runs in its target, and the editor shows the command",
+  "feature": "run.targets",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"config --file qa.ini qa.name\",\"target\":\"box1\"}],\"run_targets\":[{\"id\":\"box1\",\"name\":\"box\",\"plugin\":\"example.run-target\",\"kind\":\"wrapper\",\"kind_name\":\"Example\",\"settings\":{\"profile\":\"default\"}}]}",
+    "qa.ini": "[qa]\n\tname = configured\n"
+  },
+  "modes": ["headless"],
+  "notes": "The target comes from the SDK example in crates/plugin-sdk/examples/run-target.rs.",
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"expect": {"visible": "wrapper run git config --file qa.ini qa.name", "timeout_ms": 20000}},
+    {"click": "Run"},
+    {"expect": {"visible": "› wrapper run git config --file qa.ini qa.name", "timeout_ms": 20000}},
+    {"expect": {"visible": "configured", "timeout_ms": 20000}}
+  ]
+}
