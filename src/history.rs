@@ -863,11 +863,15 @@ impl App {
         let mut menu = None;
         let busy = self.git_blocked();
         let head_line = &self.git.history_head_line;
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt("git-history")
-            .auto_shrink([false, false])
-            .show_rows(ui, ROW, rows.len() + usize::from(more), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
+            .auto_shrink([false, false]);
+        crate::chrome::show_rows(
+            ui,
+            area,
+            ROW,
+            rows.len() + usize::from(more),
+            |ui, range| {
                 for index in range {
                     let Some(row) = rows.get(index) else {
                         ui.allocate_ui(egui::vec2(ui.available_width(), ROW), |ui| {
@@ -905,7 +909,8 @@ impl App {
                         }
                     });
                 }
-            });
+            },
+        );
         if let Some((hash, choice)) = menu {
             self.apply_commit_menu(&hash, choice, ctx);
         }

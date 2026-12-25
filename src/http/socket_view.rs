@@ -154,16 +154,15 @@ impl App {
                 .inner_margin(egui::Margin::symmetric(16, 4))
                 .show(ui, |ui| ui.label(text));
         }
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt("http-socket-messages")
             .auto_shrink([false, false])
-            .stick_to_bottom(view.is_live())
-            .show_rows(ui, ROW, view.items.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for item in view.items.range(range) {
-                    message_row(ui, item);
-                }
-            });
+            .stick_to_bottom(view.is_live());
+        crate::chrome::show_rows(ui, area, ROW, view.items.len(), |ui, range| {
+            for item in view.items.range(range) {
+                message_row(ui, item);
+            }
+        });
     }
 
     /// The field and the Send button at the bottom. A disconnected session cannot send.

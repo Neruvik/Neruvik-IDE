@@ -609,34 +609,32 @@ impl App {
         let json = content_type(&parsed.headers).is_none_or(|kind| kind.contains("json"));
         let lines: Vec<&str> = parsed.body.lines().collect();
         let row = ui.fonts_mut(|fonts| fonts.row_height(&mono(size)));
-        egui::ScrollArea::both()
+        let area = egui::ScrollArea::both()
             .id_salt("http-response-body")
             .min_scrolled_height(0.0)
-            .auto_shrink([false, false])
-            .show_rows(ui, row, lines.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.add_space(0.0);
-                for (at, line) in range.clone().zip(&lines[range]) {
-                    let job = if json {
-                        json_line(line, size)
-                    } else {
-                        plain_line(line, size)
-                    };
-                    // The errors of a GraphQL response stand out on a band the width of the view.
-                    let band = errors
-                        .is_some_and(|errors| errors.lines.contains(&at))
-                        .then(|| ui.painter().add(egui::Shape::Noop));
-                    let label = ui.add(egui::Label::new(job).extend());
-                    if let Some(band) = band {
-                        let clip = ui.clip_rect();
-                        let rect =
-                            egui::Rect::from_x_y_ranges(clip.x_range(), label.rect.y_range());
-                        let fill = pal().error.gamma_multiply(0.18);
-                        ui.painter()
-                            .set(band, egui::Shape::rect_filled(rect, 0.0, fill));
-                    }
+            .auto_shrink([false, false]);
+        crate::chrome::show_rows(ui, area, row, lines.len(), |ui, range| {
+            ui.add_space(0.0);
+            for (at, line) in range.clone().zip(&lines[range]) {
+                let job = if json {
+                    json_line(line, size)
+                } else {
+                    plain_line(line, size)
+                };
+                // The errors of a GraphQL response stand out on a band the width of the view.
+                let band = errors
+                    .is_some_and(|errors| errors.lines.contains(&at))
+                    .then(|| ui.painter().add(egui::Shape::Noop));
+                let label = ui.add(egui::Label::new(job).extend());
+                if let Some(band) = band {
+                    let clip = ui.clip_rect();
+                    let rect = egui::Rect::from_x_y_ranges(clip.x_range(), label.rect.y_range());
+                    let fill = pal().error.gamma_multiply(0.18);
+                    ui.painter()
+                        .set(band, egui::Shape::rect_filled(rect, 0.0, fill));
                 }
-            });
+            }
+        });
     }
 }
 

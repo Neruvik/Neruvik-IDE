@@ -360,40 +360,39 @@ impl App {
         let remote_label = self.git.branch_tab.remote_label();
         let tab = &self.git.branch_tab;
         let busy = self.git.busy() || self.git.blocked();
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt("branch-list")
-            .auto_shrink([false, false])
-            .show_rows(ui, ROW, items.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for item in &items[range] {
-                    match item {
-                        Item::Header(kind, count) => {
-                            let open = tab.open.contains(kind) || !tab.filter.trim().is_empty();
-                            let title = match kind {
-                                Kind::Local => t!("git.branches.section.local").into_owned(),
-                                Kind::Remote => remote_label.clone(),
-                                Kind::Tag => t!("git.branches.section.tags").into_owned(),
-                            };
-                            if header(ui, &title, *count, open) {
-                                clicks.push(Click::Toggle(*kind));
-                            }
-                        }
-                        Item::Row(index) => {
-                            let branch = &tab.list[*index];
-                            let selected = tab.selected.as_ref().is_some_and(|(kind, name)| {
-                                *kind == branch.kind && *name == branch.name
-                            });
-                            let response = branch_row(ui, branch, selected);
-                            if response.clicked() {
-                                clicks.push(Click::Select(branch.kind, branch.name.clone()));
-                            }
-                            response.context_menu(|ui| {
-                                branch_menu(ui, branch, busy, clicks);
-                            });
+            .auto_shrink([false, false]);
+        crate::chrome::show_rows(ui, area, ROW, items.len(), |ui, range| {
+            for item in &items[range] {
+                match item {
+                    Item::Header(kind, count) => {
+                        let open = tab.open.contains(kind) || !tab.filter.trim().is_empty();
+                        let title = match kind {
+                            Kind::Local => t!("git.branches.section.local").into_owned(),
+                            Kind::Remote => remote_label.clone(),
+                            Kind::Tag => t!("git.branches.section.tags").into_owned(),
+                        };
+                        if header(ui, &title, *count, open) {
+                            clicks.push(Click::Toggle(*kind));
                         }
                     }
+                    Item::Row(index) => {
+                        let branch = &tab.list[*index];
+                        let selected = tab.selected.as_ref().is_some_and(|(kind, name)| {
+                            *kind == branch.kind && *name == branch.name
+                        });
+                        let response = branch_row(ui, branch, selected);
+                        if response.clicked() {
+                            clicks.push(Click::Select(branch.kind, branch.name.clone()));
+                        }
+                        response.context_menu(|ui| {
+                            branch_menu(ui, branch, busy, clicks);
+                        });
+                    }
                 }
-            });
+            }
+        });
     }
 
     // --- The selected branch -------------------------------------------------------------------
@@ -1325,11 +1324,15 @@ fn column(ui: &mut Ui, side: &Side<'_>, now: i64, index: usize) {
         return;
     }
     let more = total.saturating_sub(lines.len());
-    egui::ScrollArea::vertical()
+    let area = egui::ScrollArea::vertical()
         .id_salt(("branch-commits", index))
-        .auto_shrink([false, false])
-        .show_rows(ui, ROW, lines.len() + usize::from(more > 0), |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
+        .auto_shrink([false, false]);
+    crate::chrome::show_rows(
+        ui,
+        area,
+        ROW,
+        lines.len() + usize::from(more > 0),
+        |ui, range| {
             for row in range {
                 if let Some(line) = lines.get(row) {
                     commit_line(ui, line, now);
@@ -1348,7 +1351,8 @@ fn column(ui: &mut Ui, side: &Side<'_>, now: i64, index: usize) {
                     pal().muted,
                 );
             }
-        });
+        },
+    );
 }
 
 fn commit_line(ui: &mut Ui, line: &branches::Line, now: i64) {
@@ -1402,59 +1406,58 @@ fn file_list(ui: &mut Ui, result: &Comparison, clicks: &mut Vec<Click>) {
         note(ui, &t!("git.branches.no_files"));
         return;
     }
-    egui::ScrollArea::vertical()
+    let area = egui::ScrollArea::vertical()
         .id_salt("branch-files")
-        .auto_shrink([false, false])
-        .show_rows(ui, ROW, result.files.files.len(), |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for change in &result.files.files[range] {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-                if response.hovered() {
-                    ui.painter().rect_filled(rect, 0.0, pal().hover);
-                }
-                let y = rect.center().y;
-                let mark = change.mark.to_string();
-                let letter = ui.painter().layout_no_wrap(
-                    mark,
-                    FontId::monospace(11.0),
-                    super::mark_color(change.mark),
-                );
-                ui.painter().galley(
-                    pos2(rect.left() + 16.0, y - letter.size().y / 2.0),
-                    letter,
-                    pal().ink,
-                );
-                let mut right = rect.right() - 12.0;
-                if let Some((added, removed)) = result.files.stats.get(&change.path) {
-                    for (text, color) in [
-                        (format!("\u{2212}{removed}"), pal().error),
-                        (format!("+{added}"), pal().green),
-                    ] {
-                        let galley =
-                            ui.painter()
-                                .layout_no_wrap(text, FontId::proportional(11.5), color);
-                        right -= galley.size().x;
+        .auto_shrink([false, false]);
+    crate::chrome::show_rows(ui, area, ROW, result.files.files.len(), |ui, range| {
+        for change in &result.files.files[range] {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+            if response.hovered() {
+                ui.painter().rect_filled(rect, 0.0, pal().hover);
+            }
+            let y = rect.center().y;
+            let mark = change.mark.to_string();
+            let letter = ui.painter().layout_no_wrap(
+                mark,
+                FontId::monospace(11.0),
+                super::mark_color(change.mark),
+            );
+            ui.painter().galley(
+                pos2(rect.left() + 16.0, y - letter.size().y / 2.0),
+                letter,
+                pal().ink,
+            );
+            let mut right = rect.right() - 12.0;
+            if let Some((added, removed)) = result.files.stats.get(&change.path) {
+                for (text, color) in [
+                    (format!("\u{2212}{removed}"), pal().error),
+                    (format!("+{added}"), pal().green),
+                ] {
+                    let galley =
                         ui.painter()
-                            .galley(pos2(right, y - galley.size().y / 2.0), galley, color);
-                        right -= 8.0;
-                    }
-                }
-                let path = change.path.to_string_lossy();
-                let galley = clipped(
-                    ui,
-                    &path,
-                    FontId::proportional(12.5),
-                    pal().ink,
-                    right - rect.left() - 42.0,
-                );
-                paint_text(ui, galley, rect.left() + 36.0, y);
-                let response = response.on_hover_text(path.as_ref());
-                if response.clicked() {
-                    clicks.push(Click::Open(change.clone()));
+                            .layout_no_wrap(text, FontId::proportional(11.5), color);
+                    right -= galley.size().x;
+                    ui.painter()
+                        .galley(pos2(right, y - galley.size().y / 2.0), galley, color);
+                    right -= 8.0;
                 }
             }
-        });
+            let path = change.path.to_string_lossy();
+            let galley = clipped(
+                ui,
+                &path,
+                FontId::proportional(12.5),
+                pal().ink,
+                right - rect.left() - 42.0,
+            );
+            paint_text(ui, galley, rect.left() + 36.0, y);
+            let response = response.on_hover_text(path.as_ref());
+            if response.clicked() {
+                clicks.push(Click::Open(change.clone()));
+            }
+        }
+    });
 }
 
 // --- The questions -----------------------------------------------------------------------------

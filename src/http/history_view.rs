@@ -628,26 +628,25 @@ fn entry_list(
         });
         return;
     }
-    egui::ScrollArea::vertical()
+    let area = egui::ScrollArea::vertical()
         .id_salt("http-history-rows")
-        .auto_shrink([false, false])
-        .show_rows(ui, ROW, lines.len(), |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for line in &lines[range] {
-                match line {
-                    Line::Day(label) => day_row(ui, label),
-                    Line::Entry(entry) => {
-                        entry_row(
-                            ui,
-                            entry,
-                            view.checked.contains(&entry.path),
-                            selected,
-                            action,
-                        );
-                    }
+        .auto_shrink([false, false]);
+    crate::chrome::show_rows(ui, area, ROW, lines.len(), |ui, range| {
+        for line in &lines[range] {
+            match line {
+                Line::Day(label) => day_row(ui, label),
+                Line::Entry(entry) => {
+                    entry_row(
+                        ui,
+                        entry,
+                        view.checked.contains(&entry.path),
+                        selected,
+                        action,
+                    );
                 }
             }
-        });
+        }
+    });
 }
 
 fn columns_at(width: f32) -> [f32; 5] {
@@ -984,15 +983,20 @@ fn message_list(ui: &mut Ui, detail: &Detail) {
             .show(ui, |ui| ui.label(text));
         return;
     }
-    egui::ScrollArea::vertical()
+    let area = egui::ScrollArea::vertical()
         .id_salt("http-history-messages")
-        .auto_shrink([false, false])
-        .show_rows(ui, socket_view::ROW, detail.messages.len(), |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
+        .auto_shrink([false, false]);
+    crate::chrome::show_rows(
+        ui,
+        area,
+        socket_view::ROW,
+        detail.messages.len(),
+        |ui, range| {
             for message in &detail.messages[range] {
                 socket_view::message_row(ui, &message.item());
             }
-        });
+        },
+    );
 }
 
 fn tabs(ui: &mut Ui, view: &mut View, protocol: Protocol) {

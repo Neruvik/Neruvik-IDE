@@ -836,6 +836,23 @@ fn edge_areas(ctx: &Context) {
     }
 }
 
+/// The rows of a long list, of which only the ones in sight are laid out. They follow each other
+/// without a gap: `ScrollArea::show_rows` counts the rows that fit with the spacing `ui` has when
+/// it is called, so a list that drops the spacing only inside would leave the end of the view
+/// empty.
+pub fn show_rows<R>(
+    ui: &mut Ui,
+    area: egui::ScrollArea,
+    height: f32,
+    count: usize,
+    add_rows: impl FnOnce(&mut Ui, std::ops::Range<usize>) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    let spacing = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+    let output = area.show_rows(ui, height, count, add_rows);
+    ui.spacing_mut().item_spacing.y = spacing;
+    output
+}
+
 pub fn paint_clipped(
     ui: &Ui,
     rect: egui::Rect,

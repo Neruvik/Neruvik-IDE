@@ -181,16 +181,15 @@ impl App {
                 .inner_margin(egui::Margin::symmetric(16, 4))
                 .show(ui, |ui| ui.label(text));
         }
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt("http-stream-events")
             .auto_shrink([false, false])
-            .stick_to_bottom(view.is_open())
-            .show_rows(ui, ROW, view.events.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for received in view.events.range(range) {
-                    event_row(ui, received);
-                }
-            });
+            .stick_to_bottom(view.is_open());
+        crate::chrome::show_rows(ui, area, ROW, view.events.len(), |ui, range| {
+            for received in view.events.range(range) {
+                event_row(ui, received);
+            }
+        });
     }
 }
 
