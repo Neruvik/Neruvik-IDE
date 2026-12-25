@@ -1,16 +1,21 @@
 //! The HTTP panel on the right, in the place of the agent: the requests of the open file, its
 //! variables, the secrets and the OAuth tokens.
 
-use super::{Scope, Source, is_http_file, summaries, ui::Vars};
+use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
 use crate::{App, Color32, Frame, PathBuf, RichText, Ui, language, pal};
-use egui::{FontId, Rect, Sense, Stroke, vec2};
+use egui::{FontId, Rect, Response, Sense, Stroke, vec2};
 
-/// What the links at the foot of the panel do.
+/// The height of the buttons at the head and the foot of the panel.
+const BUTTON: f32 = 26.0;
+
+/// The room at the right end of a variable for its lock or its ✕.
+const MARK: f32 = 24.0;
+
+/// What the buttons at the foot of the panel do.
 #[derive(Clone, Copy)]
 enum Footer {
     NewFile,
     Import,
-    History,
 }
 
 /// A section's header: the arrow, the title and something muted on the right. Returns
@@ -29,20 +34,20 @@ pub(super) fn section_header(ui: &mut Ui, folded: &mut bool, title: &str, right:
         FontId::proportional(10.0),
         pal().muted,
     );
-    painter.text(
+    let shown = painter.text(
         egui::pos2(rect.left() + 18.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         title,
         FontId::proportional(11.0),
         pal().muted,
     );
-    painter.text(
+    let room = rect.right() - 6.0 - shown.right() - 8.0;
+    let right_text = cut(ui, right, room, FontId::proportional(11.0), pal().muted);
+    let at = egui::Align2::RIGHT_CENTER.anchor_size(
         egui::pos2(rect.right() - 6.0, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        right,
-        FontId::proportional(11.0),
-        pal().muted,
+        right_text.size(),
     );
+    ui.painter().galley(at.min, right_text, pal().muted);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{title} {right}"))
     });
@@ -68,6 +73,81 @@ fn method_color(method: &str) -> Color32 {
         "PUT" | "PATCH" => pal().amber,
         _ => pal().purple,
     }
+}
+
+/// `text` on one line, ending in `…` when it is wider than `width`.
+fn cut(
+    ui: &Ui,
+    text: &str,
+    width: f32,
+    font: FontId,
+    color: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    ui.painter().layout_job(job)
+}
+
+/// Paints `text` in the row `rect`, from `left` and at most `width` wide; whether it was cut.
+fn cell(ui: &Ui, rect: Rect, (left, width): (f32, f32), text: (&str, FontId, Color32)) -> bool {
+    let (text, font, color) = text;
+    let galley = cut(ui, text, width, font, color);
+    let elided = galley.elided;
+    let at = egui::pos2(left, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, color);
+    elided
+}
+
+/// How wide the names of the variables are in a row this wide: as wide as the longest one, but
+/// the values keep about half of the row.
+fn name_width(longest: f32, row: f32) -> f32 {
+    longest.min((row - 10.0 - MARK) * 0.5).max(0.0)
+}
+
+fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
+    ui.painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER)
+        .size()
+        .x
+}
+
+/// A button this wide; its text ends in `…` when it does not fit.
+fn wide_button(ui: &mut Ui, text: &str, width: f32) -> Response {
+    let button = crate::theme::compact(RichText::new(text).size(12.0)).truncate();
+    ui.add_sized([width, BUTTON], button)
+}
+
+/// The buttons at the foot of the panel: side by side, or one under the other when their texts
+/// need more room than that.
+fn footer_buttons(ui: &mut Ui) -> Option<Footer> {
+    const GAP: f32 = 6.0;
+    let mut clicked = None;
+    let items = [
+        (t!("http.panel.new_file"), Footer::NewFile),
+        (t!("http.postman.import"), Footer::Import),
+    ];
+    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+    let half = (ui.available_width() - GAP) / 2.0;
+    let padding = 2.0 * ui.spacing().button_padding.x + 2.0;
+    let beside = items
+        .iter()
+        .all(|(text, _)| text_width(ui, text, FontId::proportional(12.0)) + padding <= half);
+    if beside {
+        ui.horizontal(|ui| {
+            for (text, action) in items {
+                if wide_button(ui, &text, half).clicked() {
+                    clicked = Some(action);
+                }
+            }
+        });
+    } else {
+        for (text, action) in items {
+            if wide_button(ui, &text, ui.available_width()).clicked() {
+                clicked = Some(action);
+            }
+        }
+    }
+    clicked
 }
 
 impl App {
@@ -98,29 +178,29 @@ impl App {
             line.center().y,
             Stroke::new(1.0_f32, pal().soft_line),
         );
-        let mut footer = None;
-        egui::Panel::bottom("http-side-footer")
-            .resizable(false)
-            .frame(Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
+        let history = Frame::new()
+            .inner_margin(egui::Margin {
+                left: 12,
+                right: 12,
+                top: 8,
+                bottom: 0,
+            })
             .show(ui, |ui| {
-                for (key, action) in [
-                    ("http.panel.new_file", Footer::NewFile),
-                    ("http.postman.import", Footer::Import),
-                    ("http.history.open", Footer::History),
-                ] {
-                    let link = RichText::new(t!(key)).size(12.0).color(pal().muted);
-                    if ui
-                        .add(egui::Label::new(link).sense(Sense::click()))
-                        .clicked()
-                    {
-                        footer = Some(action);
-                    }
-                }
-            });
+                let width = ui.available_width();
+                wide_button(ui, &t!("http.history.open"), width).clicked()
+            })
+            .inner;
+        if history {
+            self.open_http_history();
+        }
+        let footer = egui::Panel::bottom("http-side-footer")
+            .resizable(false)
+            .frame(Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
+            .show(ui, footer_buttons)
+            .inner;
         match footer {
             Some(Footer::NewFile) => self.create_http_file(),
             Some(Footer::Import) => self.import_postman_collection(),
-            Some(Footer::History) => self.open_http_history(),
             None => {}
         }
         egui::ScrollArea::vertical()
@@ -272,80 +352,14 @@ impl App {
                     .color(pal().muted),
             );
         }
+        let font = FontId::proportional(12.0);
+        let longest = all
+            .keys()
+            .map(|name| text_width(ui, name, font.clone()))
+            .fold(0.0, f32::max);
         for (name, value) in &all {
-            let secret = value.source == Source::Secret;
-            let hidden = secret || (value.source.is_private() && !reveal);
-            let shown = if hidden {
-                "••••••".to_owned()
-            } else {
-                value.text.clone()
-            };
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
-            let painter = ui.painter();
-            painter.text(
-                egui::pos2(rect.left() + 10.0, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                name,
-                FontId::proportional(12.0),
-                pal().ink,
-            );
-            painter.text(
-                egui::pos2(rect.left() + 88.0, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                trim_to(&shown, 17),
-                FontId::monospace(11.0),
-                pal().muted,
-            );
-            let at = egui::pos2(rect.right() - 12.0, rect.center().y);
-            if secret {
-                painter.text(
-                    at,
-                    egui::Align2::CENTER_CENTER,
-                    "🔒",
-                    FontId::proportional(10.0),
-                    pal().muted,
-                );
-            } else if response.hovered() && !captured.contains_key(name) {
-                // The context menu has this too; the button is for whoever does not look there.
-                let lock = Rect::from_center_size(at, vec2(18.0, 18.0));
-                let hit = ui.interact(lock, ui.scope_id().with(("lock", name)), Sense::click());
-                ui.painter().text(
-                    at,
-                    egui::Align2::CENTER_CENTER,
-                    "🔒",
-                    FontId::proportional(10.0),
-                    pal().muted,
-                );
-                if hit.on_hover_text(t!("http.secret.make")).clicked() {
-                    action = Some(Vars::Make(name.clone(), value.text.clone()));
-                }
-            } else if captured.contains_key(name) {
-                let clear = Rect::from_center_size(at, vec2(16.0, 16.0));
-                let hit = ui.interact(clear, ui.scope_id().with(("clear", name)), Sense::click());
-                ui.painter().text(
-                    at,
-                    egui::Align2::CENTER_CENTER,
-                    "✕",
-                    FontId::proportional(10.0),
-                    pal().muted,
-                );
-                if hit.clicked() {
-                    action = Some(Vars::Clear(name.clone()));
-                }
-            }
-            response.context_menu(|ui| {
-                if secret {
-                    if ui.button(t!("http.secret.forget")).clicked() {
-                        action = Some(Vars::Forget(name.clone()));
-                        ui.close();
-                    }
-                } else if ui.button(t!("http.secret.make")).clicked() {
-                    action = Some(Vars::Make(name.clone(), value.text.clone()));
-                    ui.close();
-                }
-            });
-            response.on_hover_text(value.source.label());
+            let held = captured.contains_key(name);
+            action = variable_row(ui, (name, value), (longest, reveal, held)).or(action);
         }
         ui.add_space(6.0);
         ui.checkbox(
@@ -354,13 +368,8 @@ impl App {
         );
         if !captured.is_empty() {
             ui.add_space(4.0);
-            let clear = RichText::new(t!("http.vars.clear"))
-                .size(12.0)
-                .color(pal().accent);
-            if ui
-                .add(egui::Label::new(clear).sense(Sense::click()))
-                .clicked()
-            {
+            let width = ui.available_width();
+            if wide_button(ui, &t!("http.vars.clear"), width).clicked() {
                 action = Some(Vars::ClearAll);
             }
         }
@@ -406,18 +415,70 @@ impl App {
     }
 }
 
-/// `abcdefghijklmnopq…` for a value that does not fit.
-fn trim_to(text: &str, width: usize) -> String {
-    if text.chars().count() <= width {
-        text.to_owned()
+/// One variable: its name, its value, or dots for a private one, and what can be done with it.
+/// `longest` is the width of the longest name of the list, `held` whether a response gave the
+/// value.
+fn variable_row(
+    ui: &mut Ui,
+    (name, value): (&str, &Value),
+    (longest, reveal, held): (f32, bool, bool),
+) -> Option<Vars> {
+    let secret = value.source == Source::Secret;
+    let hidden = secret || (value.source.is_private() && !reveal);
+    let shown = if hidden {
+        "••••••"
     } else {
-        format!(
-            "{}…",
-            text.chars()
-                .take(width.saturating_sub(1))
-                .collect::<String>()
-        )
+        &value.text
+    };
+    let mut action = None;
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+    let left = rect.left() + 10.0;
+    let names = name_width(longest, rect.width());
+    let font = FontId::proportional(12.0);
+    cell(ui, rect, (left, names), (name, font, pal().ink));
+    let values = left + names + 12.0;
+    let room = rect.right() - MARK - values;
+    let mono = FontId::monospace(11.0);
+    // A value can hold line breaks, and a row is one line.
+    let line = shown.lines().next().unwrap_or_default();
+    cell(ui, rect, (values, room), (line, mono, pal().muted));
+    let at = egui::pos2(rect.right() - 12.0, rect.center().y);
+    let mark = |ui: &Ui, text: &str| {
+        let font = FontId::proportional(10.0);
+        ui.painter()
+            .text(at, egui::Align2::CENTER_CENTER, text, font, pal().muted);
+    };
+    if secret {
+        mark(ui, "🔒");
+    } else if held {
+        let clear = Rect::from_center_size(at, vec2(16.0, 16.0));
+        let hit = ui.interact(clear, ui.scope_id().with(("clear", name)), Sense::click());
+        mark(ui, "✕");
+        if hit.clicked() {
+            action = Some(Vars::Clear(name.to_owned()));
+        }
+    } else if response.hovered() {
+        // The context menu has this too; the button is for whoever does not look there.
+        let lock = Rect::from_center_size(at, vec2(18.0, 18.0));
+        let hit = ui.interact(lock, ui.scope_id().with(("lock", name)), Sense::click());
+        mark(ui, "🔒");
+        if hit.on_hover_text(t!("http.secret.make")).clicked() {
+            action = Some(Vars::Make(name.to_owned(), value.text.clone()));
+        }
     }
+    response.context_menu(|ui| {
+        if secret {
+            if ui.button(t!("http.secret.forget")).clicked() {
+                action = Some(Vars::Forget(name.to_owned()));
+                ui.close();
+            }
+        } else if ui.button(t!("http.secret.make")).clicked() {
+            action = Some(Vars::Make(name.to_owned(), value.text.clone()));
+            ui.close();
+        }
+    });
+    response.on_hover_text(format!("{name}\n{shown}\n\n{}", value.source.label()));
+    action
 }
 
 /// Another `.http` file of the project; whether it was clicked.
@@ -427,13 +488,9 @@ fn file_row(ui: &mut Ui, path: &std::path::Path) -> bool {
         ui.painter().rect_filled(rect, 5.0, pal().hover);
     }
     let shown = path.to_string_lossy();
-    ui.painter().text(
-        egui::pos2(rect.left() + 10.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        trim_to(&shown, 30),
-        FontId::proportional(12.0),
-        pal().ink,
-    );
+    let font = FontId::proportional(12.0);
+    let place = (rect.left() + 10.0, rect.width() - 16.0);
+    cell(ui, rect, place, (&shown, font, pal().ink));
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open file: {shown}"))
     });
@@ -462,18 +519,10 @@ fn request_row(ui: &mut Ui, summary: &super::Summary, selected: bool) -> bool {
         FontId::proportional(10.0),
         method_color(&summary.method),
     );
-    let (color, name) = if selected {
-        (pal().accent, summary.name.clone())
-    } else {
-        (pal().ink, summary.name.clone())
-    };
-    painter.text(
-        egui::pos2(rect.left() + 76.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        trim_to(&name, 20),
-        FontId::proportional(12.0),
-        color,
-    );
+    let color = if selected { pal().accent } else { pal().ink };
+    let font = FontId::proportional(12.0);
+    let place = (rect.left() + 76.0, rect.width() - 82.0);
+    let elided = cell(ui, rect, place, (&summary.name, font, color));
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::Role::Button,
@@ -481,5 +530,72 @@ fn request_row(ui: &mut Ui, summary: &super::Summary, selected: bool) -> bool {
             format!("{} {}", summary.method, summary.name),
         )
     });
-    response.clicked()
+    if elided {
+        response.on_hover_text(&summary.name).clicked()
+    } else {
+        response.clicked()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RunUiQuiet as _, http::stream_tests::app_in};
+    use std::{fs, io};
+
+    /// The texts the panel paints when it is this wide, with the ends of each.
+    fn painted(app: &mut App, ctx: &egui::Context, width: f32) -> Vec<(String, f32, f32)> {
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 900.0))),
+                ..egui::RawInput::default()
+            };
+            let output = ctx.run_ui_quiet(input, |ui| app.http_side_panel(ui));
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => {
+                        let rows = text.galley.rows.iter().map(|row| row.text());
+                        let left = text.pos.x;
+                        Some((rows.collect(), left, left + text.galley.size().x))
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        texts
+    }
+
+    #[test]
+    fn a_wider_panel_shows_more_of_names_and_values_and_they_never_overlap() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let request = "A request with a name much longer than twenty letters";
+        let value = "https://files.example.org/a/rather/long/path";
+        fs::write(
+            dir.path().join("api.http"),
+            format!(
+                "@MESSENGER_TRANSPORT_DSN = {value}\n@id = 7\n\n### {request}\nGET http://a.test\n"
+            ),
+        )?;
+        let (mut app, ctx) = app_in(dir.path(), "api.http");
+        for width in [200.0, 244.0, 400.0, 900.0] {
+            let texts = painted(&mut app, &ctx, width);
+            let name = texts
+                .iter()
+                .find(|(text, ..)| text.starts_with("MESS"))
+                .expect("the variable");
+            let shown = texts
+                .iter()
+                .find(|(text, ..)| text.starts_with("htt"))
+                .expect("its value");
+            assert!(name.2 < shown.1, "{width}: {name:?} {shown:?}");
+            assert!(shown.2 <= width, "{width}: {shown:?}");
+            let whole = |wanted: &str| texts.iter().any(|(text, ..)| text == wanted);
+            assert_eq!(whole(request), width >= 400.0, "{width}: {texts:?}");
+            assert_eq!(whole(value), width > 500.0, "{width}: {texts:?}");
+        }
+        Ok(())
+    }
 }

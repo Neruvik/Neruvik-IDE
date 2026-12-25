@@ -71,6 +71,7 @@ Coverage values:
 | `agent.recipes` | Prompt recipes | `recipes.rs` | | none |
 | `data.database` | Database queries | `database.rs`, `database/` | `data/database-plugin` | partial (SQLite plugin) |
 | `data.http` | HTTP client for `.http` files: environments, `.env` files, captures | `http/` | `data/send-http-request`, `data/http-problems`, `editing/http-capture-directive` | partial |
+| `data.http-panel` | The HTTP panel: buttons for the history, a new file and the Postman import, and rows that use the width of the panel | `http/side_panel.rs` | `data/http-panel` | partial: the widths run in unit tests |
 | `data.http-run` | Run all requests of a file, `run`/`import` lines, `# @foreach` | `http/runner.rs`, `http/plan.rs` | `data/http-run-all`, `data/http-run-stops-at-connection-error` | partial |
 | `data.http-convert` | Paste cURL, multipart and form bodies, formatting | `http/curl.rs`, `http/body.rs`, `http/format.rs` | `editing/http-paste-curl`, `editing/http-format-multipart` | partial |
 | `data.http-response` | The response of a request saved as a file next to its history entry: sections, colors by type, image preview, a collapsed large body, copy, open, reveal and search | `http/body_file.rs`, `http/response_body.rs`, `http/view.rs`, `http/har.rs` | `data/http-response-file`, `data/http-response-large`, `data/http-response-image` | partial: streaming to disk, the extensions, the HAR fields, the limits of the history and the masking run in unit tests against a local server |

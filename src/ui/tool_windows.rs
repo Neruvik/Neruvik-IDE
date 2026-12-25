@@ -1041,6 +1041,23 @@ mod tests {
     }
 
     #[test]
+    fn the_http_panel_gets_wider_and_narrower_than_it_starts() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.app.panels.show(Panel::Http);
+        harness.rest();
+        let start = harness.rect(Panel::Http);
+        let line = pos2(start.left() + 2.0, 400.0);
+        harness.drag(line, line - vec2(150.0, 0.0));
+        let wide = harness.rect(Panel::Http);
+        assert!(wide.width() > start.width() + 140.0, "{wide}");
+        let line = pos2(wide.left() + 2.0, 400.0);
+        harness.drag(line, line + vec2(400.0, 0.0));
+        let narrow = harness.rect(Panel::Http);
+        assert!(narrow.width() < start.width() - 30.0, "{narrow}");
+        Ok(())
+    }
+
+    #[test]
     fn a_wide_bottom_goes_below_the_sides() -> io::Result<()> {
         let mut harness = Harness::new()?;
         harness.app.panels.show(PROBLEMS);
