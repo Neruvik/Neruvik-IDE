@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 mod exclusions;
 mod view;
-mod widgets;
+pub(crate) mod widgets;
 
 pub use view::Page;
 

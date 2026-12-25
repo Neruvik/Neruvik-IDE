@@ -29,8 +29,8 @@ The Marketplace can register third-party SDK plugin IDs from a subscribed,
 signature-verified catalog. A native release binds its publisher and ID to the
 source, version, OS, architecture, protocol, declarations and executable hash.
 The `neruvik.` namespace stays reserved for IDE integrations. Third-party
-releases support the current wire protocol, the `neruvik.ui.v1` declaration
-and custom method declarations prefixed by `publisher/` (for example,
+releases support the current wire protocol, the `neruvik.ui.v1` and
+`neruvik.run-targets.v1` declarations and custom method declarations prefixed by `publisher/` (for example,
 `example/echo`). Each method name uses letters, digits, dots, underscores or
 hyphens. The generic slot currently grants no IDE permissions and has no
 registered dependency peers.
@@ -257,6 +257,107 @@ intents prepare the profile and explain requests. For overview sampling
 indices, shards, version, stats, and fallback stats paths. The IDE uses the
 active connection for these requests and retains responsibility for destructive
 action confirmation, credential lookup, and result rendering.
+
+## Run targets v1
+
+A plugin with the capability `neruvik.run-targets.v1` provides kinds of run
+targets: places other than this computer where programs of a project run. The
+wire types are in `crates/plugin-api/src/targets.rs`. `neruvik_plugin_sdk::targets`
+has the trait `Provider` and `serve`, and
+[`run-target.rs`](../crates/plugin-sdk/examples/run-target.rs) is a complete example.
+
+A plugin never starts a program. It answers with commands and probes, and
+Neruvik runs them, owns their output, their deadline and their end. Every call
+is stateless, so the host starts a worker that died again and repeats the call
+once. A plugin must answer without waiting: a call has ten seconds.
+
+| Method | Parameters besides the target | Result |
+| --- | --- | --- |
+| `targets/kinds` | only `locale` | `kinds`: `id`, `name`, `description`, `badge` (one or two letters), optional `unavailable` (why it cannot be used on this computer) and `through_field` (the setting with the ID of the target to run through) |
+| `targets/form` | optional `changed` (field) and `action` (button) | `view` (a [declarative view](#declarative-ui-v1)), `stores`, `summary` (`title`, `variant`, `step`), `paths`, `probes` |
+| `targets/check` | none | `status`: `probes`, `ok` with `detail`, or `failed` with `message` and an optional `offer` (`action`, `label`) |
+| `targets/command` | `run`, `program`, `args`, `directory`, `variables`, `paths` | `status`: `probes`, `launch` with `command`, `display` and `stop`, or `failed` with `message` |
+
+Each call about a target carries `kind`, `settings` (texts by field),
+`secrets` (the names of secret fields that have a value), `place`, `results` and
+`locale`. `place` is where the commands of the plugin will run: `root` (the
+project's directory there), `os` and `home`, each absent when Neruvik does not
+know it. A message of a failed call with code `-32002` is shown to the person.
+
+```json
+{"kind":"container","settings":{"container":"app"},"secrets":[],"place":{"root":"/home/ada/shop","os":"linux","home":"/home/ada"},"results":[],"locale":"en","run":"5f0c21","program":"php","args":["bin/phpunit"],"directory":{"project":"."},"variables":{"APP_ENV":"test"},"paths":[{"project":".","target":"/app"}]}
+```
+
+```json
+{"status":"launch","command":{"program":"docker","args":["exec","-w","/app","-e","APP_ENV","app","php","bin/phpunit"],"variables":{"APP_ENV":{"text":"test"}}},"display":["docker","exec","-w","/app","-e","APP_ENV","app","php","bin/phpunit"],"stop":[]}
+```
+
+`directory` is `{"project": "src"}` relative to the project, `{"absolute": "/srv"}`
+in the target, or `"any"` when another target's command does not depend on it. A
+`command` has `program`, `args`, an optional absolute `directory` and
+`variables`, whose values are `{"text": "…"}` or `{"secret": "field"}`. The
+program is found on the PATH of its place. `display` is the program and
+arguments that the editor shows. It leaves out only the wrapper that makes
+stopping possible.
+
+A **probe** is a command whose result the plugin needs: `id`, `command`,
+`timeout_ms` and `effect`. A reply with probes is not final. Neruvik runs them,
+those without an effect side by side, and calls again with the `results`: `id`
+and an `outcome` with the `status` `exited` (`code`, `stdout`, `stderr`),
+`not_found`, `timed_out` or `failed` (`message`). A form with probes is shown at
+once. A reply may have 16 probes, a call eight rounds, a stream 256 KiB. A probe
+has 30 seconds, and five minutes with an effect. An editor session keeps the
+results of probes without an effect by target, ID and command until the person
+checks again. A probe with `effect` changes something, such as starting a
+service. Once it has run, the results of the other probes are dropped, and the
+plugin may ask for them again. It is refused when a form is only opened, in a
+check and for the command that the editor shows; it runs once after a button or
+an offer, and in a run, where the plugin asks for it only when the settings
+allow it.
+
+`stores` says which fields are not kept in the project: `computer` values stay
+in Neruvik's settings folder, and a `secret` in the credential store of the
+system. A plugin never gets a secret, only its name in `secrets`. It refers to
+it as `{"secret": "field"}`, and Neruvik puts it into the environment of the
+process on this computer. A text control of a secret field is drawn as a
+password field, and its initial value is ignored.
+
+A target that runs **through** another one is not told which plugin that is. Its
+command becomes the `program`, `args`, `directory` and `variables` of a
+`targets/command` call to the other plugin, until the command is one for this
+computer. Probes and `stop` commands go the same way, each with a `run` of its
+own. The other plugin is asked a second time with the `display` of the first, so
+that what is shown has no wrapper of either. A command that needs a secret
+cannot go through another target. At most eight targets can follow each other.
+
+To stop a program, Neruvik runs the `stop` commands, those of the target
+farthest from this computer first, each with eight seconds, and then ends the
+local process tree. All of them are known before the program starts, so a run
+can be stopped without its plugin. When one fails, the output says that the
+program may still be running. Mark the process with `run`, end it with its
+children, and ask it to end before you kill it.
+
+The project's file is not trusted. Refuse a value that starts with `-` where an
+option could be read, and use `--` where the program supports it. Prefer the
+name of a variable on a command line and its value in the environment of the
+client, because others can read arguments. Only a plugin that needs a shell
+quotes, in one function with tests.
+
+The editor shows the saved value of a field. The initial value of its control
+is used while there is none, and becomes the value of a target that was just
+added; a reply does not replace what the person chose.
+
+When the way to a target is broken, for example because the target it runs
+through was deleted, `targets/form` is called with an empty `place`, and its
+probes are not run: answer with the settings, so that the person can repair them.
+
+A section of the form is a row: its title on the left and its controls on the
+right. Text fields, selectors and buttons are supported; `region`, `tabs` and
+`outputs` are refused.
+
+Bundled run target plugins are listed in `TARGETS` in `src/native_plugins.rs`,
+the only place in the IDE that names them. Each project can disable them in the
+plugin panel. A Marketplace release can declare the capability too.
 
 ## Rust SDK
 

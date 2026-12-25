@@ -1,0 +1,392 @@
+//! Runs with the example plugin of the SDK. They need `NERUVIK_QA_TARGETS_PLUGIN_DIR`, and pass
+//! without it as the other tests with real workers do.
+
+use super::*;
+use crate::RunConfig;
+use crate::runs;
+use crate::workspace::{Job, JobEvent, JobResult};
+use neruvik_plugin_host::Status;
+use plugins::Registry;
+use std::time::{Duration, Instant};
+
+const ID: &str = "example.run-target";
+const LIMIT: Duration = Duration::from_secs(8);
+
+struct Project {
+    directory: tempfile::TempDir,
+    registry: Registry,
+    launcher: Launcher,
+}
+
+fn target(id: &str, kind: &str, settings: &[(&str, &str)]) -> Target {
+    Target {
+        saved: Saved {
+            id: id.into(),
+            name: id.into(),
+            plugin: ID.into(),
+            kind: kind.into(),
+            kind_name: "Example".into(),
+            settings: settings
+                .iter()
+                .map(|(field, value)| ((*field).into(), (*value).into()))
+                .collect(),
+            ..Saved::default()
+        },
+        ..Target::default()
+    }
+}
+
+impl Project {
+    fn new(targets: Vec<Target>) -> Option<Self> {
+        std::env::var_os("NERUVIK_QA_TARGETS_PLUGIN_DIR")?;
+        let directory = tempfile::tempdir().unwrap();
+        let registry = Registry::default();
+        let launcher = Launcher {
+            targets,
+            plugins: registry.plugins(),
+            secrets: Secrets::in_memory(),
+            ..Launcher::local(&dunce::canonicalize(directory.path()).unwrap())
+        };
+        Some(Self {
+            directory,
+            registry,
+            launcher,
+        })
+    }
+
+    fn launch(&self, config: &RunConfig) -> Result<Job, String> {
+        let ctx = egui::Context::default();
+        runs::launch(&self.launcher, config, &BTreeMap::new(), &ctx)
+    }
+}
+
+fn config(target: &str, program: &str, args: &str) -> RunConfig {
+    RunConfig {
+        name: "Test".into(),
+        program: program.into(),
+        args: args.into(),
+        directory: ".".into(),
+        target: Some(target.into()),
+        ..RunConfig::default()
+    }
+}
+
+/// The output until the end, or until it contains `until`.
+fn read(job: &Job, until: Option<&str>) -> (String, Option<JobResult>) {
+    let mut output = String::new();
+    loop {
+        match job.events.recv_timeout(LIMIT).expect("an event in time") {
+            JobEvent::Output(text) => output.push_str(&text),
+            JobEvent::Done(result) => return (output, Some(result)),
+        }
+        if until.is_some_and(|until| output.contains(until)) {
+            return (output, None);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_configuration_runs_in_its_target_with_make_before_it() {
+    let targets = vec![target("place", "wrapper", &[("profile", "second")])];
+    let Some(mut project) = Project::new(targets) else {
+        return;
+    };
+    let root = project.launcher.root.clone();
+    std::fs::create_dir(root.join("sub")).unwrap();
+    let local = &mut project.launcher.targets[0].local;
+    local.values.insert("host".into(), "own.example".into());
+    local.secrets.insert("token".into());
+    let secrets = &project.launcher.secrets;
+    secrets
+        .write(&root, "place", "token", Some("hidden"))
+        .unwrap();
+    let script =
+        "-c 'echo $EXAMPLE_TARGET:$EXAMPLE_PROFILE:$EXAMPLE_HOST:$EXAMPLE_TOKEN:$OWN; pwd; exit 3'";
+    let mut run = config("place", "sh", script);
+    run.directory = "sub".into();
+    run.variables = "OWN=mine".into();
+    let (output, result) = read(&project.launch(&run).unwrap(), None);
+    assert!(
+        output.contains("wrapped:second:own.example:hidden:mine"),
+        "{output}"
+    );
+    assert!(
+        output.contains(&*root.join("sub").to_string_lossy()),
+        "{output}"
+    );
+    assert!(output.starts_with("› wrapper run sh "), "{output}");
+    let Some(JobResult::Exited(status)) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(status.code(), Some(3));
+
+    if workspace_has_make() {
+        let makefile = "prepare:\n\t@echo prepared-$$EXAMPLE_TARGET\n";
+        std::fs::write(root.join("Makefile"), makefile).unwrap();
+        run.before = "prepare".into();
+        let (output, _) = read(&project.launch(&run).unwrap(), None);
+        assert!(output.contains("prepared-wrapped"), "{output}");
+    }
+}
+
+#[cfg(unix)]
+fn workspace_has_make() -> bool {
+    crate::workspace::find_tool("make")
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_ends_the_program_in_its_target() {
+    let targets = vec![
+        target("place", "wrapper", &[]),
+        target("far", "relay", &[("through", "place")]),
+    ];
+    let Some(mut project) = Project::new(targets) else {
+        return;
+    };
+    // Without a mapped project there is no directory to start the other target's command in.
+    let unmapped = project.launch(&config("far", "true", "")).unwrap();
+    assert!(matches!(
+        read(&unmapped, None).1,
+        Some(JobResult::NotStarted(_))
+    ));
+    project.launcher.targets[0].saved.paths = vec![PathPair {
+        project: ".".into(),
+        target: project.launcher.root.to_string_lossy().into_owned(),
+        ..PathPair::default()
+    }];
+    for id in ["place", "far"] {
+        let run = config(id, "sh", "-c 'echo pid $$ up; exec sleep 60'");
+        let job = project.launch(&run).unwrap();
+        let (output, early) = read(&job, Some(" up\n"));
+        assert_eq!(early, None, "{id}: {output}");
+        let words = output.rsplit("pid ").next().unwrap();
+        let pid: i32 = words.split(' ').next().unwrap().parse().unwrap();
+        // SAFETY: signal 0 only asks whether the process is there.
+        let alive = || unsafe { libc::kill(pid, 0) == 0 };
+        assert!(alive());
+        job.stop();
+        let (output, result) = read(&job, None);
+        assert_eq!(result, Some(JobResult::Stopped), "{output}");
+        assert!(!output.contains(&*t!("targets.stop.may_run")), "{output}");
+        let limit = Instant::now() + LIMIT;
+        while alive() {
+            assert!(Instant::now() < limit, "{id}: it still runs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn a_failed_check_starts_nothing() {
+    let Some(project) = Project::new(vec![target("place", "wrapper", &[("marker", "ready")])])
+    else {
+        return;
+    };
+    let run = config("place", "git", "--version");
+    let (output, result) = read(&project.launch(&run).unwrap(), None);
+    let expected = JobResult::NotStarted("place: The file ready is missing.".into());
+    assert_eq!((output.as_str(), result), ("", Some(expected)));
+    std::fs::write(project.directory.path().join("ready"), "").unwrap();
+    let (output, result) = read(&project.launch(&run).unwrap(), None);
+    assert!(output.contains("git version"), "{output}");
+    assert!(result.is_some_and(|result| result.success()));
+}
+
+#[test]
+fn a_crashed_plugin_starts_again_and_a_disabled_one_refuses() {
+    let Some(mut project) = Project::new(vec![target("place", "wrapper", &[])]) else {
+        return;
+    };
+    let kinds = project.launcher.plugins.kinds(ID, &Cancel::default());
+    assert_eq!(kinds.unwrap()[0].id, "wrapper");
+    let host = std::sync::Arc::clone(project.registry.host(ID).unwrap());
+    let status = || host.lock().unwrap().status();
+    let Status::Running { pid, .. } = status() else {
+        panic!("{:?}", status())
+    };
+    let pid = pid.to_string();
+    let killed = if cfg!(windows) {
+        std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid])
+            .output()
+    } else {
+        std::process::Command::new("kill")
+            .args(["-KILL", &pid])
+            .output()
+    };
+    assert!(killed.unwrap().status.success());
+    let run = config("place", "git", "--version");
+    let (output, _) = read(&project.launch(&run).unwrap(), None);
+    assert!(output.contains("git version"), "{output}");
+
+    project.registry.configure(&[ID.into()]);
+    project.launcher.plugins = project.registry.plugins();
+    let refused = project.launch(&run).err().unwrap();
+    let message = t!("targets.error.plugin_disabled", name = "Example targets");
+    assert_eq!(refused, format!("place: {message}"));
+    let refused = project.launch(&config("nowhere", "git", "--version")).err();
+    assert_eq!(refused.as_deref(), Some(&*t!("targets.error.missing")));
+}
+
+#[test]
+fn preparing_can_be_stopped() {
+    let Some(project) = Project::new(vec![target("place", "wrapper", &[])]) else {
+        return;
+    };
+    let job = project
+        .launch(&config("place", "git", "--version"))
+        .unwrap();
+    job.stop();
+    let (output, result) = read(&job, None);
+    assert_eq!(result, Some(JobResult::Stopped), "{output}");
+}
+
+/// An app with one configuration in a target of the example plugin.
+fn app(settings: &str, args: &str) -> Option<(crate::App, egui::Context, tempfile::TempDir)> {
+    std::env::var_os("NERUVIK_QA_TARGETS_PLUGIN_DIR")?;
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir(project.path().join(".neruvik")).unwrap();
+    let config = serde_json::json!({
+        "run_configurations": [{"name": "Test", "program": "sh", "args": args, "target": "place"}],
+        "run_targets": [{
+            "id": "place", "name": "place", "plugin": ID, "kind": "wrapper",
+            "settings": {"marker": settings},
+        }],
+    });
+    let path = project.path().join(".neruvik/config.json");
+    std::fs::write(path, config.to_string()).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = crate::App::new(&ctx, None);
+    app.recent_path = None;
+    app.language_servers = false;
+    app.open_project(project.path(), &ctx);
+    Some((app, ctx, project))
+}
+
+fn poll_until(app: &mut crate::App, ctx: &egui::Context, done: impl Fn(&crate::App) -> bool) {
+    let limit = Instant::now() + LIMIT;
+    while !done(app) {
+        assert!(
+            Instant::now() < limit,
+            "{}",
+            app.execution.log(crate::Stream::Output)
+        );
+        app.poll(ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_in_the_app_waits_for_the_target_and_reports_no_failure() {
+    let Some((mut app, ctx, _project)) = app("", "-c 'echo up; exec sleep 60'") else {
+        return;
+    };
+    let log = |app: &crate::App| app.execution.log(crate::Stream::Output).to_owned();
+    app.launch_config(crate::RunTarget::Configured(0), &ctx);
+    poll_until(&mut app, &ctx, |app| log(app).contains("\nup"));
+    app.execution.stop();
+    assert!(app.execution.active.is_some(), "it is being ended there");
+    poll_until(&mut app, &ctx, |app| app.execution.active.is_none());
+    assert!(
+        log(&app).contains(&*t!("job.stopped_sentence")),
+        "{}",
+        log(&app)
+    );
+    assert!(app.execution.finished.is_none());
+    assert!(app.views.failed_run.is_none());
+}
+
+#[test]
+fn the_fix_loop_ends_when_the_target_is_not_ready() {
+    let Some((mut app, ctx, _project)) = app("ready", "-c true") else {
+        return;
+    };
+    app.fix_current_run(true, &ctx);
+    assert!(app.fix.is_some() && app.execution.active.is_some());
+    poll_until(&mut app, &ctx, |app| app.fix.is_none());
+    assert_eq!(app.status, "place: The file ready is missing.");
+    assert!(app.agent_job.is_none() && app.agent_turns.is_empty());
+    assert!(app.views.failed_run.is_none());
+}
+
+#[test]
+fn a_missing_client_of_a_target_is_not_the_projects_fault() {
+    let step = Step {
+        label: None,
+        work: Work::Prepare(Box::new(|_| {
+            Ok(Prepared {
+                target: "place".into(),
+                label: "docker exec".into(),
+                command: std::process::Command::new("neruvik-no-such-client"),
+                stops: Vec::new(),
+            })
+        })),
+    };
+    let job = crate::workspace::run_prepared(vec![step], &egui::Context::default());
+    let (_, result) = read(&job, None);
+    let Some(JobResult::NotStarted(message)) = result else {
+        panic!("{result:?}")
+    };
+    assert!(
+        message.starts_with("place: neruvik-no-such-client: "),
+        "{message}"
+    );
+}
+
+/// A worker that always dies, and then one that answers in its place.
+#[cfg(unix)]
+#[test]
+fn a_target_whose_plugin_dies_is_only_shown_until_it_answers_again() {
+    use neruvik_plugin_api::{Identity, VERSION, targets::CAPABILITY};
+    let Some(workers) = std::env::var_os("NERUVIK_QA_TARGETS_PLUGIN_DIR").map(PathBuf::from) else {
+        return;
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let name = "neruvik-example-target";
+    let manifest = format!("{name}.json");
+    std::fs::copy(workers.join(&manifest), directory.path().join(manifest)).unwrap();
+    let program = directory.path().join(name);
+    std::os::unix::fs::symlink("neruvik-worker", &program).unwrap();
+    let worker = directory.path().join("neruvik-worker");
+    std::fs::write(&worker, "#!/bin/sh\nexit 1\n").unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&worker, mode).unwrap();
+    let identity = Identity {
+        id: ID.into(),
+        protocol_version: VERSION,
+        capabilities: vec![CAPABILITY.into()],
+    };
+    let registration = neruvik_plugin_host::BundledPlugin::new(name, identity);
+    let directory = directory.path().to_path_buf();
+    let host = neruvik_plugin_host::Host::installed_bundled_at(registration, directory);
+    let registry = Registry::with(ID, host);
+    let launcher = Launcher {
+        targets: vec![target("place", "wrapper", &[("profile", "second")])],
+        plugins: registry.plugins(),
+        ..Launcher::local(&std::env::temp_dir())
+    };
+    let ctx = egui::Context::default();
+    let mut session = session::Session::default();
+    let wait = |session: &mut session::Session, done: fn(&session::Look) -> bool| {
+        let limit = Instant::now() + LIMIT;
+        while !session.look("place").is_some_and(done) {
+            assert!(Instant::now() < limit);
+            session.poll(&launcher.plugins, &ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    session.poll(&launcher.plugins, &ctx);
+    session.open("place", || launcher.clone(), &ctx);
+    wait(&mut session, session::Look::unknown);
+    std::fs::remove_file(&worker).unwrap();
+    std::fs::copy(workers.join(name), &worker).unwrap();
+    session
+        .look_mut("place")
+        .check("place", launcher.clone(), true, &ctx);
+    wait(&mut session, |look| {
+        look.form.is_some() && !look.unknown() && !look.loading()
+    });
+}

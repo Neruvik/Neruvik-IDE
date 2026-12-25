@@ -465,22 +465,21 @@ pub(super) fn reveal_button(ui: &mut Ui, enabled: bool) -> egui::Response {
 
 pub fn run_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
     let response = toolbar_button(ui, label, enabled);
-    let c = response.rect.center();
     let color = if enabled {
         pal().green
     } else {
         pal().muted.gamma_multiply(0.5)
     };
-    ui.painter().add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(c.x - 3.5, c.y - 5.5),
-            egui::pos2(c.x + 5.5, c.y),
-            egui::pos2(c.x - 3.5, c.y + 5.5),
-        ],
-        color,
-        Stroke::NONE,
-    ));
+    paint_play(ui, response.rect.center(), 1.0, color);
     response
+}
+
+/// The triangle that stands for running.
+pub fn paint_play(ui: &Ui, center: egui::Pos2, scale: f32, color: Color32) {
+    let points = [(-3.5, -5.5), (5.5, 0.0), (-3.5, 5.5)];
+    let points = points.map(|(x, y)| center + scale * egui::vec2(x, y));
+    let triangle = egui::Shape::convex_polygon(points.to_vec(), color, Stroke::NONE);
+    ui.painter().add(triangle);
 }
 
 pub fn stop_button(ui: &mut Ui, label: &str) -> egui::Response {

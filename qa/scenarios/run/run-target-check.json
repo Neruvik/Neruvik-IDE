@@ -1,0 +1,25 @@
+{
+  "name": "A failed check names the step, and the plugin's offer repairs it",
+  "feature": "run.targets",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"--version\"}],\"run_targets\":[{\"id\":\"near1\",\"name\":\"near\",\"plugin\":\"example.run-target\",\"kind\":\"wrapper\",\"kind_name\":\"Example\",\"settings\":{\"profile\":\"default\",\"marker\":\"ready.txt\"},\"paths\":[{\"project\":\".\",\"target\":\"/mapped\"}]},{\"id\":\"far1\",\"name\":\"far\",\"plugin\":\"example.run-target\",\"kind\":\"relay\",\"kind_name\":\"Relay\",\"settings\":{\"through\":\"near1\"}}]}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"click": "far (Relay)"},
+    {"expect": {"visible": "The file ready.txt is missing. Not checked: far.", "timeout_ms": 20000}},
+    {"expect": {"visible": "near: failed"}},
+    {"expect": {"visible": "far: not checked"}},
+    {"click": "Open near"},
+    {"expect": {"visible": "near: failed", "timeout_ms": 20000}},
+    {"click": "Create it"},
+    {"expect": {"visible": "near: ready", "timeout_ms": 20000}},
+    {"expect": {"files": {"ready.txt": ""}}},
+    {"click": "far (Relay)"},
+    {"click": "Check again"},
+    {"expect": {"visible": "far: ready", "timeout_ms": 20000}}
+  ]
+}

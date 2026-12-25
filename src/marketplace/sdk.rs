@@ -1,13 +1,15 @@
 use super::transfer::{self, Prepared};
 use crate::plugin_ui::panel::PluginView;
+use crate::run_targets::plugins::SharedHost;
 use egui::Ui;
 use neruvik_plugin_api::ui::{self, ControlKind};
 use neruvik_plugin_host::{Error, Host, Status};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 pub(super) struct ActiveSdk {
     // Drop the host before removing the staged executable.
-    host: Host,
+    host: SharedHost,
     pub package: Prepared,
     panel: Option<PluginView>,
     rejected_action: bool,
@@ -17,28 +19,37 @@ impl ActiveSdk {
     pub fn start(host: Host, package: Prepared) -> Result<Self, Error> {
         host.client().start(&rust_i18n::locale())?;
         Ok(Self {
-            host,
+            host: Arc::new(Mutex::new(host)),
             package,
             panel: None,
             rejected_action: false,
         })
     }
 
-    pub fn stop(&mut self) {
-        self.host.stop();
+    fn lock(&self) -> MutexGuard<'_, Host> {
+        self.host.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The host, for threads that ask the worker about run targets.
+    pub fn shared_host(&self) -> SharedHost {
+        Arc::clone(&self.host)
+    }
+
+    pub fn stop(&self) {
+        self.lock().stop();
     }
 
     pub fn stopped(&self) -> bool {
-        self.host.status() == Status::Stopped
+        self.lock().status() == Status::Stopped
     }
 
-    pub fn retire(mut self) {
+    pub fn retire(self) {
         self.stop();
         std::thread::spawn(move || drop(self));
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
-        let status = self.host.status();
+        let status = self.lock().status();
         match &status {
             Status::Starting => ui.label(t!("marketplace.native_starting")),
             Status::Running { .. } => ui.label(t!("marketplace.native_running")),
@@ -63,7 +74,7 @@ impl ActiveSdk {
     }
 
     fn show_panel(&mut self, ui: &mut Ui, status: &Status) {
-        let client = self.host.client();
+        let client = self.lock().client();
         if let Some(panel) = &mut self.panel
             && ui.button(t!("marketplace.close_native_panel")).clicked()
         {

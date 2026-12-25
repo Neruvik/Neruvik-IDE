@@ -32,7 +32,10 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     }
     let uses_marketplace = matches!(
         scenario.feature.as_str(),
-        "extensions.marketplace" | "extensions.native-registration" | "extensions.sdk-counter"
+        "extensions.marketplace"
+            | "extensions.native-registration"
+            | "extensions.run-targets"
+            | "extensions.sdk-counter"
     ) || marketplace_database(&scenario.feature).is_some();
     if !cfg!(feature = "marketplace") && uses_marketplace {
         return Ok(None);
@@ -388,6 +391,11 @@ fn with_marketplace(
         "extensions.native-registration" => {
             let binary = super::fakes::compiled(file)?;
             crate::marketplace::tests::seed_sdk_ui(profile, &binary)?;
+        }
+        "extensions.run-targets" => {
+            crate::marketplace::tests::seed_run_targets_ui(profile)?;
+            // Here the example comes from the catalog alone.
+            app.target_plugins = crate::run_targets::plugins::Registry::empty();
         }
         "extensions.sdk-counter" => {
             let (catalog, key) = crate::marketplace::tests::counter_catalog(profile)?;

@@ -60,8 +60,10 @@ jobs:
         shell: bash
         run: |
           cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+          cargo build --locked -p neruvik-plugin-sdk --example run-target
           sh scripts/stage-elastic-plugin.sh target/debug
           sh scripts/stage-optional-plugins.sh target/debug
+          sh scripts/stage-example-target.sh target/debug
       - run: cargo test --locked --workspace --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
         env:
           NERUVIK_QA_ELASTIC_PLUGIN_DIR: ${{ github.workspace }}/target/debug
@@ -69,6 +71,7 @@ jobs:
           NERUVIK_QA_HTTP_PLUGIN_DIR: ${{ github.workspace }}/target/debug
           NERUVIK_QA_FRAMEWORK_PLUGIN_DIR: ${{ github.workspace }}/target/debug
           NERUVIK_QA_WATCH_PLUGIN_DIR: ${{ github.workspace }}/target/debug
+          NERUVIK_QA_TARGETS_PLUGIN_DIR: ${{ github.workspace }}/target/debug
       - run: sh scripts/package-macos.sh --universal
       - run: sh scripts/check-packaged-plugin.sh target/Neruvik.app/Contents/MacOS
       - run: ditto -c -k --keepParent "target/Neruvik.app" "Neruvik-${{ needs.version.outputs.version }}-macos-universal.zip"
@@ -130,8 +133,10 @@ jobs:
         shell: bash
         run: |
           cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+          cargo build --locked -p neruvik-plugin-sdk --example run-target
           sh scripts/stage-elastic-plugin.sh target/debug
           sh scripts/stage-optional-plugins.sh target/debug
+          sh scripts/stage-example-target.sh target/debug
       - run: cargo test --locked --workspace --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
         env:
           NERUVIK_QA_ELASTIC_PLUGIN_DIR: ${{ github.workspace }}/target/debug
@@ -139,6 +144,7 @@ jobs:
           NERUVIK_QA_HTTP_PLUGIN_DIR: ${{ github.workspace }}/target/debug
           NERUVIK_QA_FRAMEWORK_PLUGIN_DIR: ${{ github.workspace }}/target/debug
           NERUVIK_QA_WATCH_PLUGIN_DIR: ${{ github.workspace }}/target/debug
+          NERUVIK_QA_TARGETS_PLUGIN_DIR: ${{ github.workspace }}/target/debug
       - run: sh scripts/package-linux.sh
       - name: Verify workers extracted from the AppImage
         run: |

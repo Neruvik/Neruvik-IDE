@@ -361,7 +361,7 @@ dock.tab.usages:
   pl: "Użycia"
 tools.runs:
   en: "Run Configurations"
-  pl: "Konfiguracje Run"
+  pl: "Konfiguracje uruchamiania"
 tools.review:
   en: "Review"
   pl: "Przegląd"
@@ -401,6 +401,9 @@ shell.closing.unsaved_title:
 shell.closing.unsaved:
   en: "Open files contain unsaved changes."
   pl: "Otwarte pliki zawierają niezapisane zmiany."
+shell.closing.unsaved_runs:
+  en: "Run configurations or run targets have unsaved changes."
+  pl: "Konfiguracje lub miejsca uruchomienia mają niezapisane zmiany."
 shell.closing.running:
   en: "Background agents are still working (%{running}). Closing Neruvik stops them; whatever they have done stays in .neruvik/worktrees and returns when the project is opened again."
   pl: "Agenci w tle wciąż pracują (%{running}). Zamknięcie Neruvika przerwie ich pracę; to, co zdążyli zrobić, zostanie w .neruvik/worktrees i wróci po ponownym otwarciu projektu."

@@ -12,7 +12,12 @@ pub struct Execution {
     pub finished: Option<(Stream, JobResult)>,
     terminal: String,
     output: String,
+    /// The person stopped a program that runs in another place, and it is being ended there.
+    stopping: bool,
 }
+
+/// How long closing the window waits for a program in another place to end.
+const END_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Execution {
     pub fn log(&self, stream: Stream) -> &str {
@@ -38,16 +43,46 @@ impl Execution {
             append_log(log, &format!("› {label}\n"));
         }
         self.active = Some((stream, job));
+        self.stopping = false;
     }
 
     pub fn clear(&mut self, stream: Stream) {
         self.log_mut(stream).clear();
     }
 
+    /// Ends the program. One in another place stays until it is ended there, or until this is
+    /// called again.
     pub fn stop(&mut self) {
+        if let Some((stream, job)) = &self.active
+            && job.elsewhere
+            && !self.stopping
+        {
+            job.stop();
+            let stream = *stream;
+            self.stopping = true;
+            append_log(
+                self.log_mut(stream),
+                &format!("\n› {}\n", t!("targets.stop.stopping")),
+            );
+            return;
+        }
+        self.stopping = false;
         if let Some((stream, _job)) = self.active.take() {
             self.log_mut(stream)
                 .push_str(&format!("\n{}\n", t!("job.stopped_sentence")));
+        }
+    }
+
+    /// Ends the program before the window closes.
+    pub fn end(&mut self) {
+        let Some((_, job)) = self.active.take() else {
+            return;
+        };
+        if job.elsewhere {
+            job.stop();
+            let limit = std::time::Instant::now() + END_WAIT;
+            let left = || limit.saturating_duration_since(std::time::Instant::now());
+            while let Ok(JobEvent::Output(_)) = job.events.recv_timeout(left()) {}
         }
     }
 
@@ -56,10 +91,16 @@ impl Execution {
             let mut active = Some(job);
             let log = self.log_mut(stream);
             if let Some(result) = poll_job(&mut active, log) {
-                if !result.success() {
-                    append_log(log, &format!("\n{result}\n"));
+                let stopped = std::mem::take(&mut self.stopping);
+                let log = self.log_mut(stream);
+                if stopped {
+                    append_log(log, &format!("\n{}\n", t!("job.stopped_sentence")));
+                } else {
+                    if !result.success() {
+                        append_log(log, &format!("\n{result}\n"));
+                    }
+                    self.finished = Some((stream, result));
                 }
-                self.finished = Some((stream, result));
             }
             self.active = active.map(|job| (stream, job));
         }

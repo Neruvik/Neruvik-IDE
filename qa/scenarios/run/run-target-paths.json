@@ -1,0 +1,36 @@
+{
+  "name": "Add, change and remove a pair of paths of a run target",
+  "feature": "run.targets",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"--version\"}],\"run_targets\":[{\"id\":\"box1\",\"name\":\"box\",\"plugin\":\"example.run-target\",\"kind\":\"wrapper\",\"kind_name\":\"Example\",\"settings\":{\"profile\":\"default\"}}]}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"click": "box (Example)"},
+    {"expect": {"visible": "box: ready", "timeout_ms": 20000}},
+    {"click": "Add a pair of paths"},
+    {"click": "In the target, such as /app"},
+    {"type": "app"},
+    {"click": "Done"},
+    {"expect": {"visible": "Enter a path inside the project and an absolute path in the target"}},
+    {"click": "In the target, such as /app"},
+    {"keys": "Mod+A"},
+    {"type": "/app"},
+    {"click": "Done"},
+    {"expect": {"visible": "Edit the path /app"}},
+    {"expect": {"visible": "by hand"}},
+    {"click": "Edit the path /app"},
+    {"click": "In the target, such as /app"},
+    {"keys": "Mod+A"},
+    {"type": "/srv/app"},
+    {"click": "Done"},
+    {"expect": {"visible": "Edit the path /srv/app", "hidden": "Edit the path /app"}},
+    {"click": "Save"},
+    {"expect": {"hidden": "Unsaved changes", "status_contains": "Run configurations saved"}},
+    {"click": "Remove the path /srv/app"},
+    {"expect": {"visible": "Unsaved changes", "hidden": "Edit the path /srv/app"}}
+  ]
+}

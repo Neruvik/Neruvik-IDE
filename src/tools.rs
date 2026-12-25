@@ -128,7 +128,7 @@ impl App {
         match tool {
             Tool::Agent => self.tools.retain(|item| *item != Tool::Agent),
             Tool::Settings => self.preferences_open = false,
-            Tool::Runs => self.run_editor = None,
+            Tool::Runs => self.close_run_editor(),
             Tool::Review => self.reviews.review = None,
             Tool::Trace => self.trace.open = false,
             Tool::Proposal => self.proposal_open = false,

@@ -1,8 +1,22 @@
-use super::{App, BTreeMap, Context, Job, Path, RichText, Ui, caption, pal, tools, workspace};
-use workspace::RunConfig;
+//! Run configurations: the programs of a project, and how they start.
+
+mod card;
+mod editor;
+mod target_view;
+mod view;
+
+pub(crate) use editor::Editor;
+#[cfg(feature = "marketplace")]
+pub(crate) use view::PluginOffer;
+
+use super::{BTreeMap, Context, Job, Path, workspace};
+use crate::run_targets::Launcher;
+use crate::run_targets::engine::Invocation;
+use neruvik_plugin_api::targets::Directory;
+use workspace::{RunConfig, Step};
 
 /// The name a template is shown and saved under; only the blank one is translated.
-fn template_name(name: &str) -> String {
+pub(crate) fn template_name(name: &str) -> String {
     if name == "Custom" {
         t!("runs.template.custom").into_owned()
     } else {
@@ -194,24 +208,110 @@ pub fn validate(configs: &[RunConfig]) -> Result<(), (usize, String)> {
     Ok(())
 }
 
-pub fn launch(
-    root: &Path,
+/// Whether a path leads into a directory of the project.
+fn inside_project(path: &Path) -> bool {
+    use std::path::Component::{CurDir, Normal};
+    path.components()
+        .all(|part| matches!(part, Normal(_) | CurDir))
+}
+
+/// Where a configuration starts in a target: a path in the project, or an absolute one there.
+fn directory_in_target(directory: &str) -> Result<Directory, String> {
+    let drive = directory.as_bytes().get(1) == Some(&b':');
+    if directory.starts_with('/') || drive {
+        return Ok(Directory::Absolute(directory.into()));
+    }
+    if !inside_project(Path::new(directory)) {
+        return Err(t!("runs.error.directory_relative").into_owned());
+    }
+    let parts: Vec<_> = directory
+        .split(['/', '\\'])
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect();
+    Ok(Directory::Project(if parts.is_empty() {
+        ".".into()
+    } else {
+        parts.join("/")
+    }))
+}
+
+/// The program that a configuration runs in a target.
+pub(crate) fn invocation(
+    config: &RunConfig,
+    environment: &BTreeMap<String, String>,
+) -> Result<Invocation, String> {
+    let mut variables = environment.clone();
+    variables.extend(parse_variables(&config.variables)?);
+    Ok(Invocation {
+        program: config.program.trim().to_owned(),
+        args: split_args(&config.args)?,
+        directory: directory_in_target(config.directory.trim())?,
+        variables,
+    })
+}
+
+/// A program and its arguments as one line.
+pub(crate) fn command_line(words: &[String]) -> String {
+    let mut words = words.iter();
+    let program = words.next().cloned();
+    let words: Vec<_> = program
+        .into_iter()
+        .chain(words.map(|word| quote(word)))
+        .collect();
+    words.join(" ")
+}
+
+/// Starts a configuration, in its target if it has one. Nothing falls back to this computer.
+pub(crate) fn launch(
+    launcher: &Launcher,
     config: &RunConfig,
     environment: &BTreeMap<String, String>,
     ctx: &Context,
 ) -> Result<Job, String> {
+    let before = config.before.trim();
+    if before.starts_with('-') {
+        return Err(t!("runs.error.make_dash").into_owned());
+    }
+    let steps = match &config.target {
+        Some(target) => steps_in_target(launcher, target, config, environment)?,
+        None => steps_here(&launcher.root, config, environment)?,
+    };
+    Ok(workspace::run_prepared(steps, ctx))
+}
+
+fn steps_in_target(
+    launcher: &Launcher,
+    target: &str,
+    config: &RunConfig,
+    environment: &BTreeMap<String, String>,
+) -> Result<Vec<Step>, String> {
+    if let Some(problem) = launcher.problem(target) {
+        return Err(problem);
+    }
+    let program = invocation(config, environment)?;
+    let before = config.before.trim();
+    let make = (!before.is_empty()).then(|| Invocation {
+        program: "make".into(),
+        args: vec![before.into()],
+        directory: Directory::Project(".".into()),
+        variables: program.variables.clone(),
+    });
+    let steps = make.into_iter().chain([program]);
+    Ok(steps
+        .map(|invocation| launcher.step(target, invocation))
+        .collect())
+}
+
+fn steps_here(
+    root: &Path,
+    config: &RunConfig,
+    environment: &BTreeMap<String, String>,
+) -> Result<Vec<Step>, String> {
     let args = split_args(&config.args)?;
     let mut variables = environment.clone();
     variables.extend(parse_variables(&config.variables)?);
     let relative = Path::new(config.directory.trim());
-    if relative.is_absolute()
-        || relative.components().any(|part| {
-            !matches!(
-                part,
-                std::path::Component::Normal(_) | std::path::Component::CurDir
-            )
-        })
-    {
+    if !inside_project(relative) {
         return Err(t!("runs.error.directory_relative").into_owned());
     }
     let directory = root.join(relative);
@@ -224,357 +324,24 @@ pub fn launch(
     }
     let mut steps = Vec::new();
     let before = config.before.trim();
-    if before.starts_with('-') {
-        return Err(t!("runs.error.make_dash").into_owned());
-    }
     if !before.is_empty() {
         let mut make = workspace::tool("make");
         make.arg(before).current_dir(root).envs(&variables);
-        steps.push((Some(format!("make {before}")), make));
+        steps.push(Step::from((Some(format!("make {before}")), make)));
     }
     let program = config.program.trim();
     let mut command = workspace::tool(program);
     command.args(&args).current_dir(&directory).envs(&variables);
-    let line = std::iter::once(program.to_owned())
-        .chain(args.iter().map(|arg| quote(arg)))
-        .collect::<Vec<_>>()
-        .join(" ");
-    steps.push((Some(line), command));
-    Ok(workspace::run_steps(steps, None, ctx))
+    let words: Vec<_> = std::iter::once(program.to_owned()).chain(args).collect();
+    steps.push(Step::from((Some(command_line(&words)), command)));
+    Ok(steps)
 }
 
-pub struct Editor {
-    pub drafts: Vec<RunConfig>,
-    pub saved: Vec<RunConfig>,
-    pub selected: usize,
-    pub error: Option<String>,
-    targets: Vec<String>,
-}
-
-fn unique_name(configs: &[RunConfig], base: &str) -> String {
-    let fallback = t!("runs.new_name");
-    let base = if base.trim().is_empty() {
-        &*fallback
-    } else {
-        base.trim()
-    };
-    // Among len + 1 candidates at least one is free.
-    (1..=configs.len() + 1)
-        .map(|n| {
-            if n == 1 {
-                base.to_owned()
-            } else {
-                format!("{base} {n}")
-            }
-        })
-        .find(|name| configs.iter().all(|config| &config.name != name))
-        .unwrap_or_default()
-}
-
-impl App {
-    pub(super) fn open_run_editor(&mut self) {
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        self.run_editor = Some(Editor {
-            drafts: workspace.runs.clone(),
-            saved: workspace.runs.clone(),
-            selected: self.task.min(workspace.runs.len().saturating_sub(1)),
-            error: None,
-            targets: make_targets(workspace.root()),
-        });
-        self.show_tool(tools::Tool::Runs);
-    }
-
-    pub(super) fn save_run_configurations(&mut self) -> Result<(), String> {
-        let (Some(workspace), Some(editor)) = (&mut self.workspace, &mut self.run_editor) else {
-            return Ok(());
-        };
-        if let Err((index, message)) = validate(&editor.drafts) {
-            editor.selected = index;
-            return Err(message);
-        }
-        let current = workspace
-            .runs
-            .get(self.task)
-            .map(|config| config.name.clone());
-        workspace.settings.run_configurations = editor.drafts.clone();
-        workspace::write_json(
-            &workspace.root().join(".neruvik/config.json"),
-            &workspace.settings,
-        )
-        .map_err(|error| error.to_string())?;
-        workspace.runs = editor.drafts.clone();
-        editor.saved = editor.drafts.clone();
-        self.task = current
-            .and_then(|name| workspace.runs.iter().position(|config| config.name == name))
-            .unwrap_or(editor.selected.min(workspace.runs.len().saturating_sub(1)));
-        self.persist_session();
-        self.status = t!("runs.status.saved").into_owned();
-        Ok(())
-    }
-
-    pub(super) fn run_editor_window(&mut self, ctx: &Context) {
-        if self.run_editor.is_none() {
-            return;
-        }
-        let Some(window) = self.tool_window(tools::Tool::Runs) else {
-            return;
-        };
-        let mut action = None;
-        window.show(ctx, |ui| {
-            let Some(editor) = &mut self.run_editor else {
-                return;
-            };
-            editor.body(ui);
-            ui.add_space(8.0);
-            ui.separator();
-            action = editor.footer(ui);
-        });
-        match action {
-            Some(Footer::Save) => {
-                let result = self.save_run_configurations();
-                if let Some(editor) = &mut self.run_editor {
-                    editor.error = result.err();
-                }
-            }
-            Some(Footer::Close) => self.run_editor = None,
-            None => {}
-        }
-    }
-}
-
-enum Footer {
-    Save,
-    Close,
-}
-
-impl Editor {
-    fn body(&mut self, ui: &mut Ui) {
-        let width = ui.available_width();
-        let narrow = width < 620.0;
-        let layout = if narrow {
-            egui::Layout::top_down(egui::Align::Min)
-        } else {
-            egui::Layout::left_to_right(egui::Align::TOP)
-        };
-        egui::ScrollArea::vertical()
-            .id_salt("run-form-scroll")
-            .max_height((ui.available_height() - 55.0).max(100.0))
-            .show(ui, |ui| {
-                ui.allocate_ui_with_layout(egui::vec2(width, 300.0), layout, |ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(if narrow { width } else { 210.0 });
-                        self.list(ui, if narrow { 100.0 } else { 230.0 });
-                    });
-                    ui.separator();
-                    ui.vertical(|ui| match self.drafts.get_mut(self.selected) {
-                        Some(config) => {
-                            let reserved = if narrow { 16.0 } else { 390.0 };
-                            let field_width = (width - reserved).clamp(100.0, 390.0);
-                            config_form(ui, config, &self.targets, field_width, narrow);
-                        }
-                        None => {
-                            ui.label(RichText::new(t!("runs.editor.add_hint")).color(pal().muted));
-                        }
-                    });
-                });
-            });
-    }
-
-    /// The configurations to pick from, and New, Duplicate and Delete below them.
-    fn list(&mut self, ui: &mut Ui, max_height: f32) {
-        caption(ui, &t!("runs.editor.caption"));
-        egui::ScrollArea::vertical()
-            .id_salt("run-list")
-            .max_height(max_height)
-            .show(ui, |ui| {
-                for (index, config) in self.drafts.iter().enumerate() {
-                    let label = if config.name.trim().is_empty() {
-                        t!("runs.editor.unnamed")
-                    } else {
-                        config.name.as_str().into()
-                    };
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 24.0],
-                            egui::Button::selectable(self.selected == index, label),
-                        )
-                        .clicked()
-                    {
-                        self.selected = index;
-                    }
-                }
-                if self.drafts.is_empty() {
-                    ui.label(RichText::new(t!("runs.editor.empty")).color(pal().muted));
-                }
-            });
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.menu_button(t!("runs.editor.new"), |ui| {
-                for (name, program, args, directory) in TEMPLATES {
-                    let name = template_name(name);
-                    if ui.button(&name).clicked() {
-                        let config = RunConfig {
-                            name: unique_name(&self.drafts, &name),
-                            program: (*program).into(),
-                            args: (*args).into(),
-                            directory: (*directory).into(),
-                            ..RunConfig::default()
-                        };
-                        self.drafts.push(config);
-                        self.selected = self.drafts.len() - 1;
-                        ui.close();
-                    }
-                }
-            });
-            let selected = self.drafts.get(self.selected).cloned();
-            if ui
-                .add_enabled(
-                    selected.is_some(),
-                    egui::Button::new(t!("runs.editor.duplicate")),
-                )
-                .clicked()
-                && let Some(mut copy) = selected.clone()
-            {
-                copy.name = unique_name(&self.drafts, &copy.name);
-                self.drafts.insert(self.selected + 1, copy);
-                self.selected += 1;
-            }
-            if ui
-                .add_enabled(
-                    selected.is_some(),
-                    egui::Button::new(t!("runs.editor.delete")),
-                )
-                .clicked()
-            {
-                self.drafts.remove(self.selected);
-                self.selected = self.selected.min(self.drafts.len().saturating_sub(1));
-            }
-        });
-    }
-
-    /// Where the configurations are saved, or an error; Save and Close on the right.
-    fn footer(&self, ui: &mut Ui) -> Option<Footer> {
-        let mut action = None;
-        ui.horizontal(|ui| {
-            let dirty = self.drafts != self.saved;
-            if let Some(error) = &self.error {
-                ui.label(RichText::new(error).color(pal().error));
-            } else if dirty {
-                ui.label(RichText::new(t!("runs.editor.unsaved")).color(pal().amber));
-            } else {
-                ui.label(
-                    RichText::new(t!("runs.editor.saved_in"))
-                        .size(11.0)
-                        .color(pal().muted),
-                );
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        dirty,
-                        crate::theme::primary(egui::Button::new(t!("common.save"))),
-                    )
-                    .clicked()
-                {
-                    action = Some(Footer::Save);
-                }
-                if ui
-                    .button(if dirty {
-                        t!("runs.editor.discard")
-                    } else {
-                        t!("common.close")
-                    })
-                    .clicked()
-                {
-                    action = Some(Footer::Close);
-                }
-            });
-        });
-        action
-    }
-}
-
-fn config_form(ui: &mut Ui, config: &mut RunConfig, targets: &[String], width: f32, narrow: bool) {
-    egui::Grid::new("run-form")
-        .num_columns(if narrow { 1 } else { 2 })
-        .spacing([12.0, 8.0])
-        .show(ui, |ui| {
-            // TextEdit's desired width excludes its horizontal padding.
-            let text_width = width - 18.0;
-            let label_row = |ui: &mut Ui, text: std::borrow::Cow<'_, str>| {
-                ui.label(text);
-                if narrow {
-                    ui.end_row();
-                }
-            };
-            label_row(ui, t!("runs.form.name"));
-            ui.add(crate::theme::input(&mut config.name).desired_width(text_width));
-            ui.end_row();
-            for (label, field, hint) in [
-                (t!("runs.form.program"), &mut config.program, "php"),
-                (
-                    t!("runs.form.args"),
-                    &mut config.args,
-                    "bin/phpunit --filter Search",
-                ),
-                (t!("runs.form.directory"), &mut config.directory, "."),
-            ] {
-                label_row(ui, label);
-                ui.add(
-                    crate::theme::input(field)
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text(hint)
-                        .desired_width(text_width),
-                );
-                ui.end_row();
-            }
-            label_row(ui, t!("runs.form.variables"));
-            ui.add(
-                crate::theme::textarea(&mut config.variables)
-                    .font(egui::TextStyle::Monospace)
-                    .hint_text(t!("runs.form.variables.hint"))
-                    .desired_rows(3)
-                    .desired_width(text_width),
-            )
-            .on_hover_text(t!("runs.form.variables.tooltip"));
-            ui.end_row();
-            label_row(ui, t!("runs.form.before"));
-            before_picker(ui, &mut config.before, targets, width);
-            ui.end_row();
-        });
-}
-
-/// The Make target to run first, keeping a target the Makefile no longer has.
-fn before_picker(ui: &mut Ui, before: &mut String, targets: &[String], width: f32) {
-    egui::ComboBox::from_id_salt("run-before")
-        .width(width)
-        .selected_text(if before.is_empty() {
-            t!("runs.form.no_make_target").into_owned()
-        } else {
-            format!("make {before}")
-        })
-        .show_ui(ui, |ui| {
-            ui.selectable_value(before, String::new(), t!("runs.form.no_make_target"));
-            for target in targets {
-                ui.selectable_value(before, target.clone(), format!("make {target}"));
-            }
-            if !before.is_empty() && !targets.contains(before) {
-                let missing = before.clone();
-                ui.selectable_value(
-                    before,
-                    missing.clone(),
-                    t!("runs.form.missing_target", target = missing),
-                );
-            }
-        });
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::time::Duration;
-    use std::{fs, io};
 
     fn config(name: &str, program: &str, args: &str) -> RunConfig {
         RunConfig {
@@ -607,13 +374,13 @@ mod tests {
             let mut run = config("x", "true", "");
             run.directory = directory.into();
             assert!(
-                launch(&root, &run, &BTreeMap::new(), &ctx).is_err(),
+                launch(&Launcher::local(&root), &run, &BTreeMap::new(), &ctx).is_err(),
                 "{directory}"
             );
         }
         let mut run = config("x", "true", "");
         run.before = "-f/etc/passwd".into();
-        assert!(launch(&root, &run, &BTreeMap::new(), &ctx).is_err());
+        assert!(launch(&Launcher::local(&root), &run, &BTreeMap::new(), &ctx).is_err());
     }
 
     #[test]
@@ -642,43 +409,6 @@ mod tests {
         assert_eq!(validate(&[config("", "php", "")]).unwrap_err().0, 0);
         assert_eq!(validate(&[config("A", " ", "")]).unwrap_err().0, 0);
         assert!(validate(&[config("A", "php", "bin/phpunit")]).is_ok());
-    }
-
-    #[test]
-    fn editor_saves_valid_configurations_to_the_project() -> io::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        fs::write(root.join("Cargo.toml"), "[package]\n")?;
-        let ctx = Context::default();
-        let mut editor = App::new(&ctx, None);
-        editor.recent_path = None;
-        editor.open_project(root, &ctx);
-        editor.open_run_editor();
-        let drafts = &mut editor.run_editor.as_mut().unwrap().drafts;
-        assert_eq!(drafts.len(), 1);
-        drafts.push(config("", "make", "test"));
-        assert!(editor.save_run_configurations().is_err());
-        assert_eq!(editor.run_editor.as_ref().unwrap().selected, 1);
-        let settings: workspace::Settings =
-            workspace::read_json(&root.join(".neruvik/config.json"))?;
-        assert!(
-            settings.run_configurations.is_empty(),
-            "{:?}",
-            settings.run_configurations
-        );
-
-        editor.run_editor.as_mut().unwrap().drafts[1].name = "Make test".into();
-        editor.save_run_configurations().unwrap();
-        let settings: workspace::Settings =
-            workspace::read_json(&root.join(".neruvik/config.json"))?;
-        let names: Vec<_> = settings
-            .run_configurations
-            .iter()
-            .map(|config| config.name.as_str())
-            .collect();
-        assert_eq!(names, ["Cargo · Tests", "Make test"]);
-        assert_eq!(editor.workspace.as_ref().unwrap().runs.len(), 2);
-        Ok(())
     }
 
     #[test]
@@ -721,7 +451,13 @@ mod tests {
         run.variables = "OWN=mine".into();
         run.before = "prepare".into();
         let environment = BTreeMap::from([("STAGE".to_owned(), "local".to_owned())]);
-        let job = launch(root, &run, &environment, &Context::default()).unwrap();
+        let job = launch(
+            &Launcher::local(root),
+            &run,
+            &environment,
+            &Context::default(),
+        )
+        .unwrap();
         let mut output = String::new();
         let status = loop {
             match job.events.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -736,7 +472,13 @@ mod tests {
         assert!(output.contains("› make prepare"), "{output}");
 
         run.before = "missing".into();
-        let job = launch(root, &run, &environment, &Context::default()).unwrap();
+        let job = launch(
+            &Launcher::local(root),
+            &run,
+            &environment,
+            &Context::default(),
+        )
+        .unwrap();
         let mut output = String::new();
         let status = loop {
             match job.events.recv_timeout(Duration::from_secs(10)).unwrap() {
