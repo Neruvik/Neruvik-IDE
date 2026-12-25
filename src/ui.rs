@@ -6,6 +6,8 @@ mod debug_panel;
 mod dock;
 pub(crate) mod editor;
 mod highlight;
+#[cfg(test)]
+pub(crate) use highlight::timings as text_timings;
 pub(crate) use highlight::{colored_lines, colored_text};
 pub(crate) mod commit_menu;
 pub(crate) mod menu_icons;

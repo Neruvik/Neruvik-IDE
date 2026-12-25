@@ -1076,6 +1076,16 @@ mod tests {
     }
 
     #[test]
+    fn the_samples_of_one_block_are_one_block() {
+        for sample in crate::timing::samples() {
+            let one = ["one list", "footnote", "one line"]
+                .iter()
+                .any(|name| sample.name.starts_with(name));
+            assert_eq!(split(&sample.text).len() == 1, one, "{}", sample.name);
+        }
+    }
+
+    #[test]
     fn a_picture_in_a_link_can_be_clicked() {
         let (_folder, root) = folder_with("a.png", [40, 40]);
         let mut harness = Harness::unopened("[![Logo](a.png)](guide.md)\n", &root);
@@ -1121,5 +1131,90 @@ mod tests {
         assert_eq!(after[100], Some(300.0));
         harness.scroll(1e6);
         assert!(harness.picture().is_some());
+    }
+}
+
+/// The stages between a text and its preview, timed one by one. See [`crate::timing`].
+#[cfg(test)]
+pub(crate) mod timings {
+    use super::{Block, Colors, Files, Prepared, split};
+    use crate::RunUiQuiet as _;
+    use crate::panes::PaneId;
+    use crate::timing::{self, Times};
+    use egui::{Pos2, RawInput, Rect, vec2};
+    use egui_commonmark::CommonMarkCache;
+    use std::hint::black_box;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+    use syntect::{highlighting::ThemeSet, parsing::SyntaxSet};
+
+    pub(crate) const STAGES: [&str; 3] = ["Split", "Prepare", "First view"];
+
+    /// The times of [`STAGES`] for a text that was not shown before, in a column as wide as
+    /// the preview makes it at most.
+    pub(crate) fn stages(text: &str) -> [Times; 3] {
+        let (syntaxes, themes) = (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        );
+        let colors = Colors {
+            syntax: &syntaxes,
+            theme: &themes.themes["base16-ocean.dark"],
+        };
+        let files = Files {
+            root: None,
+            from: Path::new("sample.md"),
+        };
+        let input = || RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860.0, 900.0))),
+            ..Default::default()
+        };
+        let ctx = timing::context();
+        let mut cache = CommonMarkCache::default();
+        timing::measure(|| {
+            let start = Instant::now();
+            let sources = split(text);
+            let parsed = start.elapsed();
+            let start = Instant::now();
+            let blocks: Vec<_> = sources.into_iter().map(Block::new).collect();
+            let made = start.elapsed();
+            let mut prepared = Prepared {
+                blocks,
+                ..Prepared::default()
+            };
+            // egui forgets layouts that a frame did not use.
+            for _ in 0..2 {
+                let _ = ctx.run_ui_quiet(input(), |_| {});
+            }
+            let mut drawn = Duration::ZERO;
+            let output = ctx.run_ui_quiet(input(), |ui| {
+                let start = Instant::now();
+                let salt = egui::IdSalt::new("preview");
+                prepared.show(ui, (salt, PaneId::FIRST), |ui, prepared| {
+                    prepared.draw(ui, &mut cache, PaneId::FIRST, (&colors, files));
+                });
+                // A first table makes egui draw the frame twice.
+                drawn += start.elapsed();
+            });
+            black_box(output);
+            [parsed, made, drawn]
+        })
+    }
+
+    /// Whether every block was laid out in the first pane.
+    pub(crate) fn is_measured(prepared: &Prepared) -> bool {
+        let mut blocks = prepared.blocks.iter();
+        blocks.all(|block| block.shown.is_none() || block.height(PaneId::FIRST).is_some())
+    }
+
+    #[test]
+    #[ignore = "measures the stages of drawing a preview; run it alone in release mode"]
+    fn preview_stage_timings() {
+        timing::print_head("Preview stages");
+        for sample in timing::documents() {
+            for (stage, times) in STAGES.iter().zip(&stages(&sample.text)) {
+                timing::print_row(&sample.name, stage, times);
+            }
+        }
     }
 }

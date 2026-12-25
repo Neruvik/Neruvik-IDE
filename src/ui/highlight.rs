@@ -1351,3 +1351,106 @@ mod tests {
         }
     }
 }
+
+/// The stages between a text and what is drawn of it, timed one by one. See [`crate::timing`].
+#[cfg(test)]
+pub(crate) mod timings {
+    use super::{Highlight, Source};
+    use crate::RunUiQuiet as _;
+    use crate::timing::{self, Times};
+    use eframe::egui::{FontId, Galley, RawInput};
+    use std::hint::black_box;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use syntect::{highlighting::ThemeSet, parsing::SyntaxSet};
+
+    pub(crate) const STAGES: [&str; 3] = ["Color", "Rebuild", "Layout"];
+
+    /// The times of [`STAGES`] for a Markdown text that was not shown before, laid out without
+    /// wrapping as the editor does by default.
+    pub(crate) fn stages(text: &str) -> [Times; 3] {
+        let (syntaxes, themes) = (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        );
+        let font = FontId::monospace(14.0);
+        let source = Source {
+            syntax: crate::ui::editor::syntax_for(&syntaxes, Path::new("sample.md")),
+            syntax_set: &syntaxes,
+            theme: &themes.themes["base16-ocean.dark"],
+            font: &font,
+            row_height: 22.0,
+            gaps: &[],
+            wrap: f32::INFINITY,
+        };
+        let ctx = timing::context();
+        timing::measure(|| {
+            let mut highlight = Highlight::default();
+            let start = Instant::now();
+            highlight.update_if_changed(text, &source);
+            let updated = start.elapsed();
+            // Coloring ends with a rebuild; another one tells how much of it that was.
+            let start = Instant::now();
+            highlight.rebuild(&source);
+            let rebuilt = start.elapsed();
+            // egui forgets layouts that a frame did not use.
+            for _ in 0..2 {
+                let _ = ctx.run_ui_quiet(RawInput::default(), |_| {});
+            }
+            let mut laid_out = Duration::ZERO;
+            let _ = ctx.run_ui_quiet(RawInput::default(), |ui| {
+                let start = Instant::now();
+                black_box(ui.fonts_mut(|fonts| fonts.layout_job((*highlight.job).clone())));
+                laid_out = start.elapsed();
+            });
+            [updated.saturating_sub(rebuilt), rebuilt, laid_out]
+        })
+    }
+
+    /// Coloring with fenced code in one color, which tells what the elements alone take.
+    #[test]
+    #[ignore = "measures the colors of a text; run it alone in release mode"]
+    fn element_timings() {
+        let (syntaxes, themes) = (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        );
+        let syntax = syntaxes.find_syntax_by_name("Markdown").expect("Markdown");
+        let theme = &themes.themes["base16-ocean.dark"];
+        timing::print_head("Colors without fenced code");
+        for sample in timing::documents() {
+            let times = timing::measure(|| {
+                let start = Instant::now();
+                let mut painter = super::Painter::with((syntax, &syntaxes, theme), crate::pal());
+                let pieces = painter
+                    .languages
+                    .pieces(&sample.text, &[], super::Fences::Plain);
+                let lines = super::LinesWithEndings::from(&sample.text).zip(pieces.lines());
+                let lines: Vec<_> = lines
+                    .map(|(text, pieces)| painter.line(text, pieces, None))
+                    .collect();
+                black_box(lines);
+                [start.elapsed()]
+            });
+            timing::print_row(&sample.name, "Color", &times[0]);
+        }
+    }
+
+    /// The text as it was last laid out.
+    pub(crate) fn galley(highlight: &Highlight) -> Option<Arc<Galley>> {
+        let laid_out = highlight.laid_out.as_ref()?;
+        laid_out.galley.clone()
+    }
+
+    #[test]
+    #[ignore = "measures the stages of drawing a text; run it alone in release mode"]
+    fn text_stage_timings() {
+        timing::print_head("Text stages");
+        for sample in timing::documents() {
+            for (stage, times) in STAGES.iter().zip(&stages(&sample.text)) {
+                timing::print_row(&sample.name, stage, times);
+            }
+        }
+    }
+}

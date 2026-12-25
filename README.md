@@ -38,38 +38,7 @@ Neruvik is a native desktop IDE written in Rust and built with egui. It brings a
 
 ## Performance
 
-### Windows
-
-Startup to the first window and memory with this repository open, measured with [`scripts/bench-windows.ps1`](scripts/bench-windows.ps1) on a laptop with an Intel Core i5-1335U, 16 GB RAM and Windows 11, on AC power. Median of 10 warm launches; memory is the private working set of the whole process tree (Task Manager's Memory column) 10 seconds after launch.
-
-| Editor | Startup | Memory |
-|---|---|---|
-| **Neruvik** (main, December 2026) | **174 ms** | **37 MiB** |
-| VS Code 1.148 | 261 ms | 1001 MiB |
-| WebStorm 2026.2 | 994 ms | 1646 MiB |
-
-### macOS
-
-Measured with [`scripts/bench-macos.swift`](scripts/bench-macos.swift) on an Intel MacBook Pro with a Core i5-1038NG7, 16 GB RAM, and macOS 26.7.3. Each editor opened the same checkout of this repository at `124ab9e`. VS Code used a separate profile with no added extensions. The script discards the first launch and reports 10 warm launches. For each launch it sums resident memory (RSS) across the process tree 10 seconds after the first visible window.
-
-| Editor | Startup median (min–max) | Memory median |
-|---|---:|---:|
-| **Neruvik** (release, `124ab9e`) | **615 ms** (577–680 ms) | **98 MiB** |
-| VS Code 1.135.0 | 1381 ms (1301–1408 ms) | 1446 MiB |
-| IntelliJ IDEA 2026.2.1 | 1813 ms (1701–2035 ms) | 2058 MiB |
-
-The startup timer stops at the first visible window. Painting and indexing can continue afterward, and memory can grow as language servers and indexes warm up. Run the scripts to compare the editors on your machine.
-
-### Linux
-
-Measured with [`scripts/bench-linux.py`](scripts/bench-linux.py) on a desktop with an AMD Ryzen 9 5900X, 126 GB RAM, an Intel Arc B570, and Fedora 43 with KDE Plasma on Wayland; the editors ran through XWayland. Each editor opened the same checkout of this repository at `87bf4c7`. VS Code used a separate profile with no added extensions. PhpStorm used a copy of an existing profile without user-installed plugins, with the default 2 GiB maximum heap and the project trusted in advance; `-Dawt.toolkit.name=XToolkit` put it on XWayland, because it otherwise runs natively on Wayland, where the script cannot see its window. The script discards the first launch and reports 10 warm launches. For each launch it sums memory across the process tree 10 seconds after the first visible window: resident memory (RSS), as in the macOS benchmark, and proportional memory (PSS), which divides each shared page among all the processes that map it.
-
-| Editor | Startup median (min–max) | Memory median (RSS) | Memory median (PSS) |
-|---|---:|---:|---:|
-| **Neruvik** (AppImage, `87bf4c7`) | **129 ms** (116–143 ms) | **92 MiB** | **49 MiB** |
-| **Neruvik** (release binary, `87bf4c7`) | **80 ms** (69–87 ms) | **81 MiB** | **38 MiB** |
-| VS Code 1.150.0 | 346 ms (336–358 ms) | 1890 MiB | 1058 MiB |
-| PhpStorm 2026.3.2 | 3686 ms (2549–4087 ms) | 3908 MiB | 3409 MiB |
+The [benchmarks](docs/benchmarks.md) compare Neruvik with other editors: startup time and memory on Windows, macOS and Linux, and how fast Markdown files open. Each comes with the script to repeat it.
 
 ## Install
 

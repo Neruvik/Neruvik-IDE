@@ -12,6 +12,8 @@ use crate::panes::{self, Direction, PaneId, Side};
 use crate::{App, Document, Ui, pal};
 use blocks::Colors;
 pub(crate) use blocks::Prepared;
+#[cfg(test)]
+pub(crate) use blocks::timings;
 use pictures::Files;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
