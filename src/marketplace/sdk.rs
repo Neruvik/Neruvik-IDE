@@ -4,6 +4,7 @@ use crate::run_targets::plugins::SharedHost;
 use egui::Ui;
 use neruvik_plugin_api::ui::{self, ControlKind};
 use neruvik_plugin_host::{Error, Host, Status};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -13,16 +14,18 @@ pub(super) struct ActiveSdk {
     pub package: Prepared,
     panel: Option<PluginView>,
     rejected_action: bool,
+    root: PathBuf,
 }
 
 impl ActiveSdk {
-    pub fn start(host: Host, package: Prepared) -> Result<Self, Error> {
+    pub fn start(host: Host, package: Prepared, root: &Path) -> Result<Self, Error> {
         host.client().start(&rust_i18n::locale())?;
         Ok(Self {
             host: Arc::new(Mutex::new(host)),
             package,
             panel: None,
             rejected_action: false,
+            root: root.to_path_buf(),
         })
     }
 
@@ -84,11 +87,12 @@ impl ActiveSdk {
             return;
         }
         if self.panel.is_none() && ui.button(t!("marketplace.open_native_panel")).clicked() {
-            self.panel = Some(PluginView::new(
+            let panel = PluginView::new(
                 &self.package.release.id,
                 panel_error,
                 "marketplace.native_panel_loading",
-            ));
+            );
+            self.panel = Some(panel.in_project(self.root.clone()));
         }
         let Some(panel) = &mut self.panel else { return };
         let action = panel.show_with(ui, &client, status, false, |form, ui, view, enabled| {

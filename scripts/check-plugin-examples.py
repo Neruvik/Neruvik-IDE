@@ -1,4 +1,4 @@
-"""Exercise the headless and UI SDK examples over the native wire protocol."""
+"""Exercise the SDK examples over the native wire protocol."""
 import argparse
 import io
 import json
@@ -51,6 +51,61 @@ def exercise(directory, program, identity, requests):
     return items[1:-1]
 
 
+def controls(view):
+    return {control["id"]: control for section in view["sections"] for control in section["controls"]}
+
+
+def check_settings(directory):
+    """A panel with fields: a change is an event, and its answer sets another field."""
+    view = "example.settings"
+    identity = {
+        "id": view, "protocol_version": 1,
+        "capabilities": ["neruvik.ui.v1", "neruvik.ui.fields.v1"],
+    }
+    values = {"source": "address", "path": "", "name": "", "format": "csv", "watch": "true"}
+    event = {"view": view, "revision": 1, "action": "source", "fields": values}
+    requests = [
+        call(3, "ui.mount", {"view": view, "locale": "en"}),
+        call(4, "ui.event", event),
+        call(5, "ui.event", {**event, "revision": 2, "action": "check"}),
+    ]
+    mount, change, check = exercise(directory, "settings", identity, requests)
+    assert "path" in controls(mount[1]) and "address" not in controls(mount[1])
+    view = change[1]["replacement"]
+    assert "address" in controls(view) and view["set"] == {"name": "live"}
+    view = check[1]["replacement"]
+    assert controls(view)["name"]["error"] == "Enter a name." and "set" not in view
+
+
+def check_showcase(directory):
+    """Every kind of field in the form of a run target, with options that come later."""
+    identity = {
+        "id": "example.run-target", "protocol_version": 1,
+        "capabilities": ["neruvik.run-targets.v1"],
+    }
+    target = {"kind": "showcase", "settings": {}, "place": {}, "locale": "en"}
+    outcome = {"status": "exited", "code": 0, "stdout": "1f0c app\n", "stderr": ""}
+    failed = {"status": "timed_out"}
+    second = {**target, "settings": {"mode": "second"}}
+    requests = [
+        call(3, "targets/form", target),
+        call(4, "targets/form", {**target, "results": [{"id": "names", "outcome": outcome}]}),
+        call(5, "targets/form", {**second, "results": [{"id": "no-names", "outcome": failed}]}),
+        call(6, "targets/form", {**target, "settings": {"mode": "third"}, "changed": "mode"}),
+    ]
+    loading, ready, broken, third = (
+        reply for _, reply in exercise(directory, "run-target", identity, requests)
+    )
+    kinds = {control["input"]["type"] for control in controls(loading["view"]).values()}
+    assert kinds == {"text", "select", "choice", "switch", "path", "secret", "target", "button"}
+    assert controls(loading["view"])["list"]["input"]["state"] == "loading" and loading["probes"]
+    options = controls(ready["view"])["list"]["input"]["options"]
+    assert options == [{"value": "1f0c", "label": "app"}] and not ready["probes"]
+    options = controls(broken["view"])["list"]["input"]
+    assert options["state"]["failed"] and options["editable"]
+    assert "list" not in controls(third["view"]) and third["view"]["set"] == {"folder": "/srv/app"}
+
+
 def main(directory, template=None):
     echo = {"id": "example.echo", "protocol_version": 1, "capabilities": ["example/echo"]}
     counter = {
@@ -64,6 +119,9 @@ def main(directory, template=None):
         ]
     if template == "echo":
         return
+    if template is None:
+        check_settings(directory)
+        check_showcase(directory)
     view = counter["id"]
     draft = "Zażółć"
     requests = [

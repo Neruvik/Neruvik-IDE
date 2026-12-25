@@ -141,6 +141,11 @@ pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     ui.painter().rect_filled(rect, 11.0, track);
     ui.painter()
         .circle_filled(pos2(x, rect.center().y), 8.0, knob);
+    if response.has_focus() {
+        let stroke = Stroke::new(1.0_f32, pal().accent);
+        ui.painter()
+            .rect_stroke(rect.expand(2.0), 13.0, stroke, egui::StrokeKind::Outside);
+    }
     response
 }
 
@@ -154,9 +159,15 @@ pub(crate) fn segment_frame(ui: &Ui, frame: Rect) {
 pub(crate) fn segment(ui: &Ui, rect: Rect, text: &str, name: &str, selected: bool) -> Response {
     let response = ui.interact(rect, ui.scope_id().with(("option", text)), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
+    paint_segment(ui, rect, text, selected, response.hovered());
+    response
+}
+
+/// Draws one of the choices in a [`segment_frame`].
+pub(crate) fn paint_segment(ui: &Ui, rect: Rect, text: &str, selected: bool, hovered: bool) {
     if selected {
         ui.painter().rect_filled(rect, 6.0, pal().active);
-    } else if response.hovered() {
+    } else if hovered {
         ui.painter().rect_filled(rect, 6.0, hover_fill());
     }
     let (center, anchor) = (rect.center(), egui::Align2::CENTER_CENTER);
@@ -166,7 +177,6 @@ pub(crate) fn segment(ui: &Ui, rect: Rect, text: &str, name: &str, selected: boo
     } else {
         ui.painter().text(center, anchor, text, font, pal().muted);
     }
-    response
 }
 
 /// Choices side by side in one frame, the chosen one filled. True when the choice changed.
@@ -211,6 +221,17 @@ pub(crate) fn dropdown<R>(
     width: f32,
     choices: impl FnOnce(&mut Ui) -> R,
 ) -> Response {
+    dropdown_with(ui, id, selected, (width, true), choices)
+}
+
+/// A drop-down that leaves out the chevron when something else is drawn in its place.
+pub(crate) fn dropdown_with<R>(
+    ui: &mut Ui,
+    id: &str,
+    selected: &str,
+    (width, chevron): (f32, bool),
+    choices: impl FnOnce(&mut Ui) -> R,
+) -> Response {
     ui.scope(|ui| {
         let spacing = ui.spacing_mut();
         spacing.interact_size.y = CONTROL;
@@ -218,7 +239,11 @@ pub(crate) fn dropdown<R>(
         egui::ComboBox::from_id_salt(id)
             .selected_text(RichText::new(selected).size(13.0).color(pal().ink))
             .width(width)
-            .icon(|ui, rect, _, _| paint_chevron(ui, rect.center(), pal().muted))
+            .icon(move |ui, rect, _, _| {
+                if chevron {
+                    paint_chevron(ui, rect.center(), pal().muted);
+                }
+            })
             .show_ui(ui, choices)
             .response
     })

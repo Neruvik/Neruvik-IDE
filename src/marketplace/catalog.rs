@@ -202,6 +202,9 @@ impl Release {
                             true
                         } else if capability == ui::CAPABILITY {
                             self.id.len() <= ui::MAX_ID_BYTES
+                        } else if capability == ui::FIELDS_CAPABILITY {
+                            // It is about the panels of the other one.
+                            self.capabilities.iter().any(|name| name == ui::CAPABILITY)
                         } else {
                             self.publisher_method(capability)
                         })

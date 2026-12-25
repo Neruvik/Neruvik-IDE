@@ -393,7 +393,7 @@ impl Editor {
 
     /// The save button, and before it what is not saved, on the right of a header.
     pub(super) fn save_buttons(&self, ui: &mut Ui, main: bool) -> Option<Action> {
-        let dirty = self.dirty();
+        let dirty = self.dirty() && self.saving.is_none();
         let mut action = None;
         let clicked = if main {
             primary(ui, &t!("common.save"), dirty).clicked()
@@ -409,6 +409,11 @@ impl Editor {
     }
 
     pub(super) fn unsaved(&self, ui: &mut Ui) -> Option<Action> {
+        if self.saving.is_some() {
+            let note = RichText::new(t!("runs.editor.saving"));
+            ui.label(note.size(12.0).color(pal().muted));
+            return None;
+        }
         if !self.dirty() {
             return None;
         }
@@ -450,7 +455,13 @@ impl Editor {
             badge: None,
         };
         header.show(ui, |ui| {
-            if primary(ui, &t!("runs.run"), !shared.running).clicked() {
+            if primary(
+                ui,
+                &t!("runs.run"),
+                !shared.running && self.saving.is_none(),
+            )
+            .clicked()
+            {
                 action = Some(Action::Run(index));
             }
             let save = self.save_buttons(ui, false);
@@ -490,7 +501,7 @@ impl Editor {
             .collect();
         let mut picked = None;
         let (title, hint) = (t!("runs.where.target"), t!("runs.where.hint"));
-        row(ui, &title, Some(&hint), 32.0, |ui| {
+        row(ui, &title, Some((&hint, pal().muted)), 32.0, |ui| {
             let width = control_width(ui, FIELD);
             dropdown(ui, "run-target", &shown, width, |ui| {
                 for (target, label) in choices {

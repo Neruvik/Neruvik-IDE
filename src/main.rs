@@ -446,6 +446,8 @@ struct App {
     closing: Closing,
     search: search::Panel,
     run_editor: Option<runs::Editor>,
+    /// Secrets of deleted targets on their way out of the credential store.
+    old_secrets: Vec<Receiver<Result<(), String>>>,
     /// The plugins that provide run targets.
     target_plugins: run_targets::plugins::Registry,
     target_storage: run_targets::Storage,
@@ -624,6 +626,7 @@ impl App {
             pane_rects: Vec::new(),
             search: search::Panel::default(),
             run_editor: None,
+            old_secrets: Vec::new(),
             target_plugins: run_targets::plugins::Registry::default(),
             target_storage,
             run_targets: Vec::new(),
@@ -803,6 +806,7 @@ impl App {
         self.poll_database();
         self.poll_frameworks();
         self.poll_runtimes(ctx);
+        self.poll_run_editor(ctx);
         self.poll_reviews(ctx);
         self.poll_indexing(ctx);
         self.poll_tree_job(ctx);

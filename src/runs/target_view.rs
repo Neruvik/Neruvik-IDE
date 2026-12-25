@@ -1,25 +1,21 @@
 //! The page of a run target: the way a command takes, the settings that its plugin describes, and
 //! the mapped paths.
 
-use super::card::{Field, bare_row, card, control_width, dot, field, frame, glyph, link, row};
+use super::card::{Field as Style, bare_row, card, dot, field, frame, glyph, link, row};
 use super::editor::{Action, Editor, Page, PathDraft};
 use super::view::{Header, Shared};
-use crate::preferences::widgets::{button, dropdown};
-use crate::run_targets::Target;
+use crate::plugin_ui::fields::{self, Edit, Labels, Rows, SecretEdit, SecretState, TYPING};
+use crate::preferences::widgets::button;
 use crate::run_targets::engine::{Failure, StepState};
 use crate::run_targets::plugins::Absence;
-use crate::run_targets::session::Look;
+use crate::run_targets::session::{Look, Trigger};
+use crate::run_targets::{Secret, Target};
 use crate::{Color32, FontId, RichText, Stroke, Ui, pal};
 use egui::{Align, Layout, Rect, Role, Sense, WidgetInfo, pos2, vec2};
-use neruvik_plugin_api::targets::{Form, PathPair, Store, valid_project_path};
-use neruvik_plugin_api::ui::{Control, ControlKind, Section};
-
-/// The width of one field of a plugin, and of those that share a row.
-const FIELD: f32 = 320.0;
-const LAST: f32 = 300.0;
-const SHORT: f32 = 110.0;
-/// How long the person has to stop typing before the plugin hears of it.
-const TYPING: f64 = 0.5;
+use neruvik_plugin_api::targets::{PathPair, Store, valid_project_path};
+use neruvik_plugin_api::ui::{Field, Input, View};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// A step on the way of a command.
 struct Pill {
@@ -128,7 +124,7 @@ impl Editor {
         if kept {
             self.kept_values(ui, id);
         } else {
-            action = self.settings_card(ui, id).or(action);
+            action = self.settings_card(ui, id, &shared.launcher.root).or(action);
         }
         self.paths_card(ui, id, shared, kept);
         action.or_else(|| self.typed(id, ui.ctx()))
@@ -347,7 +343,7 @@ impl Editor {
             )),
             (None, Some(offer)) => Some((
                 offer.label.clone(),
-                Action::Form(id.to_owned(), offer.action.clone()),
+                Action::Ask(id.to_owned(), vec![Trigger::Action(offer.action.clone())]),
             )),
             (None, None) => None,
         };
@@ -381,7 +377,7 @@ impl Editor {
     }
 
     /// The controls that the plugin describes, a row for each section.
-    fn settings_card(&mut self, ui: &mut Ui, id: &str) -> Option<Action> {
+    fn settings_card(&mut self, ui: &mut Ui, id: &str, root: &Path) -> Option<Action> {
         let target = self.target(id)?;
         let kind = self
             .session
@@ -396,7 +392,18 @@ impl Editor {
         } else {
             t!("targets.from_plugin", name = kind)
         };
-        let mut action = None;
+        let view = form.as_ref().and_then(|form| form.view.as_ref());
+        let targets = view.map_or_else(Vec::new, |view| self.offered(id, view));
+        let rows = Rows {
+            id: egui::Id::unique(("target-form", id)),
+            values: &target.settings(),
+            labels: &look.map_or_else(Labels::default, |look| look.labels.clone()),
+            secrets: self.secret_states(id),
+            targets: &targets,
+            loading,
+            enabled: !loading,
+        };
+        let mut edits = Vec::new();
         card(ui, &kind, &note, |ui| {
             let Some((form, view)) = form
                 .as_ref()
@@ -408,149 +415,149 @@ impl Editor {
                 return;
             };
             for section in &view.sections {
-                let done = ui.push_id(&section.id, |ui| self.section(ui, id, form, section));
-                action = done.inner.or(action.take());
+                let secret = |field: &str| form.store(field) == Store::Secret;
+                edits.extend(rows.show(ui, section, secret));
             }
         });
-        action
+        let view = form.as_ref()?.view.as_ref()?;
+        let now = ui.input(|input| input.time);
+        let mut triggers = Vec::new();
+        for edit in edits {
+            triggers.extend(self.edited(id, view, edit, (root, now)));
+        }
+        // An action uses the values of the changes that came with it.
+        triggers.sort_by_key(|trigger| matches!(trigger, Trigger::Action(_)));
+        (!triggers.is_empty()).then(|| Action::Ask(id.to_owned(), triggers))
     }
 
-    /// One row of the settings: the title of the section and its controls.
-    fn section(&mut self, ui: &mut Ui, id: &str, form: &Form, section: &Section) -> Option<Action> {
-        let height = section
-            .controls
-            .iter()
-            .map(|control| match &control.kind {
-                ControlKind::Text { rows, .. } if *rows > 1 => f32::from(*rows) * 16.0 + 16.0,
-                _ => 32.0,
-            })
-            .fold(32.0, f32::max);
-        let is_field = |control: &&Control| {
-            matches!(
-                control.kind,
-                ControlKind::Text { .. } | ControlKind::Select { .. }
-            )
-        };
-        let fields = section.controls.iter().filter(is_field).count();
-        let last = section.controls.iter().rfind(is_field);
-        let mut action = None;
-        row(ui, &section.title, None, height, |ui| {
-            // Laid out from the right, so the last one comes first.
-            for control in section.controls.iter().rev() {
-                let width = match (fields, last) {
-                    (1, _) => FIELD,
-                    (_, Some(last)) if last.id == control.id => LAST,
-                    _ => SHORT,
+    /// The secrets of a target, as its form shows them.
+    fn secret_states(&self, id: &str) -> BTreeMap<String, SecretState> {
+        let kept = self.target(id).map(|target| &target.local.secrets);
+        let kept = kept.into_iter().flatten();
+        let mut states: BTreeMap<_, _> = kept
+            .map(|field| (field.clone(), SecretState::Set))
+            .collect();
+        for ((target, field), typed) in &self.typed {
+            if target == id {
+                let state = match typed {
+                    Some(typed) => SecretState::Typed {
+                        text: typed.expose().to_owned(),
+                        kept: states.contains_key(field),
+                    },
+                    None => SecretState::Removed,
                 };
-                let width = control_width(ui, width);
-                let label = &section.title;
-                let done = self.control(ui, (id, label), form, control, width);
-                action = done.or(action.take());
-            }
-        });
-        action
-    }
-
-    fn control(
-        &mut self,
-        ui: &mut Ui,
-        (id, label): (&str, &str),
-        form: &Form,
-        control: &Control,
-        width: f32,
-    ) -> Option<Action> {
-        let name = &control.id;
-        let store = form.stores.get(name).copied().unwrap_or_default();
-        match &control.kind {
-            ControlKind::Text { hint, .. } if store == Store::Secret => {
-                self.secret(ui, (id, name), (label, hint), width);
-                None
-            }
-            ControlKind::Text {
-                hint,
-                rows,
-                initial,
-            } => {
-                let mut value = self.value(id, name, initial);
-                let style = if *rows > 1 { Field::Lines } else { Field::Code };
-                let label = if label.is_empty() { name } else { label };
-                if field(ui, &mut value, (width, hint, label), style).changed() {
-                    self.set(id, name, value);
-                    let now = ui.input(|input| input.time);
-                    self.typing = Some((id.to_owned(), name.clone(), now));
-                }
-                None
-            }
-            ControlKind::Select { options, initial } => {
-                let value = self.value(id, name, initial);
-                let mut picked = None;
-                dropdown(ui, name, &value, width, |ui| {
-                    for option in options {
-                        if ui.selectable_label(*option == value, option).clicked() {
-                            picked = Some(option.clone());
-                        }
-                    }
-                });
-                let picked = picked.filter(|picked| *picked != value)?;
-                self.set(id, name, picked);
-                self.typing = None;
-                Some(Action::Changed(id.to_owned(), name.clone()))
-            }
-            ControlKind::Button { label } => {
-                let free = self.session.look(id).is_none_or(|look| !look.loading());
-                let clicked = ui
-                    .add_enabled_ui(free, |ui| button(ui, label))
-                    .inner
-                    .clicked();
-                clicked.then(|| Action::Form(id.to_owned(), name.clone()))
-            }
-            // A form with these is refused before it gets here.
-            ControlKind::Region { .. } | ControlKind::Tabs { .. } => None,
-        }
-    }
-
-    fn value(&self, id: &str, name: &str, initial: &str) -> String {
-        let settings = self.target(id).map(Target::settings);
-        settings
-            .and_then(|mut settings| settings.remove(name))
-            .unwrap_or_else(|| initial.to_owned())
-    }
-
-    /// A secret can be typed and removed, but it is never shown.
-    fn secret(
-        &mut self,
-        ui: &mut Ui,
-        (id, name): (&str, &str),
-        (label, hint): (&str, &str),
-        width: f32,
-    ) {
-        let key = (id.to_owned(), name.to_owned());
-        let saved = self
-            .target(id)
-            .is_some_and(|target| target.local.secrets.contains(name));
-        let typed = self.typed.get(&key).cloned();
-        let kept = saved && typed.is_none();
-        let mut value = typed.unwrap_or_default();
-        if kept {
-            let remove = t!("targets.secret.clear", field = label);
-            if glyph(ui, "×", &remove, false).clicked() {
-                self.typed.insert(key.clone(), String::new());
+                states.insert(field.clone(), state);
             }
         }
-        let hint = if kept {
-            t!("targets.secret.set")
-        } else {
-            hint.into()
+        states
+    }
+
+    /// The targets that this one can run through: this computer first, and none that would lead
+    /// back to it. One that is chosen already stays in the list.
+    pub(super) fn offered(&self, id: &str, view: &View) -> Vec<(String, String)> {
+        let settings = self.target(id).map_or_else(BTreeMap::new, Target::settings);
+        let chosen = |other: &str| {
+            view.controls().any(|control| {
+                let target = |field: &Field| matches!(field.input, Input::Target { .. });
+                control.field().is_some_and(target)
+                    && settings
+                        .get(&control.id)
+                        .is_some_and(|value| value == other)
+            })
         };
-        if field(ui, &mut value, (width, &hint, label), Field::Secret).changed() {
-            if value.is_empty() && !saved {
-                self.typed.remove(&key);
-            } else {
-                self.set(id, name, value);
+        let mut offered = vec![(String::new(), t!("targets.local").into_owned())];
+        for target in &self.targets {
+            let other = &target.saved.id;
+            let circle = self.way(other).iter().any(|step| step.saved.id == id);
+            if !circle || chosen(other) {
+                let kind = self
+                    .session
+                    .kind(target)
+                    .map_or(&target.saved.kind_name, |kind| &kind.name);
+                offered.push((other.clone(), format!("{} · {kind}", target.saved.name)));
             }
-            let now = ui.input(|input| input.time);
-            self.typing = Some((id.to_owned(), name.to_owned(), now));
         }
+        offered
+    }
+
+    /// Takes over what the person did with a field. Returns what the plugin has to hear now.
+    pub(super) fn edited(
+        &mut self,
+        id: &str,
+        view: &View,
+        edit: Edit,
+        (root, now): (&Path, f64),
+    ) -> Option<Trigger> {
+        let (field, typing) = match edit {
+            Edit::Value {
+                field,
+                value,
+                typing,
+            } => {
+                self.set(id, &field, value);
+                (field, typing)
+            }
+            Edit::Secret(field, edit) => {
+                let key = (id.to_owned(), field.clone());
+                let typing = matches!(edit, SecretEdit::Typed(_));
+                match edit {
+                    SecretEdit::Typed(text) => {
+                        self.typed.insert(key, Some(Secret::new(text)));
+                    }
+                    SecretEdit::Keep => {
+                        self.typed.remove(&key);
+                    }
+                    SecretEdit::Remove => {
+                        self.typed.insert(key, None);
+                    }
+                }
+                (field, typing)
+            }
+            Edit::Pick(field, pick) => {
+                let current = self.value(id, view, &field);
+                let picked = fields::pick(root, &current, pick)?;
+                if picked == current {
+                    return None;
+                }
+                self.set(id, &field, picked);
+                (field, false)
+            }
+            Edit::Left(field) => {
+                // The plugin hears of it now, or after what the click elsewhere does.
+                if let Some((target, typed, since)) = &mut self.typing
+                    && target == id
+                    && *typed == field
+                {
+                    *since = f64::NEG_INFINITY;
+                }
+                return None;
+            }
+            Edit::Click(button) => return Some(Trigger::Action(button)),
+        };
+        self.session.look_mut(id).outdate();
+        if !fields::asks(view, &field) {
+            return None;
+        }
+        if typing {
+            // The plugin has to hear of each field that was typed in. That of another target was
+            // told when its page was left.
+            let before = self.typing.replace((id.to_owned(), field.clone(), now))?;
+            let other = before.0 == id && before.1 != field;
+            return other.then_some(Trigger::Changed(before.1));
+        }
+        let same = |(target, typed, _): &mut (String, String, f64)| target == id && *typed == field;
+        self.typing.take_if(same);
+        Some(Trigger::Changed(field))
+    }
+
+    fn value(&self, id: &str, view: &View, field: &str) -> String {
+        let mut settings = self.target(id).map_or_else(BTreeMap::new, Target::settings);
+        let initial = || {
+            view.controls()
+                .find(|control| control.id == field)?
+                .initial()
+        };
+        settings.remove(field).or_else(initial).unwrap_or_default()
     }
 
     /// Tells the plugin about what was typed once the person stopped for a moment.
@@ -561,7 +568,7 @@ impl Editor {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
             return None;
         }
-        let action = Action::Changed(target.clone(), field.clone());
+        let action = Action::Ask(target.clone(), vec![Trigger::Changed(field.clone())]);
         self.typing = None;
         Some(action)
     }
@@ -680,10 +687,10 @@ impl Editor {
             let width = (ui.available_width() - 190.0) / 2.0;
             let project = t!("targets.paths.project");
             let text = &mut draft.project;
-            field(ui, text, (width, &project, &project), Field::Code);
+            field(ui, text, (width, &project, &project), Style::Code);
             let target = t!("targets.paths.target");
             let text = &mut draft.target;
-            let typed = field(ui, text, (width, &target, &target), Field::Code);
+            let typed = field(ui, text, (width, &target, &target), Style::Code);
             let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
             done = typed.lost_focus() && enter;
             done |= button(ui, &t!("targets.paths.done")).clicked();

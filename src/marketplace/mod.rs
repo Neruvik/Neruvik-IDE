@@ -291,7 +291,8 @@ impl App {
                 if let Some(previous) = self.marketplace.sdk.remove(&id) {
                     previous.retire();
                 }
-                let active = ActiveSdk::start(host, package)
+                let root = self.workspace.as_ref().map(Workspace::root);
+                let active = ActiveSdk::start(host, package, root.unwrap_or(Path::new("")))
                     .map_err(|error| transfer::native_error(&error))?;
                 self.marketplace.sdk.insert(id, active);
             }

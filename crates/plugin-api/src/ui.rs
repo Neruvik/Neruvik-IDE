@@ -1,5 +1,11 @@
 //! Versioned declarative UI types for native plugins.
 
+mod fields;
+
+pub use fields::{
+    Choice, FIELDS_CAPABILITY, Field, Input, MAX_CHOICES, MAX_VALUE_BYTES, Options, Pick,
+};
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,6 +60,11 @@ pub struct View {
     /// Read-only views of named results supplied to the renderer by the host.
     #[serde(default)]
     pub outputs: Vec<OutputTab>,
+    /// Values that fields of this view get now, such as one that depends on another field. It
+    /// counts only in an answer to a change or an action, and not for a field that the person
+    /// has changed since then.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub set: BTreeMap<String, String>,
 }
 
 /// A tab that displays a named text result.
@@ -98,7 +109,7 @@ pub struct Tab {
     pub label: String,
 }
 
-/// Supported native control types in UI v1.
+/// Supported native control types in UI v1, and the fields of settings forms.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ControlKind {
@@ -130,6 +141,8 @@ pub enum ControlKind {
     },
     /// Ordered tabs for content rendered by the parent region.
     Tabs { tabs: Vec<Tab> },
+    /// A field of a settings form. A panel needs [`FIELDS_CAPABILITY`] for it.
+    Field(Field),
 }
 
 /// Values captured only when the user explicitly activates a control.
@@ -140,7 +153,7 @@ pub struct Event {
     pub view: String,
     /// Revision from which the user activated the action.
     pub revision: u64,
-    /// Identifier of the activated button.
+    /// Identifier of the activated button, or of a changed field with `refresh`.
     pub action: String,
     /// Current values of controls in the panel.
     pub fields: BTreeMap<String, String>,
@@ -194,13 +207,15 @@ pub enum Action {
 impl View {
     /// Finds a declared action and returns its display label.
     pub fn button_label(&self, id: &str) -> Option<&str> {
-        self.sections
-            .iter()
-            .flat_map(|section| &section.controls)
-            .find_map(|control| match &control.kind {
-                ControlKind::Button { label } if control.id == id => Some(label.as_str()),
-                _ => None,
-            })
+        let control = self.controls().find(|control| control.id == id)?;
+        match &control.kind {
+            ControlKind::Button { label } => Some(label),
+            ControlKind::Field(Field {
+                input: Input::Button { text },
+                ..
+            }) => Some(text),
+            _ => None,
+        }
     }
 
     /// Checks the view's size, identifiers, and control-specific limits.
@@ -216,6 +231,7 @@ impl View {
                 || !valid_id(&section.id)
                 || !ids.insert(section.id.as_str())
                 || section.title.len() > MAX_LABEL_BYTES
+                || !section.is_valid_row()
             {
                 return false;
             }
@@ -225,7 +241,8 @@ impl View {
                 return false;
             }
         }
-        self.outputs.len() <= MAX_SECTIONS
+        self.has_valid_set()
+            && self.outputs.len() <= MAX_SECTIONS
             && self.outputs.iter().all(|tab| {
                 valid_id(&tab.id)
                     && ids.insert(tab.id.as_str())
@@ -256,6 +273,7 @@ impl ControlKind {
             }
             Self::Button { label } => !label.is_empty() && label.len() <= MAX_LABEL_BYTES,
             Self::Region { source } => valid_id(source),
+            Self::Field(field) => field.is_valid(),
             Self::Tabs { tabs } => {
                 let mut ids = BTreeSet::new();
                 !tabs.is_empty()
@@ -278,3 +296,6 @@ pub(crate) fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
+
+#[cfg(test)]
+mod tests;

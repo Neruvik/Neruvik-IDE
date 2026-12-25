@@ -7,7 +7,7 @@
     "qa.ini": "[qa]\n\tname = configured\n"
   },
   "modes": ["headless"],
-  "notes": "The target comes from the SDK example in crates/plugin-sdk/examples/run-target.rs.",
+  "notes": "The target comes from the SDK example in crates/plugin-sdk/examples/run-target/.",
   "steps": [
     {"click": "Version"},
     {"click": "Edit Configurations…"},

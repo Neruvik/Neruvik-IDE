@@ -219,6 +219,10 @@ pub struct Expect {
     pub visible: Option<String>,
     /// No widget with this accessible label is on screen. Headless only.
     pub hidden: Option<String>,
+    /// The values of fields, lists, switches and options by their accessible labels. Headless
+    /// only.
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
     /// The editor draws, or does not draw, this text. Unlike `text`, it leaves out the
     /// lines hidden in a fold.
     pub shown_contains: Option<String>,

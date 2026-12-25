@@ -7,9 +7,10 @@
 use super::engine::{Cache, Failure, Invocation, StepState};
 use super::plugins::Plugins;
 use super::{Cancel, Launcher, Target};
+use crate::plugin_ui::fields::Labels;
 use egui::Context;
 use neruvik_plugin_api::targets::{Form, Kind};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 /// Work on another thread, given up when it is dropped.
@@ -68,17 +69,57 @@ enum FormEvent {
     Done(Result<(Form, Option<Failure>), Failure>),
 }
 
+/// Why the settings of a target are asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Trigger {
+    /// They are shown.
+    Shown,
+    /// The person changed this field.
+    Changed(String),
+    /// The person clicked this button.
+    Action(String),
+}
+
+/// A question that is being answered, with the values that the plugin got.
+struct Question {
+    trigger: Trigger,
+    settings: BTreeMap<String, String>,
+}
+
+/// The forms that came for one question.
+pub(crate) struct Answer {
+    pub trigger: Trigger,
+    /// The values that the plugin got, and those that it gave since then.
+    pub settings: BTreeMap<String, String>,
+    pub forms: Vec<Form>,
+    /// The last form is final.
+    pub done: bool,
+}
+
+/// What came for one target.
+#[derive(Default)]
+pub(crate) struct News {
+    pub answer: Option<Answer>,
+    /// The target should be checked now: after the first form, and after an action.
+    pub check: bool,
+}
+
 /// What is known about one target.
 #[derive(Default)]
 pub(crate) struct Look {
     pub form: Option<Form>,
     pub problem: Option<Failure>,
+    /// The labels of options that the plugin gave so far.
+    pub labels: Labels,
     /// The states of the steps, this target first.
     pub steps: Vec<StepState>,
     asked: bool,
     /// Check once the form is there: it is the first one, or an action changed something.
     recheck: bool,
     form_work: Option<Work<FormEvent>>,
+    question: Option<Question>,
+    /// Questions for after the one that is being answered.
+    waiting: VecDeque<Trigger>,
     check_work: Option<Work<(usize, StepState)>>,
     cache: Cache,
 }
@@ -91,7 +132,7 @@ impl Look {
 
     /// The choices of the form are still being read.
     pub(crate) fn loading(&self) -> bool {
-        self.form_work.is_some()
+        self.form_work.is_some() || !self.waiting.is_empty()
     }
 
     pub(crate) fn checking(&self) -> bool {
@@ -111,19 +152,59 @@ impl Look {
         self.steps.get(index).cloned().unwrap_or_default()
     }
 
-    /// Asks for the form. An earlier question is dropped.
-    pub(crate) fn ask(
-        &mut self,
-        id: &str,
-        launcher: Launcher,
-        (changed, action): (Option<String>, Option<String>),
-        ctx: &Context,
-    ) {
-        self.recheck |= action.is_some() || !self.asked;
-        self.asked = true;
-        // The check was about the settings before.
+    /// The settings changed: the check was about those before.
+    pub(crate) fn outdate(&mut self) {
         self.check_work = None;
         self.steps.clear();
+    }
+
+    /// Asks for the form. A change that is not answered yet is asked again first, with the newer
+    /// values, because its answer may set other fields. An action goes on to its end.
+    pub(crate) fn ask(&mut self, id: &str, launcher: Launcher, trigger: Trigger, ctx: &Context) {
+        self.recheck |= matches!(trigger, Trigger::Action(_)) || !self.asked;
+        self.asked = true;
+        self.outdate();
+        let running = self.question.as_ref().map(|question| &question.trigger);
+        let acting = matches!(running, Some(Trigger::Action(_)));
+        if let Some(Trigger::Changed(field)) = running
+            && trigger != Trigger::Changed(field.clone())
+        {
+            self.waiting.push_front(Trigger::Changed(field.clone()));
+        }
+        if !self.waiting.contains(&trigger) {
+            self.waiting.push_back(trigger);
+        }
+        if self.waiting.len() > 1 {
+            // Any other answer shows the settings too.
+            self.waiting.retain(|trigger| *trigger != Trigger::Shown);
+        }
+        if !acting {
+            self.form_work = None;
+            self.question = None;
+            self.go_on(id, launcher, ctx);
+        }
+    }
+
+    /// Whether a question waits and none is being answered.
+    pub(crate) fn idles(&self) -> bool {
+        self.form_work.is_none() && !self.waiting.is_empty()
+    }
+
+    /// Asks the question that waits longest, with the values as they are now.
+    pub(crate) fn go_on(&mut self, id: &str, launcher: Launcher, ctx: &Context) {
+        let Some(trigger) = self.waiting.pop_front() else {
+            return;
+        };
+        let target = launcher.targets.iter().find(|target| target.saved.id == id);
+        self.question = Some(Question {
+            trigger: trigger.clone(),
+            settings: target.map_or_else(BTreeMap::new, Target::settings),
+        });
+        let (changed, action) = match trigger {
+            Trigger::Shown => (None, None),
+            Trigger::Changed(field) => (Some(field), None),
+            Trigger::Action(button) => (None, Some(button)),
+        };
         let (id, cache) = (id.to_owned(), Cache::clone(&self.cache));
         self.form_work = Some(Work::start(ctx, move |cancel, send| {
             let host = launcher.host(cancel.clone());
@@ -143,7 +224,7 @@ impl Look {
             if self.problem.is_some() || self.form.is_none() {
                 // The settings did not come either: ask for them, and check after that.
                 self.recheck = true;
-                self.ask(id, launcher, (None, None), ctx);
+                self.ask(id, launcher, Trigger::Shown, ctx);
                 return;
             }
         }
@@ -157,20 +238,22 @@ impl Look {
         }));
     }
 
-    /// Takes the answers that came. True when the target should be checked now: after the first
-    /// form, and after an action.
-    fn poll(&mut self) -> bool {
-        let mut check = false;
-        let (form, problem, recheck) = (&mut self.form, &mut self.problem, &mut self.recheck);
-        take(&mut self.form_work, |event| match event {
+    /// Takes the answers that came.
+    fn poll(&mut self) -> News {
+        let mut forms = Vec::new();
+        let mut done = false;
+        let (form, problem) = (&mut self.form, &mut self.problem);
+        let ended = take(&mut self.form_work, |event| match event {
             FormEvent::Shown(shown) => {
                 *problem = None;
+                forms.push(shown.clone());
                 *form = Some(shown);
             }
-            FormEvent::Done(Ok((done, broken))) => {
-                check = std::mem::take(recheck);
+            FormEvent::Done(Ok((last, broken))) => {
+                done = true;
                 *problem = broken;
-                *form = Some(done);
+                forms.push(last.clone());
+                *form = Some(last);
             }
             FormEvent::Done(Err(failure)) => {
                 // Without its plugin a target only has the values that were saved. Settings that
@@ -181,6 +264,25 @@ impl Look {
                 *problem = Some(failure);
             }
         });
+        for view in forms.iter().filter_map(|form| form.view.as_ref()) {
+            self.labels.learn(view);
+        }
+        let last = done || ended;
+        let question = if last { self.question.take() } else { None };
+        if done {
+            // What is left of the work is only its thread.
+            self.form_work = None;
+        }
+        let question = question.as_ref().or(self.question.as_ref());
+        let answer = question
+            .filter(|_| !forms.is_empty())
+            .map(|question| Answer {
+                trigger: question.trigger.clone(),
+                settings: question.settings.clone(),
+                forms,
+                done,
+            });
+        let check = done && self.waiting.is_empty() && std::mem::take(&mut self.recheck);
         let steps = &mut self.steps;
         take(&mut self.check_work, |(step, state)| {
             if steps.len() <= step {
@@ -188,7 +290,14 @@ impl Look {
             }
             steps[step] = state;
         });
-        check
+        News { answer, check }
+    }
+
+    /// Notes the values that the plugin gave, so that its next form can change them again.
+    pub(crate) fn gave(&mut self, settings: BTreeMap<String, String>) {
+        if let Some(question) = &mut self.question {
+            question.settings = settings;
+        }
     }
 }
 
@@ -218,9 +327,9 @@ pub(crate) struct Session {
 const TYPING: f64 = 0.35;
 
 impl Session {
-    /// Asks for the kinds of plugins that are new, and takes the answers. Returns the targets to
-    /// check now.
-    pub(crate) fn poll(&mut self, plugins: &Plugins, ctx: &Context) -> Vec<String> {
+    /// Asks for the kinds of plugins that are new, and takes the answers. Returns what came for
+    /// each target.
+    pub(crate) fn poll(&mut self, plugins: &Plugins, ctx: &Context) -> Vec<(String, News)> {
         let locale = rust_i18n::locale();
         if self.locale != *locale || !self.plugins.same(plugins) {
             // Another set of plugins answers other things.
@@ -248,7 +357,7 @@ impl Session {
         });
         self.looks
             .iter_mut()
-            .filter_map(|(id, look)| look.poll().then(|| id.clone()))
+            .map(|(id, look)| (id.clone(), look.poll()))
             .collect()
     }
 
@@ -259,6 +368,12 @@ impl Session {
     pub(crate) fn kind(&self, target: &Target) -> Option<&Kind> {
         let kinds = self.kinds.get(&target.saved.plugin)?.as_ref().ok()?;
         kinds.iter().find(|kind| kind.id == target.saved.kind)
+    }
+
+    /// Tells the kinds of a plugin that is not there.
+    #[cfg(test)]
+    pub(crate) fn know(&mut self, plugin: &str, kinds: Vec<Kind>) {
+        self.kinds.insert(plugin.into(), Ok(kinds));
     }
 
     pub(crate) fn look(&self, id: &str) -> Option<&Look> {
@@ -273,7 +388,7 @@ impl Session {
     pub(crate) fn open(&mut self, id: &str, launcher: impl FnOnce() -> Launcher, ctx: &Context) {
         let look = self.look_mut(id);
         if !look.asked {
-            look.ask(id, launcher(), (None, None), ctx);
+            look.ask(id, launcher(), Trigger::Shown, ctx);
         }
     }
 

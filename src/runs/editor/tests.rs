@@ -1,6 +1,8 @@
 use super::*;
+use crate::plugin_ui::fields::{Edit, SecretEdit};
 use neruvik_plugin_api::ui::{Control, ControlKind, Section, View};
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 use std::{fs, io};
 
 struct Harness {
@@ -34,6 +36,10 @@ impl Harness {
         })
     }
 
+    fn save(&mut self) -> Result<(), String> {
+        save(&mut self.app, &self.ctx)
+    }
+
     fn editor(&mut self) -> &mut Editor {
         self.app.run_editor.as_mut().unwrap()
     }
@@ -52,6 +58,31 @@ impl Harness {
     fn describe(&mut self, id: &str, form: Form) {
         self.editor().session.look_mut(id).form = Some(form);
     }
+}
+
+/// Saves, and waits for the credential store.
+fn save(app: &mut App, ctx: &Context) -> Result<(), String> {
+    app.save_run_configurations(Then::Stay, ctx)?;
+    settled(app, ctx)
+}
+
+fn settled(app: &mut App, ctx: &Context) -> Result<(), String> {
+    let limit = Instant::now() + Duration::from_secs(8);
+    let saving = |app: &App| {
+        app.run_editor
+            .as_ref()
+            .is_some_and(|editor| editor.saving.is_some())
+    };
+    while saving(app) || !app.old_secrets.is_empty() {
+        assert!(Instant::now() < limit, "the store does not answer");
+        app.poll_run_editor(ctx);
+        std::thread::yield_now();
+    }
+    let error = app
+        .run_editor
+        .as_ref()
+        .and_then(|editor| editor.error.clone());
+    error.map_or(Ok(()), Err)
 }
 
 const ONE: &str = r#"{"run_configurations":[{"name":"Test","program":"php","target":"t1"}],
@@ -82,6 +113,7 @@ fn form() -> Form {
                 controls,
             }],
             outputs: vec![],
+            set: BTreeMap::new(),
         }),
         stores: BTreeMap::from([
             ("host".into(), Store::Computer),
@@ -100,14 +132,14 @@ fn valid_configurations_are_saved_to_the_project() -> io::Result<()> {
     editor.drafts[1].name = String::new();
     editor.drafts[1].program = "make".into();
     editor.page = Page::Local;
-    assert!(harness.app.save_run_configurations().is_err());
+    assert!(harness.save().is_err());
     assert_eq!(harness.editor().page, Page::Config(1));
     assert_eq!(
         harness.config()["run_configurations"],
         serde_json::json!([])
     );
     harness.editor().drafts[1].name = "Make test".into();
-    harness.app.save_run_configurations().unwrap();
+    harness.save().unwrap();
     let config = harness.config();
     let names = [0, 1].map(|index| config["run_configurations"][index]["name"].clone());
     assert_eq!(names, ["Cargo · Tests", "Make test"]);
@@ -128,7 +160,7 @@ fn a_target_alone_does_not_fix_the_configurations_found_in_the_project() -> io::
     let add = || Action::Add("acme.places".into(), Box::new(kind.clone()));
     harness.editor().act(add());
     harness.editor().act(add());
-    harness.app.save_run_configurations().unwrap();
+    harness.save().unwrap();
     let config = harness.config();
     assert_eq!(config["run_configurations"], serde_json::json!([]));
     let names = [0, 1].map(|index| config["run_targets"][index]["name"].clone());
@@ -145,7 +177,7 @@ fn each_value_is_kept_where_its_field_says() -> io::Result<()> {
     editor.set("t1", "host", "own.example".into());
     editor.set("t1", "password", "hunter2".into());
     assert!(editor.dirty());
-    harness.app.save_run_configurations().unwrap();
+    harness.save().unwrap();
     assert!(!harness.editor().dirty());
     let target = harness.config()["run_targets"][0].clone();
     let settings = serde_json::json!({"image": "php:9", "future": "kept"});
@@ -172,7 +204,7 @@ fn each_value_is_kept_where_its_field_says() -> io::Result<()> {
     again.open_run_editor();
     let editor = again.run_editor.as_mut().unwrap();
     editor.act(Action::DeleteTarget("t1".into()));
-    again.save_run_configurations().unwrap();
+    save(&mut again, &harness.ctx).unwrap();
     assert!(secrets.read(&root, "t1", "password").is_err());
     let config = fs::read_to_string(root.join(CONFIG))?;
     assert!(!config.contains("own.example") && !config.contains("hunter2"));
@@ -193,7 +225,7 @@ fn a_value_that_should_not_be_in_the_project_leaves_it() -> io::Result<()> {
     let mut harness = Harness::new(&ONE.replace("future", "host"))?;
     harness.describe("t1", form());
     harness.editor().set("t1", "image", "php:9".into());
-    harness.app.save_run_configurations().unwrap();
+    harness.save().unwrap();
     let settings = harness.config()["run_targets"][0]["settings"].clone();
     assert_eq!(settings, serde_json::json!({"image": "php:9"}));
     assert_eq!(harness.app.run_targets[0].settings()["host"], "kept");
@@ -205,7 +237,7 @@ fn a_target_without_its_plugin_is_saved_as_it_was() -> io::Result<()> {
     let mut harness = Harness::new(ONE)?;
     let before = harness.config()["run_targets"].clone();
     harness.editor().drafts[0].args = "test".into();
-    harness.app.save_run_configurations().unwrap();
+    harness.save().unwrap();
     assert_eq!(harness.config()["run_targets"], before);
     let saved = &harness.app.run_targets[0].saved;
     let missing = t!("targets.error.plugin_missing", name = "Box");
@@ -319,5 +351,202 @@ fn the_header_of_a_target_has_one_height_with_and_without_its_form() -> io::Resu
         }
     }
     assert_eq!(heights, [84; 4]);
+    Ok(())
+}
+
+fn fields(controls: &serde_json::Value, set: &serde_json::Value) -> Form {
+    let rows = controls.as_array().unwrap().iter().map(|control| {
+        let id = format!("{}.row", control["id"].as_str().unwrap());
+        serde_json::json!({"id": id, "title": "", "controls": [control]})
+    });
+    let sections: Vec<_> = rows.collect();
+    let view = serde_json::json!({"id": "f", "revision": 1, "sections": sections, "set": set});
+    let form: Form = serde_json::from_value(serde_json::json!({"view": view})).unwrap();
+    assert!(form.is_valid());
+    form
+}
+
+fn field(id: &str, input: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"id": id, "kind": "field", "label": id, "refresh": true, "input": input})
+}
+
+/// The form of a target with a mode, a directory that depends on it, and a password.
+fn dependent(set: &serde_json::Value) -> Form {
+    let text = serde_json::json!({"type": "text", "initial": "first"});
+    let secret = serde_json::json!({"type": "secret"});
+    let controls = [
+        field("mode", &text),
+        field("directory", &text),
+        field("password", &secret),
+    ];
+    fields(&controls.into(), set)
+}
+
+#[test]
+fn an_answer_sets_a_dependent_field_but_nothing_newer() -> io::Result<()> {
+    let mut harness = Harness::new(ONE)?;
+    let form = dependent(&serde_json::json!({"directory": "/new"}));
+    let editor = harness.editor();
+    let changed = || Trigger::Changed("mode".into());
+    let answer = |editor: &Editor, trigger: Trigger| Answer {
+        trigger,
+        settings: editor.target("t1").unwrap().settings(),
+        forms: vec![form.clone()],
+        done: true,
+    };
+    let directory = |editor: &Editor| {
+        let settings = editor.target("t1").unwrap().settings();
+        settings.get("directory").cloned()
+    };
+    editor.take_answer("t1", answer(editor, Trigger::Shown));
+    assert_eq!(directory(editor), None, "it was only looked at");
+    assert!(!editor.dirty());
+
+    let late = answer(editor, changed());
+    editor.set("t1", "directory", "/typed".into());
+    editor.take_answer("t1", late);
+    assert_eq!(directory(editor).as_deref(), Some("/typed"));
+
+    let late = answer(editor, changed());
+    editor.set("t1", "mode", "newer".into());
+    editor.take_answer("t1", late);
+    assert_eq!(directory(editor).as_deref(), Some("/typed"));
+
+    editor.take_answer("t1", answer(editor, changed()));
+    assert_eq!(directory(editor).as_deref(), Some("/new"));
+    Ok(())
+}
+
+fn secret_edit(harness: &mut Harness, edit: SecretEdit) {
+    let form = dependent(&serde_json::json!({}));
+    let view = form.view.clone().unwrap();
+    harness.describe("t1", form);
+    let edit = Edit::Secret("password".into(), edit);
+    let _ = harness
+        .editor()
+        .edited("t1", &view, edit, (Path::new(""), 0.0));
+}
+
+#[test]
+fn a_store_that_refuses_keeps_the_draft_and_the_files() -> io::Result<()> {
+    let mut harness = Harness::new(ONE)?;
+    harness.app.target_storage.secrets = Secrets::Refused;
+    let before = harness.config();
+    secret_edit(&mut harness, SecretEdit::Typed("hunter2".into()));
+    harness.editor().set("t1", "mode", "other".into());
+    let refused = harness.save();
+    assert_eq!(refused, Err("no store in this test".into()));
+    assert!(harness.editor().dirty());
+    assert_eq!(harness.config(), before);
+    assert_eq!(harness.local(), "");
+    let typed = format!("{:?}", harness.editor().typed);
+    assert!(
+        typed.contains("password") && !typed.contains("hunter2"),
+        "{typed}"
+    );
+
+    harness.app.target_storage.secrets = Secrets::in_memory();
+    assert_eq!(harness.save(), Ok(()));
+    assert!(!harness.editor().dirty());
+    let files = format!("{} {}", harness.config(), harness.local());
+    assert!(
+        files.contains("other") && !files.contains("hunter2"),
+        "{files}"
+    );
+    Ok(())
+}
+
+#[test]
+fn what_is_typed_while_a_secret_is_saved_stays() -> io::Result<()> {
+    let mut harness = Harness::new(ONE)?;
+    let ctx = harness.ctx.clone();
+    secret_edit(&mut harness, SecretEdit::Typed("first".into()));
+    harness
+        .app
+        .save_run_configurations(Then::Close, &ctx)
+        .unwrap();
+    assert!(harness.editor().saving.is_some());
+    // The drafts can be others by now than what is saved, so none of them runs.
+    harness
+        .app
+        .save_run_configurations(Then::Run(0), &ctx)
+        .unwrap();
+    let then = harness.editor().saving.as_ref().map(|saving| saving.then);
+    assert_eq!(then, Some(Then::Close));
+    // Nothing may take the project away meanwhile.
+    harness.app.close_project();
+    assert!(harness.app.workspace.is_some());
+    harness.editor().set("t1", "mode", "later".into());
+    secret_edit(&mut harness, SecretEdit::Typed("second".into()));
+    settled(&mut harness.app, &ctx).unwrap();
+    let editor = harness.editor();
+    assert!(editor.dirty() && editor.closing, "it asks about the rest");
+    assert_eq!(editor.target("t1").unwrap().settings()["mode"], "later");
+    assert_eq!(editor.typed.len(), 1);
+    assert!(
+        harness.config()["run_targets"][0]["settings"]
+            .get("mode")
+            .is_none()
+    );
+    let root = harness.app.workspace.as_ref().unwrap().root().to_path_buf();
+    let kept = |harness: &Harness| {
+        let secrets = &harness.app.target_storage.secrets;
+        secrets.read(&root, "t1", "password")
+    };
+    assert_eq!(kept(&harness).as_deref(), Ok("first"));
+    harness.save().unwrap();
+    assert_eq!(kept(&harness).as_deref(), Ok("second"));
+
+    secret_edit(&mut harness, SecretEdit::Remove);
+    harness
+        .app
+        .save_run_configurations(Then::Close, &ctx)
+        .unwrap();
+    settled(&mut harness.app, &ctx).unwrap();
+    assert!(kept(&harness).is_err());
+    assert!(harness.app.run_editor.is_none(), "closed once it was saved");
+    Ok(())
+}
+
+#[test]
+fn a_target_runs_through_any_that_does_not_lead_back_to_it() -> io::Result<()> {
+    let target = |id: &str, through: &str| {
+        serde_json::json!({"id": id, "name": id, "plugin": "acme.places", "kind": "box",
+            "kind_name": "Box", "settings": {"through": through}})
+    };
+    let targets = [
+        target("a", "b"),
+        target("b", ""),
+        target("c", "a"),
+        target("d", "gone"),
+    ];
+    let config = serde_json::json!({"run_targets": targets});
+    let mut harness = Harness::new(&config.to_string())?;
+    let kind = Kind {
+        id: "box".into(),
+        name: "Box".into(),
+        through_field: Some("through".into()),
+        ..Kind::default()
+    };
+    harness.editor().session.know("acme.places", vec![kind]);
+    let input = serde_json::json!({"type": "target"});
+    let form = fields(
+        &vec![field("through", &input)].into(),
+        &serde_json::json!({}),
+    );
+    let view = form.view.unwrap();
+    let offered = |editor: &Editor, id: &str| -> Vec<String> {
+        let offered = editor.offered(id, &view).into_iter();
+        offered.map(|(id, _)| id).collect()
+    };
+    let editor = harness.editor();
+    assert_eq!(offered(editor, "b"), ["", "d"]);
+    assert_eq!(offered(editor, "a"), ["", "b", "d"]);
+    assert_eq!(offered(editor, "c"), ["", "a", "b", "d"]);
+    let first = editor.offered("a", &view)[1].1.clone();
+    assert_eq!(first, "b · Box");
+    // A circle that is there already is shown as it is.
+    editor.set("b", "through", "a".into());
+    assert_eq!(offered(editor, "b"), ["", "a", "d"]);
     Ok(())
 }

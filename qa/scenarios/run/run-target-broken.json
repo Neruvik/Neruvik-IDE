@@ -16,9 +16,9 @@
     {"click": "far (Relay)"},
     {"expect": {"visible": "The run target no longer exists", "timeout_ms": 20000}},
     {"expect": {"visible": "far: failed"}},
+    {"expect": {"values": {"Run through": "Missing target"}}},
     {"click": "Run through"},
-    {"keys": "Mod+A"},
-    {"type": "near1"},
+    {"click": "near · Example"},
     {"expect": {"visible": "near: not checked", "timeout_ms": 20000}},
     {"click": "Check connection"},
     {"expect": {"visible": "far: ready", "timeout_ms": 20000}}

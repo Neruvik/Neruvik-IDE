@@ -9,17 +9,20 @@
 //! assert!(view.is_valid());
 //! ```
 
+pub mod fields;
 pub mod runtime;
 pub mod targets;
 mod views;
 
 pub use views::{EventError, Views};
 
+use fields::Field;
 pub use neruvik_plugin_api::ui;
 pub use neruvik_plugin_api::ui::{
     Action, Control, ControlKind, Event, Mount, OutputTab, Patch, Section, Tab, Unmount, View,
 };
 pub use neruvik_plugin_api::{Dependency, Manifest, Permission};
+use std::collections::BTreeMap;
 
 /// Builds an ordered list of sections for one panel.
 #[derive(Debug)]
@@ -37,6 +40,7 @@ impl Panel {
                 revision,
                 sections: Vec::new(),
                 outputs: Vec::new(),
+                set: BTreeMap::new(),
             },
         }
     }
@@ -53,6 +57,30 @@ impl Panel {
             title: title.into(),
             controls,
         });
+        self
+    }
+
+    /// Appends a field of a settings form in a row of its own, with its label and description.
+    pub fn field(self, field: Field) -> Self {
+        let id = format!("{}.row", field.id());
+        self.section(id, "", vec![field.into()])
+    }
+
+    /// Appends one row with a label of its own and several fields: at most two with a value, such
+    /// as a user and a directory, and buttons. The label of each field is its accessible name.
+    pub fn row(
+        self,
+        id: impl Into<String>,
+        label: impl Into<String>,
+        fields: impl IntoIterator<Item = Field>,
+    ) -> Self {
+        self.section(id, label, fields.into_iter().map(Control::from).collect())
+    }
+
+    /// Gives a field of this view a value now, in an answer to a change or an action. It does not
+    /// replace what the person entered since then.
+    pub fn set(mut self, field: impl Into<String>, value: impl Into<String>) -> Self {
+        self.view.set.insert(field.into(), value.into());
         self
     }
 

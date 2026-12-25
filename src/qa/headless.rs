@@ -13,6 +13,9 @@ use super::runner::{self, Input, Report, Runner};
 use super::scenario::{self, Mode, Scenario};
 use crate::{App, preferences};
 
+/// How many frames a widget has to stay where it is before a click. A scroll that was asked for
+/// has started by then.
+const STILL: u32 = 3;
 /// The longest a scenario may run before it fails.
 const SCENARIO_LIMIT: Duration = Duration::from_secs(120);
 
@@ -177,9 +180,8 @@ fn run_frames(
                 runner.set_clipboard(text.clone());
             }
         }
-        let visible = |label: &str| named(harness, label).next().is_some();
         if let Some(app) = harness.state().as_ref() {
-            runner.after_frame(app, ctx, start.elapsed().as_secs_f64(), Some(&visible));
+            runner.after_frame(app, ctx, start.elapsed().as_secs_f64(), Some(&*harness));
         }
         // Saving, searching and reloading happen on worker threads: give them time.
         std::thread::sleep(Duration::from_millis(1));
@@ -221,16 +223,44 @@ fn named<'h>(
     harness: &'h Harness<'_, Option<App>>,
     label: &'h str,
 ) -> impl Iterator<Item = Node<'h>> {
-    harness
-        .query_all(By::new())
-        .filter(move |node| name(node).is_some_and(|name| slashed(&name) == slashed(label)))
+    harness.query_all(By::new()).filter(move |node| {
+        let list = node.accesskit_node();
+        // A list to choose from is found by what it shows and by the label of its field.
+        let field = (list.role() == Role::ComboBox)
+            .then(|| list.label())
+            .flatten();
+        [name(node), field]
+            .iter()
+            .flatten()
+            .any(|name| slashed(name) == slashed(label))
+    })
+}
+
+impl runner::Screen for Harness<'_, Option<App>> {
+    fn visible(&self, label: &str) -> bool {
+        named(self, label).next().is_some()
+    }
+
+    fn value(&self, label: &str) -> Option<String> {
+        self.query_all(By::new()).find_map(|node| {
+            let node = node.accesskit_node();
+            if node.role() == Role::Label || node.label().as_deref() != Some(label) {
+                return None;
+            }
+            if node.role() == Role::Switch {
+                let on = egui::accesskit::Toggled::True;
+                return node.toggled().map(|toggled| (toggled == on).to_string());
+            }
+            node.value()
+        })
+    }
 }
 
 /// Click the only widget with this label with `button`. A heading or a caption may share the text of the
 /// button it belongs to, so plain text gives way to other widgets.
 ///
-/// Returns `false` while the widget still moves, as when a list above it loads: a person
-/// waits for that too. `seen_at` keeps where it was in the last frame.
+/// Scrolls the widget into view first, as a person does. Returns `false` while it still moves,
+/// also when a list above it loads. `seen_at` keeps where it was, and for how many frames.
 ///
 /// # Errors
 ///
@@ -239,7 +269,7 @@ fn click(
     harness: &Harness<'_, Option<App>>,
     label: &str,
     button: PointerButton,
-    seen_at: &mut Option<egui::Rect>,
+    seen_at: &mut Option<(egui::Rect, u32)>,
 ) -> Result<bool, String> {
     let mut nodes: Vec<_> = named(harness, label).collect();
     if nodes.len() > 1 {
@@ -250,7 +280,15 @@ fn click(
             "the widget labelled {label:?} to click is disabled"
         )),
         [node] => {
-            let still = seen_at.replace(node.rect()) == Some(node.rect());
+            let frames = match *seen_at {
+                Some((rect, frames)) if rect == node.rect() => frames + 1,
+                _ => 0,
+            };
+            *seen_at = Some((node.rect(), frames));
+            if frames == 0 {
+                node.scroll_to_me();
+            }
+            let still = frames == STILL;
             if still {
                 node.click_button(button);
             }
@@ -304,6 +342,9 @@ fn isolated_app(
     // A deleted file goes to a folder of the project, not into the person's own trash.
     app.tree_state.disposal =
         crate::tree_ops::Disposal::Folder(root.join(".neruvik").join("trash"));
+    // The person's own credential store is never touched.
+    app.target_storage =
+        crate::run_targets::Storage::in_memory(root.join(".neruvik").join("qa-run-targets.json"));
     app.open_project(root, ctx);
     app
 }

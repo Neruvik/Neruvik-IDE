@@ -315,6 +315,31 @@ fn mismatched_patch_requires_a_new_snapshot_and_cannot_dispatch_an_action() -> i
 }
 
 #[test]
+fn a_panel_with_fields_is_refused_until_the_plugin_declares_them() -> io::Result<()> {
+    use neruvik_plugin_api::ui::{CAPABILITY, FIELDS_CAPABILITY, Mount};
+    let mount = Mount {
+        view: "test".into(),
+        locale: "en".into(),
+    };
+    let identity = |capabilities: &[&str]| Identity {
+        id: "example.form".into(),
+        protocol_version: neruvik_plugin_api::VERSION,
+        capabilities: capabilities.iter().map(|name| (*name).into()).collect(),
+    };
+    let (old, _old_dir) = registered_worker("fields", "form", identity(&[CAPABILITY]))?;
+    let refused = old.client().mount_view(&mount).err();
+    assert_eq!(refused, Some(Error::Incompatible));
+    let both = identity(&[CAPABILITY, FIELDS_CAPABILITY]);
+    let (new, _new_dir) = registered_worker("fields", "form", both)?;
+    let view = new
+        .client()
+        .mount_view(&mount)
+        .expect("a view with a field");
+    assert!(view.sections[0].is_row());
+    Ok(())
+}
+
+#[test]
 #[cfg(target_os = "linux")]
 fn a_temporarily_busy_launcher_can_start_after_the_writer_closes() -> io::Result<()> {
     let (host, dir) = worker("normal")?;

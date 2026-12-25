@@ -1,6 +1,6 @@
 //! Run configurations: the programs of a project, and how they start.
 
-mod card;
+pub(crate) mod card;
 mod editor;
 mod target_view;
 mod view;
