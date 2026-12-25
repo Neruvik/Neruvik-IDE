@@ -81,6 +81,16 @@ impl Protocol {
         }
     }
 
+    /// What a list shows as the method: `GQL` for a GraphQL request, `SSE` for a stream.
+    pub fn label(self, method: &str) -> &str {
+        match self {
+            Self::GraphQl => "GQL",
+            Self::Sse => "SSE",
+            Self::WebSocket => "WS",
+            Self::Http => method,
+        }
+    }
+
     /// The protocol a history file names; anything unknown is an ordinary request.
     pub fn from_name(name: &str) -> Self {
         [Self::GraphQl, Self::Sse, Self::WebSocket]
@@ -120,6 +130,31 @@ pub struct Origin {
     pub line: usize,
     pub name: String,
     pub environment: Option<String>,
+    /// For a request without a name, its method and address as they are written, with the
+    /// variables not filled in: `name` is then made of the address that was sent, which is
+    /// another one in another environment. Empty for a request with a name, and in entries of
+    /// older versions.
+    pub template: String,
+}
+
+impl Origin {
+    /// What the request is called: its name, or the line it is written as.
+    pub fn title(&self) -> &str {
+        if self.template.is_empty() {
+            &self.name
+        } else {
+            &self.template
+        }
+    }
+
+    /// Whether both came from the same request of the same file, whatever the environment, the
+    /// variables and the body were.
+    pub fn is_same_request(&self, other: &Self) -> bool {
+        !self.title().is_empty()
+            && self.file == other.file
+            && self.title() == other.title()
+            && self.template.is_empty() == other.template.is_empty()
+    }
 }
 
 impl Request {

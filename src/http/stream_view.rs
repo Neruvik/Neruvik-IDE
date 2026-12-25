@@ -37,7 +37,9 @@ impl App {
             return;
         };
         for message in handle.drain() {
-            if let Up::Socket(websocket::Event::Connecting(url)) = &message {
+            if let Up::Sent(sent) = message {
+                self.http.sent = Some(sent);
+            } else if let Up::Socket(websocket::Event::Connecting(url)) = &message {
                 self.http.socket = Some(websocket::View::new(url.clone()));
                 self.panels.show(Dock::Http);
             } else if let Some(socket) = &mut self.http.socket {
@@ -181,16 +183,15 @@ impl App {
                 .inner_margin(egui::Margin::symmetric(16, 4))
                 .show(ui, |ui| ui.label(text));
         }
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt("http-stream-events")
             .auto_shrink([false, false])
-            .stick_to_bottom(view.is_open())
-            .show_rows(ui, ROW, view.events.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for received in view.events.range(range) {
-                    event_row(ui, received);
-                }
-            });
+            .stick_to_bottom(view.is_open());
+        crate::chrome::show_rows(ui, area, ROW, view.events.len(), |ui, range| {
+            for received in view.events.range(range) {
+                event_row(ui, received);
+            }
+        });
     }
 }
 

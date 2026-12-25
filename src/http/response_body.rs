@@ -693,9 +693,7 @@ fn draw_rows(ui: &mut Ui, rows: &Rows<'_>) {
     if let Some(line) = rows.offset {
         area = area.vertical_scroll_offset(line * height);
     }
-    area.show_rows(ui, height, rows.lines.len(), |ui, range| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ui.add_space(0.0);
+    crate::chrome::show_rows(ui, area, height, rows.lines.len(), |ui, range| {
         for (at, line) in range.clone().zip(&rows.lines[range]) {
             let job = match (rows.style, rows.colored.and_then(|jobs| jobs.get(at))) {
                 (Style::Json, _) => json_line(line, size),
@@ -774,5 +772,62 @@ mod tests {
         assert_eq!(matching_lines(&lines, "name"), vec![1, 3]);
         assert_eq!(matching_lines(&lines, ""), Vec::<usize>::new());
         assert_eq!(matching_lines(&lines, "zzz"), Vec::<usize>::new());
+    }
+
+    /// The lines `draw_rows` paints in a view of this height, each with the place of its top.
+    fn painted(height: f32, offset: Option<f32>) -> Vec<(String, f32)> {
+        use crate::RunUiQuiet as _;
+        let ctx = egui::Context::default();
+        let _app = App::new(&ctx, None);
+        let body: Vec<String> = (0..500).map(|n| format!("line {n}")).collect();
+        let lines: Vec<&str> = body.iter().map(String::as_str).collect();
+        let mut painted = Vec::new();
+        for _ in 0..3 {
+            let size = egui::vec2(700.0, height);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..egui::RawInput::default()
+            };
+            let output = ctx.run_ui_quiet(input, |ui| {
+                assert!(ui.spacing().item_spacing.y > 0.0, "rows ignore the spacing");
+                let rows = Rows {
+                    lines: &lines,
+                    style: &Style::Plain,
+                    colored: None,
+                    errors: None,
+                    marks: &[],
+                    current: None,
+                    offset,
+                };
+                draw_rows(ui, &rows);
+            });
+            painted = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.pos.y)),
+                    _ => None,
+                })
+                .collect();
+        }
+        painted
+    }
+
+    #[test]
+    fn the_rows_fill_a_view_of_any_height() {
+        for height in [120.0, 400.0, 900.0] {
+            let painted = painted(height, None);
+            let step = painted[1].1 - painted[0].1;
+            let bottom = painted.last().expect("rows").1 + step;
+            assert!(bottom >= height, "{height}: the rows end at {bottom}");
+        }
+    }
+
+    #[test]
+    fn a_jump_puts_the_line_at_the_top() {
+        let painted = painted(400.0, Some(300.0));
+        let (line, top) = &painted[0];
+        assert_eq!(line, "line 300");
+        assert!(top.abs() < 1.0, "{top}");
     }
 }

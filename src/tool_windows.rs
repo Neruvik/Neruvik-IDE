@@ -555,7 +555,8 @@ fn least_width(panel: Panel) -> f32 {
     match panel {
         Panel::Side(_) => 212.0,
         Panel::Agent => 285.0,
-        Panel::Http | Panel::Dock(_) => 244.0,
+        Panel::Http => 200.0,
+        Panel::Dock(_) => 244.0,
     }
 }
 

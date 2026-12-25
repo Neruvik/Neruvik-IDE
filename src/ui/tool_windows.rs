@@ -743,7 +743,13 @@ impl App {
 }
 
 /// A line that is dragged, lit up while it is held. It is upright or level.
-fn line(ui: &Ui, id: Id, place: Rect, upright: bool, cursor: egui::CursorIcon) -> Response {
+pub(crate) fn line(
+    ui: &Ui,
+    id: Id,
+    place: Rect,
+    upright: bool,
+    cursor: egui::CursorIcon,
+) -> Response {
     let response = ui.interact(place, id, Sense::drag());
     if response.hovered() || response.dragged() {
         let stroke = Stroke::new(2.0_f32, pal().accent);
@@ -1037,6 +1043,23 @@ mod tests {
         let left = harness.rect(PROBLEMS);
         assert!((line.x - left.right() - 150.0).abs() < 4.0, "{left}");
         assert_eq!(left.right(), harness.rect(BRANCHES).left());
+        Ok(())
+    }
+
+    #[test]
+    fn the_http_panel_gets_wider_and_narrower_than_it_starts() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.app.panels.show(Panel::Http);
+        harness.rest();
+        let start = harness.rect(Panel::Http);
+        let line = pos2(start.left() + 2.0, 400.0);
+        harness.drag(line, line - vec2(150.0, 0.0));
+        let wide = harness.rect(Panel::Http);
+        assert!(wide.width() > start.width() + 140.0, "{wide}");
+        let line = pos2(wide.left() + 2.0, 400.0);
+        harness.drag(line, line + vec2(400.0, 0.0));
+        let narrow = harness.rect(Panel::Http);
+        assert!(narrow.width() < start.width() - 30.0, "{narrow}");
         Ok(())
     }
 

@@ -2,7 +2,9 @@ use super::{
     Captured, Choice, Environment, Reply, Request, Response, Scope, Source, SuggestionKind,
     Summary, Transport, Value, cookies, har, ignore, is_http_file, live, oauth,
     pipeline::{self, Effects, Session},
-    plan, request_at, runner, save_body, script, secrets, send_reply, stream,
+    plan, request_at, runner, save_body, script, secrets, send_reply,
+    sent::Sent,
+    stream,
 };
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
@@ -61,6 +63,8 @@ pub(super) struct Outcome {
     pub(super) effects: Effects,
     /// The request was never sent: a script failed or a variable is missing.
     pub(super) refused: bool,
+    /// What was sent; none when nothing was.
+    pub(super) sent: Option<Arc<Sent>>,
     /// The file of the history that holds the exchange.
     pub(super) history: Option<PathBuf>,
     /// The file that holds the body of the response, and how the view shows it.
@@ -80,6 +84,8 @@ pub struct Finished {
     pub(super) effects: Effects,
     /// The request was never sent: a script failed or a variable is missing. The run goes on.
     pub(super) refused: bool,
+    /// What was sent; none when nothing was.
+    pub(super) sent: Option<Arc<Sent>>,
     /// The file of the history that holds the exchange.
     pub(super) history: Option<PathBuf>,
     /// The file that holds the body of the response, and how the view shows it.
@@ -178,6 +184,12 @@ pub struct Panel {
     pub(super) auth: Vec<oauth::Used>,
     /// Where tokens are kept, how a browser is opened, and the button that is working.
     pub(super) tokens: Tokens,
+    /// The request of the response shown, or the one that is on its way.
+    pub(super) sent: Option<Arc<Sent>>,
+    /// The dock is low, and shows what it can in fewer rows.
+    pub(super) low: bool,
+    /// The earlier exchanges, as the dock lists those of one request.
+    pub(super) past: super::past_view::Past,
     /// The history file of the response shown, relative to the project.
     pub(super) history_file: Option<PathBuf>,
     /// The body of the response shown: its file, the colored lines, the picture and the search.
@@ -232,8 +244,14 @@ impl Panel {
             .flatten();
     }
 
-    /// Whether the response has tabs: it does when a script ran for it or a token was used.
+    /// Whether the response has tabs: it does when it is known what was sent.
     pub(super) fn has_tabs(&self) -> bool {
+        self.sent.is_some() || self.has_script_tabs()
+    }
+
+    /// Whether the tabs of the scripts and the tokens are among them: they are when a script ran
+    /// for the response or a token was used.
+    pub(super) fn has_script_tabs(&self) -> bool {
         !self.scripts.is_empty() || !self.auth.is_empty()
     }
 
@@ -580,6 +598,7 @@ impl App {
             line,
             name: name.clone(),
             environment: selected.map(str::to_owned),
+            template: std::mem::take(&mut request.origin.template),
         };
         Ok((name, request))
     }
@@ -625,6 +644,7 @@ impl App {
                 meta: runner::Meta::default(),
                 effects: Effects::default(),
                 refused: false,
+                sent: None,
                 history: None,
                 body: None,
             },
@@ -634,6 +654,7 @@ impl App {
         self.poll_live();
         self.http.live = None;
         self.http.history_file.clone_from(&finished.history);
+        self.http.sent.clone_from(&finished.sent);
         self.http.response = super::response_body::Shown::new(finished.body.clone());
         let changes = &finished.effects.globals;
         if changes.cleared_all {
@@ -973,6 +994,7 @@ pub(super) fn failure(
         meta,
         effects,
         refused: false,
+        sent: Some(Arc::new(Sent::new(request, None, &[]))),
         history: None,
         body: None,
     }
@@ -993,6 +1015,9 @@ pub(super) fn run(
     limit: super::har::Retention,
     mut stage: Stage,
 ) -> Outcome {
+    if let Some(link) = &stage.live {
+        link.emit(live::Up::Sent(Arc::new(Sent::new(request, None, &[]))));
+    }
     if request.protocol == super::Protocol::WebSocket {
         return super::ws_session::run(request, root, transport, limit, stage);
     }
@@ -1050,6 +1075,7 @@ pub(super) fn run(
     captured.retain(|(name, _)| !from_scripts.iter().any(|(set, _)| set == name));
     captured.extend(from_scripts);
     let hidden: Vec<String> = captured.iter().map(|(_, text)| text.clone()).collect();
+    let sent = Sent::new(request, response.sent_cookie.as_deref(), &hidden);
     let marked;
     let kept = if streamed.is_some() {
         marked = Request {
@@ -1075,6 +1101,7 @@ pub(super) fn run(
         meta,
         effects: stage.effects,
         refused: false,
+        sent: Some(Arc::new(sent)),
         history,
         body,
     }

@@ -1,0 +1,43 @@
+{
+  "name": "The HTTP panel opens the history and makes a file with buttons",
+  "feature": "data.http-panel",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET http://a.test/users\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click": "◧  HTTP panel"
+    },
+    {
+      "expect": {
+        "visible": "Import Postman collection…"
+      }
+    },
+    {
+      "click": "New Request File"
+    },
+    {
+      "expect": {
+        "active": ".neruvik/http/requests.http"
+      }
+    },
+    {
+      "click": "Open HTTP history"
+    },
+    {
+      "expect": {
+        "visible": "Compare (0)"
+      }
+    }
+  ]
+}
