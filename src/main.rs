@@ -1028,6 +1028,7 @@ impl App {
     /// Stop the extension host and the language servers.
     fn shutdown(&mut self) {
         self.execution.end();
+        self.tests.end();
         self.target_plugins.stop();
         self.elastic_host.stop();
         self.watch_host.stop();

@@ -230,13 +230,6 @@ impl PathMap {
 
     /// The path in the target of a file or directory of the project, which is relative to the
     /// project or absolute on this computer. None when no pair covers it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "test explorers and debuggers name files to a target"
-        )
-    )]
     pub(crate) fn to_target(&self, file: &Path) -> Option<String> {
         self.there(file.to_str()?)
     }

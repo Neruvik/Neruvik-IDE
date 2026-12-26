@@ -76,7 +76,7 @@ fn read(job: &Job, until: Option<&str>) -> (String, Option<JobResult>) {
     let mut output = String::new();
     loop {
         match job.events.recv_timeout(LIMIT).expect("an event in time") {
-            JobEvent::Output(text) => output.push_str(&text),
+            JobEvent::Output(text) | JobEvent::Errors(text) => output.push_str(&text),
             JobEvent::Done(result) => return (output, Some(result)),
         }
         if until.is_some_and(|until| output.contains(until)) {
@@ -599,7 +599,7 @@ fn containers_run_and_stop_through_ssh() {
         let (mut output, end) = (String::new(), Instant::now() + Duration::from_mins(1));
         while Instant::now() < end {
             match job.events.recv_timeout(Duration::from_secs(30)).unwrap() {
-                JobEvent::Output(text) => output.push_str(&text),
+                JobEvent::Output(text) | JobEvent::Errors(text) => output.push_str(&text),
                 JobEvent::Done(result) => return (output, Some(result)),
             }
             if until.is_some_and(|until| output.contains(until)) {

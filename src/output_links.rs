@@ -295,6 +295,31 @@ impl Links {
         known.links.clone()
     }
 
+    /// The path in the project of an absolute path that the program knows. It need not exist.
+    pub(crate) fn project_path(&self, path: &str) -> Option<String> {
+        self.finder.map.to_project(path)
+    }
+
+    /// What the program calls a file of the project.
+    pub(crate) fn target_path(&self, file: &Path) -> Option<String> {
+        self.finder.map.to_target(file)
+    }
+
+    /// Whether the pairs of paths of the target are still being found out.
+    pub(crate) fn is_looking(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    /// A row that is only a path with a line, such as those of a stack trace, with the path in
+    /// the project. Others stay as they are.
+    pub(crate) fn here_line(&self, row: &str) -> String {
+        let mapped = row.rsplit_once(':').and_then(|(path, line)| {
+            line.parse::<usize>().ok()?;
+            Some(format!("{}:{line}", self.project_path(path)?))
+        });
+        mapped.unwrap_or_else(|| row.to_owned())
+    }
+
     /// Whether the file of a link is still there.
     pub(crate) fn leads(&self, link: &Link) -> bool {
         paths::existing(&self.finder.root, &link.file).is_some()

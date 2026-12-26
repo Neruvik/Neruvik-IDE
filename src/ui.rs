@@ -21,6 +21,7 @@ mod sidebar;
 pub(crate) mod statusbar;
 mod tasks_panel;
 mod tests_panel;
+pub(crate) use tests_panel::TestsView;
 mod titlebar;
 pub(crate) mod tool_windows;
 pub(crate) mod tree_menu;

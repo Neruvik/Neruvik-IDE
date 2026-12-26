@@ -1,0 +1,225 @@
+PHPUnit 12.5.51 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.4.29
+Configuration: /app/phpunit.xml
+
+##teamcity[testCount count='33' flowId='1']
+##teamcity[testSuiteStarted name='/app/phpunit.xml' flowId='1']
+##teamcity[testSuiteStarted name='unit' flowId='1']
+##teamcity[testSuiteStarted name='App\Tests\Other\CalcTest' locationHint='php_qn:///app/tests/Other/CalcTest.php::\App\Tests\Other\CalcTest' flowId='1']
+##teamcity[testStarted name='testInherited' locationHint='php_qn:///app/tests/Other/CalcTest.php::\App\Tests\Other\CalcTest::testInherited' flowId='1']
+##teamcity[testFinished name='testInherited' duration='1' flowId='1']
+##teamcity[testStarted name='testAdd' locationHint='php_qn:///app/tests/Other/CalcTest.php::\App\Tests\Other\CalcTest::testAdd' flowId='1']
+##teamcity[testFinished name='testAdd' duration='0' flowId='1']
+##teamcity[testStarted name='testFromTrait' locationHint='php_qn:///app/tests/Other/CalcTest.php::\App\Tests\Other\CalcTest::testFromTrait' flowId='1']
+##teamcity[testFailed name='testFromTrait' message='Failed asserting that false is true.' details='/app/tests/Other/CalcTest.php:5|n' duration='0' flowId='1']
+##teamcity[testFinished name='testFromTrait' duration='0' flowId='1']
+##teamcity[testSuiteFinished name='App\Tests\Other\CalcTest' flowId='1']
+##teamcity[testSuiteStarted name='SetupTest' locationHint='php_qn:///app/tests/SetupTest.php::\SetupTest' flowId='1']
+##teamcity[testStarted name='SetupTest' flowId='1']
+##teamcity[testFailed name='SetupTest' message='RuntimeException: no database' details='/app/tests/SetupTest.php:4|n' duration='0' flowId='1']
+##teamcity[testFinished name='SetupTest' duration='0' flowId='1']
+##teamcity[testSuiteFinished name='SetupTest' flowId='1']
+##teamcity[testSuiteStarted name='ShapeTest' locationHint='php_qn:///app/tests/ShapeTest.php::\ShapeTest' flowId='1']
+##teamcity[testStarted name='testExpect' locationHint='php_qn:///app/tests/ShapeTest.php::\ShapeTest::testExpect' flowId='1']
+##teamcity[testFailed name='testExpect' message='Failed asserting that exception of type "RuntimeException" is thrown.' details='' duration='0' flowId='1']
+##teamcity[testFinished name='testExpect' duration='0' flowId='1']
+##teamcity[testStarted name='testMock' locationHint='php_qn:///app/tests/ShapeTest.php::\ShapeTest::testMock' flowId='1']
+##teamcity[testFailed name='testMock' message='Expectation failed for method name is "a" when invoked 1 time.|nMethod was expected to be called 1 time, actually called 0 times.|n' details='' duration='0' flowId='1']
+##teamcity[testFinished name='testMock' duration='1' flowId='1']
+##teamcity[testStarted name='testDiff' locationHint='php_qn:///app/tests/ShapeTest.php::\ShapeTest::testDiff' flowId='1']
+##teamcity[testFailed name='testDiff' message='Failed asserting that two arrays are equal.' details='/app/tests/ShapeTest.php:7|n' duration='0' type='comparisonFailure' actual='Array (|n    |'a|' => 2|n    |'b|' => |'x\n|n    z|'|n)' expected='Array (|n    |'a|' => 1|n    |'b|' => |'x\n|n    y|'|n)' flowId='1']
+##teamcity[testFinished name='testDiff' duration='1' flowId='1']
+##teamcity[testStarted name='testBin' locationHint='php_qn:///app/tests/ShapeTest.php::\ShapeTest::testBin' flowId='1']
+##teamcity[testFailed name='testBin' message='bad �\u{0000}\u{001B}|[31m bytes |]|]> <&' details='/app/tests/ShapeTest.php:8|n' duration='0' flowId='1']
+##teamcity[testFinished name='testBin' duration='0' flowId='1']
+##teamcity[testStarted name='testNested' locationHint='php_qn:///app/tests/ShapeTest.php::\ShapeTest::testNested' flowId='1']
+##teamcity[testFailed name='testNested' message='LogicException: outer' details='/app/tests/ShapeTest.php:9|n|nCaused by|nRuntimeException: inner|n|n/app/tests/ShapeTest.php:9|n' duration='0' flowId='1']
+##teamcity[testFinished name='testNested' duration='0' flowId='1']
+##teamcity[testStarted name='testEcho' locationHint='php_qn:///app/tests/ShapeTest.php::\ShapeTest::testEcho' flowId='1']
+no newline##teamcity[testFinished name='testEcho' duration='0' flowId='1']
+##teamcity[testStarted name='testStderr' locationHint='php_qn:///app/tests/ShapeTest.php::\ShapeTest::testStderr' flowId='1']
+to stdout
+##teamcity[testFinished name='testStderr' duration='0' flowId='1']
+##teamcity[testIgnored name='testDepends' message='This test depends on "ShapeTest::testExpect" to pass' duration='0' flowId='1']
+##teamcity[testSuiteFinished name='ShapeTest' flowId='1']
+##teamcity[testSuiteStarted name='App\Tests\Unit\CalcTest' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest' flowId='1']
+##teamcity[testStarted name='testAdd' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testAdd' flowId='1']
+##teamcity[testFinished name='testAdd' duration='0' flowId='1']
+##teamcity[testStarted name='testAddMore' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testAddMore' flowId='1']
+##teamcity[testFailed name='testAddMore' message='sums || |'differ|' |[x|]|nFailed asserting that 4 is identical to 5.' details='/app/tests/Unit/CalcTest.php:13|n' duration='0' flowId='1']
+hello ##teamcity[x] <xml> 
+##teamcity[testFinished name='testAddMore' duration='0' flowId='1']
+##teamcity[testStarted name='testError' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testError' flowId='1']
+##teamcity[testFailed name='testError' message='DivisionByZeroError: Division by zero' details='/app/src/Calc.php:6|n/app/tests/Unit/CalcTest.php:14|n' duration='0' flowId='1']
+##teamcity[testFinished name='testError' duration='0' flowId='1']
+##teamcity[testStarted name='testSkipped' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSkipped' flowId='1']
+##teamcity[testIgnored name='testSkipped' message='no ext' duration='0' flowId='1']
+##teamcity[testFinished name='testSkipped' duration='0' flowId='1']
+##teamcity[testStarted name='testIncomplete' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testIncomplete' flowId='1']
+##teamcity[testIgnored name='testIncomplete' message='later' details='/app/tests/Unit/CalcTest.php:16|n' duration='0' flowId='1']
+##teamcity[testFinished name='testIncomplete' duration='0' flowId='1']
+##teamcity[testStarted name='testRisky' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testRisky' flowId='1']
+##teamcity[testFailed name='testRisky' message='This test did not perform any assertions' details='' duration='0' flowId='1']
+##teamcity[testFinished name='testRisky' duration='0' flowId='1']
+##teamcity[testStarted name='testWarning' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testWarning' flowId='1']
+##teamcity[testFinished name='testWarning' duration='0' flowId='1']
+##teamcity[testStarted name='testUserDeprecated' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testUserDeprecated' flowId='1']
+##teamcity[testFinished name='testUserDeprecated' duration='0' flowId='1']
+##teamcity[testStarted name='it_works' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::it_works' flowId='1']
+##teamcity[testFinished name='it_works' duration='0' flowId='1']
+##teamcity[testSuiteStarted name='testSets' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets' flowId='1']
+##teamcity[testStarted name='testSets with data set #0' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set #0' flowId='1']
+##teamcity[testFinished name='testSets with data set #0' duration='0' flowId='1']
+##teamcity[testStarted name='testSets with data set #1' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set #1' flowId='1']
+##teamcity[testFailed name='testSets with data set #1' message='set 2|nFailed asserting that false is true.' details='/app/tests/Unit/CalcTest.php:26|n' duration='0' flowId='1']
+##teamcity[testFinished name='testSets with data set #1' duration='0' flowId='1']
+##teamcity[testStarted name='testSets with data set "named"' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set "named"' flowId='1']
+##teamcity[testFinished name='testSets with data set "named"' duration='0' flowId='1']
+##teamcity[testStarted name='testSets with data set "with "quote" and |'single|'"' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set "with "quote" and |'single|'"' flowId='1']
+##teamcity[testFailed name='testSets with data set "with "quote" and |'single|'"' message='set 4|nFailed asserting that false is true.' details='/app/tests/Unit/CalcTest.php:26|n' duration='0' flowId='1']
+##teamcity[testFinished name='testSets with data set "with "quote" and |'single|'"' duration='0' flowId='1']
+##teamcity[testStarted name='testSets with data set "zażółć #1 @x"' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set "zażółć #1 @x"' flowId='1']
+##teamcity[testFailed name='testSets with data set "zażółć #1 @x"' message='set 5|nFailed asserting that false is true.' details='/app/tests/Unit/CalcTest.php:26|n' duration='0' flowId='1']
+##teamcity[testFinished name='testSets with data set "zażółć #1 @x"' duration='0' flowId='1']
+##teamcity[testStarted name='testSets with data set "new|nline"' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set "new|nline"' flowId='1']
+##teamcity[testFailed name='testSets with data set "new|nline"' message='set 6|nFailed asserting that false is true.' details='/app/tests/Unit/CalcTest.php:26|n' duration='0' flowId='1']
+##teamcity[testFinished name='testSets with data set "new|nline"' duration='0' flowId='1']
+##teamcity[testStarted name='testSets with data set "a.*b (x) |[y|] || /z/"' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set "a.*b (x) |[y|] || /z/"' flowId='1']
+##teamcity[testFailed name='testSets with data set "a.*b (x) |[y|] || /z/"' message='set 7|nFailed asserting that false is true.' details='/app/tests/Unit/CalcTest.php:26|n' duration='0' flowId='1']
+##teamcity[testFinished name='testSets with data set "a.*b (x) |[y|] || /z/"' duration='0' flowId='1']
+##teamcity[testStarted name='testSets with data set "a.*b"' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set "a.*b"' flowId='1']
+##teamcity[testFinished name='testSets with data set "a.*b"' duration='0' flowId='1']
+##teamcity[testStarted name='testSets with data set "has::colons"' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set "has::colons"' flowId='1']
+##teamcity[testFailed name='testSets with data set "has::colons"' message='set 9|nFailed asserting that false is true.' details='/app/tests/Unit/CalcTest.php:26|n' duration='0' flowId='1']
+##teamcity[testFinished name='testSets with data set "has::colons"' duration='0' flowId='1']
+##teamcity[testStarted name='testSets with data set " with data set "x""' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set " with data set "x""' flowId='1']
+##teamcity[testFinished name='testSets with data set " with data set "x""' duration='0' flowId='1']
+##teamcity[testStarted name='testSets with data set "back\slash"' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\App\Tests\Unit\CalcTest::testSets with data set "back\slash"' flowId='1']
+##teamcity[testFailed name='testSets with data set "back\slash"' message='set 12|nFailed asserting that false is true.' details='/app/tests/Unit/CalcTest.php:26|n' duration='0' flowId='1']
+##teamcity[testFinished name='testSets with data set "back\slash"' duration='0' flowId='1']
+##teamcity[testSuiteFinished name='testSets' flowId='1']
+##teamcity[testSuiteFinished name='App\Tests\Unit\CalcTest' flowId='1']
+##teamcity[testSuiteFinished name='unit' flowId='1']
+##teamcity[testSuiteFinished name='/app/phpunit.xml' flowId='1']
+Time: 00:00.014, Memory: 14.00 MB
+
+There were 3 errors:
+
+1) SetupTest
+RuntimeException: no database
+
+/app/tests/SetupTest.php:4
+
+2) ShapeTest::testNested
+LogicException: outer
+
+/app/tests/ShapeTest.php:9
+
+Caused by
+RuntimeException: inner
+
+/app/tests/ShapeTest.php:9
+
+3) App\Tests\Unit\CalcTest::testError
+DivisionByZeroError: Division by zero
+
+/app/src/Calc.php:6
+/app/tests/Unit/CalcTest.php:14
+
+--
+
+There were 13 failures:
+
+1) App\Tests\Other\CalcTest::testFromTrait
+Failed asserting that false is true.
+
+/app/tests/Other/CalcTest.php:5
+
+2) ShapeTest::testExpect
+Failed asserting that exception of type "RuntimeException" is thrown.
+
+3) ShapeTest::testMock
+Expectation failed for method name is "a" when invoked 1 time.
+Method was expected to be called 1 time, actually called 0 times.
+
+4) ShapeTest::testDiff
+Failed asserting that two arrays are equal.
+--- Expected
++++ Actual
+@@ @@
+ Array (
+-    'a' => 1
++    'a' => 2
+     'b' => 'x\n
+-    y'
++    z'
+ )
+
+/app/tests/ShapeTest.php:7
+
+5) ShapeTest::testBin
+bad �\u{0000}\u{001B}[31m bytes ]]> <&
+
+/app/tests/ShapeTest.php:8
+
+6) App\Tests\Unit\CalcTest::testAddMore
+sums | 'differ' [x]
+Failed asserting that 4 is identical to 5.
+
+/app/tests/Unit/CalcTest.php:13
+
+7) App\Tests\Unit\CalcTest::testSets#1 with data (2, false)
+set 2
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26
+
+8) App\Tests\Unit\CalcTest::testSets@with "quote" and 'single' with data (4, false)
+set 4
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26
+
+9) App\Tests\Unit\CalcTest::testSets@zażółć #1 @x with data (5, false)
+set 5
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26
+
+10) App\Tests\Unit\CalcTest::testSets@new
+line with data (6, false)
+set 6
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26
+
+11) App\Tests\Unit\CalcTest::testSets@a.*b (x) [y] | /z/ with data (7, false)
+set 7
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26
+
+12) App\Tests\Unit\CalcTest::testSets@has::colons with data (9, false)
+set 9
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26
+
+13) App\Tests\Unit\CalcTest::testSets@back\slash with data (12, false)
+set 12
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26
+
+--
+
+There was 1 risky test:
+
+1) App\Tests\Unit\CalcTest::testRisky
+This test did not perform any assertions
+
+/app/tests/Unit/CalcTest.php:17
+
+ERRORS!
+Tests: 33, Assertions: 25, Errors: 3, Failures: 13, Warnings: 1, Deprecations: 1, Skipped: 2, Incomplete: 1, Risky: 1.

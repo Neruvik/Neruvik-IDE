@@ -152,6 +152,11 @@ impl Columns {
         }
     }
 
+    /// Where a click hits a mark at `place`.
+    pub(super) fn reach(&self, place: Place) -> Option<Range<f32>> {
+        self.place(place).map(|(_, reach)| reach)
+    }
+
     /// The middle of a mark at `place`.
     pub(super) fn center(&self, place: Place) -> Option<f32> {
         self.place(place).map(|(center, _)| center)

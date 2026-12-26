@@ -101,7 +101,9 @@ impl Execution {
             job.stop();
             let limit = std::time::Instant::now() + END_WAIT;
             let left = || limit.saturating_duration_since(std::time::Instant::now());
-            while let Ok(JobEvent::Output(_)) = job.events.recv_timeout(left()) {}
+            while let Ok(JobEvent::Output(_) | JobEvent::Errors(_)) =
+                job.events.recv_timeout(left())
+            {}
         }
     }
 
@@ -265,7 +267,7 @@ pub fn poll_job(job: &mut Option<Job>, log: &mut String) -> Option<JobResult> {
     let events = &job.as_ref()?.events;
     for _ in 0..64 {
         match events.try_recv() {
-            Ok(JobEvent::Output(content)) => append_log(log, &content),
+            Ok(JobEvent::Output(content) | JobEvent::Errors(content)) => append_log(log, &content),
             Ok(JobEvent::Done(result)) => {
                 *job = None;
                 return Some(result);

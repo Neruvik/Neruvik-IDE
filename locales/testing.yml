@@ -1,7 +1,7 @@
 _version: 2
 testing.error.no_runner:
-  en: "Neruvik detects tests in Rust (Cargo.toml), Python (pytest) and Go (go.mod) projects; it found none here."
-  pl: "Neruvik rozpoznaje testy projektów Rust (Cargo.toml), Python (pytest) i Go (go.mod); tu żadnego nie znalazł."
+  en: "Neruvik detects tests in Rust (Cargo.toml), Python (pytest), Go (go.mod) and PHP (phpunit.xml or vendor/bin/phpunit) projects; it found none here."
+  pl: "Neruvik rozpoznaje testy projektów Rust (Cargo.toml), Python (pytest), Go (go.mod) i PHP (phpunit.xml lub vendor/bin/phpunit); tu żadnego nie znalazł."
 testing.already_running:
   en: "Tests are already running."
   pl: "Testy już działają."
@@ -14,12 +14,42 @@ testing.error.not_run:
 testing.summary:
   en: "Tests: %{passed} passed, %{failed} failed"
   pl: "Testy: %{passed} przeszło, %{failed} nie przeszło"
+testing.stopped:
+  en: "Tests stopped."
+  pl: "Testy zatrzymane."
 testing.unknown_test:
   en: "The test %{name} was not found in the test list."
   pl: "Nie znaleziono testu %{name} na liście testów."
-testing.function_not_found:
-  en: "Test function %{name} not found."
-  pl: "Nie znaleziono funkcji testu %{name}."
+testing.file_not_found:
+  en: "The file of this test was not found in the project."
+  pl: "Nie znaleziono w projekcie pliku tego testu."
+testing.file_outside:
+  en: "%{file} is not in a mapped directory of the project, so it cannot be opened. Add a pair of paths to the run target."
+  pl: "%{file} nie leży w zmapowanym katalogu projektu, więc nie można go otworzyć. Dodaj parę ścieżek w miejscu uruchomienia."
+testing.error.target:
+  en: "The tests did not run: %{problem}\nChoose another run target above, or change this one in Run Configurations."
+  pl: "Testy nie działały: %{problem}\nWybierz wyżej inne miejsce uruchomienia albo zmień je w konfiguracjach uruchamiania."
+testing.phpunit.missing:
+  en: "%{program} does not exist where the tests run. Install the packages of the project there with `composer install`. If the project does not have PHPUnit yet, add it with `composer require --dev phpunit/phpunit`."
+  pl: "Tam, gdzie działają testy, nie ma pliku %{program}. Zainstaluj tam pakiety projektu poleceniem `composer install`. Jeśli projekt nie ma jeszcze PHPUnit, dodaj go poleceniem `composer require --dev phpunit/phpunit`."
+testing.phpunit.no_php:
+  en: "PHP was not found on this computer (%{error}). Install it, or choose a run target that has it."
+  pl: "Nie znaleziono PHP na tym komputerze (%{error}). Zainstaluj je albo wybierz miejsce uruchomienia, w którym jest."
+testing.phpunit.incomplete_list:
+  en: "PHPUnit could not list all tests:\n%{output}"
+  pl: "PHPUnit nie mógł podać wszystkich testów:\n%{output}"
+testing.phpunit.died_in:
+  en: "PHP ended during this test."
+  pl: "PHP zakończył działanie w trakcie tego testu."
+testing.phpunit.died:
+  en: "PHP ended before all tests had run: %{ran} of %{count} finished (%{status}). The others have no result.\n%{output}"
+  pl: "PHP zakończył działanie, zanim wykonały się wszystkie testy: ukończono %{ran} z %{count} (%{status}). Pozostałe nie mają wyniku.\n%{output}"
+testing.phpunit.short:
+  en: "PHPUnit stopped after %{ran} of %{count} tests, as the settings of the project can tell it to. The others have no result."
+  pl: "PHPUnit zakończył po %{ran} z %{count} testów, bo na przykład tak każą ustawienia projektu. Pozostałe nie mają wyniku."
+testing.phpunit.other:
+  en: "No test failed, but PHPUnit reported a problem (%{status}):\n%{output}"
+  pl: "Żaden test nie zawiódł, ale PHPUnit zgłosił problem (%{status}):\n%{output}"
 tests_panel.run_all:
   en: "Run All"
   pl: "Uruchom wszystkie"
@@ -50,6 +80,66 @@ tests_panel.fix.tooltip:
 tests_panel.output:
   en: "Output"
   pl: "Wynik"
+tests_panel.run_one:
+  en: "Run %{name}"
+  pl: "Uruchom %{name}"
+tests_panel.runner:
+  en: "Test runner"
+  pl: "Rodzaj testów"
+tests_panel.here:
+  en: "on this computer"
+  pl: "na tym komputerze"
+tests_panel.targets:
+  en: "Run Configurations…"
+  pl: "Konfiguracje uruchamiania…"
+tests_panel.running:
+  en: "%{runner} is running"
+  pl: "Działa %{runner}"
+tests_panel.stopping:
+  en: "Stopping…"
+  pl: "Zatrzymywanie…"
+tests_panel.said:
+  en: "Output of %{runner}"
+  pl: "Wynik %{runner}"
+tests_panel.ask:
+  en: "Neruvik does not start anything in a run target by itself. Choose “%{button}” to list the tests."
+  pl: "Neruvik sam niczego nie uruchamia w miejscu uruchomienia. Wybierz „%{button}”, aby pobrać listę testów."
+tests_panel.sets.one:
+  en: "%{n} data set"
+  pl: "%{n} zestaw danych"
+tests_panel.sets.few:
+  en: "%{n} data sets"
+  pl: "%{n} zestawy danych"
+tests_panel.sets.many:
+  en: "%{n} data sets"
+  pl: "%{n} zestawów danych"
+tests_panel.status.passed:
+  en: "passed"
+  pl: "zaliczony"
+tests_panel.status.warned:
+  en: "warning"
+  pl: "ostrzeżenie"
+tests_panel.status.risky:
+  en: "risky"
+  pl: "ryzykowny"
+tests_panel.status.failed:
+  en: "failed"
+  pl: "niezaliczony"
+tests_panel.status.errored:
+  en: "error"
+  pl: "błąd"
+tests_panel.status.skipped:
+  en: "skipped"
+  pl: "pominięty"
+tests_panel.status.incomplete:
+  en: "incomplete"
+  pl: "nieukończony"
+tests_panel.status.running:
+  en: "running"
+  pl: "w trakcie"
+tests_panel.status.unknown:
+  en: "no result"
+  pl: "bez wyniku"
 debug_panel.hint:
   en: "Click the margin next to a line number to set a breakpoint, then press F5. Python: debugpy; Rust/C/C++: lldb-dap or gdb."
   pl: "Kliknij margines obok numeru wiersza, żeby postawić pułapkę, potem F5. Python: debugpy; Rust/C/C++: lldb-dap albo gdb."

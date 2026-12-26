@@ -477,7 +477,9 @@ mod tests {
         let mut output = String::new();
         let status = loop {
             match job.events.recv_timeout(Duration::from_secs(10)).unwrap() {
-                workspace::JobEvent::Output(text) => output.push_str(&text),
+                workspace::JobEvent::Output(text) | workspace::JobEvent::Errors(text) => {
+                    output.push_str(&text);
+                }
                 workspace::JobEvent::Done(status) => break status,
             }
         };
@@ -499,7 +501,9 @@ mod tests {
         let mut output = String::new();
         let status = loop {
             match job.events.recv_timeout(Duration::from_secs(10)).unwrap() {
-                workspace::JobEvent::Output(text) => output.push_str(&text),
+                workspace::JobEvent::Output(text) | workspace::JobEvent::Errors(text) => {
+                    output.push_str(&text);
+                }
                 workspace::JobEvent::Done(status) => break status,
             }
         };

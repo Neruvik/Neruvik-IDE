@@ -98,6 +98,8 @@ pub struct Session {
     /// The environment picked above each `.http` file.
     pub http_environments: BTreeMap<PathBuf, crate::http::Choice>,
     pub run: Option<String>,
+    /// The runner of the test explorer and where its tests run.
+    pub(crate) tests: crate::testing::Choice,
     /// Commands typed in the Polecenia mode of the terminal, oldest first.
     pub terminal_history: Vec<String>,
 }
@@ -442,6 +444,8 @@ pub fn converse(command: Command, first: String, ctx: &egui::Context) -> Job {
 
 pub enum JobEvent {
     Output(String),
+    /// From the standard error, of a job that keeps it apart, see [`run_apart`].
+    Errors(String),
     Done(JobResult),
 }
 
@@ -573,7 +577,13 @@ pub fn run_steps(
 
 /// Runs steps one after another until one fails. Some may be prepared on the job's thread.
 pub fn run_prepared(steps: Vec<Step>, ctx: &egui::Context) -> Job {
-    start(steps, None, None, ctx)
+    start(steps, None, None, false, ctx)
+}
+
+/// Like [`run_prepared`] for a report on a stream: what the program writes to its standard error
+/// comes as [`JobEvent::Errors`], so that it never lands inside a line of the standard output.
+pub fn run_apart(steps: Vec<Step>, ctx: &egui::Context) -> Job {
+    start(steps, None, None, true, ctx)
 }
 
 fn start_steps(
@@ -583,13 +593,14 @@ fn start_steps(
     ctx: &egui::Context,
 ) -> Job {
     let steps = steps.into_iter().map(Step::from).collect();
-    start(steps, input, more, ctx)
+    start(steps, input, more, false, ctx)
 }
 
 fn start(
     steps: Vec<Step>,
     input: Option<String>,
     mut more: Option<Receiver<String>>,
+    apart: bool,
     ctx: &egui::Context,
 ) -> Job {
     let (tx, events) = mpsc::sync_channel(64);
@@ -645,7 +656,8 @@ fn start(
             };
             let target = place.target;
             let errors = Tail::default();
-            let finished = execute(command, (input, &errors), place.stops, &tx, &stopped, &ctx);
+            let streams = (&errors, apart);
+            let finished = execute(command, input, streams, place.stops, &tx, &stopped, &ctx);
             status = finished.unwrap_or_else(|error| match target {
                 // The client of the target is missing: the project is not to blame.
                 Some(target) => JobResult::NotStarted(format!("{target}: {program}: {error}")),
@@ -727,7 +739,8 @@ impl Tail {
 
 fn execute(
     mut command: Command,
-    (input, errors): (Input, &Tail),
+    input: Input,
+    (errors, apart): (&Tail, bool),
     stops: Stops,
     tx: &mpsc::SyncSender<JobEvent>,
     stopped: &Receiver<()>,
@@ -794,6 +807,11 @@ fn execute(
             std::thread::spawn(move || {
                 let mut buf = [0; 4096];
                 let mut decoder = Utf8Decoder::default();
+                let event = if apart && tail.is_some() {
+                    JobEvent::Errors
+                } else {
+                    JobEvent::Output
+                };
                 while let Ok(count @ 1..) = stream.read(&mut buf) {
                     let text = decoder.decode(&buf[..count]);
                     if text.is_empty() {
@@ -802,7 +820,7 @@ fn execute(
                     if let Some(tail) = &tail {
                         tail.add(&text);
                     }
-                    match output.forward(&tx, text) {
+                    match output.forward(&tx, event(text)) {
                         Forwarded::Sent => ctx.request_repaint(),
                         // Keep reading so a background process does not die of
                         // SIGPIPE; its output just goes nowhere.
@@ -811,7 +829,7 @@ fn execute(
                     }
                 }
                 let rest = decoder.finish();
-                if !rest.is_empty() && output.forward(&tx, rest) == Forwarded::Sent {
+                if !rest.is_empty() && output.forward(&tx, event(rest)) == Forwarded::Sent {
                     ctx.request_repaint();
                 }
             })
@@ -887,12 +905,11 @@ enum Forwarded {
 }
 
 impl Output {
-    /// Hands `text` to the UI, waiting while the channel is full. Once forwarding has
+    /// Hands a piece of output to the UI, waiting while the channel is full. Once forwarding has
     /// stopped, text that is not already waiting for room is dropped; text that is
     /// waiting was captured while the task still ran, so it is still delivered.
-    fn forward(&self, tx: &mpsc::SyncSender<JobEvent>, text: String) -> Forwarded {
+    fn forward(&self, tx: &mpsc::SyncSender<JobEvent>, event: JobEvent) -> Forwarded {
         self.sending.fetch_add(1, Ordering::SeqCst);
-        let event = JobEvent::Output(text);
         let first = {
             // Held across the first send, so nothing new gets past `stop_forwarding`.
             let forwarding = self
@@ -1062,6 +1079,30 @@ fn signal_group(group: libc::pid_t, signal: libc::c_int) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_job_can_keep_the_standard_error_apart() {
+        let command = |program: &str, args: &[&str]| {
+            let mut command = tool(program);
+            command.args(args);
+            Step::from((None, command))
+        };
+        let step = if cfg!(windows) {
+            command("cmd.exe", &["/C", "echo out& echo err 1>&2"])
+        } else {
+            command("sh", &["-c", "echo out; echo err >&2"])
+        };
+        let job = run_apart(vec![step], &egui::Context::default());
+        let (mut output, mut errors) = (String::new(), String::new());
+        loop {
+            match job.events.recv_timeout(Duration::from_secs(10)).unwrap() {
+                JobEvent::Output(text) => output.push_str(&text),
+                JobEvent::Errors(text) => errors.push_str(&text),
+                JobEvent::Done(_) => break,
+            }
+        }
+        assert_eq!((output.trim(), errors.trim()), ("out", "err"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn atomic_replacement_preserves_permissions_changed_during_validation() -> io::Result<()> {
@@ -1200,7 +1241,7 @@ mod tests {
                     .recv_timeout(std::time::Duration::from_secs(30))
                     .unwrap()
                 {
-                    JobEvent::Output(text) => output.push_str(&text),
+                    JobEvent::Output(text) | JobEvent::Errors(text) => output.push_str(&text),
                     JobEvent::Done(status) => {
                         assert!(status.success(), "{name}: {status} {output}");
                         break;
@@ -1245,7 +1286,7 @@ mod tests {
         loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             match job.events.recv_timeout(left) {
-                Ok(JobEvent::Output(text)) => output.push_str(&text),
+                Ok(JobEvent::Output(text) | JobEvent::Errors(text)) => output.push_str(&text),
                 Ok(JobEvent::Done(status)) => return (status, output),
                 Err(error) => panic!("job did not finish within {limit:?} ({error}): {output}"),
             }
@@ -1362,16 +1403,22 @@ mod tests {
             sending: AtomicUsize::new(0),
             waiting: AtomicUsize::new(0),
         });
-        assert_eq!(output.forward(&tx, "first".into()), Forwarded::Sent);
+        assert_eq!(
+            output.forward(&tx, JobEvent::Output("first".into())),
+            Forwarded::Sent
+        );
         let waiting = {
             let (output, tx) = (Arc::clone(&output), tx.clone());
-            std::thread::spawn(move || output.forward(&tx, "pending".into()))
+            std::thread::spawn(move || output.forward(&tx, JobEvent::Output("pending".into())))
         };
         while output.sending.load(Ordering::SeqCst) == 0 {
             std::thread::sleep(Duration::from_millis(5));
         }
         output.stop_forwarding();
-        assert_eq!(output.forward(&tx, "late".into()), Forwarded::Dropped);
+        assert_eq!(
+            output.forward(&tx, JobEvent::Output("late".into())),
+            Forwarded::Dropped
+        );
         let mut received = Vec::new();
         while received.len() < 2 {
             match events.recv_timeout(Duration::from_secs(5)) {
@@ -1391,10 +1438,13 @@ mod tests {
             sending: AtomicUsize::new(0),
             waiting: AtomicUsize::new(0),
         });
-        assert_eq!(output.forward(&tx, "first".into()), Forwarded::Sent);
+        assert_eq!(
+            output.forward(&tx, JobEvent::Output("first".into())),
+            Forwarded::Sent
+        );
         let waiting = {
             let (output, tx) = (Arc::clone(&output), tx.clone());
-            std::thread::spawn(move || output.forward(&tx, "pending".into()))
+            std::thread::spawn(move || output.forward(&tx, JobEvent::Output("pending".into())))
         };
         while output.waiting.load(Ordering::SeqCst) == 0 {
             std::thread::sleep(Duration::from_millis(5));

@@ -2,7 +2,7 @@
 //! in a comment or in a string.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     /// A name or a keyword, with its namespace.
     Word,
     Variable,
@@ -15,33 +15,33 @@ pub(super) enum Kind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Token<'a> {
-    pub(super) kind: Kind,
-    pub(super) text: &'a str,
+pub(crate) struct Token<'a> {
+    pub(crate) kind: Kind,
+    pub(crate) text: &'a str,
 }
 
 impl Token<'_> {
     /// Whether this is the symbol `symbol`.
-    pub(super) fn is(&self, symbol: &str) -> bool {
+    pub(crate) fn is(&self, symbol: &str) -> bool {
         self.kind == Kind::Symbol && self.text == symbol
     }
 
     /// Whether this is the keyword `word`; PHP keywords ignore case.
-    pub(super) fn is_word(&self, word: &str) -> bool {
+    pub(crate) fn is_word(&self, word: &str) -> bool {
         self.kind == Kind::Word && self.text.eq_ignore_ascii_case(word)
     }
 }
 
 /// What the source starts in: a whole file starts in HTML, a later part of one in PHP code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Start {
+pub(crate) enum Start {
     Html,
     Code,
 }
 
 /// What the source ends in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum End {
+pub(crate) enum End {
     Code,
     Html,
     /// An open doc comment, which starts at this byte.
@@ -58,7 +58,7 @@ const SYMBOLS: [&str; 24] = [
     "||", ".=", "+=", "-=", "*=", "/=", "++", "--", "#[",
 ];
 
-pub(super) fn lex(source: &str, start: Start) -> (Vec<Token<'_>>, End) {
+pub(crate) fn lex(source: &str, start: Start) -> (Vec<Token<'_>>, End) {
     let mut tokens = Vec::new();
     let mut in_code = start == Start::Code;
     let mut at = 0;

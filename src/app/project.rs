@@ -191,6 +191,7 @@ impl App {
         self.references = None;
         self.last_edit = std::time::Instant::now();
         self.execution = Execution::default();
+        self.tests = testing::Explorer::default();
         self.agent_job = None;
         self.command_line.clear();
         self.command_history = execution::History::default();
@@ -351,7 +352,6 @@ impl App {
         let root = project.root().to_path_buf();
         self.usage_today = usage::load_today(&root);
         self.tasks = tasks::Board::load(&root);
-        self.tests = testing::Explorer::default();
         let framework_probe = self.start_framework_discovery(&root, ctx);
         self.extensions = extension_host::Extensions::load(&root);
         let runs = runs::configurations(&root, &[], &settings);
@@ -386,6 +386,7 @@ impl App {
             .filter(|name| environments.contains(name))
             .unwrap_or_else(|| environments[0].clone());
         self.http.choices.clone_from(&session.http_environments);
+        self.tests = testing::Explorer::new(session.tests.clone());
         self.task = session
             .run
             .as_ref()
@@ -462,6 +463,7 @@ impl App {
                     .runs
                     .get(self.task)
                     .map(|config| config.name.clone()),
+                tests: self.tests.choice.clone(),
                 terminal_history: self.command_history.entries().to_vec(),
             };
             if let Err(error) =

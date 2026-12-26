@@ -1,0 +1,174 @@
+to stderr
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="" tests="33" assertions="24" errors="5" warnings="0" failures="13" skipped="4" time="0.005561">
+    <testsuite name="unit" tests="33" assertions="24" errors="5" warnings="0" failures="13" skipped="4" time="0.005561">
+      <testsuite name="App\Tests\Other\CalcTest" file="/app/tests/Other/CalcTest.php" tests="3" assertions="3" errors="0" warnings="0" failures="1" skipped="0" time="0.001562">
+        <testcase name="testAdd" class="App\Tests\Other\CalcTest" classname="App.Tests.Other.CalcTest" file="/app/tests/Other/CalcTest.php" line="7" assertions="1" time="0.001240"/>
+        <testcase name="testInherited" class="App\Tests\Other\CalcTest" classname="App.Tests.Other.CalcTest" file="/app/tests/Other/CalcTest.php" line="4" assertions="1" time="0.000131"/>
+        <testcase name="testFromTrait" class="App\Tests\Other\CalcTest" classname="App.Tests.Other.CalcTest" file="/app/tests/Other/CalcTest.php" line="5" assertions="1" time="0.000191">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Other\CalcTest::testFromTrait
+Failed asserting that false is true.
+
+/app/tests/Other/CalcTest.php:5</failure>
+        </testcase>
+      </testsuite>
+      <testsuite name="SetupTest" file="/app/tests/SetupTest.php" tests="2" assertions="0" errors="1" warnings="0" failures="0" skipped="1" time="0.000000">
+        <testcase name="testA" class="SetupTest" classname="SetupTest" file="/app/tests/SetupTest.php" line="5" assertions="0" time="0.000000">
+          <error type="RuntimeException">SetupTest::testA
+RuntimeException: no database
+
+/app/tests/SetupTest.php:4</error>
+        </testcase>
+        <testcase name="testB" class="SetupTest" classname="SetupTest" file="/app/tests/SetupTest.php" line="6" assertions="0" time="0.000000">
+          <skipped/>
+        </testcase>
+      </testsuite>
+      <testsuite name="ShapeTest" file="/app/tests/ShapeTest.php" tests="8" assertions="6" errors="1" warnings="0" failures="4" skipped="1" time="0.003362">
+        <testcase name="testExpect" class="ShapeTest" classname="ShapeTest" file="/app/tests/ShapeTest.php" line="5" assertions="1" time="0.000122">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">ShapeTest::testExpect
+Failed asserting that exception of type "RuntimeException" is thrown.</failure>
+        </testcase>
+        <testcase name="testMock" class="ShapeTest" classname="ShapeTest" file="/app/tests/ShapeTest.php" line="6" assertions="1" time="0.002713">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">ShapeTest::testMock
+Expectation failed for method name is "a" when invoked 1 time(s).
+Method was expected to be called 1 times, actually called 0 times.</failure>
+        </testcase>
+        <testcase name="testDiff" class="ShapeTest" classname="ShapeTest" file="/app/tests/ShapeTest.php" line="7" assertions="1" time="0.000261">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">ShapeTest::testDiff
+Failed asserting that two arrays are equal.
+--- Expected
++++ Actual
+@@ @@
+ Array (
+-    'a' =&gt; 1
++    'a' =&gt; 2
+     'b' =&gt; 'x\n
+-    y'
++    z'
+ )
+
+/app/tests/ShapeTest.php:7</failure>
+        </testcase>
+        <testcase name="testBin" class="ShapeTest" classname="ShapeTest" file="/app/tests/ShapeTest.php" line="8" assertions="1" time="0.000030">
+          <failure type="PHPUnit\Framework\AssertionFailedError">ShapeTest::testBin
+bad ?[31m bytes ]]&gt; &lt;&amp;
+
+/app/tests/ShapeTest.php:8</failure>
+        </testcase>
+        <testcase name="testNested" class="ShapeTest" classname="ShapeTest" file="/app/tests/ShapeTest.php" line="9" assertions="0" time="0.000183">
+          <error type="LogicException">ShapeTest::testNested
+LogicException: outer
+
+/app/tests/ShapeTest.php:9</error>
+        </testcase>
+        <testcase name="testEcho" class="ShapeTest" classname="ShapeTest" file="/app/tests/ShapeTest.php" line="10" assertions="1" time="0.000027">
+          <system-out>no newline</system-out>
+        </testcase>
+        <testcase name="testStderr" class="ShapeTest" classname="ShapeTest" file="/app/tests/ShapeTest.php" line="11" assertions="1" time="0.000025"/>
+        <testcase name="testDepends" class="ShapeTest" classname="ShapeTest" file="/app/tests/ShapeTest.php" line="14" assertions="0" time="0.000000">
+          <skipped/>
+        </testcase>
+      </testsuite>
+      <testsuite name="App\Tests\Unit\CalcTest" file="/app/tests/Unit/CalcTest.php" tests="20" assertions="15" errors="3" warnings="0" failures="8" skipped="2" time="0.000637">
+        <testcase name="testAdd" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="12" assertions="1" time="0.000073"/>
+        <testcase name="testAddMore" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="13" assertions="1" time="0.000038">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testAddMore
+sums | 'differ' [x]
+Failed asserting that 4 is identical to 5.
+
+/app/tests/Unit/CalcTest.php:13</failure>
+          <system-out>hello ##teamcity[x] &lt;xml&gt; 
+</system-out>
+        </testcase>
+        <testcase name="testError" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="14" assertions="0" time="0.000043">
+          <error type="DivisionByZeroError">App\Tests\Unit\CalcTest::testError
+DivisionByZeroError: Division by zero
+
+/app/src/Calc.php:6
+/app/tests/Unit/CalcTest.php:14</error>
+        </testcase>
+        <testcase name="testSkipped" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="15" assertions="0" time="0.000027">
+          <skipped/>
+        </testcase>
+        <testcase name="testIncomplete" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="16" assertions="0" time="0.000081">
+          <skipped/>
+        </testcase>
+        <testcase name="testRisky" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="17" assertions="0" time="0.000016">
+          <error type="PHPUnit\Framework\RiskyTestError">App\Tests\Unit\CalcTest::testRisky
+This test did not perform any assertions
+
+/app/tests/Unit/CalcTest.php:17</error>
+        </testcase>
+        <testcase name="testWarning" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="18" assertions="0" time="0.000092">
+          <error type="PHPUnit\Framework\Error\Warning">App\Tests\Unit\CalcTest::testWarning
+Undefined array key "x"
+
+/app/tests/Unit/CalcTest.php:18</error>
+        </testcase>
+        <testcase name="testUserDeprecated" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="19" assertions="1" time="0.000023">
+          <system-out>
+Deprecated: old in /app/tests/Unit/CalcTest.php on line 19
+</system-out>
+        </testcase>
+        <testcase name="it_works" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="22" assertions="1" time="0.000025"/>
+        <testsuite name="App\Tests\Unit\CalcTest::testSets" tests="11" assertions="11" errors="0" warnings="0" failures="7" skipped="0" time="0.000219">
+          <testcase name="testSets with data set #0" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000018"/>
+          <testcase name="testSets with data set #1" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000024">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set #1 (2, false)
+set 2
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot;named&quot;" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000013"/>
+          <testcase name="testSets with data set &quot;with &quot;quote&quot; and 'single'&quot;" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000021">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "with "quote" and 'single'" (4, false)
+set 4
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot;zażółć #1 @x&quot;" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000021">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "zażółć #1 @x" (5, false)
+set 5
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot;new&#10;line&quot;" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000022">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "new
+line" (6, false)
+set 6
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot;a.*b (x) [y] | /z/&quot;" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000032">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "a.*b (x) [y] | /z/" (7, false)
+set 7
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot;a.*b&quot;" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000013"/>
+          <testcase name="testSets with data set &quot;has::colons&quot;" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000021">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "has::colons" (9, false)
+set 9
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot; with data set &quot;x&quot;&quot;" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000014"/>
+          <testcase name="testSets with data set &quot;back\slash&quot;" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" file="/app/tests/Unit/CalcTest.php" line="26" assertions="1" time="0.000021">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "back\slash" (12, false)
+set 12
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+        </testsuite>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>

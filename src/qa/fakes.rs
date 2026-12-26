@@ -62,6 +62,7 @@ pub struct CommandReply {
     /// directory.
     #[serde(default)]
     stdout: Value,
+    /// `${PROJECT}` is the project's directory here too.
     #[serde(default)]
     stderr: String,
     #[serde(default)]
@@ -363,7 +364,7 @@ fn write_command(script: &Path, replies: &[CommandReply], root: &Path) -> io::Re
             stdout.into_bytes()
         };
         fs::write(part("stdout"), stdout)?;
-        fs::write(part("stderr"), &reply.stderr)?;
+        fs::write(part("stderr"), reply.stderr.replace("${PROJECT}", &root))?;
         fs::write(part("code"), reply.code.to_string())?;
         if let Some(mark) = &reply.after {
             fs::write(part("after"), mark)?;

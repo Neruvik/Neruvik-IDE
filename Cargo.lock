@@ -3215,6 +3215,7 @@ dependencies = [
  "percent-encoding",
  "portable-pty",
  "pulldown-cmark",
+ "quick-xml 0.42.0",
  "raw-window-handle",
  "regex",
  "reqwest",

@@ -1,0 +1,505 @@
+//! What the explorer knows: the lists of tests with their results, and what is being run.
+
+use super::runner::{Pick, Runner, Spot};
+use super::session::Session;
+use super::{Case, Found, Set, Status};
+use crate::output_links::Links;
+use crate::{App, Path, PathBuf};
+use neruvik_editor::gutter::{ColorRole, Icon, Mark, Place as Edge};
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+
+/// Files whose tests are remembered for the gutter.
+const MOST_FILES: usize = 8;
+
+/// Where tests run.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Place {
+    /// On this computer.
+    Local,
+    /// In the run target with this ID.
+    Target(String),
+}
+
+/// What the person chose for a project. It is kept with the session.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub(crate) struct Choice {
+    pub runner: Option<String>,
+    pub place: Option<Place>,
+}
+
+/// The tests of one runner.
+#[derive(Default)]
+pub(crate) struct List {
+    pub cases: Vec<Case>,
+    index: HashMap<String, usize>,
+    pub error: Option<String>,
+    /// What the runner wrote besides its report.
+    pub said: String,
+    /// It was asked for.
+    pub loaded: bool,
+    pub(super) version: Option<(u32, u32)>,
+    /// The command of the last run in a target.
+    pub(super) command: String,
+    pub(super) links: Option<Linked>,
+    /// Grows with every change, for what is drawn from it.
+    pub changes: u64,
+}
+
+/// What leads from the output to the files, for one place and the settings of its target.
+pub(super) struct Linked {
+    pub(super) about: String,
+    pub(super) links: Links,
+}
+
+impl List {
+    #[cfg(test)]
+    fn new(cases: Vec<Case>) -> Self {
+        let mut list = Self {
+            cases,
+            ..Self::default()
+        };
+        list.number();
+        list
+    }
+
+    fn number(&mut self) {
+        let ids = self.cases.iter().enumerate();
+        self.index = ids.map(|(index, case)| (case.id.clone(), index)).collect();
+        self.changes += 1;
+    }
+
+    pub(crate) fn case(&self, id: &str) -> Option<&Case> {
+        self.index.get(id).map(|index| &self.cases[*index])
+    }
+
+    pub(crate) fn links(&mut self) -> Option<&mut Links> {
+        self.links.as_mut().map(|linked| &mut linked.links)
+    }
+
+    /// Takes a new list. Tests that are still there keep their results.
+    pub(super) fn relist(&mut self, found: Vec<Found>) {
+        let mut before: HashMap<String, Case> = std::mem::take(&mut self.cases)
+            .into_iter()
+            .map(|case| (case.id.clone(), case))
+            .collect();
+        self.index.clear();
+        for Found { id, set, file, .. } in found {
+            let index = self.place(&id);
+            let case = &mut self.cases[index];
+            let known = before.get_mut(&id);
+            if case.file.is_none() {
+                case.file = file;
+            }
+            if let Some(label) = set {
+                let old = known.and_then(|known| {
+                    let at = known.sets.iter().position(|set| set.label == label)?;
+                    Some(known.sets.swap_remove(at))
+                });
+                case.sets.push(old.unwrap_or(Set {
+                    label,
+                    status: Status::Unknown,
+                    output: String::new(),
+                }));
+                case.status = Status::of_sets(&case.sets);
+            } else if let Some(known) = known {
+                case.status = known.status;
+                case.output = std::mem::take(&mut known.output);
+            }
+        }
+        // Tests of one class stay together, in the order of the runner.
+        let mut groups = HashMap::new();
+        for case in &self.cases {
+            let next = groups.len();
+            groups.entry(case.group().to_owned()).or_insert(next);
+        }
+        self.cases
+            .sort_by_key(|case| groups.get(case.group()).copied());
+        self.number();
+    }
+
+    /// The case with this ID, made when it is new.
+    fn place(&mut self, id: &str) -> usize {
+        if let Some(index) = self.index.get(id) {
+            return *index;
+        }
+        let index = self.cases.len();
+        self.index.insert(id.to_owned(), index);
+        self.cases.push(Case {
+            id: id.to_owned(),
+            ..Case::default()
+        });
+        index
+    }
+
+    /// Marks the tests that will run.
+    pub(super) fn start(&mut self, picks: &[Pick]) {
+        self.changes += 1;
+        if picks.is_empty() {
+            for case in &mut self.cases {
+                case.start(None);
+            }
+        }
+        for pick in picks {
+            let index = self.place(&pick.id);
+            self.cases[index].start(pick.set.as_deref());
+        }
+    }
+
+    pub(super) fn take(&mut self, found: Vec<Found>) {
+        self.changes += 1;
+        for found in found {
+            if found.group {
+                self.take_group(&found);
+                continue;
+            }
+            let index = self.place(&found.id);
+            let case = &mut self.cases[index];
+            case.file = found.file.or_else(|| case.file.take());
+            let Some(label) = found.set else {
+                case.status = found.status;
+                case.output = found.output;
+                case.sets.clear();
+                continue;
+            };
+            case.output.clear();
+            match case.sets.iter_mut().find(|set| set.label == label) {
+                Some(set) => {
+                    set.status = found.status;
+                    set.output = found.output;
+                }
+                None => case.sets.push(Set {
+                    label,
+                    status: found.status,
+                    output: found.output,
+                }),
+            }
+            case.status = Status::of_sets(&case.sets);
+        }
+    }
+
+    /// Nothing of a group ran because it could not be prepared.
+    fn take_group(&mut self, found: &Found) {
+        let running = |case: &&mut Case| case.group() == found.id && case.status == Status::Running;
+        for case in self.cases.iter_mut().filter(running) {
+            case.status = found.status;
+            case.output.clone_from(&found.output);
+            for set in &mut case.sets {
+                set.status = Status::Unknown;
+            }
+        }
+    }
+
+    /// Ends what still seems to run. Data sets that a whole run did not have are gone. Gives how
+    /// many tests have no result.
+    pub(super) fn finish(&mut self, whole: bool) -> usize {
+        self.changes += 1;
+        let mut missing = 0;
+        for case in &mut self.cases {
+            let had_sets = !case.sets.is_empty();
+            if whole && case.sets.iter().any(|set| set.status != Status::Running) {
+                case.sets.retain(|set| set.status != Status::Running);
+            }
+            for set in &mut case.sets {
+                if set.status == Status::Running {
+                    set.status = Status::Unknown;
+                }
+            }
+            if case.status != Status::Running {
+                continue;
+            }
+            case.status = if had_sets {
+                Status::of_sets(&case.sets)
+            } else {
+                Status::Unknown
+            };
+            if case.status == Status::Unknown {
+                missing += 1;
+            }
+        }
+        missing
+    }
+
+    /// The case for a test in the text of a file.
+    pub(super) fn case_for(&self, path: &Path, spot: &Spot) -> Option<&Case> {
+        if let Some(id) = &spot.id {
+            return self.case(id);
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default();
+        let mut matching = self.cases.iter().filter(|case| case.name() == spot.name);
+        let first = matching.next()?;
+        std::iter::once(first)
+            .chain(matching)
+            .find(|case| case.group().contains(stem))
+            .or(Some(first))
+    }
+
+    /// The failed tests, and of those with data sets only the failed sets.
+    pub(crate) fn failed(&self) -> Vec<Pick> {
+        let failed = self.cases.iter().filter(|case| case.status.is_failure());
+        failed
+            .flat_map(|case| {
+                let pick = |set: Option<&Set>| Pick {
+                    id: case.id.clone(),
+                    set: set.map(|set| set.label.clone()),
+                    file: case.file.clone(),
+                };
+                let sets = case.sets.iter().filter(|set| set.status.is_failure());
+                let sets: Vec<_> = sets.map(|set| pick(Some(set))).collect();
+                if sets.is_empty() {
+                    vec![pick(None)]
+                } else {
+                    sets
+                }
+            })
+            .collect()
+    }
+
+    /// How many tests passed, failed and were skipped.
+    pub(crate) fn counts(&self) -> (usize, usize, usize) {
+        let count = |is: fn(Status) -> bool| {
+            let cases = self.cases.iter();
+            cases.filter(|case| is(case.status)).count()
+        };
+        (
+            count(Status::is_pass),
+            count(Status::is_failure),
+            count(Status::is_skip),
+        )
+    }
+}
+
+impl Case {
+    fn start(&mut self, only: Option<&str>) {
+        self.output.clear();
+        self.status = Status::Running;
+        for set in &mut self.sets {
+            if only.is_none_or(|only| only == set.label) {
+                set.status = Status::Running;
+                set.output.clear();
+            }
+        }
+    }
+}
+
+/// A test whose mark in the gutter was clicked.
+#[derive(Clone)]
+pub(super) struct Wanted {
+    pub(super) path: PathBuf,
+    pub(super) spot: Spot,
+}
+
+/// What is being listed or run. It keeps its runner when the person chooses another one.
+pub(super) struct Active {
+    pub(super) runner: Runner,
+    pub(super) session: Session,
+    /// The tests of a run; none for a list.
+    pub(super) picks: Option<Vec<Pick>>,
+    pub(super) stopping: bool,
+}
+
+/// Looks which runners the project has.
+pub(super) struct Finding {
+    pub(super) found: Receiver<Vec<Runner>>,
+    /// The person asked for the list, so it may start what a target needs.
+    pub(super) asked: bool,
+}
+
+/// The tests in the text of a file, for the gutter, which is drawn all the time.
+struct Marked {
+    runner: Runner,
+    path: PathBuf,
+    text: String,
+    spots: Arc<[Spot]>,
+}
+
+/// The explorer's state.
+#[derive(Default)]
+pub struct Explorer {
+    /// What the project has. Empty until it was looked at.
+    pub(crate) runners: Vec<Runner>,
+    /// The one that is shown.
+    pub(crate) runner: Option<Runner>,
+    pub(crate) choice: Choice,
+    pub(crate) lists: BTreeMap<Runner, List>,
+    pub(crate) view: crate::ui::TestsView,
+    /// Why no tests can be shown at all.
+    pub(crate) error: Option<String>,
+    /// The project was looked at.
+    pub(crate) loaded: bool,
+    pub(super) finding: Option<Finding>,
+    pub(super) active: Option<Active>,
+    /// To run once their runner has a list, which also tells its version.
+    pub(super) after: Option<Vec<Pick>>,
+    /// The same for a test in a file.
+    pub(super) wanted: Option<Wanted>,
+    /// To open once it is known which file of the project it is in.
+    pub(super) opening: Option<(Runner, String)>,
+    pub(super) opened: Option<Receiver<Option<(PathBuf, usize)>>>,
+    marked: RefCell<VecDeque<Marked>>,
+}
+
+impl Explorer {
+    pub(crate) fn new(choice: Choice) -> Self {
+        Self {
+            choice,
+            ..Self::default()
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.active.is_some() || self.finding.is_some()
+    }
+
+    /// The tests are being ended.
+    pub(crate) fn stopping(&self) -> bool {
+        self.active.as_ref().is_some_and(|active| active.stopping)
+    }
+
+    /// The runner whose tests are being listed or run.
+    pub(crate) fn running(&self) -> Option<Runner> {
+        self.active.as_ref().map(|active| active.runner)
+    }
+
+    pub(crate) fn list(&self) -> Option<&List> {
+        self.lists.get(&self.runner?)
+    }
+
+    /// The runner for a file: the one that is shown, if it can be.
+    pub(super) fn runner_of(&self, path: &Path) -> Option<Runner> {
+        let fits: Vec<_> = Runner::of_file(path).collect();
+        let shown = self.runner.filter(|runner| fits.contains(runner));
+        shown.or_else(|| {
+            let mut here = fits.iter().filter(|runner| self.runners.contains(runner));
+            here.next().or(fits.first()).copied()
+        })
+    }
+
+    /// The tests in the text of a file.
+    pub(super) fn spots(&self, runner: Runner, path: &Path, text: &str) -> Arc<[Spot]> {
+        let mut marked = self.marked.borrow_mut();
+        let known = marked
+            .iter()
+            .position(|known| known.runner == runner && known.path == path && known.text == text);
+        if let Some(known) = known {
+            return Arc::clone(&marked[known].spots);
+        }
+        marked.retain(|known| known.path != path);
+        marked.truncate(MOST_FILES - 1);
+        let spots: Arc<[Spot]> = runner.kit().spots(path, text).into();
+        marked.push_front(Marked {
+            runner,
+            path: path.to_path_buf(),
+            text: text.to_owned(),
+            spots: Arc::clone(&spots),
+        });
+        spots
+    }
+
+    /// Ends the tests before the window closes.
+    pub(crate) fn end(&mut self) {
+        if let Some(active) = self.active.take() {
+            active.session.end();
+        }
+    }
+
+    pub(super) fn list_mut(&mut self, runner: Runner) -> &mut List {
+        self.lists.entry(runner).or_default()
+    }
+}
+
+/// The play, pass and fail marks of a file's test functions.
+pub fn gutter_marks(app: &App, tab: &crate::Document) -> Vec<Mark> {
+    let Some(runner) = app.tests.runner_of(&tab.relative) else {
+        return Vec::new();
+    };
+    let list = app.tests.lists.get(&runner);
+    let version = list.and_then(|list| list.version);
+    let spots = app.tests.spots(runner, &tab.relative, &tab.text);
+    spots
+        .iter()
+        .filter(|spot| match (spot.before, version) {
+            (Some(before), Some((major, _))) => major < before,
+            _ => true,
+        })
+        .map(|spot| {
+            let case = list.and_then(|list| list.case_for(&tab.relative, spot));
+            let status = case.map_or_default(|case| case.status);
+            let (glyph, role) = match status {
+                Status::Passed => ("✓", ColorRole::Success),
+                Status::Warned | Status::Risky => ("✓", ColorRole::Warning),
+                Status::Failed | Status::Errored => ("✗", ColorRole::Error),
+                Status::Running => ("◌", ColorRole::Accent),
+                Status::Skipped | Status::Incomplete | Status::Unknown => ("▶", ColorRole::Muted),
+            };
+            Mark {
+                line: spot.line,
+                icon: Icon::Glyph(glyph),
+                role,
+                place: Edge::Edge,
+                tooltip: Some(format!(
+                    "{}: {}",
+                    t!("tests_panel.run_one", name = spot.name),
+                    status.name()
+                )),
+                action: Some(crate::gutter::RUN_TEST),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+impl Explorer {
+    /// An explorer that shows these tests of a runner.
+    pub(crate) fn with(runner: Runner, cases: Vec<Case>) -> Self {
+        Self {
+            runners: vec![runner],
+            runner: Some(runner),
+            lists: BTreeMap::from([(runner, List::new(cases))]),
+            loaded: true,
+            ..Self::default()
+        }
+    }
+
+    /// Uses the paths of a target for the shown list, without running anything.
+    pub(crate) fn show_paths(
+        &mut self,
+        launcher: &crate::run_targets::Launcher,
+        target: &str,
+        ctx: &crate::Context,
+    ) {
+        let start = neruvik_plugin_api::targets::Directory::Project(".".into());
+        let linked = Linked {
+            about: String::new(),
+            links: Links::there(launcher, target, start, ctx),
+        };
+        if let Some(runner) = self.runner {
+            self.list_mut(runner).links = Some(linked);
+        }
+    }
+
+    /// The status of a test function in a file, by its name.
+    pub(crate) fn status_of(&self, path: &Path, name: &str) -> Option<Status> {
+        let spot = Spot {
+            line: 0,
+            name: name.to_owned(),
+            id: None,
+            before: None,
+        };
+        let list = self.lists.get(&self.runner_of(path)?)?;
+        list.case_for(path, &spot).map(|case| case.status)
+    }
+
+    pub(crate) fn ids(&self) -> Vec<String> {
+        let cases = self.list().into_iter().flat_map(|list| &list.cases);
+        cases.map(|case| case.id.clone()).collect()
+    }
+}

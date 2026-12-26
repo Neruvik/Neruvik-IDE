@@ -378,16 +378,21 @@ impl Gutter<'_> {
         }
     }
 
-    /// The marks in view that have a column of their own are buttons, which a screen reader
-    /// finds by their tooltip; the one that was clicked.
+    /// The marks in view that have a column of their own, and those at the edge with a tooltip,
+    /// are buttons, which a screen reader finds by their tooltip; the one that was clicked.
     fn column_marks(&self, ui: &Ui, rect: Rect) -> Option<Event> {
         let visible = self.visible(ui);
         let mut clicked = None;
         for mark in self.marks {
-            let (Place::Column(id), Some(action)) = (mark.place, mark.action) else {
+            let Some(action) = mark.action else {
                 continue;
             };
-            let Some(span) = self.columns.marks_span(id) else {
+            let button = match mark.place {
+                Place::Column(_) => true,
+                Place::Edge => mark.tooltip.is_some(),
+                Place::Line | Place::Button => false,
+            };
+            let Some(span) = self.columns.reach(mark.place).filter(|_| button) else {
                 continue;
             };
             if !visible.contains(&mark.line) {

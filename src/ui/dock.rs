@@ -34,7 +34,11 @@ impl App {
             .inner;
         match click {
             Some(DockClick::Open(location)) => self.navigate(&location),
-            Some(DockClick::Link(link)) => self.open_link(&link),
+            Some(DockClick::Link(link)) => {
+                let (_, links) = self.execution.linked_output();
+                let there = links.is_some_and(|links| links.leads(&link));
+                self.open_link(&link, there);
+            }
             Some(DockClick::Fix(line)) => {
                 self.fix_error(&fixes::Source::Problems(vec![line]), "", ctx);
             }
@@ -52,9 +56,8 @@ impl App {
     }
 
     /// Opens the file of a link at its line, if it is still there.
-    fn open_link(&mut self, link: &Link) {
-        let (_, links) = self.execution.linked_output();
-        if !links.is_some_and(|links| links.leads(link)) {
+    pub(super) fn open_link(&mut self, link: &Link, there: bool) {
+        if !there {
             self.status = t!("dock.output.gone", file = link.file).into_owned();
             return;
         }
@@ -593,7 +596,7 @@ fn text_rows(ui: &mut Ui, id: &str, text: &str, mut links: Option<&mut Links>) -
 
 /// A row with links. It stays one label, so that its text is selected and copied as in the other
 /// rows, and the links lie over it.
-fn linked_row(ui: &mut Ui, (line, row): (usize, &str), links: &[Link]) -> Option<Link> {
+pub(super) fn linked_row(ui: &mut Ui, (line, row): (usize, &str), links: &[Link]) -> Option<Link> {
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;

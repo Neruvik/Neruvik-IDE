@@ -1,0 +1,132 @@
+{
+  "name": "List and run PHPUnit tests, open a failure at its line and run only what failed",
+  "feature": "run.tests",
+  "fixture": "unicode",
+  "files": {
+    "phpunit.xml": "<phpunit/>\n",
+    "tests/CalcTest.php": "<?php\n\nnamespace App\\Tests;\n\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class CalcTest extends TestCase\n{\n    public function testAdds(): void\n    {\n        self::assertSame(5, 2 + 2);\n    }\n\n    /** @dataProvider sums */\n    public function testSums(int $a): void\n    {\n        self::assertSame(1, $a);\n    }\n}\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "notes": "PHP is a stand-in that writes the reports of PHPUnit 12. The second run answers only to a filter with exactly the failed data set and the failed method.",
+  "commands": {
+    "php": [
+      {
+        "args": [
+          "vendor/bin/phpunit",
+          "--list-tests-xml",
+          "php://stdout"
+        ],
+        "stdout": "PHPUnit 12.5.51 by Sebastian Bergmann and contributors.\n\n<?xml version=\"1.0\"?>\n<testSuite xmlns=\"https://xml.phpunit.de/testSuite\">\n <tests>\n  <testClass name=\"App\\Tests\\CalcTest\" file=\"${PROJECT}/tests/CalcTest.php\">\n   <testMethod id=\"App\\Tests\\CalcTest::testAdds\" name=\"testAdds\"/>\n   <testMethod id=\"App\\Tests\\CalcTest::testSums#0\" name=\"testSums\"/>\n   <testMethod id=\"App\\Tests\\CalcTest::testSums#big sum\" name=\"testSums\"/>\n  </testClass>\n </tests>\n</testSuite>\nWrote list of tests that would have been run to php://stdout\n"
+      },
+      {
+        "args": [
+          "--teamcity",
+          "--log-junit",
+          "php://stderr",
+          "--filter",
+          "/^(?:App\\\\Tests\\\\CalcTest::(?:testAdds(?: .*)?|testSums with data set \\x22big sum\\x22))$/sD"
+        ],
+        "stdout": "PHPUnit 12.5.51 by Sebastian Bergmann and contributors.\n\n##teamcity[testCount count='2' flowId='7']\n##teamcity[testSuiteStarted name='App\\Tests\\CalcTest' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest' flowId='7']\n##teamcity[testStarted name='testAdds' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testAdds' flowId='7']\n##teamcity[testFinished name='testAdds' duration='0' flowId='7']\n##teamcity[testStarted name='testSums with data set \"big sum\"' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testSums with data set \"big sum\"' flowId='7']\n##teamcity[testFinished name='testSums with data set \"big sum\"' duration='0' flowId='7']\n##teamcity[testSuiteFinished name='App\\Tests\\CalcTest' flowId='7']\n\nTime: 00:00.004, Memory: 14.00 MB\n",
+        "stderr": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n<testsuite name=\"App\\Tests\\CalcTest\">\n<testcase name=\"testAdds\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"/>\n<testcase name=\"testSums with data set &quot;big sum&quot;\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"/>\n</testsuite>\n</testsuites>\n"
+      },
+      {
+        "args": [
+          "vendor/bin/phpunit",
+          "--teamcity",
+          "--log-junit",
+          "php://stderr",
+          "--do-not-cache-result"
+        ],
+        "stdout": "PHPUnit 12.5.51 by Sebastian Bergmann and contributors.\n\n##teamcity[testCount count='3' flowId='7']\n##teamcity[testSuiteStarted name='App\\Tests\\CalcTest' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest' flowId='7']\n##teamcity[testStarted name='testAdds' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testAdds' flowId='7']\n##teamcity[testFailed name='testAdds' message='Failed asserting that 4 is identical to 5.' details='${PROJECT}/tests/CalcTest.php:11|n' duration='0' flowId='7']\n##teamcity[testFinished name='testAdds' duration='0' flowId='7']\n##teamcity[testStarted name='testSums with data set #0' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testSums with data set #0' flowId='7']\n##teamcity[testFinished name='testSums with data set #0' duration='0' flowId='7']\n##teamcity[testStarted name='testSums with data set \"big sum\"' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testSums with data set \"big sum\"' flowId='7']\n##teamcity[testFailed name='testSums with data set \"big sum\"' message='Failed asserting that 9 is identical to 1.' details='${PROJECT}/tests/CalcTest.php:17|n' duration='0' flowId='7']\n##teamcity[testFinished name='testSums with data set \"big sum\"' duration='0' flowId='7']\n##teamcity[testSuiteFinished name='App\\Tests\\CalcTest' flowId='7']\n\nTime: 00:00.004, Memory: 14.00 MB\n",
+        "stderr": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n<testsuite name=\"App\\Tests\\CalcTest\">\n<testcase name=\"testAdds\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"><failure type=\"PHPUnit\\Framework\\ExpectationFailedException\">App\\Tests\\CalcTest::testAdds\nFailed asserting that 4 is identical to 5.\n\n${PROJECT}/tests/CalcTest.php:11</failure></testcase>\n<testcase name=\"testSums with data set #0\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"/>\n<testcase name=\"testSums with data set &quot;big sum&quot;\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"><failure type=\"PHPUnit\\Framework\\ExpectationFailedException\">App\\Tests\\CalcTest::testSums with data set &quot;big sum&quot;\nFailed asserting that 9 is identical to 1.\n\n${PROJECT}/tests/CalcTest.php:17</failure></testcase>\n</testsuite>\n</testsuites>\n",
+        "code": 1
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "Tests"
+    },
+    {
+      "expect": {
+        "visible": "Run testAdds",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "testSums: 2 data sets",
+        "hidden": "Test runner"
+      }
+    },
+    {
+      "click": "testSums: 2 data sets"
+    },
+    {
+      "expect": {
+        "visible": "Run #0"
+      }
+    },
+    {
+      "click": "testSums: 2 data sets"
+    },
+    {
+      "click": "Run All"
+    },
+    {
+      "expect": {
+        "status_contains": "Tests: 0 passed, 2 failed",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Run \"big sum\"",
+        "hidden": "Run #0"
+      }
+    },
+    {
+      "click": "testAdds: Output"
+    },
+    {
+      "expect": {
+        "visible": "Failed asserting that 4 is identical to 5."
+      }
+    },
+    {
+      "click": "Open tests/CalcTest.php, line 11"
+    },
+    {
+      "expect": {
+        "active": "tests/CalcTest.php",
+        "cursor": [
+          11,
+          1
+        ]
+      }
+    },
+    {
+      "click": "testSums"
+    },
+    {
+      "expect": {
+        "cursor": [
+          15,
+          1
+        ]
+      }
+    },
+    {
+      "click": "Run Failed (2)"
+    },
+    {
+      "expect": {
+        "status_contains": "Tests: 2 passed, 0 failed",
+        "hidden": "Run \"big sum\"",
+        "timeout_ms": 20000
+      }
+    }
+  ]
+}

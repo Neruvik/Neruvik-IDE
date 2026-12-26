@@ -1,0 +1,64 @@
+PHPUnit 11.5.58 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.4.29
+Configuration: /app/phpunit.xml
+
+##teamcity[testCount count='11' flowId='1']
+##teamcity[testSuiteStarted name='CLI Arguments' flowId='1']
+##teamcity[testSuiteStarted name='ClassSkipsTest' locationHint='php_qn:///app/prep/ClassSkipsTest.php::\ClassSkipsTest' flowId='1']
+##teamcity[testIgnored name='ClassSkipsTest' message='no database' duration='0' flowId='1']
+##teamcity[testSuiteFinished name='ClassSkipsTest' message='no database' duration='0' flowId='1']
+##teamcity[testSuiteStarted name='PrepTest' locationHint='php_qn:///app/prep/PrepTest.php::\PrepTest' flowId='1']
+##teamcity[testStarted name='testLast' locationHint='php_qn:///app/prep/PrepTest.php::\PrepTest::testLast' flowId='1']
+##teamcity[testFinished name='testLast' duration='1' flowId='1']
+##teamcity[testSuiteFinished name='PrepTest' flowId='1']
+##teamcity[testSuiteStarted name='RequiresClassTest' locationHint='php_qn:///app/prep/RequiresClassTest.php::\RequiresClassTest' flowId='1']
+##teamcity[testIgnored name='testNeeds' message='PHP extension nope is required.' duration='0' flowId='1']
+##teamcity[testSuiteFinished name='RequiresClassTest' flowId='1']
+##teamcity[testSuiteStarted name='RequiresTest' locationHint='php_qn:///app/prep/RequiresTest.php::\RequiresTest' flowId='1']
+##teamcity[testIgnored name='testNeeds' message='PHP extension nope is required.' duration='0' flowId='1']
+##teamcity[testStarted name='testFree' locationHint='php_qn:///app/prep/RequiresTest.php::\RequiresTest::testFree' flowId='1']
+##teamcity[testFinished name='testFree' duration='0' flowId='1']
+##teamcity[testSuiteFinished name='RequiresTest' flowId='1']
+##teamcity[testSuiteStarted name='SetUpFailsTest' locationHint='php_qn:///app/prep/SetUpFailsTest.php::\SetUpFailsTest' flowId='1']
+##teamcity[testFailed name='testPlain' message='RuntimeException: no service' details='/app/prep/SetUpFailsTest.php:8|n' duration='0' flowId='1']
+##teamcity[testSuiteStarted name='testSets' locationHint='php_qn:///app/prep/SetUpFailsTest.php::\SetUpFailsTest::testSets' flowId='1']
+##teamcity[testFailed name='testSets with data set #0' message='RuntimeException: no service' details='/app/prep/SetUpFailsTest.php:8|n' duration='1' flowId='1']
+##teamcity[testFailed name='testSets with data set "two"' message='RuntimeException: no service' details='/app/prep/SetUpFailsTest.php:8|n' duration='1' flowId='1']
+##teamcity[testSuiteFinished name='testSets' flowId='1']
+##teamcity[testSuiteFinished name='SetUpFailsTest' flowId='1']
+##teamcity[testSuiteStarted name='SetUpSkipsTest' locationHint='php_qn:///app/prep/SetUpSkipsTest.php::\SetUpSkipsTest' flowId='1']
+##teamcity[testIgnored name='testPlain' message='not here' duration='2' flowId='1']
+##teamcity[testSuiteFinished name='SetUpSkipsTest' flowId='1']
+##teamcity[testSuiteStarted name='TearDownFailsTest' locationHint='php_qn:///app/prep/TearDownFailsTest.php::\TearDownFailsTest' flowId='1']
+##teamcity[testStarted name='testPlain' locationHint='php_qn:///app/prep/TearDownFailsTest.php::\TearDownFailsTest::testPlain' flowId='1']
+##teamcity[testFailed name='testPlain' message='RuntimeException: cannot clean' details='/app/prep/TearDownFailsTest.php:8|n' duration='0' flowId='1']
+##teamcity[testFinished name='testPlain' duration='0' flowId='1']
+##teamcity[testSuiteFinished name='TearDownFailsTest' flowId='1']
+##teamcity[testSuiteFinished name='CLI Arguments' flowId='1']
+Time: 00:00.011, Memory: 8.00 MB
+
+There were 4 errors:
+
+1) SetUpFailsTest::testPlain
+RuntimeException: no service
+
+/app/prep/SetUpFailsTest.php:8
+
+2) SetUpFailsTest::testSets with data set #0 (1)
+RuntimeException: no service
+
+/app/prep/SetUpFailsTest.php:8
+
+3) SetUpFailsTest::testSets with data set "two" (2)
+RuntimeException: no service
+
+/app/prep/SetUpFailsTest.php:8
+
+4) TearDownFailsTest::testPlain
+RuntimeException: cannot clean
+
+/app/prep/TearDownFailsTest.php:8
+
+ERRORS!
+Tests: 11, Assertions: 3, Errors: 4, Skipped: 5.

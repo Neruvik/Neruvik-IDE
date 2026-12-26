@@ -1,0 +1,11 @@
+PHPUnit 13.5.6 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.4.29
+Configuration: /app/phpunit.xml
+
+##teamcity[testCount count='3' flowId='1']
+##teamcity[testSuiteStarted name='ExitTest' locationHint='php_qn:///app/ExitTest.php::\ExitTest' flowId='1']
+##teamcity[testStarted name='testOne' locationHint='php_qn:///app/ExitTest.php::\ExitTest::testOne' flowId='1']
+##teamcity[testFinished name='testOne' duration='0' flowId='1']
+##teamcity[testStarted name='testExits' locationHint='php_qn:///app/ExitTest.php::\ExitTest::testExits' flowId='1']
+no newlineFatal error: Premature end of PHP process when running ExitTest::testExits.
