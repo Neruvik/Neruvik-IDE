@@ -33,6 +33,9 @@ docker.container:
 docker.container.note:
   en: "The list comes from the Docker engine."
   pl: "Lista z silnika Docker."
+docker.container.note_at:
+  en: "The list comes from the Docker engine on %{name}."
+  pl: "Lista z silnika Docker na %{name}."
 docker.image:
   en: "Image"
   pl: "Obraz"
@@ -57,6 +60,9 @@ docker.directory:
 docker.summary.running:
   en: "Running container on this computer"
   pl: "Działający kontener na tym komputerze"
+docker.summary.at:
+  en: "Container %{at}"
+  pl: "Kontener %{at}"
 docker.summary.elsewhere:
   en: "Running container in another place"
   pl: "Działający kontener w innym miejscu"
@@ -69,6 +75,9 @@ docker.step.running:
 docker.step.new:
   en: "new container"
   pl: "nowy kontener"
+docker.at:
+  en: "in a container"
+  pl: "w kontenerze"
 docker.paths.mount:
   en: "from a mount"
   pl: "z montowania"
@@ -184,6 +193,9 @@ compose.start.offer:
 compose.summary.running:
   en: "Docker Compose service on this computer"
   pl: "Usługa Docker Compose na tym komputerze"
+compose.summary.at:
+  en: "Docker Compose service %{at}"
+  pl: "Usługa Docker Compose %{at}"
 compose.summary.elsewhere:
   en: "Docker Compose service in another place"
   pl: "Usługa Docker Compose w innym miejscu"

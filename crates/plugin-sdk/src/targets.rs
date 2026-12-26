@@ -47,6 +47,13 @@ pub trait Provider {
     /// Whether the target can be used.
     fn check(&self, request: &CheckRequest) -> Check;
 
+    /// What the target is for another one that runs through it. Without an answer nothing is
+    /// known there: the other target gets no directory of the project.
+    fn place(&self, request: &PlaceRequest) -> PlaceReply {
+        let _ = request;
+        PlaceReply::Known(Place::default())
+    }
+
     /// The command that runs a program in the target.
     fn command(&self, request: &CommandRequest) -> CommandReply;
 }
@@ -88,6 +95,9 @@ pub fn answer(provider: &impl Provider, request: &Request) -> io::Result<bool> {
         FORM => reply(request, Form::is_valid, |request| provider.form(request))?,
         CHECK => reply(request, Check::is_valid, |request| {
             Ok(provider.check(request))
+        })?,
+        PLACE => reply(request, PlaceReply::is_valid, |request| {
+            Ok(provider.place(request))
         })?,
         COMMAND => reply(request, CommandReply::is_valid, |request| {
             Ok(provider.command(request))

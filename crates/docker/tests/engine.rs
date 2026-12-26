@@ -226,7 +226,7 @@ fn target(settings: &[(&str, &str)], root: Option<&Path>) -> Target {
         place: Place {
             root: root.map(|root| root.to_string_lossy().into_owned()),
             os: Some(Os::Linux),
-            home: None,
+            ..Place::default()
         },
         locale: "en".into(),
         ..Target::default()

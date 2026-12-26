@@ -1,0 +1,51 @@
+{
+  "name": "A container on another computer is chosen, checked and used over SSH",
+  "feature": "run.through",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"build1\", \"name\": \"build\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"build\", \"directory\": \"/srv/shop\"}}, {\"id\": \"docker1\", \"name\": \"php\", \"plugin\": \"neruvik.docker\", \"kind\": \"docker\", \"kind_name\": \"Docker\", \"settings\": {\"through\": \"build1\", \"user\": \"www-data\"}}]}"
+  },
+  "modes": ["headless"],
+  "notes": "The docker command of this computer has no reply, so nothing here can answer instead of the host. The project is in /srv/shop there, which the pair of paths shows.",
+  "commands": {
+    "ssh": [
+      {"args": ["-V"], "stderr": "OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026\n"},
+      {"args": ["-G", "build"], "stdout": "user deploy\nhostname build.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["LogLevel=DEBUG1", "build", "*neruvik-ready*"], "stdout": "neruvik-ready\n", "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n"},
+      {"args": ["LogLevel=INFO", "build", "*docker context ls*"], "stdout": "{\"Name\": \"default\", \"Current\": true, \"DockerEndpoint\": \"unix:///var/run/docker.sock\"}\n"},
+      {"args": ["LogLevel=INFO", "build", "*docker version*"], "stdout": "{\"Client\": {\"Version\": \"29.0.0\"}, \"Server\": {\"Version\": \"29.0.0\"}}\n"},
+      {"args": ["LogLevel=INFO", "build", "*docker ps*"], "stdout": "{\"Names\": \"neruvik-php-1\"}\n"},
+      {"args": ["LogLevel=INFO", "build", "*docker inspect*"], "stdout": "{\"status\": \"running\", \"directory\": \"/srv\", \"mounts\": [{\"Type\": \"bind\", \"Source\": \"/srv/shop\", \"Destination\": \"/app\"}]}\n"},
+      {"args": ["LogLevel=INFO", "build", "*php vendor/bin/phpunit*"], "stdout": "Waiting in the container on build\n", "waits_for": "stopped"},
+      {"args": ["build", "*docker exec -u www-data neruvik-php-1 sh -c*NERUVIK_RUN_*"], "marks": "stopped"},
+      {"args": ["LogLevel=INFO", "build", "*docker exec -u www-data neruvik-php-1 sh -c*"], "stdout": ""}
+    ],
+    "ssh-keygen": [
+      {"args": ["-F"], "code": 1}
+    ],
+    "docker": [
+      {"args": ["qa-never"], "stdout": ""}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"expect": {"visible": "php (Docker · through build)", "timeout_ms": 20000}},
+    {"click": "php (Docker · through build)"},
+    {"expect": {"visible": "Choose a container.", "timeout_ms": 20000}},
+    {"expect": {"visible": "Container on another computer", "timeout_ms": 20000}},
+    {"click": "Container"},
+    {"click": "neruvik-php-1"},
+    {"expect": {"visible": "Edit the path /app", "timeout_ms": 20000, "values": {"Run through": "build · SSH", "Container": "neruvik-php-1", "Directory": "/app"}}},
+    {"expect": {"visible": "from a mount", "timeout_ms": 20000}},
+    {"click": "Check connection"},
+    {"expect": {"visible": "php: ready", "timeout_ms": 20000}},
+    {"expect": {"visible": "build: ready", "timeout_ms": 20000}},
+    {"click": "PHPUnit (php)"},
+    {"expect": {"visible": "ssh build \"docker exec -u www-data -w /app -e APP_ENV neruvik-php-1 php vendor/bin/phpunit --testdox\"", "timeout_ms": 20000}},
+    {"click": "Run"},
+    {"expect": {"visible": "Waiting in the container on build", "timeout_ms": 20000}},
+    {"click": "Stop"},
+    {"expect": {"visible": "Stopped.", "timeout_ms": 20000, "hidden": "› The program could not be stopped in its target. It may still be running there."}}
+  ]
+}

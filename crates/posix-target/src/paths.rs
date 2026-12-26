@@ -71,6 +71,12 @@ pub fn directory<'p>(
     }
 }
 
+/// Where a program starts for the project's directory itself, when it is known.
+pub fn root(own: &str, pairs: &[PathPair]) -> Option<String> {
+    let found = directory(&Directory::Project(".".into()), own, pairs).ok()?;
+    found.starts_with('/').then_some(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

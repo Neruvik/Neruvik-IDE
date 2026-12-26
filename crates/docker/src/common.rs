@@ -3,7 +3,9 @@
 
 use crate::client;
 use crate::process::{self, Lack};
-use neruvik_plugin_sdk::targets::{CommandRequest, Exit, Outcome, Target};
+use neruvik_plugin_sdk::targets::{
+    CommandRequest, Exit, Os, Outcome, Place, PlaceReply, PlaceRequest, Target,
+};
 use neruvik_posix_target::paths;
 use rust_i18n::t;
 
@@ -25,6 +27,33 @@ pub(crate) fn mapped_directory(request: &CommandRequest) -> Result<String, Strin
         let locale = &target.locale;
         t!("docker.error.unmapped", locale = locale, path = path).into_owned()
     })
+}
+
+/// What a container is for a target that runs through it. `problem` is why its directory cannot
+/// be used.
+pub(crate) fn place(request: &PlaceRequest, problem: Option<String>) -> PlaceReply {
+    if let Some(message) = problem {
+        return PlaceReply::Failed { message };
+    }
+    let target = &request.target;
+    PlaceReply::Known(Place {
+        root: paths::root(target.setting(DIRECTORY), &request.paths),
+        os: Some(Os::Linux),
+        at: Some(text("docker.at", target)),
+        ..Place::default()
+    })
+}
+
+/// The title of a target that uses a container which is running. `here`, `at` and `elsewhere` are
+/// its texts for this computer, for a place that has a name, and for any other.
+pub(crate) fn title(target: &Target, here: &str, at: &str, elsewhere: &str) -> String {
+    let through = !target.setting(client::THROUGH).is_empty();
+    match &target.place.at {
+        _ if client::is_remote(target) => text(elsewhere, target),
+        Some(place) => t!(at, locale = &target.locale, at = place).into_owned(),
+        None if through => text(elsewhere, target),
+        None => text(here, target),
+    }
 }
 
 /// Why a program cannot run in the container `name`, from what [`process::ready`] found there.

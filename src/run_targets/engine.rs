@@ -4,12 +4,13 @@
 //! target, whose plugin wraps it in turn, until the command is one for this computer. What a
 //! plugin asks to run first, and the commands that stop a program, go the same way.
 
-use super::process::{Program, Runnable, Stop, Stops};
+use super::process::{Program, Runnable, Stop, Stops, stop_limit};
 use super::{Target, plugins::Error as PluginError};
 use crate::workspace;
 use neruvik_plugin_api::targets::{
     Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Exit, Form, FormRequest,
-    Kind, Launch, Offer, Outcome, Place, Probe, ProbeResult, Target as Request, Value,
+    Kind, Launch, Offer, Outcome, Place, PlaceReply, PlaceRequest, Probe, ProbeResult, Summary,
+    Target as Request, Value,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -33,6 +34,7 @@ pub(crate) trait Host {
     fn kinds(&self, plugin: &str) -> Result<Vec<Kind>, PluginError>;
     fn form(&self, plugin: &str, request: &FormRequest) -> Result<Form, PluginError>;
     fn check(&self, plugin: &str, request: &CheckRequest) -> Result<Check, PluginError>;
+    fn place(&self, plugin: &str, request: &PlaceRequest) -> Result<PlaceReply, PluginError>;
     fn command(&self, plugin: &str, request: &CommandRequest) -> Result<CommandReply, PluginError>;
     /// Runs commands side by side, each with its deadline, and gives their outcomes in order.
     fn run(&self, commands: Vec<(Runnable, Duration)>) -> Vec<Outcome>;
@@ -54,6 +56,9 @@ pub(crate) struct Invocation {
 pub(crate) enum Failure {
     /// The person stopped it.
     Stopped,
+    /// Something has to be started in the target with this name first, which only a run or the
+    /// person does.
+    Waiting(String),
     Failed {
         /// The name of the target whose step failed.
         name: String,
@@ -68,9 +73,37 @@ impl std::fmt::Display for Failure {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Stopped => out.write_str(&t!("job.stopped")),
+            Self::Waiting(name) => write!(out, "{name}: {}", t!("targets.error.effect")),
             Self::Failed { name, message, .. } if name.is_empty() => out.write_str(message),
             Self::Failed { name, message, .. } => write!(out, "{name}: {message}"),
         }
+    }
+}
+
+impl Failure {
+    /// Whether another target on the way than the one with this name is at fault.
+    fn is_farther(&self, name: &str) -> bool {
+        match self {
+            Self::Stopped => false,
+            Self::Waiting(at_fault) | Self::Failed { name: at_fault, .. } => at_fault != name,
+        }
+    }
+}
+
+/// What an exit code means, with the name of the target that says it.
+pub(crate) struct Explained {
+    pub name: String,
+    pub exit: Exit,
+}
+
+impl Explained {
+    /// The exit code as a run of the target with this name tells it: what another one on the way
+    /// says has that one's name.
+    pub(crate) fn told(mut self, target: &str) -> Exit {
+        if self.name != target {
+            self.exit.message = format!("{}: {}", self.name, self.exit.message);
+        }
+        self.exit
     }
 }
 
@@ -82,7 +115,7 @@ pub(crate) struct Ready {
     /// The commands that end it, that of the farthest target first.
     pub stops: Stops,
     /// What its exit codes mean. A target farther away explains a code before a closer one.
-    pub exits: Vec<Exit>,
+    pub exits: Vec<Explained>,
 }
 
 /// Results of probes that only read, by the target, what it runs through, and the command.
@@ -97,13 +130,22 @@ enum Answer<T> {
     Done(T),
 }
 
+/// A probe with the command for this computer, its deadline, and what exit codes say about the
+/// targets that it goes through.
+struct Prepared<'p> {
+    probe: &'p Probe,
+    runnable: Runnable,
+    timeout: Duration,
+    exits: Vec<Explained>,
+}
+
 /// What probes may do for a question.
 #[derive(Clone, Copy)]
 struct Rules {
     /// They may change something.
     effects: bool,
-    /// One that cannot be run is a result for the plugin, not the end: a form is there to repair
-    /// the settings.
+    /// One that its own target cannot run this way is a result for the plugin, not the end: a
+    /// form is there to repair the settings.
     lenient: bool,
 }
 
@@ -124,6 +166,8 @@ pub(crate) struct Engine<'a> {
     effects: bool,
     pub cache: Cache,
     kinds: RefCell<BTreeMap<String, Vec<Kind>>>,
+    /// What targets are for those that run through them, by ID.
+    places: RefCell<BTreeMap<String, Place>>,
     started: Instant,
 }
 
@@ -153,6 +197,7 @@ impl<'a> Engine<'a> {
             effects,
             cache: Cache::default(),
             kinds: RefCell::default(),
+            places: RefCell::default(),
             started: Instant::now(),
         }
     }
@@ -160,7 +205,11 @@ impl<'a> Engine<'a> {
     /// The command for this computer that runs a program in a target.
     pub(crate) fn prepare(&self, id: &str, invocation: &Invocation) -> Result<Ready, Failure> {
         let chain = self.chain(id)?;
-        self.wrap(&chain, invocation, true)
+        // Without effects it is only for the editor, and is never run.
+        let preview = !self.effects;
+        let (mut ready, launch) = self.wrap(&chain, invocation, preview)?;
+        ready.display = self.shown(&chain[1..], launch)?;
+        Ok(ready)
     }
 
     fn chain(&self, id: &str) -> Result<Vec<&'a Target>, Failure> {
@@ -242,24 +291,47 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Where the commands of the first target of the chain run.
-    fn place(&self, chain: &Chain<'_>) -> Place {
+    /// Where the commands of the first target of the chain run. The target that it runs through
+    /// says it: pairs of paths in the project's file can come from another computer, and only the
+    /// plugin knows which of them it follows.
+    fn place(&self, chain: &Chain<'_>) -> Result<Place, Failure> {
         let Some(next) = chain.get(1) else {
             let (os, root) = super::this_system();
-            return Place {
+            return Ok(Place {
                 root: root.or_else(|| Some(self.root.to_string_lossy().into_owned())),
                 os: Some(os),
                 home: std::env::home_dir().map(|home| home.to_string_lossy().into_owned()),
-            };
+                ..Place::default()
+            });
         };
-        let whole = |project: &str| matches!(project, "" | ".");
-        let mut paths = next.saved.paths.iter();
-        Place {
-            root: paths
-                .find(|pair| whole(&pair.project))
-                .map(|pair| pair.target.clone()),
-            ..Place::default()
+        let saved = &next.saved;
+        let known = self.places.borrow().get(&saved.id).cloned();
+        if let Some(place) = known {
+            return Ok(place);
         }
+        let reply = self.ask(
+            &chain[1..],
+            Rules::strict(self.effects),
+            |plugin, target| {
+                let request = PlaceRequest {
+                    target,
+                    paths: saved.paths.clone(),
+                    asked: self.effects,
+                };
+                Ok(match self.host.place(plugin, &request)? {
+                    PlaceReply::Probes { probes } => Answer::Probes(probes),
+                    PlaceReply::Known(place) => Answer::Done(Ok(place)),
+                    PlaceReply::Failed { message } => Answer::Done(Err(message)),
+                })
+            },
+        )?;
+        let place = Place {
+            name: Some(saved.name.clone()),
+            ..reply.map_err(|message| failed(&saved.name, message))?
+        };
+        let mut places = self.places.borrow_mut();
+        places.insert(saved.id.clone(), place.clone());
+        Ok(place)
     }
 
     /// Asks a plugin about the first target of the chain until it needs no more probes. `shown`
@@ -272,11 +344,17 @@ impl<'a> Engine<'a> {
     ) -> Result<T, Failure> {
         let target = chain[0];
         let name = &target.saved.name;
-        let mut request = Self::request(target, self.place(chain));
+        let mut request = Self::request(target, self.place(chain)?);
         let mut answered: Vec<Probe> = Vec::new();
         for _ in 0..=MAX_ROUNDS {
             if self.host.cancelled() {
                 return Err(Failure::Stopped);
+            }
+            let place = self.place(chain)?;
+            if place != request.place {
+                // Something was started on the way, and now more is known there.
+                request.place = place;
+                forget(&mut request, &mut answered);
             }
             let answer = call(&target.saved.plugin, request.clone())
                 .map_err(|error| self.plugin_failure(target, &error))?;
@@ -289,15 +367,11 @@ impl<'a> Engine<'a> {
                 break;
             }
             if !rules.effects && probes.iter().any(|probe| probe.effect) {
-                return Err(failed(name, t!("targets.error.effect")));
+                return Err(Failure::Waiting(name.clone()));
             }
             let results = self.run_probes(chain, &probes, rules.lenient)?;
             if probes.iter().any(|probe| probe.effect) {
-                // What was read before something changed is old, and may be asked again.
-                answered.retain(|probe| probe.effect);
-                let kept =
-                    |result: &ProbeResult| answered.iter().any(|probe| probe.id == result.id);
-                request.results.retain(kept);
+                forget(&mut request, &mut answered);
             }
             for (probe, outcome) in results {
                 request.results.retain(|result| result.id != probe.id);
@@ -319,21 +393,30 @@ impl<'a> Engine<'a> {
     ) -> Result<Vec<(&'p Probe, Outcome)>, Failure> {
         let (effects, reads): (Vec<_>, Vec<_>) = probes.iter().partition(|probe| probe.effect);
         let mut results = Vec::new();
-        // Without a way to the place of a probe the plugin learns that it could not be run.
-        let prepare = |probe| match self.runnable(chain, probe) {
+        let name = &chain[0].saved.name;
+        // The plugin learns that its probe cannot be run. A target farther on the way that is at
+        // fault is not its affair.
+        let prepare = |probe| match self.prepared(chain, probe) {
             Ok(ready) => Ok(Ok(ready)),
-            Err(failure @ Failure::Failed { .. }) if lenient => Ok(Err(Outcome::Failed {
-                message: failure.to_string(),
-            })),
+            Err(failure @ Failure::Failed { .. }) if lenient && !failure.is_farther(name) => {
+                Ok(Err(Outcome::Failed {
+                    message: failure.to_string(),
+                }))
+            }
             Err(failure) => Err(failure),
         };
         // Probes that change something run one after another, and what was read before is old.
         for probe in effects {
             let outcome = match prepare(probe)? {
-                Ok(ready) => self.host.run(vec![ready]).pop().ok_or(Failure::Stopped)?,
+                Ok(ready) => {
+                    let ran = self.host.run(vec![(ready.runnable, ready.timeout)]).pop();
+                    // It may have changed something also when the way to it was lost.
+                    self.cached(BTreeMap::clear);
+                    self.places.borrow_mut().clear();
+                    lost(&ready.exits, ran.ok_or(Failure::Stopped)?)?
+                }
                 Err(outcome) => outcome,
             };
-            self.cached(BTreeMap::clear);
             results.push((probe, outcome));
         }
         let mut missing = Vec::new();
@@ -342,14 +425,17 @@ impl<'a> Engine<'a> {
             match self.cached(|cache| cache.get(&key).cloned()) {
                 Some(outcome) => results.push((probe, outcome)),
                 None => match prepare(probe)? {
-                    Ok(ready) => missing.push((probe, key, ready)),
+                    Ok(ready) => missing.push((key, ready)),
                     Err(outcome) => results.push((probe, outcome)),
                 },
             }
         }
         let (asked, commands): (Vec<_>, Vec<_>) = missing
             .into_iter()
-            .map(|(probe, key, runnable)| ((probe, key), runnable))
+            .map(|(key, ready)| {
+                let command = (ready.runnable, ready.timeout);
+                ((ready.probe, key, ready.exits), command)
+            })
             .unzip();
         let outcomes = if commands.is_empty() {
             Vec::new()
@@ -359,7 +445,8 @@ impl<'a> Engine<'a> {
         if self.host.cancelled() {
             return Err(Failure::Stopped);
         }
-        for ((probe, key), outcome) in asked.into_iter().zip(outcomes) {
+        for ((probe, key, exits), outcome) in asked.into_iter().zip(outcomes) {
+            let outcome = lost(&exits, outcome)?;
             self.cached(|cache| cache.insert(key, outcome.clone()));
             results.push((probe, outcome));
         }
@@ -370,59 +457,62 @@ impl<'a> Engine<'a> {
         action(&mut self.cache.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn runnable(&self, chain: &Chain<'_>, probe: &Probe) -> Result<(Runnable, Duration), Failure> {
+    fn prepared<'p>(&self, chain: &Chain<'_>, probe: &'p Probe) -> Result<Prepared<'p>, Failure> {
         let longest = if probe.effect {
             LONGEST_EFFECT
         } else {
             LONGEST
         };
         let timeout = Duration::from_millis(probe.timeout_ms).clamp(SHORTEST, longest);
-        let ready = self.local(chain, &probe.command)?;
-        let runnable = Runnable {
-            program: ready.program,
-            stops: ready.stops,
-        };
-        Ok((runnable, timeout))
+        let ready = self.local(chain, &probe.command, false)?;
+        Ok(Prepared {
+            probe,
+            runnable: Runnable {
+                program: ready.program,
+                stops: ready.stops,
+            },
+            timeout,
+            exits: ready.exits,
+        })
     }
 
-    /// The command for this computer that runs a program in the first target of the chain.
+    /// The command for this computer that runs a program in the first target of the chain, and
+    /// what its plugin answered. With `preview` it is never run.
     fn wrap(
         &self,
         chain: &Chain<'_>,
         invocation: &Invocation,
-        show: bool,
-    ) -> Result<Ready, Failure> {
-        let run = token().map_err(|error| failed(&chain[0].saved.name, error))?;
-        let launch = self.launch(chain, invocation, &run)?;
-        let mut ready = self.local(chain, &launch.command)?;
-        let mut stops = Stops::default();
-        // What would stop a stop command itself is not needed: it has a deadline.
-        for stop in &launch.stop {
-            stops.before.push(Stop {
-                program: self.local(chain, stop)?.program,
-                repaired: !launch.cleanup.is_empty(),
-            });
+        preview: bool,
+    ) -> Result<(Ready, Launch), Failure> {
+        let name = &chain[0].saved.name;
+        let run = token().map_err(|error| failed(name, error))?;
+        let mut launch = self.launch(chain, invocation, &run, preview)?;
+        let mut ready = self.local(chain, &launch.command, preview)?;
+        if !preview {
+            // What would stop a stop command itself is not needed: it has a deadline.
+            let end = |commands: &[Command]| -> Result<Vec<Program>, Failure> {
+                let local = |command| Ok(self.local(chain, command, false)?.program);
+                commands.iter().map(local).collect()
+            };
+            let stop = Stop {
+                before: end(&launch.stop)?,
+                after: end(&launch.cleanup)?,
+                limit: stop_limit(chain.len() - 1),
+            };
+            ready.stops.0.insert(0, stop);
         }
-        for cleanup in &launch.cleanup {
-            stops.after.push(self.local(chain, cleanup)?.program);
-        }
-        stops.before.append(&mut ready.stops.before);
-        stops.after.append(&mut ready.stops.after);
-        ready.stops = stops;
-        let mut exits = launch.exits;
-        ready.exits.retain(|exit| {
-            let hides = |known: &Exit| known.code == exit.code && known.stderr.is_empty();
+        let exits = std::mem::take(&mut launch.exits);
+        ready.exits.retain(|closer| {
+            let code = closer.exit.code;
+            let hides = |known: &Exit| known.code == code && known.stderr.is_empty();
             !exits.iter().any(hides)
         });
-        exits.append(&mut ready.exits);
-        ready.exits = exits;
-        ready.display = if show && chain.len() > 1 {
-            // The other target shows what this one shows, not what this one runs.
-            self.shown(&chain[1..], launch.display)?
-        } else {
-            launch.display
-        };
-        Ok(ready)
+        let own = exits.into_iter().map(|exit| Explained {
+            name: name.clone(),
+            exit,
+        });
+        ready.exits.splice(..0, own);
+        Ok((ready, launch))
     }
 
     fn launch(
@@ -430,9 +520,11 @@ impl<'a> Engine<'a> {
         chain: &Chain<'_>,
         invocation: &Invocation,
         run: &str,
+        preview: bool,
     ) -> Result<Launch, Failure> {
         let name = &chain[0].saved.name;
-        let reply = self.ask(chain, Rules::strict(self.effects), |plugin, target| {
+        let rules = Rules::strict(self.effects && !preview);
+        let reply = self.ask(chain, rules, |plugin, target| {
             let request = CommandRequest {
                 target,
                 run: run.to_owned(),
@@ -441,7 +533,7 @@ impl<'a> Engine<'a> {
                 directory: invocation.directory.clone(),
                 variables: invocation.variables.clone(),
                 paths: chain[0].saved.paths.clone(),
-                preview: !self.effects,
+                preview,
             };
             Ok(match self.host.command(plugin, &request)? {
                 CommandReply::Probes { probes } => Answer::Probes(probes),
@@ -452,25 +544,27 @@ impl<'a> Engine<'a> {
         reply.map_err(|message| failed(name, message))
     }
 
-    /// What the rest of the chain shows for a program that it wraps.
-    fn shown(&self, chain: &Chain<'_>, display: Vec<String>) -> Result<Vec<String>, Failure> {
-        let mut words = display.into_iter();
+    /// What the editor shows for a program that these targets wrap: each shows what the one
+    /// before it shows, not what that one runs.
+    fn shown(&self, through: &Chain<'_>, launch: Launch) -> Result<Vec<String>, Failure> {
+        let Some(next) = through.first() else {
+            return Ok(launch.display);
+        };
+        let mut words = launch.display.into_iter();
         let inner = Invocation {
             program: words.next().unwrap_or_default(),
             args: words.collect(),
-            directory: Directory::Any,
+            directory: elsewhere(launch.command.directory),
             variables: BTreeMap::new(),
         };
-        let run = token().map_err(|error| failed(&chain[0].saved.name, error))?;
-        let launch = self.launch(chain, &inner, &run)?;
-        if chain.len() == 1 {
-            return Ok(launch.display);
-        }
-        self.shown(&chain[1..], launch.display)
+        let run = token().map_err(|error| failed(&next.saved.name, error))?;
+        let launch = self.launch(through, &inner, &run, true)?;
+        self.shown(&through[1..], launch)
     }
 
-    /// A command of the first target of the chain, made one for this computer.
-    fn local(&self, chain: &Chain<'_>, command: &Command) -> Result<Ready, Failure> {
+    /// A command of the first target of the chain, made one for this computer. With `preview` it
+    /// is never run.
+    fn local(&self, chain: &Chain<'_>, command: &Command, preview: bool) -> Result<Ready, Failure> {
         let target = chain[0];
         if chain.len() > 1 {
             if !command.input.is_empty() {
@@ -493,13 +587,11 @@ impl<'a> Engine<'a> {
             let invocation = Invocation {
                 program: command.program.clone(),
                 args: command.args.clone(),
-                directory: match &command.directory {
-                    Some(directory) => Directory::Absolute(directory.clone()),
-                    None => Directory::Any,
-                },
+                directory: elsewhere(command.directory.clone()),
                 variables,
             };
-            return self.wrap(&chain[1..], &invocation, false);
+            let (ready, _) = self.wrap(&chain[1..], &invocation, preview)?;
+            return Ok(ready);
         }
         let mut local = workspace::tool(&command.program);
         local.args(&command.args);
@@ -550,8 +642,16 @@ impl<'a> Engine<'a> {
             match self.check_step(&chain[step..], asked) {
                 Ok(detail) => report(step, StepState::Ok(detail)),
                 Err(failure) => {
-                    report(step, StepState::Failed(failure));
-                    for skipped in 0..step {
+                    // It can also be a target closer to this computer that failed meanwhile.
+                    let named = |target: &&Target| !failure.is_farther(&target.saved.name);
+                    let at = chain[step..].iter().position(named).unwrap_or(0);
+                    if at > 0 && matches!(failure, Failure::Waiting(_)) {
+                        // Nothing is wrong, but nothing can be looked at either.
+                        report(step, StepState::Skipped);
+                    } else {
+                        report(step + at, StepState::Failed(failure));
+                    }
+                    for skipped in 0..step + at {
                         report(skipped, StepState::Skipped);
                     }
                     return;
@@ -577,6 +677,19 @@ impl<'a> Engine<'a> {
         })?
     }
 
+    /// What a plugin says about a target without looking at anything, for a list.
+    pub(crate) fn summary(&self, id: &str) -> Option<Summary> {
+        let target = self.targets.iter().find(|target| target.saved.id == id)?;
+        self.kind(target).ok()?;
+        let request = FormRequest {
+            target: Self::request(target, Place::default()),
+            changed: None,
+            action: None,
+        };
+        let form = self.host.form(&target.saved.plugin, &request).ok()?;
+        Some(form.summary)
+    }
+
     /// The settings of a target, and why it cannot be used when the way to it is broken: then the
     /// form is there to repair it, without what probes would tell. `show` gets the form as soon as
     /// the plugin describes it, while the probes for its choices run. Only an action may change
@@ -599,26 +712,44 @@ impl<'a> Engine<'a> {
         };
         let (chain, broken) = self.way(id);
         if let Some((_, failure)) = broken {
-            let asked = request(Self::request(target, Place::default()));
-            let form = self.host.form(&target.saved.plugin, &asked);
-            let mut form = form.map_err(|error| self.plugin_failure(target, &error))?;
-            form.probes.clear();
-            return Ok((form, Some(failure)));
+            return Ok((self.blind(target, request)?, Some(failure)));
         }
         let rules = Rules {
             effects: action.is_some(),
             lenient: true,
         };
-        let form = self.ask(&chain, rules, |plugin, target| {
+        let mut described = None;
+        let answer = self.ask(&chain, rules, |plugin, target| {
             let mut form = self.host.form(plugin, &request(target))?;
             let probes = std::mem::take(&mut form.probes);
             if probes.is_empty() {
                 return Ok(Answer::Done(form));
             }
             show(&form);
+            described = Some(form);
             Ok(Answer::Probes(probes))
-        })?;
-        Ok((form, None))
+        });
+        match answer {
+            Ok(form) => Ok((form, None)),
+            Err(failure) if failure.is_farther(&target.saved.name) => {
+                let form = described.map_or_else(|| self.blind(target, request), Ok)?;
+                Ok((form, Some(failure)))
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
+    /// The settings of a target whose place nobody can look at.
+    fn blind(
+        &self,
+        target: &Target,
+        request: impl FnOnce(Request) -> FormRequest,
+    ) -> Result<Form, Failure> {
+        let asked = request(Self::request(target, Place::default()));
+        let form = self.host.form(&target.saved.plugin, &asked);
+        let mut form = form.map_err(|error| self.plugin_failure(target, &error))?;
+        form.probes.clear();
+        Ok(form)
     }
 
     fn request(target: &Target, place: Place) -> Request {
@@ -640,6 +771,32 @@ fn failed(name: &str, message: impl Into<String>) -> Failure {
         offer: None,
         refused: false,
     }
+}
+
+/// Where another target starts a command that has this directory.
+fn elsewhere(directory: Option<String>) -> Directory {
+    directory.map_or(Directory::Any, Directory::Absolute)
+}
+
+/// Drops what was read before something changed, so that it may be asked again.
+fn forget(request: &mut Request, answered: &mut Vec<Probe>) {
+    answered.retain(|probe| probe.effect);
+    let kept = |result: &ProbeResult| answered.iter().any(|probe| probe.id == result.id);
+    request.results.retain(kept);
+}
+
+/// The outcome of a probe, unless it only tells that a target on the way failed.
+fn lost(exits: &[Explained], outcome: Outcome) -> Result<Outcome, Failure> {
+    if let Outcome::Exited { code, stderr, .. } = &outcome {
+        let mut exits = exits.iter();
+        let found = exits.find(|known| known.exit.explains(*code, stderr));
+        if let Some(Explained { name, exit }) = found
+            && (exit.client || !exit.stderr.is_empty())
+        {
+            return Err(failed(name, exit.message.as_str()));
+        }
+    }
+    Ok(outcome)
 }
 
 /// A result holds for a command, for the target, and for the settings of all it runs through.

@@ -56,7 +56,7 @@ fn target(settings: &[(&str, &str)]) -> Target {
         place: Place {
             root: Some("/home/ada/shop".into()),
             os: Some(Os::Linux),
-            home: None,
+            ..Place::default()
         },
         locale: "en".into(),
         ..Target::default()
@@ -585,4 +585,77 @@ fn every_text_is_there_in_both_languages() {
             assert!(!t!(key, locale = locale).contains(key), "{key} in {locale}");
         }
     }
+}
+
+/// The place of a host that has the project somewhere else.
+fn elsewhere(settings: &[(&str, &str)]) -> Target {
+    let mut target = target(settings);
+    target.settings.insert(client::THROUGH.into(), "b1".into());
+    target.place = Place {
+        root: Some("/srv/shop".into()),
+        os: Some(Os::Linux),
+        name: Some("build".into()),
+        at: Some("on another computer".into()),
+        ..Place::default()
+    };
+    target
+}
+
+#[test]
+fn a_target_through_another_mounts_what_is_there_and_says_where_it_is() {
+    let request = CommandRequest {
+        target: elsewhere(RUNS_NEW),
+        ..request(&[])
+    };
+    let launch = command(request).unwrap();
+    let mount = "type=bind,source=/srv/shop,target=/app";
+    assert!(launch.command.args.iter().any(|arg| arg == mount));
+
+    let (_, there) = form(elsewhere(RUNS_IN_APP), None);
+    assert_eq!(there.summary.title, "Container on another computer");
+    let view = there.view.as_ref().unwrap();
+    let mut fields = view.controls().filter_map(|control| control.field());
+    assert!(fields.any(|field| field.description.contains("on build")));
+    // The way to it is broken: it is still not this computer.
+    let mut lost = elsewhere(RUNS_IN_APP);
+    lost.place = Place::default();
+    let (_, lost) = form(lost, None);
+    assert_eq!(
+        lost.summary.title,
+        t!("docker.summary.elsewhere", locale = "en")
+    );
+}
+
+#[test]
+fn another_way_forgets_the_context_of_the_place_before() {
+    let mut target = elsewhere(RUNS_IN_APP);
+    let set = |target: &Target| {
+        let (_, form) = form(target.clone(), Some(client::THROUGH));
+        form.view.unwrap().set
+    };
+    assert!(!set(&target).contains_key(client::CONTEXT));
+    target
+        .settings
+        .insert(client::CONTEXT.into(), "default".into());
+    assert_eq!(set(&target)[client::CONTEXT], "");
+}
+
+#[test]
+fn a_container_is_a_place_for_other_targets_too() {
+    let place = |settings: &[(&str, &str)]| {
+        Docker.place(&PlaceRequest {
+            target: target(settings),
+            paths: Vec::new(),
+            asked: true,
+        })
+    };
+    let PlaceReply::Known(found) = place(RUNS_IN_APP) else {
+        panic!("a place")
+    };
+    assert_eq!(
+        (found.root.as_deref(), found.os),
+        (Some("/app"), Some(Os::Linux))
+    );
+    let refused = place(&[(DIRECTORY, "app")]);
+    assert!(matches!(refused, PlaceReply::Failed { .. }), "{refused:?}");
 }

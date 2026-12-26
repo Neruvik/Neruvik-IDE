@@ -108,6 +108,37 @@ impl Target {
     }
 }
 
+/// All that a program in a target depends on, as a text to compare: the target itself, if `own`,
+/// and those that it can run through. Which setting names another target is for its plugin to
+/// say, so every one with the ID of a target counts.
+pub(crate) fn depends(targets: &[Target], id: &str, own: bool) -> String {
+    let named = |target: &Target| -> Vec<&Target> {
+        let settings = target.settings();
+        let names = |other: &&Target| settings.values().any(|value| *value == other.saved.id);
+        targets.iter().filter(names).collect()
+    };
+    let mut found: Vec<&Target> = targets.iter().filter(|it| it.saved.id == id).collect();
+    let mut next = 0;
+    while let Some(target) = found.get(next) {
+        for other in named(target) {
+            if !found.iter().any(|known| known.saved.id == other.saved.id) {
+                found.push(other);
+            }
+        }
+        next += 1;
+    }
+    let through: Vec<_> = found
+        .iter()
+        .skip(1)
+        .map(|it| (&it.saved, &it.local))
+        .collect();
+    let own = found
+        .first()
+        .filter(|_| own)
+        .map(|target| target.settings());
+    serde_json::json!([own, through]).to_string()
+}
+
 /// Tells work on other threads to end. It stays set.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cancel(Arc<AtomicBool>);
@@ -198,12 +229,17 @@ impl Launcher {
                 let host = launcher.host(cancel.clone());
                 let ready = launcher.engine(&host, true).prepare(&id, &invocation)?;
                 let target = launcher.targets.iter().find(|target| target.saved.id == id);
+                let name = target.map_or_else(String::new, |target| target.saved.name.clone());
                 Ok(Prepared {
-                    target: target.map_or_else(String::new, |target| target.saved.name.clone()),
                     label: crate::runs::command_line(&ready.display),
                     program: ready.program,
                     stops: ready.stops,
-                    exits: ready.exits,
+                    exits: ready
+                        .exits
+                        .into_iter()
+                        .map(|known| known.told(&name))
+                        .collect(),
+                    target: name,
                 })
             })),
         }
@@ -214,7 +250,7 @@ impl From<Failure> for crate::workspace::JobResult {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Stopped => Self::Stopped,
-            Failure::Failed { .. } => Self::NotStarted(failure.to_string()),
+            Failure::Waiting(_) | Failure::Failed { .. } => Self::NotStarted(failure.to_string()),
         }
     }
 }

@@ -8,7 +8,8 @@ use crate::{hostkey, remote};
 use neruvik_plugin_sdk::fields::{self, Field};
 use neruvik_plugin_sdk::targets::{
     Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Exit, Form, FormRequest,
-    Kind, Launch, Offer, Outcome, PathPair, Probe, Provider, Store, Summary, Target,
+    Kind, Launch, Offer, Os, Outcome, PathPair, Place, PlaceReply, PlaceRequest, Probe, Provider,
+    Store, Summary, Target,
 };
 use neruvik_plugin_sdk::{Panel, ui};
 use neruvik_posix_target::{paths, process};
@@ -578,6 +579,19 @@ impl Provider for Ssh {
             Err(Unready::Probes(probes)) => Check::Probes { probes },
             Err(Unready::Failed { message, offer }) => Check::Failed { message, offer },
         }
+    }
+
+    fn place(&self, request: &PlaceRequest) -> PlaceReply {
+        let target = &request.target;
+        if let Some(message) = problem(target, DIRECTORY) {
+            return PlaceReply::Failed { message };
+        }
+        PlaceReply::Known(Place {
+            root: paths::root(target.setting(DIRECTORY), &request.paths),
+            os: Some(Os::Linux),
+            at: Some(text("ssh.at", target)),
+            ..Place::default()
+        })
     }
 
     fn command(&self, request: &CommandRequest) -> CommandReply {

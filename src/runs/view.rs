@@ -108,8 +108,16 @@ impl Header<'_> {
         }
         let subtitle = cut(ui, self.subtitle, small, room);
         let at = pos2(left, rect.top() + 60.0 - subtitle.size().y / 2.0);
-        ui.painter()
-            .galley_with_override_text_color(at, subtitle, pal().muted);
+        ui.painter().galley_with_override_text_color(
+            at,
+            std::sync::Arc::clone(&subtitle),
+            pal().muted,
+        );
+        if !self.subtitle.is_empty() {
+            let area = Rect::from_min_size(at, subtitle.size());
+            let response = ui.interact(area, ui.scope_id().with("subtitle"), Sense::hover());
+            response.widget_info(|| WidgetInfo::labeled(Role::Label, true, self.subtitle));
+        }
         place
     }
 }
@@ -207,6 +215,7 @@ impl Editor {
     /// Draws the tab. Returns what the person did in it.
     pub(super) fn show(&mut self, ui: &mut Ui, shared: &Shared<'_>) -> Option<Action> {
         let mut action = self.close_question(ui.ctx());
+        action = action.or(self.remove_question(ui.ctx()));
         egui::Panel::left("runs-lists")
             .exact_size(232.0)
             .resizable(false)
@@ -287,6 +296,44 @@ impl Editor {
         action
     }
 
+    /// Names what uses a target before it is deleted.
+    fn remove_question(&self, ctx: &Context) -> Option<Action> {
+        let id = self.removing.as_ref()?;
+        let name = &self.target(id)?.saved.name;
+        let (targets, configs) = self.users(id);
+        let mut action = None;
+        let dialog = egui::Modal::new(egui::Id::unique("target-remove")).show(ctx, |ui| {
+            ui.set_width(388.0);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.add_space(6.0);
+            let title = RichText::new(t!("targets.remove.title", name = name));
+            ui.label(title.size(15.0).strong());
+            ui.add_space(6.0);
+            for (names, key) in [
+                (&targets, "targets.remove.targets"),
+                (&configs, "targets.remove.configurations"),
+            ] {
+                if !names.is_empty() {
+                    ui.label(t!(key, names = names.join(", ")));
+                }
+            }
+            ui.label(RichText::new(t!("targets.remove.text")).color(pal().muted));
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if primary(ui, &t!("targets.remove.confirm"), true).clicked() {
+                    action = Some(Action::Remove(true));
+                }
+                if button(ui, &t!("common.cancel")).clicked() {
+                    action = Some(Action::Remove(false));
+                }
+            });
+        });
+        if dialog.should_close() {
+            action = action.or(Some(Action::Remove(false)));
+        }
+        action
+    }
+
     fn config_list(&self, ui: &mut Ui) -> Option<Action> {
         let mut action = None;
         let add = list_header(ui, &t!("runs.editor.caption"), &t!("runs.add"), false);
@@ -337,20 +384,21 @@ impl Editor {
         )
     }
 
-    /// The kind of a target with what the plugin says about it.
+    /// The kind of a target with what it runs through, or what the plugin says about it.
     fn kind_line(&self, target: &Target) -> String {
-        let kind = self
-            .session
-            .kind(target)
-            .map_or(&target.saved.kind_name, |kind| &kind.name);
-        let form = self.session.look(&target.saved.id);
-        let variant = form
-            .and_then(|look| look.form.as_ref())
-            .map_or("", |form| form.summary.variant.as_str());
-        if variant.is_empty() {
-            kind.clone()
-        } else {
-            format!("{kind} · {variant}")
+        let kind = self.session.kind(target);
+        let name = kind.map_or(&target.saved.kind_name, |kind| &kind.name);
+        let short = kind.and_then(|kind| kind.short_name.as_ref());
+        let short = short.unwrap_or(name);
+        if let Some(through) = self.through(target) {
+            let through = t!("targets.through", name = through.saved.name);
+            return format!("{short} · {through}");
+        }
+        match self.session.summary(&target.saved.id) {
+            Some(summary) if !summary.variant.is_empty() => {
+                format!("{short} · {}", summary.variant)
+            }
+            _ => name.clone(),
         }
     }
 

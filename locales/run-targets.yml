@@ -201,6 +201,24 @@ targets.secret.keep:
 targets.secret.clear:
   en: "Remove the secret %{field}"
   pl: "Usuń sekret %{field}"
+targets.through:
+  en: "through %{name}"
+  pl: "przez %{name}"
+targets.remove.title:
+  en: "Delete the target %{name}?"
+  pl: "Usunąć miejsce %{name}?"
+targets.remove.targets:
+  en: "Targets that run through it: %{names}."
+  pl: "Uruchamiają przez nie miejsca: %{names}."
+targets.remove.configurations:
+  en: "Configurations that run in it: %{names}."
+  pl: "Uruchamiają się w nim konfiguracje: %{names}."
+targets.remove.text:
+  en: "They will not run until you choose another target for them."
+  pl: "Nie uruchomią się, dopóki nie wybierzesz dla nich innego miejsca."
+targets.remove.confirm:
+  en: "Delete anyway"
+  pl: "Usuń mimo to"
 targets.name:
   en: "Target name"
   pl: "Nazwa miejsca"

@@ -1,7 +1,7 @@
 //! The command `docker`: its context, and what it says about the engine.
 
 use neruvik_plugin_sdk::fields::{self, Field};
-use neruvik_plugin_sdk::targets::{Command, Outcome, Probe, Target};
+use neruvik_plugin_sdk::targets::{Command, FormRequest, Outcome, Probe, Target};
 use rust_i18n::t;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -72,8 +72,8 @@ pub fn contexts(target: &Target) -> Option<Vec<Context>> {
     Some(lines(output))
 }
 
-/// Whether the engine is on another computer than the command `docker`, as far as it is known.
-/// Then no directory there can be mounted.
+/// Whether the engine is on another computer than the command `docker`, which can itself be in
+/// another place than Neruvik, as far as it is known. Then no directory there can be mounted.
 pub fn is_remote(target: &Target) -> bool {
     let chosen = target.setting(CONTEXT);
     contexts(target).is_some_and(|contexts| {
@@ -101,6 +101,12 @@ pub fn through_field(locale: &str) -> Field {
     fields::target(THROUGH, t!("docker.through", locale = locale))
         .description(t!("docker.through.note", locale = locale))
         .refresh()
+}
+
+/// Whether the context has to be chosen again: it is one of the place that the target ran through
+/// before.
+pub fn loses_context(request: &FormRequest) -> bool {
+    request.changed.as_deref() == Some(THROUGH) && !request.target.setting(CONTEXT).is_empty()
 }
 
 /// The field for the context. Adds the probe that it needs.

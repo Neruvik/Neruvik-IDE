@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 
 /// How long one command that stops a program may take.
 const STOP_LIMIT: Duration = Duration::from_secs(8);
+/// How much longer for each target that it goes through, which has to be reached first.
+const STEP_LIMIT: Duration = Duration::from_secs(4);
+/// How long to wait for the client to end by itself once its program was ended.
+const END_LIMIT: Duration = Duration::from_secs(2);
 /// How long to wait for the rest of the output once the program has ended. A process that it left
 /// behind can keep the pipe open.
 const OUTPUT_GRACE: Duration = Duration::from_millis(300);
@@ -56,38 +60,66 @@ pub(crate) struct Runnable {
     pub stops: Stops,
 }
 
-/// The commands that end a program in its target.
+/// The commands that end a program, for each target that it goes through. The farthest is first.
 #[derive(Default)]
-pub(crate) struct Stops {
-    /// Run before the local client is ended, those of the farthest target first.
-    pub before: Vec<Stop>,
+pub(crate) struct Stops(pub Vec<Stop>);
+
+/// What ends the part of a program that is in one target.
+pub(crate) struct Stop {
+    /// Run before the local client is ended.
+    pub before: Vec<Program>,
     /// Run when one of them failed, once the client has ended and can start nothing more.
     pub after: Vec<Program>,
+    /// How long each of them may take.
+    pub limit: Duration,
 }
 
-pub(crate) struct Stop {
-    pub program: Program,
-    /// Its target has a command in [`Stops::after`] that makes up for a failure.
-    pub repaired: bool,
+/// How long a command that ends a program may take when it goes through this many targets.
+pub(crate) fn stop_limit(through: usize) -> Duration {
+    STOP_LIMIT + STEP_LIMIT * u32::try_from(through).unwrap_or(u32::MAX)
 }
 
 impl Stops {
     /// Ends the program and its local client. False when it may still be running elsewhere.
     pub(crate) fn run(self, client: &mut Child) -> bool {
-        let (mut stopped, mut failed) = (true, false);
-        for Stop { program, repaired } in self.before {
-            let ended = succeeds(program);
-            failed |= !ended;
-            stopped &= ended || repaired;
+        let mut failed = Vec::new();
+        let mut ended = false;
+        for stop in self.0 {
+            // What closer targets run is only the client of the farther one. It is gone as well
+            // when it ended by itself.
+            if ended && ends(client) {
+                break;
+            }
+            ended = true;
+            for program in stop.before {
+                ended &= succeeds(program, stop.limit);
+            }
+            if !ended {
+                failed.push((stop.after, stop.limit));
+            }
         }
         stop_process_tree(client);
-        if failed {
-            for program in self.after {
-                stopped &= succeeds(program);
+        let mut stopped = true;
+        for (cleanup, limit) in failed {
+            stopped &= !cleanup.is_empty();
+            for program in cleanup {
+                stopped &= succeeds(program, limit);
             }
         }
         stopped
     }
+}
+
+/// Whether a client ends by itself within a moment.
+fn ends(client: &mut Child) -> bool {
+    let end = Instant::now() + END_LIMIT;
+    while Instant::now() < end {
+        if !matches!(client.try_wait(), Ok(None)) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    false
 }
 
 /// Collects a stream up to the limit and reads the rest away.
@@ -210,12 +242,12 @@ pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) ->
 }
 
 /// Whether a command that ends a program does it before the deadline.
-fn succeeds(program: Program) -> bool {
+fn succeeds(program: Program, limit: Duration) -> bool {
     let runnable = Runnable {
         program,
         stops: Stops::default(),
     };
-    let outcome = capture(runnable, STOP_LIMIT, &Cancel::default());
+    let outcome = capture(runnable, limit, &Cancel::default());
     outcome.output().is_some()
 }
 
@@ -311,13 +343,11 @@ mod tests {
             let mut client = client.spawn().expect("a client");
             let gone = format!("! kill -0 {} 2>/dev/null && ", client.id());
             let after = sh(&format!("{gone}{after}")).program;
-            let stops = Stops {
-                before: vec![Stop {
-                    program: sh(stop).program,
-                    repaired,
-                }],
-                after: vec![after],
-            };
+            let stops = Stops(vec![Stop {
+                before: vec![sh(stop).program],
+                after: if repaired { vec![after] } else { vec![] },
+                limit: LONG,
+            }]);
             let stopped = stops.run(&mut client);
             assert!(client.try_wait().expect("a status").is_some());
             stopped
@@ -330,6 +360,39 @@ mod tests {
         assert!(ran.exists());
         assert!(!run("false", true, "false"));
         assert!(!run("false", false, "true"));
+    }
+
+    #[test]
+    fn a_closer_target_is_only_asked_when_its_client_did_not_end_by_itself() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let mark = |name: &str| directory.path().join(name);
+        let touch = |name: &str| format!("touch '{}'", mark(name).display());
+        // The client of the closer target ends once the program in the farther one has.
+        let run = |far: &str, close: &str, waits: &str| {
+            let script = format!(
+                "until [ -e '{}' ]; do sleep 0.02; done",
+                mark(waits).display()
+            );
+            let mut client = sh(&script).program.command;
+            workspace::own_group(&mut client);
+            let mut client = client.spawn().expect("a client");
+            let stop = |name: &str, script: &str| Stop {
+                before: vec![sh(&format!("{}; {script}", touch(name))).program],
+                after: vec![sh(&touch(&format!("{name}-cleanup"))).program],
+                limit: LONG,
+            };
+            let stops = Stops(vec![stop("far", far), stop("close", close)]);
+            assert!(stops.run(&mut client));
+            ["far-cleanup", "close", "close-cleanup"].map(|name| {
+                let ran = mark(name).exists();
+                let _ = std::fs::remove_file(mark(name));
+                ran
+            })
+        };
+        assert_eq!(run("true", "false", "far"), [false, false, false]);
+        // It goes on, and ending it is not the affair of the farther target.
+        assert_eq!(run("true", "false", "never"), [false, true, true]);
+        assert_eq!(run("false", "true", "far"), [true, true, false]);
     }
 
     #[test]

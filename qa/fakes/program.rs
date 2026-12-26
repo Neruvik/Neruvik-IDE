@@ -39,6 +39,7 @@ fn run() -> io::Result<ExitCode> {
 /// Answers with the first reply whose arguments are all given in their order.
 fn command(dir: &Path) -> io::Result<ExitCode> {
     let given: Vec<String> = std::env::args().skip(1).collect();
+    let mut read: Option<String> = None;
     for reply in 0.. {
         let part = |name: &str| dir.join(format!("{reply}.{name}"));
         let Ok(wanted) = fs::read_to_string(part("args")) else {
@@ -49,6 +50,17 @@ fn command(dir: &Path) -> io::Result<ExitCode> {
             .is_ok_and(|mark| !dir.join(mark + ".mark").exists());
         if early || !wanted.lines().all(|word| rest.any(|arg| fits(arg, word))) {
             continue;
+        }
+        if let Ok(text) = fs::read_to_string(part("input")) {
+            let input = match read.take() {
+                Some(input) => input,
+                None => io::read_to_string(io::stdin().lock())?,
+            };
+            let fits = input.contains(&text);
+            read = Some(input);
+            if !fits {
+                continue;
+            }
         }
         let mut output = io::stdout().lock();
         output.write_all(&fs::read(part("stdout"))?)?;
@@ -67,13 +79,21 @@ fn command(dir: &Path) -> io::Result<ExitCode> {
         let code = fs::read_to_string(part("code"))?;
         return Ok(ExitCode::from(code.parse().unwrap_or(1)));
     }
-    Err(io::Error::other(format!("no reply to {given:?}")))
+    Err(io::Error::other(format!("no reply to {given:?} {read:?}")))
 }
 
-/// Whether an argument is the word, or has the text between `*` and `*`.
+/// Whether an argument is the word, or has the texts between the `*` of the word in their order.
 fn fits(arg: &str, word: &str) -> bool {
     match word.strip_prefix('*').and_then(|word| word.strip_suffix('*')) {
-        Some(part) if !part.is_empty() => arg.contains(part),
+        Some(parts) if !parts.is_empty() => {
+            let after = |rest: &'_ str, part: &str| rest.find(part).map(|at| at + part.len());
+            let mut start = 0;
+            parts.split('*').all(|part| {
+                let end = after(&arg[start..], part);
+                start += end.unwrap_or_default();
+                end.is_some()
+            })
+        }
         _ => arg == word,
     }
 }

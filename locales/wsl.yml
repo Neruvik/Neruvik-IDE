@@ -6,6 +6,9 @@ wsl.description:
 wsl.summary:
   en: "A Linux distribution on this computer"
   pl: "Dystrybucja Linuksa na tym komputerze"
+wsl.at:
+  en: "in WSL"
+  pl: "w WSL"
 wsl.unavailable:
   en: "Only on Windows"
   pl: "Tylko w systemie Windows"

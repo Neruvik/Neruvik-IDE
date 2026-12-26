@@ -111,7 +111,7 @@ fn target(settings: &[(&str, &str)]) -> Target {
         place: Place {
             root: Some("/home/ada/shop".into()),
             os: Some(Os::Linux),
-            home: None,
+            ..Place::default()
         },
         locale: "en".into(),
         ..Target::default()

@@ -142,20 +142,10 @@ fn stopping_ends_the_program_in_its_target() {
         target("place", "wrapper", &[]),
         target("far", "relay", &[("through", "place")]),
     ];
-    let Some(mut project) = Project::new(targets) else {
+    // The closer target says itself where it has the project: no pair of paths is needed.
+    let Some(project) = Project::new(targets) else {
         return;
     };
-    // Without a mapped project there is no directory to start the other target's command in.
-    let unmapped = project.launch(&config("far", "true", "")).unwrap();
-    assert!(matches!(
-        read(&unmapped, None).1,
-        Some(JobResult::NotStarted(_))
-    ));
-    project.launcher.targets[0].saved.paths = vec![PathPair {
-        project: ".".into(),
-        target: project.launcher.root.to_string_lossy().into_owned(),
-        ..PathPair::default()
-    }];
     for id in ["place", "far"] {
         let run = config(id, "sh", "-c 'echo pid $$ up; exec sleep 60'");
         let job = project.launch(&run).unwrap();
@@ -470,7 +460,7 @@ fn a_target_whose_plugin_dies_is_only_shown_until_it_answers_again() {
         }
     };
     session.poll(&launcher.plugins, &ctx);
-    session.open("place", || launcher.clone(), &ctx);
+    session.open("place", launcher.clone(), &ctx);
     wait(&mut session, session::Look::unknown);
     std::fs::remove_file(&worker).unwrap();
     std::fs::copy(workers.join(name), &worker).unwrap();
@@ -535,4 +525,88 @@ fn no_change_is_lost_and_an_action_goes_on_to_its_end() {
         ask(&[start.clone(), changed("folder"), changed("folder")]),
         [(start, true), (changed("folder"), false)]
     );
+}
+
+/// Runs through a real `ssh` in containers of the engine there:
+///
+/// `NERUVIK_TEST_THROUGH="host /directory" NERUVIK_QA_TARGETS_PLUGIN_DIR=target/debug
+/// cargo test --bin neruvik through_ssh -- --ignored`
+///
+/// The `ssh` of this computer logs in to the host without a question. The directory is there, with
+/// anything in it, and the image `alpine:latest`.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an SSH server with Docker"]
+fn containers_run_and_stop_through_ssh() {
+    let place = std::env::var("NERUVIK_TEST_THROUGH").expect("NERUVIK_TEST_THROUGH has the host");
+    let (host, directory) = place.split_once(' ').expect("a host and a directory");
+    let there = |command: &str| {
+        let output = std::process::Command::new("ssh")
+            .args([host, command])
+            .output();
+        String::from_utf8(output.unwrap().stdout).unwrap()
+    };
+    let named = |id: &str, plugin: &str, kind: &str, settings: &[(&str, &str)]| {
+        let mut target = target(id, kind, settings);
+        target.saved.plugin = plugin.into();
+        target
+    };
+    let server = [("host", host), ("directory", directory)];
+    let new = [
+        ("through", "host"),
+        ("mode", "new"),
+        ("image", "alpine:latest"),
+        ("directory", "/app"),
+    ];
+    let project = Project::new(vec![
+        named("host", "neruvik.ssh", "ssh", &server),
+        named("new", "neruvik.docker", "docker", &new),
+    ]);
+    let project = project.expect("NERUVIK_QA_TARGETS_PLUGIN_DIR has the plugins");
+    let wait = |job: &Job, until: Option<&str>| {
+        let (mut output, end) = (String::new(), Instant::now() + Duration::from_mins(1));
+        while Instant::now() < end {
+            match job.events.recv_timeout(Duration::from_secs(30)).unwrap() {
+                JobEvent::Output(text) => output.push_str(&text),
+                JobEvent::Done(result) => return (output, Some(result)),
+            }
+            if until.is_some_and(|until| output.contains(until)) {
+                return (output, None);
+            }
+        }
+        panic!("{output}")
+    };
+
+    // The directory of the host is mounted, not that of this computer.
+    let script = r#"-c 'pwd; ls -A | wc -l; echo "[$1][$NAME]"; exit 3' sh "it's $HOME""#;
+    let mut run = config("new", "sh", script);
+    run.variables = "NAME=a b".into();
+    let (output, result) = wait(&project.launch(&run).unwrap(), None);
+    let files = there(&format!("ls -A '{directory}' | wc -l"));
+    let expected = format!("/app\n{}\n[it's $HOME][a b]", files.trim());
+    assert!(output.contains(&expected), "{expected}: {output}");
+    let Some(JobResult::Exited(status)) = result else {
+        panic!("{result:?}: {output}")
+    };
+    assert_eq!(status.code(), Some(3));
+
+    // At any moment: while the container is being made, and while its program runs.
+    let run = config("new", "sh", "-c 'trap \"\" HUP; echo up; sleep 300'");
+    for moment in [None, Some(300), Some(450), Some(600), Some(900)] {
+        let job = project.launch(&run).unwrap();
+        match moment {
+            None => assert_eq!(wait(&job, Some("\nup\n")).1, None),
+            Some(time) => std::thread::sleep(Duration::from_millis(time)),
+        }
+        let asked = Instant::now();
+        job.stop();
+        let (output, result) = wait(&job, None);
+        assert_eq!(result, Some(JobResult::Stopped), "{moment:?}: {output}");
+        assert!(!output.contains(&*t!("targets.stop.may_run")), "{output}");
+        println!("{moment:?}: stopped in {:?}", asked.elapsed());
+        let left =
+            "docker ps -a --filter ancestor=alpine:latest --format '{{.Names}} {{.Command}}'";
+        let left = there(left);
+        assert!(!left.contains("trap"), "{moment:?}: {left}");
+    }
 }

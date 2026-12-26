@@ -1,0 +1,40 @@
+{
+  "name": "A host that does not answer is the step that failed, and the target behind it is not checked",
+  "feature": "run.through",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"build1\", \"name\": \"build\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"build\", \"directory\": \"/srv/shop\"}}, {\"id\": \"docker1\", \"name\": \"php\", \"plugin\": \"neruvik.docker\", \"kind\": \"docker\", \"kind_name\": \"Docker\", \"settings\": {\"through\": \"build1\", \"container\": \"neruvik-php-1\", \"directory\": \"/app\"}, \"paths\": [{\"project\": \".\", \"target\": \"/app\", \"origin\": \"from a mount\"}]}]}"
+  },
+  "modes": ["headless"],
+  "commands": {
+    "ssh": [
+      {"args": ["-V"], "stderr": "OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026\n"},
+      {"args": ["-G", "build"], "stdout": "user deploy\nhostname build.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["build"], "stderr": "ssh: connect to host build.example.com port 22: Connection timed out\r\n", "code": 255}
+    ],
+    "ssh-keygen": [
+      {"args": ["-F"], "code": 1}
+    ],
+    "docker": [
+      {"args": ["qa-never"], "stdout": ""}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"expect": {"visible": "php (Docker · through build)", "timeout_ms": 20000}},
+    {"click": "php (Docker · through build)"},
+    {"expect": {"visible": "The host build does not answer. Not checked: php.", "timeout_ms": 20000}},
+    {"expect": {"visible": "build: failed", "timeout_ms": 20000}},
+    {"expect": {"visible": "php: not checked", "timeout_ms": 20000}},
+    {"expect": {"visible": "Chosen last. The list will be available once connected.", "timeout_ms": 20000, "values": {"Container": "neruvik-php-1"}}},
+    {"expect": {"visible": "Edit the path /app", "timeout_ms": 20000, "hidden": "Unsaved changes"}},
+    {"click": "PHPUnit (php)"},
+    {"expect": {"visible": "build: The host build does not answer.", "timeout_ms": 20000}},
+    {"click": "Run"},
+    {"expect": {"visible": "build: The host build does not answer.", "timeout_ms": 20000}},
+    {"click": "php (Docker · through build)"},
+    {"click": "Open build"},
+    {"expect": {"visible": "The host build does not answer.", "timeout_ms": 20000, "hidden": "php: not checked"}}
+  ]
+}

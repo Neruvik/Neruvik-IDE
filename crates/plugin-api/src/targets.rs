@@ -16,6 +16,8 @@ pub const KINDS: &str = "targets/kinds";
 pub const FORM: &str = "targets/form";
 /// Checks whether a target can be used.
 pub const CHECK: &str = "targets/check";
+/// Tells what a target is for another one that runs through it.
+pub const PLACE: &str = "targets/place";
 /// Turns a program into the command that runs it in a target.
 pub const COMMAND: &str = "targets/command";
 
@@ -40,6 +42,9 @@ pub struct Kind {
     /// Stable identifier, unique within the plugin.
     pub id: String,
     pub name: String,
+    /// The name for a list with little room, where more is said beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_name: Option<String>,
     pub description: String,
     /// One or two letters drawn as the icon.
     pub badge: String,
@@ -83,6 +88,26 @@ pub struct Place {
     pub os: Option<Os>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
+    /// The name of the target it is, for texts. Absent for this computer. Neruvik sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Where it is, as the end of a phrase: "on another computer". Absent for this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+impl Place {
+    /// Whether every path is absolute and short, as are the texts.
+    pub fn is_valid(&self) -> bool {
+        let paths = [&self.root, &self.home].into_iter().flatten();
+        let texts = [&self.name, &self.at].into_iter().flatten();
+        paths.clone().all(|path| {
+            let drive = path.as_bytes().get(1) == Some(&b':');
+            (path.starts_with(['/', '\\']) || drive)
+                && !path.contains('\0')
+                && short(path, MAX_TEXT)
+        }) && texts.clone().all(|text| short(text, MAX_NAME))
+    }
 }
 
 /// What every call about a target carries.
@@ -388,6 +413,32 @@ pub struct Offer {
     pub label: String,
 }
 
+/// Asks a target what it is for another one that runs through it.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct PlaceRequest {
+    #[serde(flatten)]
+    pub target: Target,
+    pub paths: Vec<PathPair>,
+    /// A run or a check that the person asked for needs the answer: probes may change something.
+    /// Without it nothing is started, and an answer can be the best guess.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PlaceReply {
+    Probes {
+        probes: Vec<Probe>,
+    },
+    /// The place inside the target. Its `root` is where [`COMMAND`] would start a program for
+    /// the project's directory, and absent when nothing maps it.
+    Known(Place),
+    Failed {
+        message: String,
+    },
+}
+
 /// Where a program starts in the target.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -474,6 +525,10 @@ impl Kinds {
                     && ids.insert(&kind.id)
                     && !kind.name.trim().is_empty()
                     && short(&kind.name, MAX_NAME)
+                    && kind
+                        .short_name
+                        .as_ref()
+                        .is_none_or(|name| !name.trim().is_empty() && short(name, MAX_NAME))
                     && short(&kind.description, MAX_TEXT)
                     && (1..=2).contains(&kind.badge.chars().count())
                     && kind
@@ -586,6 +641,17 @@ impl Exit {
 
     fn is_valid(&self) -> bool {
         valid_message(&self.message) && short(&self.stderr, MAX_NAME)
+    }
+}
+
+impl PlaceReply {
+    /// Checks the probes, or the paths and texts.
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Probes { probes } => !probes.is_empty() && valid_probes(probes),
+            Self::Known(place) => place.is_valid(),
+            Self::Failed { message } => valid_message(message),
+        }
     }
 }
 
@@ -746,6 +812,26 @@ mod tests {
             form("text", json!({"a": "computer"})).store("a"),
             Store::Computer
         );
+    }
+
+    #[test]
+    fn a_place_has_absolute_paths_and_leaves_out_what_is_not_known() {
+        let known = |root: &str| {
+            PlaceReply::Known(Place {
+                root: Some(root.into()),
+                os: Some(Os::Linux),
+                ..Place::default()
+            })
+        };
+        let value = serde_json::to_value(known("/srv/app")).unwrap();
+        assert_eq!(
+            value,
+            json!({"status": "known", "root": "/srv/app", "os": "linux"})
+        );
+        let read = serde_json::from_value::<PlaceReply>(value).unwrap();
+        assert!(read.is_valid() && known("C:\\x").is_valid());
+        assert!(!known("app").is_valid() && !known("").is_valid());
+        assert!(!PlaceReply::Probes { probes: vec![] }.is_valid());
     }
 
     #[test]

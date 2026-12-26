@@ -6,6 +6,9 @@ ssh.description:
 ssh.summary:
   en: "Commands on another computer"
   pl: "Polecenia na innym komputerze"
+ssh.at:
+  en: "on another computer"
+  pl: "na innym komputerze"
 ssh.host:
   en: "Host"
   pl: "Host"

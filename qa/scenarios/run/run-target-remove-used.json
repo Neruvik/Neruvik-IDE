@@ -1,0 +1,36 @@
+{
+  "name": "A target that others use is deleted only after its users are named, and a circle is not run",
+  "feature": "run.through",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"Version\", \"program\": \"git\", \"args\": \"--version\", \"target\": \"near1\"}], \"run_targets\": [{\"id\": \"near1\", \"name\": \"near\", \"plugin\": \"example.run-target\", \"kind\": \"wrapper\", \"kind_name\": \"Example\", \"settings\": {}}, {\"id\": \"far1\", \"name\": \"far\", \"plugin\": \"example.run-target\", \"kind\": \"relay\", \"kind_name\": \"Relay\", \"settings\": {\"through\": \"near1\"}}, {\"id\": \"a1\", \"name\": \"round\", \"plugin\": \"example.run-target\", \"kind\": \"relay\", \"kind_name\": \"Relay\", \"settings\": {\"through\": \"b1\"}}, {\"id\": \"b1\", \"name\": \"about\", \"plugin\": \"example.run-target\", \"kind\": \"relay\", \"kind_name\": \"Relay\", \"settings\": {\"through\": \"a1\"}}]}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"expect": {"visible": "near (Example · default)", "timeout_ms": 20000}},
+    {"click": "near (Example · default)"},
+    {"click": "Delete"},
+    {"expect": {"visible": "Targets that run through it: far.", "timeout_ms": 20000}},
+    {"expect": {"visible": "Configurations that run in it: Version.", "timeout_ms": 20000}},
+    {"click": "Cancel"},
+    {"expect": {"visible": "near (Example · default)", "timeout_ms": 20000, "hidden": "Delete anyway"}},
+    {"click": "far (Relay · through near)"},
+    {"expect": {"visible": "far: ready", "timeout_ms": 20000}},
+    {"click": "near (Example · default)"},
+    {"click": "Delete"},
+    {"click": "Delete anyway"},
+    {"expect": {"visible": "far (Relay)", "timeout_ms": 20000, "hidden": "near (Example · default)"}},
+    {"expect": {"visible": "Version (Missing target)", "timeout_ms": 20000}},
+    {"click": "far (Relay)"},
+    {"expect": {"visible": "The run target no longer exists", "timeout_ms": 20000}},
+    {"click": "round (Relay · through about)"},
+    {"expect": {"visible": "The targets run through each other in a circle", "timeout_ms": 20000}},
+    {"click": "Run through"},
+    {"click": "Local"},
+    {"click": "Check connection"},
+    {"expect": {"visible": "round: ready", "timeout_ms": 20000}},
+    {"expect": {"visible": "about (Relay · through round)", "timeout_ms": 20000}}
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "name": "A Compose service in a WSL distribution is found, checked, used and stopped",
+  "feature": "run.through",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"ubuntu1\", \"name\": \"Ubuntu\", \"plugin\": \"neruvik.wsl\", \"kind\": \"wsl\", \"kind_name\": \"WSL\", \"settings\": {\"login\": \"false\"}}, {\"id\": \"docker1\", \"name\": \"app\", \"plugin\": \"neruvik.docker-compose\", \"kind\": \"compose\", \"kind_name\": \"Docker Compose\", \"settings\": {\"through\": \"ubuntu1\", \"user\": \"www-data\"}}]}"
+  },
+  "modes": ["headless"],
+  "system": {
+    "os": "windows",
+    "root": "C:\\Projekty\\Neruvik"
+  },
+  "notes": "The command for the distribution goes over the standard input of wsl.exe, which the stand-in reads. Never tried with a real WSL.",
+  "commands": {
+    "wsl.exe": [
+      {"args": ["--list", "--running", "--quiet"], "stdout": "Ubuntu-24.04\r\n", "utf16": true},
+      {"args": ["--list", "--verbose"], "stdout": "  NAME            STATE           VERSION\r\n* Ubuntu-24.04    Running         2\r\n", "utf16": true},
+      {"args": ["--list", "--quiet"], "stdout": "Ubuntu-24.04\r\n", "utf16": true},
+      {"args": ["--exec", "wslpath", "-u", "C:\\Projekty\\Neruvik"], "stdout": "/mnt/c/Projekty/Neruvik\n"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "cd -- /mnt/c/Projekty/Neruvik || exit 1\nset -- docker compose --profile '*' config --services", "stdout": "app\ndb\n"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "cd -- /mnt/c/Projekty/Neruvik || exit 1\nset -- docker compose --profile '*' config --format json", "stdout": "{\"name\": \"shop\", \"services\": {\"app\": {\"working_dir\": \"/app\", \"volumes\": [{\"type\": \"bind\", \"source\": \"/mnt/c/Projekty/Neruvik\", \"target\": \"/app\"}]}}}\n"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "cd -- /mnt/c/Projekty/Neruvik || exit 1\nset -- docker compose --profile '*' config --variables", "stdout": "NAME REQUIRED DEFAULT\n"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "cd -- /mnt/c/Projekty/Neruvik || exit 1\nset -- docker compose ps -a", "stdout": "{\"ID\": \"c0ffee\", \"State\": \"running\", \"Labels\": \"com.docker.compose.oneoff=False\"}\n"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "set -- docker compose version", "stdout": "Docker Compose version v5.0.0\n"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "set -- docker version", "stdout": "{\"Client\": {\"Version\": \"29.0.0\"}, \"Server\": {\"Version\": \"29.0.0\"}}\n"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "set -- docker context ls", "stdout": "{\"Name\": \"default\", \"Current\": true, \"DockerEndpoint\": \"unix:///var/run/docker.sock\"}\n"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "set -- docker inspect", "stdout": "{\"id\": \"feedface\", \"name\": \"/shop-app-1\", \"status\": \"running\", \"directory\": \"/srv\", \"number\": \"1\", \"mounts\": [{\"Type\": \"bind\", \"Source\": \"/mnt/c/Projekty/Neruvik\", \"Destination\": \"/app\"}]}\n"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "php vendor/bin/phpunit --testdox", "stdout": "Waiting in the service in Ubuntu\n", "waits_for": "stopped"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "set -- docker exec -u www-data feedface sh -c", "stdout": "", "marks": "stopped"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "cd -- /mnt/c/Projekty/Neruvik || exit 1\nset -- docker compose exec -T --index 1 -u www-data app sh -c", "stdout": ""},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "sh", "-c"], "input": "neruvik-ready", "stdout": "neruvik-ready michal\n"}
+    ],
+    "docker": [
+      {"args": ["qa-never"], "stdout": ""}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"expect": {"visible": "app (Compose · through Ubuntu)", "timeout_ms": 20000}},
+    {"click": "app (Compose · through Ubuntu)"},
+    {"expect": {"visible": "Docker Compose service in WSL", "timeout_ms": 20000}},
+    {"expect": {"visible": "app: failed", "timeout_ms": 20000}},
+    {"click": "Service"},
+    {"click": "app"},
+    {"expect": {"visible": "Edit the path /app", "timeout_ms": 20000, "values": {"Run through": "Ubuntu · WSL", "Directory": "/app"}}},
+    {"expect": {"visible": "from a volume of the service", "timeout_ms": 20000}},
+    {"click": "Check connection"},
+    {"expect": {"visible": "app: ready", "timeout_ms": 20000}},
+    {"expect": {"visible": "Ubuntu: ready", "timeout_ms": 20000}},
+    {"click": "PHPUnit (app)"},
+    {"expect": {"visible": "wsl.exe --distribution Ubuntu-24.04 --exec sh -c \"cd /mnt/c/Projekty/Neruvik && docker compose exec -T -u www-data -w /app -e APP_ENV app php vendor/bin/phpunit --testdox\"", "timeout_ms": 20000}},
+    {"click": "Run"},
+    {"expect": {"visible": "Waiting in the service in Ubuntu", "timeout_ms": 20000}},
+    {"click": "Stop"},
+    {"expect": {"visible": "Stopped.", "timeout_ms": 20000, "hidden": "› The program could not be stopped in its target. It may still be running there."}}
+  ]
+}

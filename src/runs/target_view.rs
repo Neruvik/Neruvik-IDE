@@ -4,9 +4,11 @@
 use super::card::{Field as Style, bare_row, card, dot, field, frame, glyph, link, row};
 use super::editor::{Action, Editor, Page, PathDraft};
 use super::view::{Header, Shared};
-use crate::plugin_ui::fields::{self, Edit, Labels, Rows, SecretEdit, SecretState, TYPING};
+use crate::plugin_ui::fields::{
+    self, Edit, Labels, Offered, Rows, SecretEdit, SecretState, TYPING,
+};
 use crate::preferences::widgets::button;
-use crate::run_targets::engine::{Failure, StepState};
+use crate::run_targets::engine::{Failure, MAX_DEPTH, StepState};
 use crate::run_targets::plugins::Absence;
 use crate::run_targets::session::{Look, Trigger};
 use crate::run_targets::{Secret, Target};
@@ -110,7 +112,7 @@ impl Editor {
         };
         if absence.is_none() {
             let launcher = self.launcher(shared.launcher);
-            self.session.open(id, || launcher, ui.ctx());
+            self.session.open(id, launcher, ui.ctx());
         }
         let kept = absence.is_some() || self.session.look(id).is_some_and(Look::unknown);
         let mut action = self.target_header(ui, id, kept);
@@ -260,11 +262,11 @@ impl Editor {
     /// A step of the way, with its state from the check of the target that is shown.
     fn pill(&self, target: &Target, shown: Option<&Look>, index: usize, gone: bool) -> Pill {
         let kind = self.session.kind(target);
-        let own = self
-            .session
-            .look(&target.saved.id)
-            .and_then(|look| look.form.as_ref())
-            .map_or("", |form| form.summary.step.as_str());
+        // Only the target that is shown says more than its kind.
+        let summary = self.session.summary(&target.saved.id);
+        let own = summary
+            .filter(|_| index == 0)
+            .map_or("", |summary| summary.step.as_str());
         let detail = if own.is_empty() {
             kind.map_or(&target.saved.kind_name, |kind| &kind.name)
         } else {
@@ -321,18 +323,19 @@ impl Editor {
             .filter(|(index, _)| look.step(*index) == StepState::Skipped)
             .map(|(_, target)| target.saved.name.as_str())
             .collect();
+        let end = if message.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
+        let sentence = format!("{message}{end}");
         let text = if look.unknown() {
-            let end = if message.ends_with(['.', '!', '?']) {
-                ""
-            } else {
-                "."
-            };
-            t!("targets.not_run", problem = format!("{message}{end}")).into_owned()
+            t!("targets.not_run", problem = sentence).into_owned()
         } else if skipped.is_empty() {
             message.clone()
         } else {
             let names = skipped.join(", ");
-            t!("targets.skipped", message = message, names = names).into_owned()
+            t!("targets.skipped", message = sentence, names = names).into_owned()
         };
         // The step that failed can be another target, with settings of its own.
         let other = way[1..].iter().find(|step| step.saved.name == *name);
@@ -453,8 +456,9 @@ impl Editor {
     }
 
     /// The targets that this one can run through: this computer first, and none that would lead
-    /// back to it. One that is chosen already stays in the list.
-    pub(super) fn offered(&self, id: &str, view: &View) -> Vec<(String, String)> {
+    /// back to it. One that is chosen already stays in the list, and one that cannot run anything
+    /// says why.
+    pub(super) fn offered(&self, id: &str, view: &View) -> Vec<Offered> {
         let settings = self.target(id).map_or_else(BTreeMap::new, Target::settings);
         let chosen = |other: &str| {
             view.controls().any(|control| {
@@ -465,16 +469,35 @@ impl Editor {
                         .is_some_and(|value| value == other)
             })
         };
-        let mut offered = vec![(String::new(), t!("targets.local").into_owned())];
+        let mut offered = vec![Offered {
+            id: String::new(),
+            label: t!("targets.local").into_owned(),
+            refused: None,
+        }];
+        // This target, with those that run through it.
+        let behind = |target: &Target| {
+            let way = self.way(&target.saved.id);
+            way.iter().position(|step| step.saved.id == id)
+        };
+        let behind = self.targets.iter().filter_map(behind).max();
+        let behind = behind.map_or(1, |steps| steps + 1);
         for target in &self.targets {
             let other = &target.saved.id;
-            let circle = self.way(other).iter().any(|step| step.saved.id == id);
+            let way = self.way(other);
+            let circle = way.iter().any(|step| step.saved.id == id);
             if !circle || chosen(other) {
                 let kind = self
                     .session
                     .kind(target)
                     .map_or(&target.saved.kind_name, |kind| &kind.name);
-                offered.push((other.clone(), format!("{} · {kind}", target.saved.name)));
+                let long = way.len() + behind > MAX_DEPTH;
+                let long = long.then(|| t!("targets.error.depth", count = MAX_DEPTH).into_owned());
+                let refused = way.iter().find_map(|step| self.session.unusable(step));
+                offered.push(Offered {
+                    id: other.clone(),
+                    label: format!("{} · {kind}", target.saved.name),
+                    refused: refused.or(long).filter(|_| !chosen(other)),
+                });
             }
         }
         offered
