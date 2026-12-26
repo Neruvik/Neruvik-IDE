@@ -387,6 +387,10 @@ pub struct CommandRequest {
     pub directory: Directory,
     pub variables: BTreeMap<String, String>,
     pub paths: Vec<PathPair>,
+    /// The command is only shown in the editor. A probe that changes something is refused then:
+    /// answer with what a run would start, as if it were there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

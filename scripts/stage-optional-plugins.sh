@@ -46,3 +46,4 @@ stage neruvik-mysql database neruvik.database.mysql MySQL neruvik.database.v1
 stage neruvik-framework framework neruvik.framework "Framework Integration" neruvik.framework.v1
 stage neruvik-watch watch neruvik.watch "File Watcher" neruvik.watch.v1
 stage neruvik-docker docker neruvik.docker Docker neruvik.run-targets.v1
+stage neruvik-docker-compose docker neruvik.docker-compose "Docker Compose" neruvik.run-targets.v1

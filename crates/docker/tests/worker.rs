@@ -1,5 +1,6 @@
 //! Runs the plugin as the IDE does.
 
+use neruvik_docker::compose;
 use neruvik_docker::container::{CONTAINER, ID, KIND};
 use neruvik_plugin_api::{VERSION, targets};
 use neruvik_plugin_host::{BundledPlugin, Client, Effect, Host, RequestOptions};
@@ -12,6 +13,7 @@ use std::fs;
 use std::time::Duration;
 
 const BASENAME: &str = "neruvik-docker";
+const COMPOSE: &str = "neruvik-docker-compose";
 
 fn ask<T: DeserializeOwned>(client: &Client, method: &str, params: &impl Serialize) -> T {
     let options = RequestOptions {
@@ -22,29 +24,68 @@ fn ask<T: DeserializeOwned>(client: &Client, method: &str, params: &impl Seriali
     client.invoke(method, params, options).expect(method)
 }
 
-#[test]
-fn the_worker_describes_its_kind_and_asks_before_it_answers() {
+/// The plugin installed beside its manifest, as the IDE finds it.
+fn started(
+    basename: &'static str,
+    id: &str,
+    name: &str,
+    worker: &str,
+) -> (tempfile::TempDir, Host) {
     let install = tempfile::tempdir().expect("a directory");
-    let executable = format!("{BASENAME}{}", std::env::consts::EXE_SUFFIX);
-    let worker = env!("CARGO_BIN_EXE_neruvik-docker");
+    let executable = format!("{basename}{}", std::env::consts::EXE_SUFFIX);
     fs::copy(worker, install.path().join(&executable)).expect("the worker");
     let manifest = json!({
-        "id": ID,
-        "name": "Docker",
+        "id": id,
+        "name": name,
         "version": "0.1.0",
         "protocol_version": VERSION,
         "capabilities": [targets::CAPABILITY],
         "executable": executable,
     });
-    let path = install.path().join(format!("{BASENAME}.json"));
+    let path = install.path().join(format!("{basename}.json"));
     fs::write(path, manifest.to_string()).expect("the manifest");
     let identity = Identity {
-        id: ID.into(),
+        id: id.into(),
         protocol_version: VERSION,
         capabilities: vec![targets::CAPABILITY.into()],
     };
-    let plugin = BundledPlugin::new(BASENAME, identity);
-    let mut host = Host::installed_bundled_at(plugin, install.path().to_path_buf());
+    let plugin = BundledPlugin::new(basename, identity);
+    let host = Host::installed_bundled_at(plugin, install.path().to_path_buf());
+    (install, host)
+}
+
+#[test]
+fn the_compose_worker_describes_its_kind_and_asks_before_it_answers() {
+    let worker = env!("CARGO_BIN_EXE_neruvik-docker-compose");
+    let (_install, mut host) = started(COMPOSE, compose::ID, "Docker Compose", worker);
+    let client = host.client();
+    let request = KindsRequest {
+        locale: "pl".into(),
+    };
+    let kinds: Kinds = ask(&client, targets::KINDS, &request);
+    assert!(kinds.is_valid());
+    let [kind] = &kinds.kinds[..] else {
+        panic!("one kind")
+    };
+    assert_eq!(
+        (&*kind.id, &*kind.name, &*kind.badge),
+        (compose::KIND, "Docker Compose", "DC")
+    );
+    let target = json!({
+        "kind": compose::KIND,
+        "settings": {compose::SERVICE: "app"},
+        "place": {"root": "/shop"},
+        "locale": "en",
+    });
+    let form: Form = ask(&client, targets::FORM, &target);
+    assert!(form.is_valid() && !form.probes.is_empty());
+    host.stop();
+}
+
+#[test]
+fn the_worker_describes_its_kind_and_asks_before_it_answers() {
+    let worker = env!("CARGO_BIN_EXE_neruvik-docker");
+    let (_install, mut host) = started(BASENAME, ID, "Docker", worker);
     let client = host.client();
 
     let kinds = |locale: &str| {

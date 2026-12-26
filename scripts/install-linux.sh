@@ -10,7 +10,7 @@ install -Dm755 target/release/neruvik "$bin/neruvik"
 install -Dm755 target/release/neruvik-elastic "$bin/neruvik-elastic"
 install -Dm755 target/release/neruvik-http-script "$bin/neruvik-http-script"
 sh scripts/stage-elastic-plugin.sh "$bin"
-for worker in neruvik-framework neruvik-watch neruvik-docker neruvik-http-client neruvik-sqlite neruvik-postgres neruvik-mysql; do
+for worker in neruvik-framework neruvik-watch neruvik-docker neruvik-docker-compose neruvik-http-client neruvik-sqlite neruvik-postgres neruvik-mysql; do
     install -Dm755 "target/release/$worker" "$bin/$worker"
 done
 sh scripts/stage-optional-plugins.sh "$bin"

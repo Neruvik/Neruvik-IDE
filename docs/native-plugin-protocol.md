@@ -352,7 +352,7 @@ once. A plugin must answer without waiting: a call has ten seconds.
 | `targets/kinds` | only `locale` | `kinds`: `id`, `name`, `description`, `badge` (one or two letters), optional `unavailable` (why it cannot be used on this computer) and `through_field` (the setting with the ID of the target to run through) |
 | `targets/form` | optional `changed` (field) and `action` (button) | `view` (a [declarative view](#declarative-ui-v1)), `stores`, `summary` (`title`, `variant`, `step`), `paths`, `probes` |
 | `targets/check` | none | `status`: `probes`, `ok` with `detail`, or `failed` with `message` and an optional `offer` (`action`, `label`) |
-| `targets/command` | `run`, `program`, `args`, `directory`, `variables`, `paths` | `status`: `probes`, `launch` with `command`, `display`, `stop` and optional `cleanup` and `exits`, or `failed` with `message` |
+| `targets/command` | `run`, `program`, `args`, `directory`, `variables`, `paths`, optional `preview` | `status`: `probes`, `launch` with `command`, `display`, `stop` and optional `cleanup` and `exits`, or `failed` with `message` |
 
 Each call about a target carries `kind`, `settings` (texts by field),
 `secrets` (the names of secret fields that have a value), `place`, `results` and
@@ -388,7 +388,8 @@ results of probes without an effect by target, ID and command until the person
 checks again. A probe with `effect` changes something, such as starting a
 service. Once it has run, the results of the other probes are dropped, and the
 plugin may ask for them again. It is refused when a form is only opened, in a
-check and for the command that the editor shows; it runs once after a button or
+check and for the command that the editor shows, where `targets/command` has
+`preview: true` so that the plugin can answer with what a run would start; it runs once after a button or
 an offer, and in a run, where the plugin asks for it only when the settings
 allow it.
 
@@ -478,6 +479,42 @@ is chosen.
   those of proxies: they are arguments.
 - `.` of the project is the directory of the target. Directories below it follow the
   pairs of paths, and without one the directory of the target.
+
+### Docker Compose
+
+`neruvik-docker-compose` (the second program of `crates/docker`, ID
+`neruvik.docker-compose`, kind `compose`) answers with `docker compose` commands,
+and with `docker` only to inspect containers, to stop a program in a running one
+and to stop or remove a new one by its name. Context, variables, marking, stopping and the checks of the directory
+and the user are those of the Docker plugin.
+
+- Every command has `--context`, then `compose` with `-f` for each file and `-p`
+  for the project name, and runs in the project's directory in its place. Relative
+  files are resolved by Compose against that directory. There is no
+  `--project-directory`, so the files, `.env` and the project name are the ones
+  that `docker compose` finds in a terminal. Where the place has no known directory,
+  only absolute files work.
+- Services are those of `config --services` with every profile.
+- A **running service** gets `exec -T --index <n>`, with the lowest number of a
+  running container, which `ps` and `docker inspect` tell. Containers of
+  `compose run` do not count. Stop and cleanup use `docker exec` with the full ID of
+  that container, so they work also when a Compose file is being edited.
+- A service that is not running is started by a run with `up -d --no-recreate
+  --wait`, when the target allows it, and by the offer of a failed check. An effect
+  probe is never used by a check, a form that was only opened or the command of the
+  editor. A version of Compose without `--wait` gets `up -d`.
+- A **new container** gets `run --rm -T --name neruvik-<run>`. Compose starts the
+  dependencies, which stay running. With `--no-recreate`, where `run --help` lists
+  it, one that exists is left as it is; an older Compose may recreate one whose
+  configuration changed. Ports of the service are not published. Stop and cleanup are those of a
+  new container of the Docker plugin. Compose does not tell its own failures from
+  those of the program: both end with code 1.
+- Variables of the run that `config --variables` lists are read by the Compose
+  files from the environment of the client, so they are arguments
+  (`-e NAME=value`) and do not change how the files are read. A version of Compose
+  without that command gets every variable by name.
+- The pairs of paths come from the mounts of the running container, and from the
+  volumes in `config` when there is none or for a new container.
 
 ## Rust SDK
 

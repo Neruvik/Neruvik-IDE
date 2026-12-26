@@ -1,0 +1,132 @@
+{
+  "name": "A stopped Compose service that may not be started offers to start it",
+  "feature": "run.docker-compose",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"docker1\", \"name\": \"app\", \"plugin\": \"neruvik.docker-compose\", \"kind\": \"compose\", \"kind_name\": \"Docker Compose\", \"settings\": {\"service\": \"app\", \"start\": \"false\", \"directory\": \"/app\"}}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "commands": {
+    "docker": [
+      {
+        "args": [
+          "context",
+          "ls"
+        ],
+        "stdout": [
+          {
+            "Name": "default",
+            "Current": true,
+            "DockerEndpoint": "unix:///var/run/docker.sock"
+          }
+        ]
+      },
+      {
+        "args": [
+          "compose",
+          "version"
+        ],
+        "stdout": "Docker Compose version v5.0.0\n"
+      },
+      {
+        "args": [
+          "version"
+        ],
+        "stdout": {
+          "Client": {
+            "Version": "29.0.0"
+          },
+          "Server": {
+            "Version": "29.0.0"
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--services"
+        ],
+        "stdout": "app\ndb\n"
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--format",
+          "json"
+        ],
+        "stdout": {
+          "name": "shop",
+          "services": {
+            "app": {
+              "working_dir": "/app",
+              "volumes": [
+                {
+                  "type": "bind",
+                  "source": "${PROJECT}",
+                  "target": "/app"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "ps",
+          "app"
+        ],
+        "stdout": {
+          "ID": "c0ffee",
+          "State": "exited",
+          "Labels": "com.docker.compose.oneoff=False"
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "up",
+          "app"
+        ],
+        "stderr": " Container shop-app-1 Starting\nport is already allocated\n",
+        "code": 1
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "PHPUnit"
+    },
+    {
+      "click": "Edit Configurations…"
+    },
+    {
+      "click": "app (Docker Compose)"
+    },
+    {
+      "expect": {
+        "visible": "app: failed",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "The service app is not running.",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Start the service"
+    },
+    {
+      "expect": {
+        "visible": "The service app did not start: port is already allocated",
+        "timeout_ms": 20000
+      }
+    }
+  ]
+}

@@ -1,0 +1,203 @@
+{
+  "name": "A new container of a Compose service runs the program and is stopped",
+  "feature": "run.docker-compose",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"docker1\", \"name\": \"app\", \"plugin\": \"neruvik.docker-compose\", \"kind\": \"compose\", \"kind_name\": \"Docker Compose\", \"settings\": {\"service\": \"app\", \"mode\": \"new\", \"files\": \"compose.yaml, compose.dev.yaml\", \"project\": \"shop\", \"user\": \"www-data\"}}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "commands": {
+    "docker": [
+      {
+        "args": [
+          "context",
+          "ls"
+        ],
+        "stdout": [
+          {
+            "Name": "default",
+            "Current": true,
+            "DockerEndpoint": "unix:///var/run/docker.sock"
+          }
+        ]
+      },
+      {
+        "args": [
+          "compose",
+          "version"
+        ],
+        "stdout": "Docker Compose version v5.0.0\n"
+      },
+      {
+        "args": [
+          "version"
+        ],
+        "stdout": {
+          "Client": {
+            "Version": "29.0.0"
+          },
+          "Server": {
+            "Version": "29.0.0"
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "-f",
+          "compose.yaml",
+          "-f",
+          "compose.dev.yaml",
+          "-p",
+          "shop",
+          "config",
+          "--services"
+        ],
+        "stdout": "app\ndb\n"
+      },
+      {
+        "args": [
+          "compose",
+          "-f",
+          "compose.yaml",
+          "-f",
+          "compose.dev.yaml",
+          "-p",
+          "shop",
+          "config",
+          "--format",
+          "json"
+        ],
+        "stdout": {
+          "name": "shop",
+          "services": {
+            "app": {
+              "working_dir": "/app",
+              "volumes": [
+                {
+                  "type": "bind",
+                  "source": "${PROJECT}",
+                  "target": "/app"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "-f",
+          "compose.yaml",
+          "-f",
+          "compose.dev.yaml",
+          "-p",
+          "shop",
+          "config",
+          "--variables"
+        ],
+        "stdout": "NAME REQUIRED DEFAULT\n"
+      },
+      {
+        "args": [
+          "compose",
+          "-f",
+          "compose.yaml",
+          "-f",
+          "compose.dev.yaml",
+          "-p",
+          "shop",
+          "ps",
+          "app"
+        ],
+        "stdout": {
+          "ID": "c0ffee",
+          "State": "exited",
+          "Labels": "com.docker.compose.oneoff=False"
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "run",
+          "--help"
+        ],
+        "stdout": "--no-recreate\n"
+      },
+      {
+        "args": [
+          "compose",
+          "-f",
+          "compose.yaml",
+          "-f",
+          "compose.dev.yaml",
+          "-p",
+          "shop",
+          "run",
+          "--rm",
+          "-T",
+          "--name",
+          "-u",
+          "app",
+          "php"
+        ],
+        "stdout": "Waiting in a new container\n",
+        "waits_for": "stopped"
+      },
+      {
+        "args": [
+          "top"
+        ]
+      },
+      {
+        "args": [
+          "stop",
+          "-t",
+          "3"
+        ],
+        "marks": "stopped"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "PHPUnit"
+    },
+    {
+      "click": "Edit Configurations…"
+    },
+    {
+      "click": "app (Docker Compose)"
+    },
+    {
+      "expect": {
+        "visible": "app: ready",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "PHPUnit (app)"
+    },
+    {
+      "click": "Run"
+    },
+    {
+      "expect": {
+        "visible": "Waiting in a new container",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Stop"
+    },
+    {
+      "expect": {
+        "visible": "Stopped.",
+        "hidden": "› The program could not be stopped in its target. It may still be running there.",
+        "timeout_ms": 20000
+      }
+    }
+  ]
+}

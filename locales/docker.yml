@@ -153,3 +153,85 @@ docker.exit.not_found:
 docker.exit.engine:
   en: "Code 125 usually means that Docker did not start the container. The reason is above."
   pl: "Kod 125 zwykle oznacza, że Docker nie uruchomił kontenera. Powód jest wyżej."
+# Docker Compose. The fields that it shares with Docker have the texts above.
+compose.description:
+  en: "A service of the project's Compose files"
+  pl: "Usługa z plików Compose projektu"
+compose.files:
+  en: "Compose files"
+  pl: "Pliki Compose"
+compose.project:
+  en: "Project name"
+  pl: "Nazwa projektu"
+compose.service:
+  en: "Service"
+  pl: "Usługa"
+compose.service.note:
+  en: "The list comes from the Compose files."
+  pl: "Lista z plików Compose."
+compose.mode.running:
+  en: "Running service"
+  pl: "Działającej usłudze"
+compose.mode.new:
+  en: "New container"
+  pl: "Nowym kontenerze"
+compose.start:
+  en: "Start the service when it is not running"
+  pl: "Uruchom usługę, gdy nie działa"
+compose.start.offer:
+  en: "Start the service"
+  pl: "Uruchom usługę"
+compose.summary.running:
+  en: "Docker Compose service on this computer"
+  pl: "Usługa Docker Compose na tym komputerze"
+compose.summary.elsewhere:
+  en: "Docker Compose service in another place"
+  pl: "Usługa Docker Compose w innym miejscu"
+compose.summary.new:
+  en: "New container of the service for each run"
+  pl: "Nowy kontener usługi dla każdego uruchomienia"
+compose.step.service:
+  en: "service"
+  pl: "usługa"
+compose.paths.volume:
+  en: "from a volume of the service"
+  pl: "z woluminu usługi"
+compose.ready.starts:
+  en: "The service %{name} is not running: a run starts it."
+  pl: "Usługa %{name} nie działa: uruchomienie ją włączy."
+compose.error.missing:
+  en: "The docker command has no Compose plugin: `docker compose` is not available."
+  pl: "Polecenie docker nie ma wtyczki Compose: `docker compose` jest niedostępne."
+compose.error.no_files:
+  en: "There is no Compose file in the project. Enter the files to use."
+  pl: "W projekcie nie ma pliku Compose. Wpisz pliki, których użyć."
+compose.error.invalid:
+  en: "Compose cannot read the files: %{reason}"
+  pl: "Compose nie może odczytać plików: %{reason}"
+compose.error.no_root:
+  en: "The project's directory is not known in this place. Add a pair of paths for the project, or enter absolute paths of the Compose files."
+  pl: "W tym miejscu nie wiadomo, gdzie jest katalog projektu. Dodaj parę ścieżek dla projektu albo wpisz pełne ścieżki plików Compose."
+compose.error.project:
+  en: "A project name has small letters, digits, hyphens and underscores, and starts with a letter or a digit."
+  pl: "Nazwa projektu ma małe litery, cyfry, łączniki i podkreślenia, a zaczyna się literą albo cyfrą."
+compose.error.no_service:
+  en: "Choose a service."
+  pl: "Wybierz usługę."
+compose.error.unknown:
+  en: "There is no service %{name} in the Compose files."
+  pl: "W plikach Compose nie ma usługi %{name}."
+compose.error.stopped:
+  en: "The service %{name} is not running."
+  pl: "Usługa %{name} nie działa."
+compose.error.paused:
+  en: "The service %{name} is paused."
+  pl: "Usługa %{name} jest wstrzymana."
+compose.error.restarting:
+  en: "The service %{name} is restarting."
+  pl: "Usługa %{name} uruchamia się ponownie."
+compose.error.start:
+  en: "The service %{name} did not start: %{reason}"
+  pl: "Usługa %{name} nie wystartowała: %{reason}"
+compose.error.slow:
+  en: "The service did not start within five minutes."
+  pl: "Usługa nie wystartowała w ciągu pięciu minut."

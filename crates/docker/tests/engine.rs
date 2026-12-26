@@ -5,6 +5,7 @@
 //! Images that are missing are downloaded. One that is there is used as it is.
 
 use neruvik_docker::client::CONTEXT;
+use neruvik_docker::compose::{self, Compose, FILES, PROJECT, SERVICE, START};
 use neruvik_docker::container::{
     CONTAINER, DIRECTORY, Docker, IMAGE, KIND, MODE, NETWORK, REMOVE, USER,
 };
@@ -23,6 +24,15 @@ use std::time::{Duration, Instant};
 
 const ALPINE: &str = "alpine:latest";
 const DEBIAN: &str = "debian:stable-slim";
+/// The plugin whose targets have this kind.
+fn plugin(kind: &str) -> Box<dyn Provider> {
+    if kind == compose::KIND {
+        Box::new(Compose)
+    } else {
+        Box::new(Docker)
+    }
+}
+
 const NOTHING: &str = "nothing is started without NERUVIK_TEST_DOCKER=1";
 
 /// Where commands run: this computer with a few other variables.
@@ -33,6 +43,9 @@ impl Here {
     fn local(self, command: &Command) -> Local {
         let mut local = Local::new(&command.program);
         local.args(&command.args).stdin(Stdio::null());
+        if let Some(directory) = &command.directory {
+            local.current_dir(directory);
+        }
         local.envs(self.0.iter().copied());
         for (name, value) in &command.variables {
             let Value::Text(text) = value else {
@@ -80,12 +93,18 @@ impl Here {
         target: &mut Target,
         mut ask: impl FnMut(&Target) -> Result<T, Vec<Probe>>,
     ) -> T {
-        for _ in 0..8 {
+        for _ in 0..=8 {
             let probes = match ask(target) {
                 Ok(done) => return done,
                 Err(probes) => probes,
             };
-            for probe in probes {
+            // As Neruvik: what changes something runs first, and what was read before is old.
+            if probes.iter().any(|probe| probe.effect) {
+                target.results.retain(|result| result.id.starts_with("up"));
+            }
+            let (effects, reads): (Vec<_>, Vec<_>) =
+                probes.into_iter().partition(|probe| probe.effect);
+            for probe in effects.into_iter().chain(reads) {
                 let outcome = self.outcome(&probe.command);
                 target.results.push(ProbeResult {
                     id: probe.id,
@@ -99,7 +118,7 @@ impl Here {
     fn check(self, target: &Target) -> Result<String, String> {
         self.settle(&mut target.clone(), |target| {
             let target = target.clone();
-            match Docker.check(&CheckRequest { target }) {
+            match plugin(&target.kind).check(&CheckRequest { target }) {
                 Check::Probes { probes } => Err(probes),
                 Check::Ok { detail } => Ok(Ok(detail)),
                 Check::Failed { message, .. } => Ok(Err(message)),
@@ -111,7 +130,7 @@ impl Here {
         let mut target = request.target.clone();
         self.settle(&mut target, |target| {
             request.target = target.clone();
-            match Docker.command(&request) {
+            match plugin(&request.target.kind).command(&request) {
                 CommandReply::Probes { probes } => Err(probes),
                 CommandReply::Launch(launch) => Ok(Ok(launch)),
                 CommandReply::Failed { message } => Ok(Err(message)),
@@ -225,6 +244,7 @@ fn request(target: &Target, program: &[&str]) -> CommandRequest {
         directory: Directory::Project(".".into()),
         variables: BTreeMap::new(),
         paths: Vec::new(),
+        preview: false,
     }
 }
 
@@ -248,6 +268,9 @@ impl Run {
         let launch = HERE.launch(request).expect("a command");
         let mut client = HERE.local(&launch.command);
         let client = client.stdout(Stdio::null()).stderr(Stdio::null());
+        // Compose is a program of its own, which Neruvik ends with `docker`.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(client, 0);
         Self {
             client: client.spawn().expect("the client"),
             launch,
@@ -267,6 +290,11 @@ impl Run {
             commands.iter().filter(ended).count() == commands.len()
         };
         let stopped = all(&self.launch.stop);
+        #[cfg(unix)]
+        let _ = Local::new("kill")
+            .args(["-9", "--", &format!("-{}", self.client.id())])
+            .stderr(Stdio::null())
+            .status();
         let _ = self.client.kill();
         self.client.wait().expect("the client ended");
         if stopped || self.launch.cleanup.is_empty() {
@@ -650,4 +678,257 @@ fn the_form_finds_the_container_and_its_mount() {
     let view = form.view.expect("a view");
     assert_eq!(view.set[DIRECTORY], "/srv/app");
     assert!(serde_json::to_string(&view).unwrap().contains(&container.0));
+}
+
+/// A Compose project of its own, removed at the end with its containers, network and volumes.
+struct Project {
+    name: String,
+    root: tempfile::TempDir,
+}
+
+impl Project {
+    /// The service `app`, which depends on `db`, and `tools`, which has a profile.
+    fn new() -> Self {
+        need(ALPINE);
+        let project = Self {
+            name: unique(),
+            root: tempfile::tempdir().expect("a project"),
+        };
+        let files = format!(
+            "name: {}\n\
+             services:\n\
+             \x20 app:\n\
+             \x20   image: {ALPINE}\n\
+             \x20   command: sleep 600\n\
+             \x20   init: true\n\
+             \x20   working_dir: /app\n\
+             \x20   volumes: [\".:/app\"]\n\
+             \x20   environment: [\"MODE=${{APP_ENV:-dev}}\"]\n\
+             \x20   depends_on: [db]\n\
+             \x20 db:\n\
+             \x20   image: {ALPINE}\n\
+             \x20   command: sleep 600\n\
+             \x20   init: true\n\
+             \x20 tools:\n\
+             \x20   image: {ALPINE}\n\
+             \x20   profiles: [tools]\n",
+            project.name
+        );
+        project.write("compose.yaml", &files);
+        project
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        std::fs::write(self.root.path().join(path), text).expect("a file");
+    }
+
+    fn compose(&self, args: &[&str]) -> Output {
+        let output = Local::new("docker")
+            .args(["compose", "-p", &self.name])
+            .args(args)
+            .current_dir(self.root.path())
+            .stdin(Stdio::null())
+            .output();
+        output.expect("the docker command")
+    }
+
+    fn up(&self, args: &[&str]) {
+        let output = self.compose(&[&["up", "-d", "--wait"], args].concat());
+        assert!(output.status.success(), "{}", text(&output.stderr));
+    }
+
+    fn target(&self, more: &[(&str, &str)]) -> Target {
+        let settings = [&[(SERVICE, "app")], more].concat();
+        let mut target = target(&settings, Some(self.root.path()));
+        target.kind = compose::KIND.into();
+        target
+    }
+
+    /// How many containers there are of the project, those of `run` too.
+    fn containers(&self) -> usize {
+        let filter = format!("label=com.docker.compose.project={}", self.name);
+        must(&["ps", "-a", "-q", "--filter", &filter])
+            .lines()
+            .count()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        self.compose(&["down", "-v", "--remove-orphans", "-t", "0"]);
+    }
+}
+
+/// A replica of a service, which the project removes.
+fn replica(project: &Project, number: u32) -> std::mem::ManuallyDrop<Container> {
+    let name = format!("{}-app-{number}", project.name);
+    std::mem::ManuallyDrop::new(Container(name))
+}
+
+#[test]
+#[ignore = "needs a Docker engine"]
+fn compose_runs_and_stops_in_the_lowest_running_replica() {
+    let project = Project::new();
+    project.up(&["--scale", "app=2", "app"]);
+    let (first, second) = (replica(&project, 1), replica(&project, 2));
+    let target = project.target(&[(PROJECT, &project.name)]);
+    for container in [&first, &second] {
+        let run = Run::start(request(&target, &["sleep", "4006"]));
+        until("it starts", || container.sleeping("4006") == 1);
+        assert!(run.stop());
+        assert_eq!(container.sleeping("4006"), 0);
+        // Then the next one is the lowest.
+        must(&["stop", "-t", "0", &container.0]);
+    }
+
+    must(&["start", &second.0]);
+    let script = "printf '%s|' \"$PWD\" \"$ODD\" \"$APP_ENV\" \"$MODE\"";
+    let mut own = request(&target, &["sh", "-c", script]);
+    own.variables.insert("ODD".into(), ODD.into());
+    own.variables.insert("APP_ENV".into(), "test".into());
+    let launch = HERE.launch(own).expect("a command");
+    // The files read APP_ENV, so it is not given to the client.
+    assert!(launch.command.args.contains(&"APP_ENV=test".to_owned()));
+    let output = HERE.outcome(&launch.command);
+    let expected = format!("/app|{ODD}|test|dev|");
+    assert_eq!(output.output(), Some(expected.as_str()), "{output:?}");
+}
+
+#[test]
+#[ignore = "needs a Docker engine"]
+fn compose_starts_a_stopped_service_for_a_run_only() {
+    let project = Project::new();
+    let target = project.target(&[]);
+    let detail = HERE.check(&target).expect("it can start");
+    assert!(detail.contains("a run starts it"), "{detail}");
+    assert_eq!(project.containers(), 0, "a check starts nothing");
+
+    let kept = project.target(&[(START, "false")]);
+    let message = HERE.check(&kept).unwrap_err();
+    assert_eq!(message, "The service app is not running.");
+    assert_eq!(project.containers(), 0);
+
+    let launch = HERE.launch(request(&target, &["hostname"]));
+    let launch = launch.expect("a command");
+    assert!(HERE.outcome(&launch.command).output().is_some());
+    assert_eq!(project.containers(), 2, "the service and what it needs");
+    assert!(HERE.check(&kept).is_ok());
+}
+
+#[test]
+#[ignore = "needs a Docker engine"]
+fn compose_runs_a_new_container_and_leaves_none_of_it() {
+    let project = Project::new();
+    std::fs::create_dir(project.root.path().join("deploy")).expect("a directory");
+    std::fs::rename(
+        project.root.path().join("compose.yaml"),
+        project.root.path().join("deploy/dev.yaml"),
+    )
+    .expect("the file moves");
+    let settings = [
+        (MODE, "new"),
+        (SERVICE, "app"),
+        (FILES, "deploy/dev.yaml"),
+        (USER, "nobody"),
+    ];
+    let target = project.target(&settings[..]);
+    let launch = HERE.launch(request(&target, &["sh", "-c", "id -un; exit 7"]));
+    let launch = launch.expect("a command");
+    let Outcome::Exited { code, stdout, .. } = HERE.outcome(&launch.command) else {
+        panic!("it ran")
+    };
+    assert_eq!((code, stdout.as_str()), (Some(7), "nobody\n"));
+    until("it is removed", || project.containers() == 1);
+
+    let long = request(&target, &["sleep", "600"]);
+    let name = format!("neruvik-{}", long.run);
+    let run = Run::start(long);
+    until("it runs", || {
+        text(&docker(&["inspect", "-f", "{{.State.Status}}", &name]).stdout).trim() == "running"
+    });
+    assert!(run.stop());
+    until("it is removed", || project.containers() == 1);
+    // Stopped while Compose still starts the dependency.
+    let run = Run::start(request(&target, &["sleep", "600"]));
+    assert!(run.stop());
+    thread::sleep(Duration::from_secs(5));
+    assert_eq!(project.containers(), 1, "only the dependency stays");
+}
+
+#[test]
+#[ignore = "needs a Docker engine"]
+fn compose_says_what_is_wrong_with_a_project() {
+    let project = Project::new();
+    let check = |more: &[(&str, &str)]| {
+        let mut target = project.target(&[]);
+        for (field, value) in more {
+            target.settings.insert((*field).into(), (*value).to_owned());
+        }
+        HERE.check(&target)
+    };
+    // A service with a profile is one too.
+    assert!(check(&[(SERVICE, "tools")]).is_ok());
+    let unknown = check(&[(SERVICE, "web")]).unwrap_err();
+    assert_eq!(unknown, "There is no service web in the Compose files.");
+    let absent = check(&[(FILES, "no.yaml")]).unwrap_err();
+    assert!(absent.contains("no.yaml"), "{absent}");
+    project.write("compose.yaml", "services:\n  app:\n    nope: 1\n");
+    let invalid = check(&[]).unwrap_err();
+    assert!(
+        invalid.starts_with("Compose cannot read the files:") && invalid.contains("nope"),
+        "{invalid}"
+    );
+    std::fs::remove_file(project.root.path().join("compose.yaml")).expect("removed");
+    let missing = check(&[]).unwrap_err();
+    assert!(missing.starts_with("There is no Compose file"), "{missing}");
+}
+
+#[test]
+#[ignore = "needs a Docker engine"]
+fn compose_stops_a_program_while_its_files_are_broken() {
+    let project = Project::new();
+    project.up(&["app"]);
+    let app = replica(&project, 1);
+    let run = Run::start(request(&project.target(&[]), &["sleep", "4007"]));
+    until("it starts", || app.sleeping("4007") == 1);
+    project.write("compose.yaml", "services:\n  app: [\n");
+    assert!(run.stop());
+    assert_eq!(app.sleeping("4007"), 0);
+    // For the project to be removed.
+    std::fs::remove_file(project.root.path().join("compose.yaml")).expect("removed");
+}
+
+#[test]
+#[ignore = "needs a Docker engine"]
+fn compose_leaves_a_dependency_that_exists_in_a_new_run() {
+    let project = Project::new();
+    let files = |command: &str| {
+        format!(
+            "name: {}\nservices:\n  app:\n    image: {ALPINE}\n    command: sleep 600\n    \
+             depends_on: [db]\n  db:\n    image: {ALPINE}\n    command: {command}\n    \
+             init: true\n    environment: [NERUVIK_QA_VALUE]\n",
+            project.name
+        )
+    };
+    project.write("compose.yaml", &files("sleep 600"));
+    project.up(&["app"]);
+    let database = || {
+        must(&[
+            "inspect",
+            "-f",
+            "{{.Id}}",
+            &format!("{}-db-1", project.name),
+        ])
+    };
+    let before = database();
+    // The file changed, and a variable of the run is one that the dependency takes.
+    project.write("compose.yaml", &files("sleep 601"));
+    let target = project.target(&[(MODE, "new")]);
+    let mut own = request(&target, &["true"]);
+    own.variables
+        .insert("NERUVIK_QA_VALUE".into(), "changed".into());
+    let launch = HERE.launch(own).expect("a command");
+    let output = HERE.outcome(&launch.command);
+    assert!(output.output().is_some(), "{output:?}");
+    assert_eq!(database(), before);
 }

@@ -444,6 +444,7 @@ impl<'a> Engine<'a> {
                 directory: invocation.directory.clone(),
                 variables: invocation.variables.clone(),
                 paths: chain[0].saved.paths.clone(),
+                preview: !self.effects,
             };
             Ok(match self.host.command(plugin, &request)? {
                 CommandReply::Probes { probes } => Answer::Probes(probes),
