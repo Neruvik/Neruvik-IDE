@@ -1,0 +1,28 @@
+{
+  "name": "A run whose connection is lost ends with an error and does not start again",
+  "feature": "run.ssh",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"server\"}], \"run_targets\": [{\"id\": \"server\", \"name\": \"server\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"build\", \"directory\": \"/srv/neruvik\"}}]}"},
+  "modes": ["headless"],
+  "commands": {
+    "ssh": [
+      {"args": ["-V"], "stderr": "OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026\n"},
+      {"args": ["-G", "build"], "stdout": "user deploy\nhostname build.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["LogLevel=DEBUG1", "StrictHostKeyChecking=yes", "build", "*neruvik-ready*"], "stdout": "neruvik-ready\n", "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n"},
+      {"args": ["LogLevel=INFO", "StrictHostKeyChecking=yes", "build", "*php vendor/bin/phpunit --testdox*"], "after": "started", "stdout": "Started again\n"},
+      {"args": ["LogLevel=INFO", "StrictHostKeyChecking=yes", "build", "*php vendor/bin/phpunit --testdox*"], "stdout": "Tests: 1 on the host\n", "stderr": "Connection to build.example.com closed by remote host.\r\n", "code": 255, "marks": "started"}
+    ],
+    "ssh-keygen": [
+      {"args": ["-F", "build.example.com"], "stdout": "# Host build.example.com found: line 1\n"},
+      {"args": ["-F"], "code": 1}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"click": "PHPUnit (server)"},
+    {"click": "Run"},
+    {"expect": {"visible": "The connection to the host build was lost. The program may still be running there. Neruvik does not start it again.", "timeout_ms": 20000, "hidden": "Started again"}},
+    {"expect": {"visible": "Tests: 1 on the host", "timeout_ms": 20000, "hidden": "Started again"}}
+  ]
+}

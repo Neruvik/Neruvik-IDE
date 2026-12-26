@@ -1,6 +1,8 @@
 //! The project's directories inside a container.
 
 use neruvik_plugin_sdk::targets::{Os, PathPair};
+use neruvik_posix_target::paths::below;
+pub use neruvik_posix_target::paths::{join, map, plain};
 use serde::Deserialize;
 
 /// More pairs than anyone reads. Neruvik takes 64.
@@ -48,15 +50,6 @@ fn comparable(path: &str, os: Option<Os>) -> String {
     path.trim_end_matches('/').to_owned()
 }
 
-/// The part of `path` below `directory`: empty when they are the same.
-fn below<'p>(path: &'p str, directory: &str) -> Option<&'p str> {
-    let rest = path.strip_prefix(directory)?;
-    if rest.is_empty() {
-        return Some(rest);
-    }
-    rest.strip_prefix('/')
-}
-
 /// The same for paths of a computer. Windows does not tell capital letters from small ones.
 fn below_there<'p>(path: &'p str, directory: &str) -> Option<&'p str> {
     let windows = path.as_bytes().get(1) == Some(&b':');
@@ -65,14 +58,6 @@ fn below_there<'p>(path: &'p str, directory: &str) -> Option<&'p str> {
         return below(path, start);
     }
     below(path, directory)
-}
-
-/// Joins a directory in a container and a path relative to it.
-pub fn join(directory: &str, path: &str) -> String {
-    match path.trim_matches('/') {
-        "" | "." => directory.to_owned(),
-        path => format!("{}/{path}", directory.trim_end_matches('/')),
-    }
 }
 
 /// The directories of the project that the mounts show in the container.
@@ -105,31 +90,6 @@ pub fn from_mounts(mounts: &[Mount], root: &str, os: Option<Os>, origin: &str) -
     pairs.sort_by(|a, b| (a.project != ".", &a.project).cmp(&(b.project != ".", &b.project)));
     pairs.truncate(MOST);
     pairs
-}
-
-/// Where a directory of the project is, by the pair closest to it.
-pub fn map(pairs: &[PathPair], path: &str) -> Option<String> {
-    let path = plain(path);
-    let found = pairs.iter().filter_map(|pair| {
-        let project = plain(&pair.project);
-        let rest = if project == "." {
-            if path == "." { "" } else { path }
-        } else {
-            below(path, project)?
-        };
-        let depth = if project == "." { 0 } else { project.len() };
-        Some((depth, join(&pair.target, rest)))
-    });
-    found.max_by_key(|(depth, _)| *depth).map(|(_, path)| path)
-}
-
-/// A relative path without what does not change it.
-pub fn plain(path: &str) -> &str {
-    let mut path = path.trim_end_matches('/');
-    while let Some(rest) = path.strip_prefix("./") {
-        path = rest.trim_start_matches('/');
-    }
-    if path.is_empty() { "." } else { path }
 }
 
 #[cfg(test)]
@@ -230,27 +190,5 @@ mod tests {
         assert_eq!(above, [pair(".", "/w/Shop")]);
         let inside = found(&[bind(r"c:\work\shop\Web", "/web")], root, windows);
         assert_eq!(inside, [pair("Web", "/web")]);
-    }
-
-    #[test]
-    fn a_directory_is_mapped_by_the_closest_pair() {
-        let pairs =
-            [(".", "/app"), ("web/src", "/srv"), ("we", "/no")].map(|(project, target)| PathPair {
-                project: project.into(),
-                target: target.into(),
-                ..PathPair::default()
-            });
-        for (path, target) in [
-            (".", "/app"),
-            ("", "/app"),
-            ("./tests/", "/app/tests"),
-            ("web", "/app/web"),
-            ("web/src", "/srv"),
-            ("web/src/css", "/srv/css"),
-        ] {
-            assert_eq!(map(&pairs, path).as_deref(), Some(target), "{path}");
-        }
-        assert_eq!(map(&pairs[1..], "tests"), None);
-        assert_eq!(join("/", "a"), "/a");
     }
 }

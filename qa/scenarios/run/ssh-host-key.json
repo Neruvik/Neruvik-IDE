@@ -1,0 +1,33 @@
+{
+  "name": "The key of an unknown host is trusted only after its fingerprint was shown",
+  "feature": "run.ssh",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\"}], \"run_targets\": [{\"id\": \"server\", \"name\": \"server\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"new\", \"directory\": \"/srv/neruvik\"}}]}"},
+  "modes": ["headless"],
+  "commands": {
+    "ssh": [
+      {"args": ["-V"], "stderr": "OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026\n"},
+      {"args": ["-G", "new"], "stdout": "user deploy\nhostname new.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["LogLevel=DEBUG1", "StrictHostKeyChecking=yes", "new", "*neruvik-ready*"], "after": "trusted", "stdout": "neruvik-ready\n", "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n"},
+      {"args": ["LogLevel=DEBUG1", "StrictHostKeyChecking=yes", "new", "*neruvik-ready*"], "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\nNo ED25519 host key is known for build.example.com and you have requested strict checking.\r\nHost key verification failed.\r\n", "code": 255},
+      {"args": ["StrictHostKeyChecking=ask", "PreferredAuthentications=none", "new"], "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\nWarning: Permanently added 'new.example.com' (ED25519) to the list of known hosts.\r\n", "code": 255, "marks": "trusted"}
+    ],
+    "ssh-keygen": [
+      {"args": ["-F", "build.example.com"], "stdout": "# Host build.example.com found: line 1\n"},
+      {"args": ["-F"], "code": 1}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"click": "server (SSH)"},
+    {"expect": {"visible": "server: failed", "timeout_ms": 20000}},
+    {"expect": {"visible": "The key of the host new is not known yet. Trust it only if its fingerprint is the right one: SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc", "timeout_ms": 20000}},
+    {"click": "Show Fingerprint"},
+    {"expect": {"visible": "SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc (not confirmed)", "timeout_ms": 20000}},
+    {"expect": {"visible": "Trust This Key", "timeout_ms": 20000}},
+    {"click": "Trust This Key"},
+    {"expect": {"visible": "server: ready", "timeout_ms": 20000, "hidden": "Trust This Key"}},
+    {"expect": {"visible": "SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc (known)", "timeout_ms": 20000}}
+  ]
+}

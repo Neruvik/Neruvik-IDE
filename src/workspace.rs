@@ -1,4 +1,5 @@
-use crate::run_targets::{Cancel, process::Stops};
+use crate::run_targets::Cancel;
+use crate::run_targets::process::{self, Program, Stops};
 use neruvik_framework::Detected;
 use neruvik_plugin_api::targets::Exit;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -454,6 +455,9 @@ pub enum JobResult {
     /// What the program needs to start was not there, such as its run target. The program is not
     /// to blame.
     NotStarted(String),
+    /// The client of the run target failed while the program ran, for example because its
+    /// connection was lost. The program is not to blame here either.
+    TargetFailed(String),
 }
 
 impl JobResult {
@@ -468,7 +472,9 @@ impl std::fmt::Display for JobResult {
             Self::Exited(status) => write!(f, "{status}"),
             Self::Stopped => f.write_str(&t!("job.stopped")),
             Self::NoResult => f.write_str(&t!("job.no_result")),
-            Self::Failed(error) | Self::NotStarted(error) => f.write_str(error),
+            Self::Failed(error) | Self::NotStarted(error) | Self::TargetFailed(error) => {
+                f.write_str(error)
+            }
         }
     }
 }
@@ -514,7 +520,7 @@ pub struct Prepared {
     /// The name of the run target.
     pub target: String,
     pub label: String,
-    pub command: Command,
+    pub program: Program,
     /// Commands that end what it started in another place.
     pub stops: Stops,
     /// What its exit codes mean there.
@@ -600,17 +606,24 @@ fn start(
         let mut status = JobResult::NoResult;
         for step in steps {
             let prepared = match step.work {
-                Work::Command(command) => Ok((step.label, command, Elsewhere::default())),
+                Work::Command(command) => Ok((step.label, command.into(), Elsewhere::default())),
                 Work::Prepare(prepare) => prepare(&cancel_steps).map(|ready| {
                     let place = Elsewhere {
                         target: Some(ready.target),
                         stops: ready.stops,
                         exits: ready.exits,
                     };
-                    (Some(ready.label), ready.command, place)
+                    (Some(ready.label), ready.program, place)
                 }),
             };
-            let (label, command, place) = match prepared {
+            let (
+                label,
+                Program {
+                    command,
+                    input: own,
+                },
+                place,
+            ) = match prepared {
                 Ok(_) if cancel_steps.is_set() => {
                     status = JobResult::Stopped;
                     break;
@@ -625,20 +638,29 @@ fn start(
                 let _ = tx.send(JobEvent::Output(format!("› {label}\n")));
             }
             let program = command.get_program().to_string_lossy().into_owned();
-            let input = (input.clone(), more.take());
+            let input = match input.clone() {
+                Some(prompt) => Input::Agent(prompt, more.take()),
+                None => Input::Program(own),
+            };
             let target = place.target;
-            let finished = execute(command, input, place.stops, &tx, &stopped, &ctx);
+            let errors = Tail::default();
+            let finished = execute(command, (input, &errors), place.stops, &tx, &stopped, &ctx);
             status = finished.unwrap_or_else(|error| match target {
                 // The client of the target is missing: the project is not to blame.
                 Some(target) => JobResult::NotStarted(format!("{target}: {program}: {error}")),
                 None => JobResult::Failed(error.to_string()),
             });
+            let errors = errors.text();
             let meaning = |exit: &&Exit| match &status {
-                JobResult::Exited(status) => status.code() == Some(exit.code),
+                JobResult::Exited(status) => exit.explains(status.code(), &errors),
                 _ => false,
             };
-            if let Some(exit) = place.exits.iter().find(meaning) {
-                let _ = tx.send(JobEvent::Output(format!("\n› {}\n", exit.message)));
+            match place.exits.iter().find(meaning) {
+                Some(exit) if exit.stderr.is_empty() => {
+                    let _ = tx.send(JobEvent::Output(format!("\n› {}\n", exit.message)));
+                }
+                Some(exit) => status = JobResult::TargetFailed(exit.message.clone()),
+                None => {}
             }
             let succeeded = status.success();
             if !succeeded {
@@ -668,9 +690,43 @@ pub(crate) fn own_group(command: &mut Command) {
     let _ = command;
 }
 
+/// What a program reads from its standard input.
+enum Input {
+    /// The prompt of the agent, and the lines after it. Its errors are shown at the end.
+    Agent(String, Option<Receiver<String>>),
+    /// All there is.
+    Program(String),
+}
+
+/// The end of what a program wrote to its standard error.
+#[derive(Clone, Default)]
+struct Tail(Arc<Mutex<String>>);
+
+impl Tail {
+    const LONGEST: usize = 4096;
+
+    fn add(&self, text: &str) {
+        let mut kept = self.lock();
+        kept.push_str(text);
+        let over = kept.len().saturating_sub(Self::LONGEST);
+        let start = kept.ceil_char_boundary(over);
+        kept.drain(..start);
+    }
+
+    fn text(&self) -> String {
+        self.lock().clone()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, String> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 fn execute(
     mut command: Command,
-    (input, more): (Option<String>, Option<Receiver<String>>),
+    (input, errors): (Input, &Tail),
     stops: Stops,
     tx: &mpsc::SyncSender<JobEvent>,
     stopped: &Receiver<()>,
@@ -678,7 +734,9 @@ fn execute(
 ) -> io::Result<JobResult> {
     own_group(&mut command);
     command.env("NO_COLOR", "1");
-    let mut agent_stderr = input.is_some().then(tempfile::tempfile).transpose()?;
+    let mut agent_stderr = matches!(input, Input::Agent(..))
+        .then(tempfile::tempfile)
+        .transpose()?;
     let stderr = if let Some(log) = &agent_stderr {
         Stdio::from(log.try_clone()?)
     } else {
@@ -687,34 +745,38 @@ fn execute(
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(stderr)
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
+        .stdin(match &input {
+            Input::Agent(..) => Stdio::piped(),
+            Input::Program(text) => process::stdin(text),
         })
         .spawn()?;
-    if let (Some(mut pipe), Some(input)) = (child.stdin.take(), input) {
-        std::thread::spawn(move || {
-            if pipe.write_all(input.as_bytes()).is_err() || pipe.flush().is_err() {
-                return;
+    match input {
+        Input::Program(text) => process::feed(&mut child, text),
+        Input::Agent(input, more) => {
+            if let Some(mut pipe) = child.stdin.take() {
+                std::thread::spawn(move || {
+                    if pipe.write_all(input.as_bytes()).is_err() || pipe.flush().is_err() {
+                        return;
+                    }
+                    // Later lines until the job drops its sender; then the pipe closes.
+                    for line in more.into_iter().flatten() {
+                        if pipe.write_all(line.as_bytes()).is_err() || pipe.flush().is_err() {
+                            break;
+                        }
+                    }
+                });
             }
-            // Later lines until the job drops its sender; then the pipe closes.
-            for line in more.into_iter().flatten() {
-                if pipe.write_all(line.as_bytes()).is_err() || pipe.flush().is_err() {
-                    break;
-                }
-            }
-        });
+        }
     }
     let streams = [
         child
             .stdout
             .take()
-            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+            .map(|s| (Box::new(s) as Box<dyn Read + Send>, None)),
         child
             .stderr
             .take()
-            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+            .map(|s| (Box::new(s) as Box<dyn Read + Send>, Some(errors.clone()))),
     ];
     let output = Arc::new(Output {
         forwarding: Mutex::new(true),
@@ -724,7 +786,7 @@ fn execute(
     let readers: Vec<_> = streams
         .into_iter()
         .flatten()
-        .map(|mut stream| {
+        .map(|(mut stream, tail)| {
             let tx = tx.clone();
             let ctx = ctx.clone();
             let output = Arc::clone(&output);
@@ -735,6 +797,9 @@ fn execute(
                     let text = decoder.decode(&buf[..count]);
                     if text.is_empty() {
                         continue;
+                    }
+                    if let Some(tail) = &tail {
+                        tail.add(&text);
                     }
                     match output.forward(&tx, text) {
                         Forwarded::Sent => ctx.request_repaint(),

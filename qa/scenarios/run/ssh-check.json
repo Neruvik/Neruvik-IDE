@@ -1,0 +1,36 @@
+{
+  "name": "An SSH target says why its host cannot be used",
+  "feature": "run.ssh",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\"}], \"run_targets\": [{\"id\": \"one\", \"name\": \"one\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"changed\", \"directory\": \"/srv/neruvik\"}}, {\"id\": \"two\", \"name\": \"two\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"down\", \"directory\": \"/srv/neruvik\"}}, {\"id\": \"three\", \"name\": \"three\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"closed\", \"directory\": \"/srv/neruvik\"}}, {\"id\": \"four\", \"name\": \"four\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"empty\", \"directory\": \"/srv/neruvik\"}}]}"},
+  "modes": ["headless"],
+  "commands": {
+    "ssh": [
+      {"args": ["-V"], "stderr": "OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026\n"},
+      {"args": ["-G", "changed"], "stdout": "user deploy\nhostname changed.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["-G", "down"], "stdout": "user deploy\nhostname down.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["-G", "closed"], "stdout": "user deploy\nhostname closed.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["-G", "empty"], "stdout": "user deploy\nhostname empty.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["LogLevel=DEBUG1", "StrictHostKeyChecking=yes", "changed", "*neruvik-ready*"], "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\nOffending ED25519 key in /qa/known_hosts:3\r\nHost key for changed.example.com has changed and you have requested strict checking.\r\nHost key verification failed.\r\n", "code": 255},
+      {"args": ["LogLevel=DEBUG1", "StrictHostKeyChecking=yes", "down", "*neruvik-ready*"], "stderr": "ssh: connect to host down.example.com port 22: Connection timed out\r\n", "code": 255},
+      {"args": ["LogLevel=DEBUG1", "StrictHostKeyChecking=yes", "closed", "*neruvik-ready*"], "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\ndeploy@closed.example.com: Permission denied (publickey).\r\n", "code": 255},
+      {"args": ["LogLevel=DEBUG1", "StrictHostKeyChecking=yes", "empty", "*neruvik-ready*"], "stdout": "neruvik-ready\n", "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n", "code": 71}
+    ],
+    "ssh-keygen": [
+      {"args": ["-F", "build.example.com"], "stdout": "# Host build.example.com found: line 1\n"},
+      {"args": ["-F"], "code": 1}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"click": "one (SSH)"},
+    {"expect": {"visible": "The host changed has another key than before. Someone may be impersonating it. Ask its administrator, and only then remove the old key yourself: /qa/known_hosts:3. New fingerprint: SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc", "timeout_ms": 20000, "hidden": "Trust This Key"}},
+    {"click": "two (SSH)"},
+    {"expect": {"visible": "The host down does not answer.", "timeout_ms": 20000}},
+    {"click": "three (SSH)"},
+    {"expect": {"visible": "The host closed refused the login of deploy. Check that the SSH agent runs and has the right key.", "timeout_ms": 20000}},
+    {"click": "four (SSH)"},
+    {"expect": {"visible": "There is no directory /srv/neruvik on the host empty, or the user cannot open it.", "timeout_ms": 20000}}
+  ]
+}

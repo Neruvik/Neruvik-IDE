@@ -3268,6 +3268,7 @@ dependencies = [
  "neruvik-plugin-api",
  "neruvik-plugin-host",
  "neruvik-plugin-sdk",
+ "neruvik-posix-target",
  "rust-i18n",
  "serde",
  "serde_json",
@@ -3390,6 +3391,28 @@ dependencies = [
  "neruvik-plugin-api",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "neruvik-posix-target"
+version = "0.1.0"
+dependencies = [
+ "neruvik-plugin-sdk",
+]
+
+[[package]]
+name = "neruvik-ssh"
+version = "0.1.0"
+dependencies = [
+ "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
+ "neruvik-plugin-sdk",
+ "neruvik-posix-target",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

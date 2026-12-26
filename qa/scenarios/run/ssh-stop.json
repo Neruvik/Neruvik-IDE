@@ -1,0 +1,30 @@
+{
+  "name": "Stop ends the program on the other computer",
+  "feature": "run.ssh",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"server\"}], \"run_targets\": [{\"id\": \"server\", \"name\": \"server\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"build\", \"directory\": \"/srv/neruvik\"}}]}"},
+  "modes": ["headless"],
+  "notes": "The stand-in fails for a command that no reply fits, so a Stop without the command that ends the program on the host shows that it may still be running.",
+  "commands": {
+    "ssh": [
+      {"args": ["-V"], "stderr": "OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026\n"},
+      {"args": ["-G", "build"], "stdout": "user deploy\nhostname build.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["LogLevel=DEBUG1", "StrictHostKeyChecking=yes", "build", "*neruvik-ready*"], "stdout": "neruvik-ready\n", "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n"},
+      {"args": ["ConnectTimeout=4", "build", "*NERUVIK_RUN_*"], "marks": "stopped"},
+      {"args": ["LogLevel=INFO", "StrictHostKeyChecking=yes", "build", "*php vendor/bin/phpunit --testdox*"], "stdout": "Waiting on the host\n", "waits_for": "stopped"}
+    ],
+    "ssh-keygen": [
+      {"args": ["-F", "build.example.com"], "stdout": "# Host build.example.com found: line 1\n"},
+      {"args": ["-F"], "code": 1}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"click": "PHPUnit (server)"},
+    {"click": "Run"},
+    {"expect": {"visible": "Waiting on the host", "timeout_ms": 20000}},
+    {"click": "Stop"},
+    {"expect": {"visible": "Stopped.", "timeout_ms": 20000, "hidden": "› The program could not be stopped in its target. It may still be running there."}}
+  ]
+}

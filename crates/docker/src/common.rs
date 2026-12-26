@@ -2,9 +2,9 @@
 //! cannot run in a container that is running, and what exit codes of `exec` mean.
 
 use crate::client;
-use crate::paths;
 use crate::process::{self, Lack};
-use neruvik_plugin_sdk::targets::{CommandRequest, Directory, Exit, Outcome, Target};
+use neruvik_plugin_sdk::targets::{CommandRequest, Exit, Outcome, Target};
+use neruvik_posix_target::paths;
 use rust_i18n::t;
 
 /// The settings that every kind of container has.
@@ -21,25 +21,10 @@ pub(crate) fn text(key: &str, target: &Target) -> String {
 pub(crate) fn mapped_directory(request: &CommandRequest) -> Result<String, String> {
     let target = &request.target;
     let own = target.setting(DIRECTORY);
-    let path = match &request.directory {
-        Directory::Any => return Ok(String::new()),
-        Directory::Absolute(path) => return Ok(path.clone()),
-        Directory::Project(path) => paths::plain(path),
-    };
-    if path == "." && !own.is_empty() {
-        return Ok(own.to_owned());
-    }
-    if let Some(mapped) = paths::map(&request.paths, path) {
-        return Ok(mapped);
-    }
-    match (path, own) {
-        (".", _) => Ok(String::new()),
-        (_, "") => {
-            let locale = &target.locale;
-            Err(t!("docker.error.unmapped", locale = locale, path = path).into_owned())
-        }
-        (path, own) => Ok(paths::join(own, path)),
-    }
+    paths::directory(&request.directory, own, &request.paths).map_err(|path| {
+        let locale = &target.locale;
+        t!("docker.error.unmapped", locale = locale, path = path).into_owned()
+    })
 }
 
 /// Why a program cannot run in the container `name`, from what [`process::ready`] found there.
@@ -85,6 +70,7 @@ pub(crate) fn exec_exits(request: &CommandRequest) -> Vec<Exit> {
     let exit = |code, message: std::borrow::Cow<'_, str>| Exit {
         code,
         message: message.into_owned(),
+        stderr: String::new(),
     };
     vec![
         exit(

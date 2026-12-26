@@ -47,7 +47,7 @@ fn command(dir: &Path) -> io::Result<ExitCode> {
         let mut rest = given.iter();
         let early = fs::read_to_string(part("after"))
             .is_ok_and(|mark| !dir.join(mark + ".mark").exists());
-        if early || !wanted.lines().all(|word| rest.any(|arg| arg == word)) {
+        if early || !wanted.lines().all(|word| rest.any(|arg| fits(arg, word))) {
             continue;
         }
         let mut output = io::stdout().lock();
@@ -68,6 +68,14 @@ fn command(dir: &Path) -> io::Result<ExitCode> {
         return Ok(ExitCode::from(code.parse().unwrap_or(1)));
     }
     Err(io::Error::other(format!("no reply to {given:?}")))
+}
+
+/// Whether an argument is the word, or has the text between `*` and `*`.
+fn fits(arg: &str, word: &str) -> bool {
+    match word.strip_prefix('*').and_then(|word| word.strip_suffix('*')) {
+        Some(part) if !part.is_empty() => arg.contains(part),
+        _ => arg == word,
+    }
 }
 
 fn native_plugin() -> io::Result<()> {

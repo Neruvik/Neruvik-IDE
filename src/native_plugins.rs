@@ -65,6 +65,7 @@ const TARGETS: &[(&str, &str, &str)] = &[
         "neruvik.docker-compose",
         "Docker Compose",
     ),
+    ("neruvik-ssh", "neruvik.ssh", "SSH"),
 ];
 
 /// The example of the SDK, for tests and QA. It is in no package.

@@ -49,7 +49,8 @@ struct ToolCall {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandReply {
-    /// These arguments are given, in this order, with any others between them.
+    /// These arguments are given, in this order, with any others between them. `*text*` is any
+    /// argument that has the text.
     args: Vec<String>,
     /// A text, or a list of values that become lines of JSON. `${PROJECT}` is the project's
     /// directory.
