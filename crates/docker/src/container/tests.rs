@@ -256,15 +256,25 @@ fn a_new_container_has_the_project_and_is_ended_by_its_name() {
         launch.display[12..16],
         ["-e", "APP_ENV", "php:8.4-cli", "php"]
     );
-    assert_eq!(line(&launch.stop[0]), "docker stop -t 3 neruvik-5f0c");
-    assert_eq!(line(&launch.cleanup[1]), "docker rm -f -v neruvik-5f0c");
+    // `docker stop` succeeds for a container that is made and not started, which `top` does not.
+    let lines = |commands: &[Command]| commands.iter().map(line).collect::<Vec<_>>();
+    assert_eq!(
+        lines(&launch.stop),
+        ["docker top neruvik-5f0c", "docker stop -t 3 neruvik-5f0c"]
+    );
+    let wait = |time| format!("docker events --until {time} --filter container=neruvik-5f0c");
+    let removal = "docker rm -f -v neruvik-5f0c".to_owned();
+    assert_eq!(
+        lines(&launch.cleanup),
+        [wait("-3s"), removal.clone(), wait("-6s"), removal]
+    );
 
     let mut kept = request(RUNS_NEW);
     kept.target.settings.insert(REMOVE.into(), "false".into());
     let launch = command(kept).unwrap();
     assert!(!launch.command.args.contains(&"--rm".to_owned()));
     assert!(
-        launch.cleanup.is_empty(),
+        launch.cleanup.is_empty() && launch.stop.len() == 1,
         "a container to keep is not removed"
     );
 }
