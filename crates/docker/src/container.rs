@@ -422,6 +422,7 @@ fn exits(request: &CommandRequest) -> Vec<Exit> {
         exits.push(Exit {
             code: 125,
             message: text("docker.exit.engine", &request.target),
+            stderr: String::new(),
         });
     }
     exits

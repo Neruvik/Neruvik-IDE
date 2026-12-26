@@ -370,8 +370,10 @@ know it. A message of a failed call with code `-32002` is shown to the person.
 
 `directory` is `{"project": "src"}` relative to the project, `{"absolute": "/srv"}`
 in the target, or `"any"` when another target's command does not depend on it. A
-`command` has `program`, `args`, an optional absolute `directory` and
-`variables`, whose values are `{"text": "…"}` or `{"secret": "field"}`. The
+`command` has `program`, `args`, an optional absolute `directory`,
+`variables`, whose values are `{"text": "…"}` or `{"secret": "field"}`, and an
+optional `input`: a text that the program reads from its standard input, which
+ends after it. Without one the input is empty. The
 program is found on the PATH of its place. `display` is the program and
 arguments that the editor shows. It leaves out only the wrapper that makes
 stopping possible.
@@ -407,7 +409,7 @@ command becomes the `program`, `args`, `directory` and `variables` of a
 computer. Probes and `stop` commands go the same way, each with a `run` of its
 own. The other plugin is asked a second time with the `display` of the first, so
 that what is shown has no wrapper of either. A command that needs a secret
-cannot go through another target. At most eight targets can follow each other.
+cannot go through another target, and neither can one with `input`. At most eight targets can follow each other.
 
 To stop a program, Neruvik runs the `stop` commands, those of the target
 farthest from this computer first, each with eight seconds, and then ends the
@@ -421,7 +423,11 @@ children, and ask it to end before you kill it.
 
 `exits` explains exit codes that can come from the target and not from the
 program: `[{"code": 127, "message": "…"}]`. The message is shown after the output
-when the command ends with that code. For a target through another one, the
+when the command ends with that code. An optional `stderr` is for a client that shares
+the code with the programs that it runs: the entry counts only when the end of the
+standard error (4 KiB) has that text. Then the client failed and not the program: the
+message is the result of the run, and the agent is not asked to repair the project.
+The first entry that fits is used. For a target through another one, the
 messages of the farthest target come first.
 
 The project's file is not trusted. Refuse a value that starts with `-` where an
@@ -515,6 +521,50 @@ and the user are those of the Docker plugin.
   without that command gets every variable by name.
 - The pairs of paths come from the mounts of the running container, and from the
   volumes in `config` when there is none or for a new container.
+
+### SSH
+
+`neruvik-ssh` (`crates/ssh`, ID `neruvik.ssh`, kind `ssh`) answers with commands
+of OpenSSH: `ssh`, and `ssh-keygen` to look into `known_hosts` and at a key that a
+host refused. The person's own settings apply. Options on the command line come
+first, so that no connection asks, accepts a host key by itself, forwards ports,
+uses a shared connection (`ControlMaster`) or leaves one open.
+
+- **Values.** A host, a port or a user that starts with `-` or has characters for a
+  shell is refused, and `--` is before the host. An empty port or user is left out.
+  `ssh -V` and `ssh -G` tell the version and what the settings make of the host,
+  without a connection.
+- **Remote command.** `ssh` joins arguments into one text for the login shell.
+  `crates/ssh/src/quote.rs` is the only place that quotes, for POSIX shells, zsh and
+  fish. The login shell only starts `env NERUVIK_RUN_<run>=1 sh -c <script>`. This
+  `sh` stays as the parent of the program, so that a signal gives the exit code
+  128 + n; `ssh` alone would end with 255, as for a lost connection.
+- **Variables** go over the connection as `input`: quoted `export` lines, up to a
+  line that names the run. The `sh` reads exactly these, and the program then finds
+  its input at the end, as in every run. `SendEnv` is not used, because servers
+  rarely accept it. The program with its arguments and the directory can be read
+  in the lists of processes on both computers, and values of variables cannot. The exception
+  are names that are not identifiers and those that a shell keeps for itself, such
+  as `PATH`, `UID` and `IFS`: they are arguments of `env` until it has started the
+  program.
+- **Password.** The plugin's own program is `SSH_ASKPASS`, with
+  `SSH_ASKPASS_REQUIRE=force`, for every command, also without a password: the
+  `ssh` for a `ProxyJump` would otherwise ask on a terminal. It gives the password
+  only to a question for the user and the host of the target, refuses everything
+  else, and is asked at most once for each of the two methods with a password. The
+  password is in the environment of the local `ssh` only. When the settings would
+  send it to the host (`SendEnv *`), the target is refused.
+- **Host key.** `StrictHostKeyChecking=yes` for everything. The fingerprint is read
+  from `LogLevel=DEBUG1`. For an unknown key the failed check offers to trust it; the
+  ID of the action carries the fingerprint that was shown. Then `ssh` runs once with
+  `StrictHostKeyChecking=ask` and without a login, the helper repeats the
+  fingerprint, and `ssh` itself compares it and writes `known_hosts`. A changed or
+  revoked key has no offer, nor has an unknown key of a host on the way.
+- **Stopping** uses a connection of its own and the script of the Docker plugin
+  (`crates/posix-target`), which needs `/proc`: other hosts than Linux are refused.
+- **Lost connection.** The server is asked every ten seconds and given up after
+  three times without an answer. `exits` explains the code 255 only with a message
+  of `ssh` for this host, because programs use the code too.
 
 ## Rust SDK
 

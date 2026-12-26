@@ -1,0 +1,13 @@
+[package]
+name = "neruvik-posix-target"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+neruvik-plugin-sdk = { path = "../plugin-sdk" }

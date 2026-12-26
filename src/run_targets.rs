@@ -160,7 +160,7 @@ impl Launcher {
                 Ok(Prepared {
                     target: target.map_or_else(String::new, |target| target.saved.name.clone()),
                     label: crate::runs::command_line(&ready.display),
-                    command: ready.command,
+                    program: ready.program,
                     stops: ready.stops,
                     exits: ready.exits,
                 })

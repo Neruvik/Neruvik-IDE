@@ -313,6 +313,22 @@ fn the_fix_loop_ends_when_the_target_is_not_ready() {
 }
 
 #[test]
+fn the_fix_loop_does_not_run_again_after_a_lost_connection() {
+    let Some((mut app, ctx, _project)) = app("", "-c true") else {
+        return;
+    };
+    app.fix_current_run(true, &ctx);
+    assert!(app.fix.is_some());
+    app.run_finished(
+        &JobResult::TargetFailed("The connection was lost.".into()),
+        &ctx,
+    );
+    assert!(app.fix.is_none() && app.views.failed_run.is_none());
+    assert_eq!(app.status, "The connection was lost.");
+    assert!(app.agent_job.is_none() && app.agent_turns.is_empty());
+}
+
+#[test]
 fn a_missing_client_of_a_target_is_not_the_projects_fault() {
     let step = Step {
         label: None,
@@ -320,7 +336,7 @@ fn a_missing_client_of_a_target_is_not_the_projects_fault() {
             Ok(Prepared {
                 target: "place".into(),
                 label: "docker exec".into(),
-                command: std::process::Command::new("neruvik-no-such-client"),
+                program: std::process::Command::new("neruvik-no-such-client").into(),
                 stops: process::Stops::default(),
                 exits: Vec::new(),
             })
@@ -348,11 +364,12 @@ fn an_exit_code_of_a_target_is_explained_after_the_output() {
             Ok(Prepared {
                 target: "place".into(),
                 label: "docker exec".into(),
-                command,
+                program: command.into(),
                 stops: process::Stops::default(),
                 exits: vec![neruvik_plugin_api::targets::Exit {
                     code: 127,
                     message: "There is no such program there.".into(),
+                    stderr: String::new(),
                 }],
             })
         })),
@@ -362,6 +379,48 @@ fn an_exit_code_of_a_target_is_explained_after_the_output() {
         let (output, _) = read(&job, None);
         let note = "printed\n\n› There is no such program there.\n";
         assert_eq!(output.ends_with(note), explained, "{code}: {output}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lost_connection_is_told_from_a_program_with_the_same_exit_code() {
+    let step = |error: &'static str| Step {
+        label: None,
+        work: Work::Prepare(Box::new(move |_| {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "cat; echo \"$0\" >&2; exit 255", error]);
+            let exit = |message: &str, stderr: &str| neruvik_plugin_api::targets::Exit {
+                code: 255,
+                message: message.into(),
+                stderr: stderr.into(),
+            };
+            Ok(Prepared {
+                target: "place".into(),
+                label: "ssh".into(),
+                program: process::Program {
+                    command,
+                    input: "from the input\n".into(),
+                },
+                stops: process::Stops::default(),
+                exits: vec![
+                    exit("No connection.", "connect to host"),
+                    exit("Lost.", "closed by remote host"),
+                ],
+            })
+        })),
+    };
+    for (error, note) in [
+        ("Connection to a closed by remote host.", Some("Lost.")),
+        ("PHP Fatal error", None),
+    ] {
+        let job = crate::workspace::run_prepared(vec![step(error)], &egui::Context::default());
+        let (output, result) = read(&job, None);
+        assert!(output.contains("from the input\n") && !output.contains("› Lost"));
+        match note {
+            Some(note) => assert_eq!(result, Some(JobResult::TargetFailed(note.into()))),
+            None => assert!(matches!(result, Some(JobResult::Exited(_))), "{result:?}"),
+        }
     }
 }
 

@@ -1,0 +1,206 @@
+_version: 2
+# The run target plugin that uses the ssh command.
+ssh.description:
+  en: "Commands on another computer"
+  pl: "Polecenia na innym komputerze"
+ssh.summary:
+  en: "Commands on another computer"
+  pl: "Polecenia na innym komputerze"
+ssh.host:
+  en: "Host"
+  pl: "Host"
+ssh.host.note:
+  en: "Kept on this computer, not in the project."
+  pl: "Zapisany na tym komputerze, nie w projekcie."
+ssh.access:
+  en: "Port and user"
+  pl: "Port i użytkownik"
+ssh.port:
+  en: "Port"
+  pl: "Port"
+ssh.user:
+  en: "User"
+  pl: "Użytkownik"
+ssh.login:
+  en: "Login"
+  pl: "Logowanie"
+ssh.login.agent:
+  en: "SSH agent"
+  pl: "Agent SSH"
+ssh.login.key:
+  en: "Key file"
+  pl: "Plik klucza"
+ssh.login.password:
+  en: "Password"
+  pl: "Hasło"
+ssh.key:
+  en: "Private key"
+  pl: "Klucz prywatny"
+ssh.key.note:
+  en: "Only its path is kept, on this computer."
+  pl: "Zapisana jest tylko ścieżka, na tym komputerze."
+ssh.password:
+  en: "User's password"
+  pl: "Hasło użytkownika"
+ssh.password.note:
+  en: "Kept in the credential store of the system."
+  pl: "Zapisane w systemowym magazynie haseł."
+ssh.host_key:
+  en: "Host key"
+  pl: "Klucz hosta"
+ssh.host_key.note:
+  en: "A new key is never accepted without asking."
+  pl: "Nowy klucz nigdy nie jest przyjmowany bez pytania."
+ssh.host_key.known:
+  en: "Your known_hosts file has a key of this host."
+  pl: "Plik known_hosts zawiera klucz tego hosta."
+ssh.host_key.shown:
+  en: "%{fingerprint} (known)"
+  pl: "%{fingerprint} (znany)"
+ssh.host_key.unknown:
+  en: "%{fingerprint} (not confirmed)"
+  pl: "%{fingerprint} (niepotwierdzony)"
+ssh.host_key.changed:
+  en: "%{fingerprint} (another one is known!)"
+  pl: "%{fingerprint} (znany jest inny!)"
+ssh.host_key.revoked:
+  en: "%{fingerprint} (revoked!)"
+  pl: "%{fingerprint} (unieważniony!)"
+ssh.fingerprint:
+  en: "Show Fingerprint"
+  pl: "Pokaż odcisk"
+ssh.trust:
+  en: "Trust This Key"
+  pl: "Zaufaj temu kluczowi"
+ssh.directory:
+  en: "Project directory on the host"
+  pl: "Katalog projektu na hoście"
+ssh.directory.note:
+  en: "Files are not copied: the project has to be there already."
+  pl: "Pliki nie są kopiowane: projekt musi już tam być."
+ssh.paths.directory:
+  en: "from the project directory"
+  pl: "z katalogu projektu"
+ssh.ready:
+  en: "%{user} is logged in to %{host}"
+  pl: "%{user} jest zalogowany na %{host}"
+ssh.error.option:
+  en: "It cannot start with a dash."
+  pl: "Nie może zaczynać się od myślnika."
+ssh.error.character:
+  en: "It has a character that is not allowed here."
+  pl: "Zawiera niedozwolony znak."
+ssh.error.more_than_host:
+  en: "Only a name or an address: the port and the user have their own fields."
+  pl: "Tylko nazwa lub adres: port i użytkownik mają własne pola."
+ssh.error.port:
+  en: "A port is a number from 1 to 65535."
+  pl: "Port to liczba od 1 do 65535."
+ssh.error.pattern:
+  en: "ssh cannot use a path with % or ${."
+  pl: "ssh nie obsługuje ścieżki z % ani ${."
+ssh.error.no_host:
+  en: "Enter the host."
+  pl: "Podaj host."
+ssh.error.no_key:
+  en: "Choose the file of the private key."
+  pl: "Wybierz plik klucza prywatnego."
+ssh.error.no_password:
+  en: "Enter the password."
+  pl: "Podaj hasło."
+ssh.error.directory:
+  en: "Enter a full path, starting with /."
+  pl: "Podaj pełną ścieżkę, zaczynającą się od /."
+ssh.error.no_directory:
+  en: "Enter the directory of the project on the host."
+  pl: "Podaj katalog projektu na hoście."
+ssh.error.unmapped:
+  en: "The directory %{path} is not mapped to one on the host."
+  pl: "Katalog %{path} nie ma odpowiednika na hoście."
+ssh.error.missing:
+  en: "The ssh command is not installed on this computer."
+  pl: "Na tym komputerze nie ma polecenia ssh."
+ssh.error.old:
+  en: "This version of ssh cannot take a password from Neruvik. Install OpenSSH 8.4 or newer, or use the SSH agent."
+  pl: "Ta wersja ssh nie przyjmie hasła od Neruvika. Zainstaluj OpenSSH 8.4 lub nowsze albo użyj agenta SSH."
+ssh.error.send_env:
+  en: "Your SSH settings send all variables to the host (SendEnv), and the password would be one of them. Narrow SendEnv down, or log in with a key."
+  pl: "Twoje ustawienia SSH wysyłają na host wszystkie zmienne (SendEnv), a więc też hasło. Zawęź SendEnv albo loguj się kluczem."
+ssh.error.silent:
+  en: "ssh did not say what went wrong."
+  pl: "ssh nie podało przyczyny błędu."
+ssh.error.other:
+  en: "ssh: %{reason}"
+  pl: "ssh: %{reason}"
+ssh.error.name:
+  en: "There is no host with the name %{host}."
+  pl: "Nie ma hosta o nazwie %{host}."
+ssh.error.closed:
+  en: "The host %{host} refuses connections on port %{port}."
+  pl: "Host %{host} odrzuca połączenia na porcie %{port}."
+ssh.error.silent_host:
+  en: "The host %{host} does not answer."
+  pl: "Host %{host} nie odpowiada."
+ssh.error.unknown_key:
+  en: "The key of the host %{host} is not known yet. Trust it only if its fingerprint is the right one: %{fingerprint}"
+  pl: "Klucz hosta %{host} nie jest jeszcze znany. Zaufaj mu tylko wtedy, gdy zgadza się odcisk: %{fingerprint}"
+ssh.error.unknown_key_old:
+  en: "The key of the host %{host} is not known yet. Connect once in a terminal and confirm its fingerprint: %{fingerprint}"
+  pl: "Klucz hosta %{host} nie jest jeszcze znany. Połącz się raz w terminalu i potwierdź jego odcisk: %{fingerprint}"
+ssh.error.changed_key:
+  en: "The host %{host} has another key than before. Someone may be impersonating it. Ask its administrator, and only then remove the old key yourself: %{known}. New fingerprint: %{fingerprint}"
+  pl: "Host %{host} ma inny klucz niż wcześniej. Ktoś może się pod niego podszywać. Zapytaj administratora i dopiero wtedy samodzielnie usuń stary klucz: %{known}. Nowy odcisk: %{fingerprint}"
+ssh.error.revoked_key:
+  en: "The key of the host %{host} was revoked. Do not connect to it."
+  pl: "Klucz hosta %{host} został unieważniony. Nie łącz się z nim."
+ssh.error.other_key:
+  en: "The host now has another key than the one you confirmed. Nothing was saved."
+  pl: "Host ma teraz inny klucz niż ten, który potwierdzasz. Nic nie zapisano."
+ssh.error.on_the_way:
+  en: "A host on the way did not let the connection through. Connect to it once in a terminal. ssh: %{reason}"
+  pl: "Host pośredniczący nie przepuścił połączenia. Połącz się z nim raz w terminalu. ssh: %{reason}"
+ssh.error.refused_agent:
+  en: "The host %{host} refused the login of %{user}. Check that the SSH agent runs and has the right key."
+  pl: "Host %{host} odrzucił logowanie użytkownika %{user}. Sprawdź, czy agent SSH działa i ma właściwy klucz."
+ssh.error.refused_key:
+  en: "The host %{host} refused the key %{path} for the user %{user}."
+  pl: "Host %{host} odrzucił klucz %{path} dla użytkownika %{user}."
+ssh.error.refused_password:
+  en: "The host %{host} refused the password of %{user}."
+  pl: "Host %{host} odrzucił hasło użytkownika %{user}."
+ssh.error.no_passwords:
+  en: "The host %{host} does not accept passwords for %{user}. Log in with a key."
+  pl: "Host %{host} nie przyjmuje haseł dla użytkownika %{user}. Zaloguj się kluczem."
+ssh.error.key_missing:
+  en: "There is no key file %{path}."
+  pl: "Nie ma pliku klucza %{path}."
+ssh.error.key_passphrase:
+  en: "The key %{path} has a passphrase. Add it to the SSH agent with ssh-add: Neruvik does not ask for it."
+  pl: "Klucz %{path} ma hasło. Dodaj go do agenta SSH poleceniem ssh-add: Neruvik o nie nie pyta."
+ssh.error.key_open:
+  en: "ssh does not use the key %{path}, because others can read it. Change the permissions of the file."
+  pl: "ssh nie używa klucza %{path}, bo mogą go czytać inni. Zmień uprawnienia pliku."
+ssh.error.key_broken:
+  en: "The file %{path} is not a private key that ssh can read."
+  pl: "Plik %{path} nie jest kluczem prywatnym, który ssh potrafi odczytać."
+ssh.error.shell:
+  en: "The host %{host} does not run commands in a POSIX shell: %{reason}"
+  pl: "Host %{host} nie wykonuje poleceń w powłoce POSIX: %{reason}"
+ssh.error.no_proc:
+  en: "The host %{host} has no /proc, so Neruvik could not stop a program there. Only Linux hosts are supported."
+  pl: "Host %{host} nie ma /proc, więc Neruvik nie mógłby tam zatrzymać programu. Obsługiwane są tylko hosty z Linuksem."
+ssh.error.missing_directory:
+  en: "There is no directory %{directory} on the host %{host}, or the user cannot open it."
+  pl: "Na hoście %{host} nie ma katalogu %{directory} albo użytkownik nie może go otworzyć."
+ssh.exit.not_run:
+  en: "The program %{program} could not be run on the host %{host}."
+  pl: "Nie można uruchomić programu %{program} na hoście %{host}."
+ssh.exit.not_found:
+  en: "The program %{program} was not found on the host %{host}."
+  pl: "Na hoście %{host} nie znaleziono programu %{program}."
+ssh.exit.never_connected:
+  en: "Could not connect to the host %{host}. The program was not started."
+  pl: "Nie udało się połączyć z hostem %{host}. Program nie został uruchomiony."
+ssh.exit.lost:
+  en: "The connection to the host %{host} was lost. The program may still be running there. Neruvik does not start it again."
+  pl: "Połączenie z hostem %{host} zostało przerwane. Program może tam nadal działać. Neruvik nie uruchamia go ponownie."

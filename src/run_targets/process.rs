@@ -3,7 +3,7 @@
 use super::Cancel;
 use crate::workspace::{self, stop_process_tree};
 use neruvik_plugin_api::targets::{MAX_OUTPUT, Outcome};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -14,9 +14,40 @@ const STOP_LIMIT: Duration = Duration::from_secs(8);
 /// behind can keep the pipe open.
 const OUTPUT_GRACE: Duration = Duration::from_millis(300);
 
+/// A command for this computer, with what it reads from its standard input.
+pub struct Program {
+    pub command: Command,
+    pub input: String,
+}
+
+impl From<Command> for Program {
+    fn from(command: Command) -> Self {
+        let input = String::new();
+        Self { command, input }
+    }
+}
+
+/// Writes the input of a program that was just started with [`stdin`], and closes it.
+pub(crate) fn feed(child: &mut Child, input: String) {
+    if let Some(mut pipe) = child.stdin.take() {
+        // A thread, because the program may write before it reads. One that ends without reading
+        // all of it is not at fault.
+        std::thread::spawn(move || pipe.write_all(input.as_bytes()));
+    }
+}
+
+/// The standard input for a program with this input: nothing when it is empty.
+pub(crate) fn stdin(input: &str) -> Stdio {
+    if input.is_empty() {
+        Stdio::null()
+    } else {
+        Stdio::piped()
+    }
+}
+
 /// A command on this computer, with those that end what it started elsewhere.
 pub(crate) struct Runnable {
-    pub command: Command,
+    pub program: Program,
     pub stops: Stops,
 }
 
@@ -26,11 +57,11 @@ pub(crate) struct Stops {
     /// Run before the local client is ended, those of the farthest target first.
     pub before: Vec<Stop>,
     /// Run when one of them failed, once the client has ended and can start nothing more.
-    pub after: Vec<Command>,
+    pub after: Vec<Program>,
 }
 
 pub(crate) struct Stop {
-    pub command: Command,
+    pub program: Program,
     /// Its target has a command in [`Stops::after`] that makes up for a failure.
     pub repaired: bool,
 }
@@ -39,15 +70,15 @@ impl Stops {
     /// Ends the program and its local client. False when it may still be running elsewhere.
     pub(crate) fn run(self, client: &mut Child) -> bool {
         let (mut stopped, mut failed) = (true, false);
-        for Stop { command, repaired } in self.before {
-            let ended = succeeds(command);
+        for Stop { program, repaired } in self.before {
+            let ended = succeeds(program);
             failed |= !ended;
             stopped &= ended || repaired;
         }
         stop_process_tree(client);
         if failed {
-            for command in self.after {
-                stopped &= succeeds(command);
+            for program in self.after {
+                stopped &= succeeds(program);
             }
         }
         stopped
@@ -80,7 +111,8 @@ fn text(bytes: &Mutex<Vec<u8>>) -> String {
 
 /// Runs a command to its end, or ends it at the deadline or when the work is cancelled.
 pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) -> Outcome {
-    let Runnable { mut command, stops } = runnable;
+    let Runnable { program, stops } = runnable;
+    let Program { mut command, input } = program;
     if let Some(directory) = command.get_current_dir()
         && !directory.is_dir()
     {
@@ -95,7 +127,7 @@ pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) ->
     workspace::own_group(&mut command);
     let spawned = command
         .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
+        .stdin(stdin(&input))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
@@ -108,6 +140,7 @@ pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) ->
             };
         }
     };
+    feed(&mut child, input);
     let (ended, ends) = mpsc::channel();
     let stdout = child.stdout.take().map(|out| collect(out, ended.clone()));
     let stderr = child.stderr.take().map(|out| collect(out, ended));
@@ -143,9 +176,9 @@ pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) ->
 }
 
 /// Whether a command that ends a program does it before the deadline.
-fn succeeds(command: Command) -> bool {
+fn succeeds(program: Program) -> bool {
     let runnable = Runnable {
-        command,
+        program,
         stops: Stops::default(),
     };
     let outcome = capture(runnable, STOP_LIMIT, &Cancel::default());
@@ -160,7 +193,7 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", script]);
         Runnable {
-            command,
+            program: command.into(),
             stops: Stops::default(),
         }
     }
@@ -184,9 +217,23 @@ mod tests {
     }
 
     #[test]
+    fn a_program_reads_its_input_and_then_the_end() {
+        let mut runnable = sh("cat; echo end");
+        // More than fits into a pipe, so that the program and its input need each other.
+        runnable.program.input = "input\n".repeat(20_000);
+        let outcome = capture(runnable, LONG, &Cancel::default());
+        let output = outcome.output().expect("it ends");
+        assert!(output.starts_with("input\ninput\n") && output.ends_with("input\nend\n"));
+        let mut deaf = sh("exec true");
+        deaf.program.input = "x".repeat(1_000_000);
+        let outcome = capture(deaf, LONG, &Cancel::default());
+        assert_eq!(outcome.output(), Some(""));
+    }
+
+    #[test]
     fn a_missing_program_is_not_found() {
         let runnable = Runnable {
-            command: Command::new("neruvik-no-such-program"),
+            program: Command::new("neruvik-no-such-program").into(),
             stops: Stops::default(),
         };
         let outcome = capture(runnable, LONG, &Cancel::default());
@@ -209,14 +256,14 @@ mod tests {
     fn a_failed_stop_is_repaired_once_the_client_has_ended() {
         let directory = tempfile::tempdir().expect("a directory");
         let run = |stop: &str, repaired: bool, after: &str| {
-            let mut client = sh("exec sleep 30").command;
+            let mut client = sh("exec sleep 30").program.command;
             workspace::own_group(&mut client);
             let mut client = client.spawn().expect("a client");
             let gone = format!("! kill -0 {} 2>/dev/null && ", client.id());
-            let after = sh(&format!("{gone}{after}")).command;
+            let after = sh(&format!("{gone}{after}")).program;
             let stops = Stops {
                 before: vec![Stop {
-                    command: sh(stop).command,
+                    program: sh(stop).program,
                     repaired,
                 }],
                 after: vec![after],

@@ -24,6 +24,9 @@ targets.error.secret:
 targets.error.secret_through:
   en: "It needs a secret, which cannot be passed safely through %{through}"
   pl: "Wymaga sekretu, którego nie da się bezpiecznie przekazać przez %{through}"
+targets.error.input_through:
+  en: "It has input for its program, which cannot be passed through %{through}"
+  pl: "Ma dane wejściowe dla swojego programu, których nie da się przekazać przez %{through}"
 targets.error.store_lost:
   en: "The secret was not saved. Try again."
   pl: "Sekret nie został zapisany. Spróbuj ponownie."

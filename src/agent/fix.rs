@@ -83,8 +83,10 @@ impl App {
     }
 
     pub(crate) fn run_finished(&mut self, result: &crate::workspace::JobResult, ctx: &Context) {
-        if let crate::workspace::JobResult::NotStarted(message) = result {
-            // There is nothing in the project for the agent to repair.
+        use crate::workspace::JobResult;
+        if let JobResult::NotStarted(message) | JobResult::TargetFailed(message) = result {
+            // There is nothing in the project for the agent to repair, and a program that may
+            // still run in its target is not started again.
             self.fix = None;
             self.views.failed_run = None;
             self.status.clone_from(message);

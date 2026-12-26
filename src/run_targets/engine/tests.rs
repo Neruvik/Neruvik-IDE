@@ -110,6 +110,7 @@ impl Host for Fake {
             .map(|(code, text)| Exit {
                 code,
                 message: format!("{plugin} {text}"),
+                stderr: String::new(),
             })
             .into(),
         }))
@@ -117,7 +118,7 @@ impl Host for Fake {
 
     fn run(&self, commands: Vec<(Runnable, Duration)>) -> Vec<Outcome> {
         let run = |(runnable, _): (Runnable, Duration)| {
-            self.ran.borrow_mut().push(line(&runnable.command));
+            self.ran.borrow_mut().push(line(&runnable.program.command));
             Outcome::Exited {
                 code: Some(0),
                 stdout: String::new(),
@@ -175,7 +176,7 @@ fn program() -> Invocation {
 
 fn message(result: Result<Ready, Failure>) -> String {
     result
-        .map(|ready| line(&ready.command))
+        .map(|ready| line(&ready.program.command))
         .unwrap_err()
         .to_string()
 }
@@ -189,7 +190,7 @@ fn a_target_through_another_is_wrapped_twice_and_stopped_from_the_far_end() {
     let (fake, targets) = (Fake::default(), two());
     let engine = Engine::new(root(), &targets, &fake, true);
     let ready = engine.prepare("app", &program()).unwrap();
-    let command = line(&ready.command);
+    let command = line(&ready.program.command);
     let words: Vec<&str> = command.split(' ').collect();
     let [_, _, outer, _, _, inner, ..] = words[..] else {
         panic!("{command}")
@@ -203,7 +204,7 @@ fn a_target_through_another_is_wrapped_twice_and_stopped_from_the_far_end() {
         .stops
         .before
         .iter()
-        .map(|stop| line(&stop.command))
+        .map(|stop| line(&stop.program.command))
         .collect();
     assert_eq!(stops.len(), 2, "{stops:?}");
     assert!(
@@ -226,8 +227,8 @@ fn a_target_through_another_is_wrapped_twice_and_stopped_from_the_far_end() {
     let [cleanup] = &ready.stops.after[..] else {
         panic!("one cleanup")
     };
-    assert!(line(cleanup).starts_with("outer run "));
-    assert!(line(cleanup).ends_with(&format!("inner clean {inner}")));
+    assert!(line(&cleanup.command).starts_with("outer run "));
+    assert!(line(&cleanup.command).ends_with(&format!("inner clean {inner}")));
     let exits: Vec<_> = ready
         .exits
         .iter()
@@ -327,6 +328,19 @@ fn a_plugin_that_never_answers_is_given_up() {
 }
 
 #[test]
+fn input_goes_to_the_program_here_and_through_no_other_target() {
+    let input = Command::new("client").input("export A='b'\n");
+    let (fake, targets) = (Fake::default(), two());
+    let engine = Engine::new(root(), &targets, &fake, true);
+    let ready = engine.local(&[&targets[1]], &input).unwrap();
+    assert_eq!(ready.program.input, input.input);
+    assert!(!line(&ready.program.command).contains("export"));
+    let refused = message(engine.local(&[&targets[0], &targets[1]], &input));
+    let expected = t!("targets.error.input_through", through = "BUILD");
+    assert_eq!(refused, format!("APP: {expected}"));
+}
+
+#[test]
 fn a_secret_goes_to_the_environment_here_and_nowhere_else() {
     let fake = Fake {
         secret: Some("token".into()),
@@ -337,9 +351,9 @@ fn a_secret_goes_to_the_environment_here_and_nowhere_else() {
         .prepare("app", &program())
         .unwrap();
     let value = "app-token-value";
-    let mut variables = ready.command.get_envs();
+    let mut variables = ready.program.command.get_envs();
     assert!(variables.any(|(name, text)| name == "TOKEN" && text == Some(value.as_ref())));
-    assert!(!line(&ready.command).contains(value));
+    assert!(!line(&ready.program.command).contains(value));
     assert!(!ready.display.join(" ").contains(value));
 
     let through = two();
@@ -466,7 +480,7 @@ fn a_plugin_can_read_again_after_it_changed_something() {
         fn run(&self, commands: Vec<(Runnable, Duration)>) -> Vec<Outcome> {
             let run = |(runnable, _): (Runnable, Duration)| {
                 let stdout = if self.up() { "ready" } else { "down" };
-                self.0.borrow_mut().push(line(&runnable.command));
+                self.0.borrow_mut().push(line(&runnable.program.command));
                 Outcome::Exited {
                     code: Some(0),
                     stdout: stdout.into(),

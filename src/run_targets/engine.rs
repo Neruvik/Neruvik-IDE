@@ -4,7 +4,7 @@
 //! target, whose plugin wraps it in turn, until the command is one for this computer. What a
 //! plugin asks to run first, and the commands that stop a program, go the same way.
 
-use super::process::{Runnable, Stop, Stops};
+use super::process::{Program, Runnable, Stop, Stops};
 use super::{Target, plugins::Error as PluginError};
 use crate::workspace;
 use neruvik_plugin_api::targets::{
@@ -76,7 +76,7 @@ impl std::fmt::Display for Failure {
 
 /// A command for this computer.
 pub(crate) struct Ready {
-    pub command: std::process::Command,
+    pub program: Program,
     /// The program and arguments to show.
     pub display: Vec<String>,
     /// The commands that end it, that of the farthest target first.
@@ -383,7 +383,7 @@ impl<'a> Engine<'a> {
         let timeout = Duration::from_millis(probe.timeout_ms).clamp(SHORTEST, longest);
         let ready = self.local(chain, &probe.command)?;
         let runnable = Runnable {
-            command: ready.command,
+            program: ready.program,
             stops: ready.stops,
         };
         Ok((runnable, timeout))
@@ -403,20 +403,21 @@ impl<'a> Engine<'a> {
         // What would stop a stop command itself is not needed: it has a deadline.
         for stop in &launch.stop {
             stops.before.push(Stop {
-                command: self.local(chain, stop)?.command,
+                program: self.local(chain, stop)?.program,
                 repaired: !launch.cleanup.is_empty(),
             });
         }
         for cleanup in &launch.cleanup {
-            stops.after.push(self.local(chain, cleanup)?.command);
+            stops.after.push(self.local(chain, cleanup)?.program);
         }
         stops.before.append(&mut ready.stops.before);
         stops.after.append(&mut ready.stops.after);
         ready.stops = stops;
         let mut exits = launch.exits;
-        ready
-            .exits
-            .retain(|exit| !exits.iter().any(|known| known.code == exit.code));
+        ready.exits.retain(|exit| {
+            let hides = |known: &Exit| known.code == exit.code && known.stderr.is_empty();
+            !exits.iter().any(hides)
+        });
         exits.append(&mut ready.exits);
         ready.exits = exits;
         ready.display = if show && chain.len() > 1 {
@@ -476,6 +477,11 @@ impl<'a> Engine<'a> {
     fn local(&self, chain: &Chain<'_>, command: &Command) -> Result<Ready, Failure> {
         let target = chain[0];
         if chain.len() > 1 {
+            if !command.input.is_empty() {
+                // The other target may use the input of its client itself.
+                let message = t!("targets.error.input_through", through = chain[1].saved.name);
+                return Err(failed(&target.saved.name, message));
+            }
             let mut variables = BTreeMap::new();
             for (name, value) in &command.variables {
                 let Value::Text(text) = value else {
@@ -521,7 +527,10 @@ impl<'a> Engine<'a> {
             };
         }
         Ok(Ready {
-            command: local,
+            program: Program {
+                command: local,
+                input: command.input.clone(),
+            },
             display: Vec::new(),
             stops: Stops::default(),
             exits: Vec::new(),

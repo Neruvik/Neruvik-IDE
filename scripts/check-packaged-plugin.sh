@@ -32,6 +32,7 @@ for name, plugin_id, capability in (
     ("neruvik-watch", "neruvik.watch", "neruvik.watch.v1"),
     ("neruvik-docker", "neruvik.docker", "neruvik.run-targets.v1"),
     ("neruvik-docker-compose", "neruvik.docker-compose", "neruvik.run-targets.v1"),
+    ("neruvik-ssh", "neruvik.ssh", "neruvik.run-targets.v1"),
     ("neruvik-sqlite", "neruvik.database.sqlite", "neruvik.database.v1"),
     ("neruvik-postgres", "neruvik.database.postgres", "neruvik.database.v1"),
     ("neruvik-mysql", "neruvik.database.mysql", "neruvik.database.v1"),

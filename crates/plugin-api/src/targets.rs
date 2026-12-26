@@ -123,6 +123,10 @@ pub struct Command {
     pub directory: Option<String>,
     #[serde(default)]
     pub variables: BTreeMap<String, Value>,
+    /// What the program reads from its standard input, which ends after it. Unlike arguments, no
+    /// other program can read it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub input: String,
 }
 
 /// The value of an environment variable.
@@ -168,13 +172,21 @@ impl Command {
         self
     }
 
+    #[must_use]
+    pub fn input(mut self, text: impl Into<String>) -> Self {
+        self.input = text.into();
+        self
+    }
+
     /// Checks the size of the command and the names of its variables.
     pub fn is_valid(&self) -> bool {
         let values = self.variables.iter().map(|(name, value)| match value {
             Value::Text(text) => name.len() + text.len(),
             Value::Secret(field) => name.len() + field.len(),
         });
-        let bytes = self.args.iter().map(String::len).sum::<usize>() + values.sum::<usize>();
+        let bytes = self.args.iter().map(String::len).sum::<usize>()
+            + values.sum::<usize>()
+            + self.input.len();
         let directory = self.directory.as_deref().unwrap_or_default();
         !self.program.trim().is_empty()
             && self.program.len() <= MAX_TEXT
@@ -425,6 +437,11 @@ pub struct Launch {
 pub struct Exit {
     pub code: i32,
     pub message: String,
+    /// Only when the end of the standard error has this text: a client can share the code with
+    /// the programs that it runs. Then the client failed and not the program, and the message is
+    /// the result of the run. Empty for every end with the code.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stderr: String,
 }
 
 fn short(text: &str, limit: usize) -> bool {
@@ -544,6 +561,18 @@ impl Check {
     }
 }
 
+impl Exit {
+    /// Whether it explains a command that ended with this code, after this text on its standard
+    /// error.
+    pub fn explains(&self, code: Option<i32>, stderr: &str) -> bool {
+        code == Some(self.code) && stderr.contains(&self.stderr)
+    }
+
+    fn is_valid(&self) -> bool {
+        valid_message(&self.message) && short(&self.stderr, MAX_NAME)
+    }
+}
+
 impl CommandReply {
     /// Checks the probes or the commands.
     pub fn is_valid(&self) -> bool {
@@ -558,7 +587,7 @@ impl CommandReply {
                     && launch.cleanup.len() <= MAX_STOPS
                     && launch.cleanup.iter().all(Command::is_valid)
                     && launch.exits.len() <= MAX_EXITS
-                    && launch.exits.iter().all(|exit| valid_message(&exit.message))
+                    && launch.exits.iter().all(Exit::is_valid)
             }
             Self::Failed { message } => valid_message(message),
         }
@@ -653,6 +682,7 @@ mod tests {
         launch.exits.push(Exit {
             code: 127,
             message: "Not found".into(),
+            stderr: String::new(),
         });
         launch.cleanup.push(Command::new("docker"));
         let reply = serde_json::to_value(CommandReply::Launch(launch.clone())).unwrap();
@@ -664,6 +694,21 @@ mod tests {
         assert!(read.is_valid());
         launch.exits[0].message.clear();
         assert!(!CommandReply::Launch(launch).is_valid());
+    }
+
+    #[test]
+    fn a_command_can_have_input_and_an_exit_code_a_condition() {
+        let command = Command::new("ssh").input("export A='b'\n");
+        let value = serde_json::to_value(&command).unwrap();
+        assert_eq!(value["input"], "export A='b'\n");
+        assert!(launch(command).is_valid());
+        assert!(!launch(Command::new("ssh").input("x".repeat(MAX_COMMAND_BYTES + 1))).is_valid());
+        let exit = json!({"code": 255, "message": "Lost", "stderr": "closed by remote host"});
+        let exit: Exit = serde_json::from_value(exit).unwrap();
+        assert!(exit.explains(Some(255), "Connection to a closed by remote host.\r\n"));
+        assert!(!exit.explains(Some(255), "PHP Fatal error"));
+        assert!(!exit.explains(Some(1), "closed by remote host"));
+        assert!(!exit.explains(None, "closed by remote host"));
     }
 
     #[test]
