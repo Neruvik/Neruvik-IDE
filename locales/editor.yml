@@ -453,8 +453,8 @@ editor.toolbar.explain:
   en: "Explain"
   pl: "Wyjaśnij"
 editor.toolbar.explain.tooltip:
-  en: "The agent explains the selection (or the whole file)"
-  pl: "Agent wyjaśnia zaznaczenie (albo cały plik)"
+  en: "Explain the selection or file. Right-click for one-time settings."
+  pl: "Wyjaśnij zaznaczenie lub plik. Kliknij prawym przyciskiem, aby wybrać ustawienia jednorazowe."
 editor.toolbar.calls:
   en: "Trace"
   pl: "Ślad"

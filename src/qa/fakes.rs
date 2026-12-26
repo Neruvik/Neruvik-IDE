@@ -27,6 +27,9 @@ pub struct AgentTurn {
     /// Text the prompt must contain.
     #[serde(default)]
     prompt_contains: Option<String>,
+    /// Individual CLI arguments required for this request.
+    #[serde(default)]
+    required_args: Vec<String>,
     /// A tool call to ask permission for first. Denied, the agent changes no files.
     #[serde(default)]
     asks: Option<ToolCall>,
@@ -248,6 +251,9 @@ fn write_agent(script: &Path, turns: &[AgentTurn]) -> io::Result<()> {
         let part = |name: &str| script.join(format!("{index}.{name}"));
         if let Some(text) = &turn.prompt_contains {
             fs::write(part("prompt"), text)?;
+        }
+        if !turn.required_args.is_empty() {
+            fs::write(part("args"), turn.required_args.join("\n"))?;
         }
         if let Some(call) = &turn.asks {
             let question = json!({

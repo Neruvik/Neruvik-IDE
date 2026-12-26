@@ -18,7 +18,12 @@ pub struct Place {
 }
 
 impl App {
-    pub(crate) fn explain_selection(&mut self, index: usize, ctx: &Context) {
+    pub(crate) fn explain_selection(
+        &mut self,
+        index: usize,
+        ctx: &Context,
+        once: Option<&super::QuickSettings>,
+    ) {
         let Some(workspace) = &self.workspace else {
             return;
         };
@@ -59,7 +64,7 @@ then the most important details and any pitfalls. You may look at other project 
             )
         }
         .into_owned();
-        if self.start_agent(label, request, Access::Read, Purpose::Explain, ctx) {
+        if self.start_agent_with(label, request, Access::Read, Purpose::Explain, ctx, once) {
             self.views.explain_open = true;
         }
     }

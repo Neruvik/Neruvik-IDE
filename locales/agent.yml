@@ -572,3 +572,39 @@ recipes.file_name:
 recipes.template:
   en: "---\ntitle: My Recipe\nmode: ask\n---\nDescribe what the agent should do. You can use {file} (active file), {selection} (selection), {diff} (uncommitted changes) and {input} (text after the recipe name).\n"
   pl: "---\ntitle: Mój przepis\nmode: zapytaj\n---\nOpisz, co agent ma zrobić. Możesz użyć {file} (aktywny plik), {selection} (zaznaczenie), {diff} (niezacommitowane zmiany) i {input} (tekst po nazwie przepisu).\n"
+quick.title:
+  en: "Quick agent actions"
+  pl: "Szybkie akcje agenta"
+quick.hint:
+  en: "Local defaults for Explain, inline edits and search by meaning. Right-click Explain to change them for one request."
+  pl: "Lokalne ustawienia wyjaśnień, edycji w kodzie i wyszukiwania po znaczeniu. Kliknij Wyjaśnij prawym przyciskiem, aby zmienić je dla jednego zapytania."
+quick.client:
+  en: "CLI client"
+  pl: "Klient CLI"
+quick.project:
+  en: "Use project setting"
+  pl: "Jak w projekcie"
+quick.model:
+  en: "Model name"
+  pl: "Nazwa modelu"
+quick.cli_default:
+  en: "CLI default"
+  pl: "Domyślne CLI"
+quick.effort:
+  en: "Reasoning effort"
+  pl: "Poziom rozumowania"
+quick.low:
+  en: "Low"
+  pl: "Niski"
+quick.medium:
+  en: "Medium"
+  pl: "Średni"
+quick.high:
+  en: "High"
+  pl: "Wysoki"
+quick.once:
+  en: "Settings for this explanation only"
+  pl: "Ustawienia tylko dla tego wyjaśnienia"
+quick.run:
+  en: "Explain once"
+  pl: "Wyjaśnij jednorazowo"
