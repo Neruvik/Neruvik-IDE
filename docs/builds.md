@@ -13,6 +13,7 @@ Use the repository root. The default IDE enables WGPU, accessibility, all three 
 | Test the Elasticsearch client and worker | `cargo test -p neruvik-elastic` |
 | Build the Docker and Docker Compose run targets | `cargo build --locked -p neruvik-docker`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
 | Build the SSH run targets | `cargo build --locked -p neruvik-ssh`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
+| Build the WSL run targets | `cargo build --locked -p neruvik-wsl`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
 | Build the full IDE and both workers | `cargo build --locked -p neruvik -p neruvik-elastic -p neruvik-http-script` |
 | Run all default tests | `cargo test --locked --workspace` |
 

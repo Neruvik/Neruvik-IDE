@@ -1,0 +1,116 @@
+_version: 2
+# The run target plugin that uses wsl.exe.
+wsl.description:
+  en: "A Linux distribution on this computer"
+  pl: "Dystrybucja Linuksa na tym komputerze"
+wsl.summary:
+  en: "A Linux distribution on this computer"
+  pl: "Dystrybucja Linuksa na tym komputerze"
+wsl.unavailable:
+  en: "Only on Windows"
+  pl: "Tylko w systemie Windows"
+wsl.distribution:
+  en: "Distribution"
+  pl: "Dystrybucja"
+wsl.distribution.note:
+  en: "Installed on this computer."
+  pl: "Zainstalowane na tym komputerze."
+wsl.distribution.stopped:
+  en: "Stopped: it starts with a run or with a connection check."
+  pl: "Zatrzymana: uruchomi się przy uruchomieniu lub sprawdzeniu połączenia."
+wsl.distribution.default:
+  en: "Default"
+  pl: "Domyślna"
+wsl.distribution.default_is:
+  en: "Default (%{name})"
+  pl: "Domyślna (%{name})"
+wsl.user:
+  en: "User"
+  pl: "Użytkownik"
+wsl.user.default:
+  en: "default user"
+  pl: "użytkownik domyślny"
+wsl.login:
+  en: "Login shell"
+  pl: "Powłoka logowania"
+wsl.login.note:
+  en: "Loads the settings of the shell, such as the paths of nvm."
+  pl: "Wczytuje ustawienia powłoki, np. ścieżki nvm."
+wsl.paths.automatic:
+  en: "automatically"
+  pl: "automatycznie"
+wsl.ready:
+  en: "Ready: %{user} in %{name}."
+  pl: "Gotowe: %{user} w %{name}."
+wsl.started:
+  en: "The distribution was stopped and has been started."
+  pl: "Dystrybucja była zatrzymana i została uruchomiona."
+wsl.stopped:
+  en: "%{name} is stopped, so the user and the directory were not checked. It starts with a run or with a connection check."
+  pl: "%{name} jest zatrzymana, więc użytkownik i katalog nie zostały sprawdzone. Uruchomi się przy uruchomieniu lub sprawdzeniu połączenia."
+wsl.error.option:
+  en: "The value cannot start with a hyphen."
+  pl: "Wartość nie może zaczynać się od myślnika."
+wsl.error.character:
+  en: "The value has a character that is not allowed."
+  pl: "Wartość zawiera niedozwolony znak."
+wsl.error.no_client:
+  en: "There is no wsl.exe on this computer. Install the Windows Subsystem for Linux: wsl --install"
+  pl: "Na tym komputerze nie ma wsl.exe. Zainstaluj Podsystem Windows dla systemu Linux: wsl --install"
+wsl.error.silent:
+  en: "wsl.exe did not answer in time."
+  pl: "wsl.exe nie odpowiedział na czas."
+wsl.error.unlisted:
+  en: "WSL does not list distributions. Install it with: wsl --install. It said: %{reason}"
+  pl: "WSL nie podaje listy dystrybucji. Zainstaluj go poleceniem: wsl --install. Odpowiedź: %{reason}"
+wsl.error.no_distribution:
+  en: "No distribution is installed. Install one with: wsl --install"
+  pl: "Nie ma zainstalowanej żadnej dystrybucji. Zainstaluj ją poleceniem: wsl --install"
+wsl.error.no_default:
+  en: "The default distribution is not known. Choose one."
+  pl: "Nie wiadomo, która dystrybucja jest domyślna. Wybierz jedną."
+wsl.error.gone:
+  en: "There is no distribution %{name} on this computer."
+  pl: "Na tym komputerze nie ma dystrybucji %{name}."
+wsl.error.user:
+  en: "The distribution %{name} has no user %{user}."
+  pl: "Dystrybucja %{name} nie ma użytkownika %{user}."
+wsl.error.no_directory:
+  en: "There is no directory %{directory} in %{name}, or the user cannot open it."
+  pl: "W dystrybucji %{name} nie ma katalogu %{directory} albo użytkownik nie może go otworzyć."
+wsl.error.no_proc:
+  en: "%{name} has no /proc, so a run could not be stopped."
+  pl: "%{name} nie ma /proc, więc nie można by zatrzymać uruchomienia."
+wsl.error.not_started:
+  en: "%{name} did not start in time."
+  pl: "%{name} nie uruchomiła się na czas."
+wsl.error.failed:
+  en: "%{name} did not run the check and gave no reason."
+  pl: "%{name} nie wykonała sprawdzenia i nie podała powodu."
+wsl.error.other:
+  en: "%{name} cannot be used: %{reason}"
+  pl: "Nie można użyć %{name}: %{reason}"
+wsl.error.shell:
+  en: "Neruvik: the login shell did not run the command. Turn off the login shell or look at the profile files of"
+  pl: "Neruvik: powłoka logowania nie wykonała polecenia. Wyłącz powłokę logowania lub sprawdź pliki profilu powłoki"
+wsl.error.network:
+  en: "%{path} is on another computer, which a distribution does not see. Move the project to a drive or into the distribution."
+  pl: "%{path} jest na innym komputerze, którego dystrybucja nie widzi. Przenieś projekt na dysk albo do dystrybucji."
+wsl.error.other_distribution:
+  en: "%{path} is inside the distribution %{other}, not in %{name}."
+  pl: "%{path} jest w dystrybucji %{other}, a nie w %{name}."
+wsl.error.path:
+  en: "%{path} is not a path that a distribution has."
+  pl: "%{path} nie jest ścieżką dostępną w dystrybucji."
+wsl.error.unmapped:
+  en: "Nothing says where %{path} is in the distribution. Add a pair of paths."
+  pl: "Nie wiadomo, gdzie w dystrybucji jest %{path}. Dodaj parę ścieżek."
+wsl.exit.client:
+  en: "wsl.exe could not run %{program} in %{name}: the output above says why. The distribution may have been stopped or removed."
+  pl: "wsl.exe nie mógł uruchomić %{program} w %{name}: powód jest w wyjściu powyżej. Dystrybucja mogła zostać zatrzymana lub usunięta."
+wsl.exit.not_run:
+  en: "%{program} could not be run in %{name}."
+  pl: "Nie można było uruchomić %{program} w %{name}."
+wsl.exit.not_found:
+  en: "There is no program %{program} in %{name}."
+  pl: "W %{name} nie ma programu %{program}."

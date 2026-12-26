@@ -54,7 +54,10 @@ fn plugin() -> Ssh {
 }
 
 fn check(target: Target) -> Check {
-    let check = plugin().check(&CheckRequest { target });
+    let check = plugin().check(&CheckRequest {
+        target,
+        asked: false,
+    });
     assert!(check.is_valid(), "{check:?}");
     check
 }

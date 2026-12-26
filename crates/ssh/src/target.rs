@@ -278,6 +278,7 @@ fn exits(request: &CommandRequest, host: &Host) -> Vec<Exit> {
         code,
         message,
         stderr,
+        client: false,
     };
     let there = |key: &str| t!(key, locale = locale, program = program, host = name).into_owned();
     let mut exits = vec![

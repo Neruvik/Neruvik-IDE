@@ -49,6 +49,9 @@ struct ToolCall {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandReply {
+    /// `stdout` is written in UTF-16LE, as programs of Windows write it.
+    #[serde(default)]
+    utf16: bool,
     /// These arguments are given, in this order, with any others between them. `*text*` is any
     /// argument that has the text.
     args: Vec<String>,
@@ -205,6 +208,10 @@ pub fn start(file: &Path, scenario: &Scenario, root: &Path) -> Result<(Fakes, St
         let script = install(file, programs.path(), program)?;
         write_command(&script, replies, root).map_err(error)?;
     }
+    if let Some(system) = &scenario.system {
+        let text = format!("{}\n{}\n", system.os, system.root);
+        fs::write(programs.path().join(crate::run_targets::SYSTEM), text).map_err(error)?;
+    }
     let http = if scenario.http.is_empty() {
         None
     } else {
@@ -227,13 +234,17 @@ pub fn start(file: &Path, scenario: &Scenario, root: &Path) -> Result<(Fakes, St
 /// Put the program into `dir` under this name and return the folder for its script.
 fn install(scenario_file: &Path, dir: &Path, name: &str) -> Result<PathBuf, String> {
     let program = compiled(scenario_file)?;
-    let target = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    // A name such as `wsl.exe` is found under this name on every system.
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let suffix = if name.ends_with(suffix) { "" } else { suffix };
+    let target = dir.join(format!("{name}{suffix}"));
     // A link, not a copy: Linux refuses to run a file that a process forked at the wrong
     // moment still holds open for writing.
     fs::hard_link(&program, &target)
         .or_else(|_| fs::copy(&program, &target).map(drop))
         .map_err(|e| format!("{}: {e}", target.display()))?;
-    let script = dir.join(format!("{name}.d"));
+    // Where the program looks: its own name with `d` as the extension.
+    let script = target.with_extension("d");
     fs::create_dir(&script).map_err(|e| format!("{}: {e}", script.display()))?;
     Ok(script)
 }
@@ -342,6 +353,11 @@ fn write_command(script: &Path, replies: &[CommandReply], root: &Path) -> io::Re
                 values.iter().map(line).collect()
             }
             value => in_project(value, &root).to_string(),
+        };
+        let stdout = if reply.utf16 {
+            stdout.encode_utf16().flat_map(u16::to_le_bytes).collect()
+        } else {
+            stdout.into_bytes()
         };
         fs::write(part("stdout"), stdout)?;
         fs::write(part("stderr"), &reply.stderr)?;

@@ -271,6 +271,7 @@ impl Provider for Example {
 
     fn command(&self, request: &CommandRequest) -> CommandReply {
         let check = CheckRequest {
+            asked: false,
             target: request.target.clone(),
         };
         if request.target.kind == WRAPPER {

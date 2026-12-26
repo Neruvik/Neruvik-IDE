@@ -3429,6 +3429,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "neruvik-wsl"
+version = "0.1.0"
+dependencies = [
+ "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
+ "neruvik-plugin-sdk",
+ "neruvik-posix-target",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nix"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

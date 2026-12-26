@@ -1,0 +1,24 @@
+{
+  "name": "On another system a WSL target shows its settings, and nothing runs locally instead",
+  "feature": "run.wsl",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"Version\", \"program\": \"git\", \"args\": \"--version\", \"target\": \"one\"}], \"run_targets\": [{\"id\": \"one\", \"name\": \"ubuntu\", \"plugin\": \"neruvik.wsl\", \"kind\": \"wsl\", \"kind_name\": \"WSL\", \"settings\": {\"distribution\": \"Ubuntu-24.04\"}}]}"},
+  "modes": ["headless"],
+  "system": {"os": "linux"},
+  "notes": "Every call of wsl.exe would fail, as the stand-in has no reply.",
+  "commands": {
+    "wsl.exe": [
+    ]
+  },
+  "steps": [
+    {"keys": "Shift+F10"},
+    {"expect": {"status_contains": "ubuntu: Only on Windows", "hidden": "› git --version", "timeout_ms": 20000}},
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"click": "ubuntu (WSL)"},
+    {"expect": {"visible": "Only on Windows. Configurations of this target will not run.", "timeout_ms": 20000}},
+    {"expect": {"visible": "Ubuntu-24.04"}},
+    {"click": "New run target"},
+    {"expect": {"visible": "A Linux distribution on this computer", "hidden": "Add WSL"}}
+  ]
+}

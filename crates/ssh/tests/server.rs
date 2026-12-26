@@ -92,7 +92,10 @@ fn target(host: &str) -> Target {
 fn check(mut target: Target, password: &str) -> Result<String, String> {
     settle(&mut target, password, |target| {
         let target = target.clone();
-        match plugin().check(&CheckRequest { target }) {
+        match plugin().check(&CheckRequest {
+            target,
+            asked: false,
+        }) {
             Check::Probes { probes } => Err(probes),
             Check::Ok { detail } => Ok(Ok(detail)),
             Check::Failed { message, .. } => Ok(Err(message)),

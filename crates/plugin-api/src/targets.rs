@@ -54,6 +54,9 @@ pub struct Kind {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct KindsRequest {
     pub locale: String,
+    /// The system of this computer, for a kind that only some systems have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<Os>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -127,6 +130,10 @@ pub struct Command {
     /// other program can read it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub input: String,
+    /// The program can write UTF-16LE, as some programs of Windows do. A stream of its output
+    /// that has a zero byte is read as such, the others as UTF-8 like always.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub utf16: bool,
 }
 
 /// The value of an environment variable.
@@ -350,6 +357,11 @@ pub struct Summary {
 pub struct CheckRequest {
     #[serde(flatten)]
     pub target: Target,
+    /// The person asked for the check. Without it the editor checks by itself, when it shows the
+    /// target: a plugin then does not start or change anything, and may say what it did not check.
+    /// Only a check that was asked for may have probes with an effect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -442,6 +454,10 @@ pub struct Exit {
     /// the result of the run. Empty for every end with the code.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub stderr: String,
+    /// No program can end with this code: only the client of the target does. The client failed
+    /// then, and the message is the result of the run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub client: bool,
 }
 
 fn short(text: &str, limit: usize) -> bool {
@@ -683,6 +699,7 @@ mod tests {
             code: 127,
             message: "Not found".into(),
             stderr: String::new(),
+            client: false,
         });
         launch.cleanup.push(Command::new("docker"));
         let reply = serde_json::to_value(CommandReply::Launch(launch.clone())).unwrap();

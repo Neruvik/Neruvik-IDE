@@ -621,6 +621,7 @@ fn start(
                 Program {
                     command,
                     input: own,
+                    ..
                 },
                 place,
             ) = match prepared {
@@ -656,7 +657,7 @@ fn start(
                 _ => false,
             };
             match place.exits.iter().find(meaning) {
-                Some(exit) if exit.stderr.is_empty() => {
+                Some(exit) if exit.stderr.is_empty() && !exit.client => {
                     let _ = tx.send(JobEvent::Output(format!("\n› {}\n", exit.message)));
                 }
                 Some(exit) => status = JobResult::TargetFailed(exit.message.clone()),

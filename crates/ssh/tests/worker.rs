@@ -51,6 +51,7 @@ fn the_worker_describes_its_kind_and_names_itself_as_the_helper() {
     let client = host.client();
 
     let request = KindsRequest {
+        os: None,
         locale: "pl".into(),
     };
     let kinds: Kinds = ask(&client, targets::KINDS, &request);

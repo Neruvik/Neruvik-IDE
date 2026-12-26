@@ -13,6 +13,17 @@ use super::fakes::{AgentTurn, CommandReply, HttpReply};
 /// How long an `expect` step waits for the app to reach the expected state by default.
 pub const DEFAULT_TIMEOUT_MS: u64 = 3000;
 
+/// A pretended system.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct System {
+    /// `linux`, `macos` or `windows`.
+    pub os: String,
+    /// The directory of the project there, instead of the real one.
+    #[serde(default)]
+    pub root: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
@@ -45,6 +56,10 @@ pub struct Scenario {
     /// Programs that answer by their arguments, such as `docker`.
     #[serde(default)]
     pub commands: BTreeMap<String, Vec<CommandReply>>,
+    /// The system that plugins with run targets are told this computer has, so that a scenario is
+    /// the same on every system.
+    #[serde(default)]
+    pub system: Option<System>,
     /// Replies of a local HTTP server, by method and path, such as `GET /users`.
     #[serde(default)]
     pub http: BTreeMap<String, HttpReply>,

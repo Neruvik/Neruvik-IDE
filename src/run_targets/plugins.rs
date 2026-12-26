@@ -175,6 +175,7 @@ impl Plugins {
     pub(crate) fn kinds(&self, id: &str, cancel: &Cancel) -> Result<Vec<Kind>, Error> {
         let request = KindsRequest {
             locale: rust_i18n::locale().to_string(),
+            os: Some(super::this_system().0),
         };
         let kinds: Kinds = self.call(id, KINDS, &request, cancel)?;
         checked(kinds, Kinds::is_valid).map(|kinds| kinds.kinds)

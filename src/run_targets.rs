@@ -13,15 +13,56 @@ mod storage;
 
 pub(crate) use storage::{Secrets, Storage};
 
-use crate::workspace::{Prepared, Step, Work};
+use crate::workspace::{self, Prepared, Step, Work};
 use engine::{Engine, Failure, Host, Invocation};
-use neruvik_plugin_api::targets::PathPair;
+use neruvik_plugin_api::targets::{Os, PathPair};
 use plugins::Plugins;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The system that plugins are told this computer has, and the directory of the project that a
+/// pretended one has instead of the real one.
+///
+/// QA and tests can pretend to be on another system, to see what a plugin shows there. Release
+/// builds, which people use, cannot.
+pub(crate) fn this_system() -> (Os, Option<String>) {
+    let real = match std::env::consts::OS {
+        "macos" => Os::Macos,
+        "windows" => Os::Windows,
+        _ => Os::Linux,
+    };
+    if !cfg!(any(test, debug_assertions)) {
+        return (real, None);
+    }
+    // A scenario leaves the file among its stand-ins, which every thread of its work knows; a
+    // person who drives the real window sets the variables.
+    let file =
+        workspace::tools_dir().and_then(|dir| std::fs::read_to_string(dir.join(SYSTEM)).ok());
+    let (system, root) = match &file {
+        Some(text) => {
+            let mut lines = text.lines().map(str::to_owned);
+            (lines.next(), lines.next())
+        }
+        None => (
+            std::env::var("NERUVIK_QA_OS").ok(),
+            std::env::var("NERUVIK_QA_ROOT").ok(),
+        ),
+    };
+    let system = match system.as_deref() {
+        Some("linux") => Os::Linux,
+        Some("macos") => Os::Macos,
+        Some("windows") => Os::Windows,
+        _ => real,
+    };
+    (system, root.filter(|root| !root.is_empty()))
+}
+
+/// The file among the stand-ins of a scenario that names the system to pretend and, on its second
+/// line, the directory of the project there.
+pub(crate) const SYSTEM: &str = "system";
 
 /// A target as the project's configuration has it. Values of one computer and secrets are never
 /// here; what this version does not know is kept.
