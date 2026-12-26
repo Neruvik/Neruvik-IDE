@@ -9,6 +9,7 @@ use crate::plugin_ui::fields::{
 };
 use crate::preferences::widgets::button;
 use crate::run_targets::engine::{Failure, MAX_DEPTH, StepState};
+use crate::run_targets::paths::{is_absolute, same_directory};
 use crate::run_targets::plugins::Absence;
 use crate::run_targets::session::{Look, Trigger};
 use crate::run_targets::{Secret, Target};
@@ -630,7 +631,7 @@ impl Editor {
                             index: None,
                             project: ".".into(),
                             target: String::new(),
-                            refused: false,
+                            refused: None,
                         });
                     }
                 });
@@ -679,7 +680,7 @@ impl Editor {
                     index: Some(index),
                     project: pair.project.clone(),
                     target: pair.target.clone(),
-                    refused: false,
+                    refused: None,
                 });
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -719,9 +720,9 @@ impl Editor {
             done |= button(ui, &t!("targets.paths.done")).clicked();
             cancel = link(ui, &t!("common.cancel")).clicked();
         });
-        if draft.refused {
+        if let Some(refused) = &draft.refused {
             bare_row(ui, 32.0, |ui| {
-                let text = RichText::new(t!("targets.paths.error"));
+                let text = RichText::new(refused);
                 ui.label(text.size(12.0).color(pal().error));
             });
         }
@@ -730,23 +731,30 @@ impl Editor {
         }
         if done {
             let (project, target) = (draft.project.trim(), draft.target.trim());
-            let drive = target.as_bytes().get(1) == Some(&b':');
-            if valid_project_path(project) && (target.starts_with('/') || drive) {
+            draft.refused = if !valid_project_path(project) {
+                Some(t!("targets.paths.error.project").into_owned())
+            } else if !is_absolute(target) {
+                Some(t!("targets.paths.error.target").into_owned())
+            } else {
+                None
+            };
+            if draft.refused.is_none() {
                 let pair = PathPair {
                     project: if project.is_empty() { "." } else { project }.into(),
                     target: target.into(),
                     origin: String::new(),
                 };
                 if let Some(target) = self.target_mut(id) {
-                    let paths = &mut target.saved.paths;
-                    match draft.index.and_then(|index| paths.get_mut(index)) {
-                        Some(old) => *old = pair,
-                        None => paths.push(pair),
+                    let pairs = &mut target.saved.paths;
+                    match draft.index.and_then(|index| pairs.get_mut(index)) {
+                        Some(old) => *old = pair.clone(),
+                        None => pairs.push(pair.clone()),
                     }
+                    // What a plugin found for the same directory does not count any more.
+                    pairs.retain(|other| other.origin.is_empty() || !same_directory(&pair, other));
                 }
                 return;
             }
-            draft.refused = true;
         }
         self.path = Some(draft);
     }

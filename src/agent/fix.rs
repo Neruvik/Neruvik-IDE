@@ -26,8 +26,8 @@ impl App {
             return;
         };
         match runs::launch(&self.launcher(workspace), config, &variables, ctx) {
-            Ok(job) => {
-                self.execution.start(Stream::Output, job, &config.name);
+            Ok(run) => {
+                self.execution.start_run(run, &config.name);
                 self.panels.show(Dock::Process(Stream::Output));
             }
             Err(error) => {

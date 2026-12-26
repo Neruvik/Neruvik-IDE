@@ -15,6 +15,8 @@ struct Fake {
     failing: Option<String>,
     /// Refuses commands that will run, as a plugin whose host does not answer.
     unreachable: Option<String>,
+    /// The pairs of paths that each plugin finds.
+    found: Vec<PathPair>,
     /// The client of `outer` tells a lost connection from an end of its program.
     loses: bool,
     /// How the commands of probes end, by a text in them.
@@ -72,6 +74,7 @@ impl Host for Fake {
         self.asked.set(self.asked.get() + 1);
         Ok(Form {
             probes: self.missing(plugin, &request.target),
+            paths: self.found.clone(),
             ..Form::default()
         })
     }
@@ -673,4 +676,39 @@ fn what_has_to_be_started_first_is_no_failure_of_the_target_behind_it() {
     let ok = StepState::Ok(String::new());
     assert_eq!(states(&engine, true), [ok.clone(), ok]);
     assert_eq!(fake.ran.borrow()[0], "start");
+}
+
+#[test]
+fn the_pairs_of_a_target_are_those_written_by_hand_and_those_its_plugin_finds_now() {
+    let pair = |project: &str, target: &str, origin: &str| PathPair {
+        project: project.into(),
+        target: target.into(),
+        origin: origin.into(),
+    };
+    let mut targets = two();
+    // `/old` was saved on another computer.
+    let own = [pair("web", "/web", ""), pair("lib", "/old", "found")];
+    targets[0].saved.paths = own.to_vec();
+    let mut host = Fake {
+        found: vec![pair(".", "/found", "found"), pair("web", "/no", "found")],
+        ..Fake::default()
+    };
+    let known = Engine::new(root(), &targets, &host, false).paths("app");
+    assert_eq!(
+        known.pairs,
+        [pair("web", "/web", ""), pair(".", "/found", "found")]
+    );
+    // Where the target itself is, not the one that it runs through.
+    assert_eq!(known.root.as_deref(), Some("/web"));
+
+    // Nothing is started for it. When nobody can look, what was saved is the best there is.
+    let mut start = Probe::new("start", Command::new("start"));
+    start.effect = true;
+    host.probes
+        .insert(targets[0].saved.plugin.clone(), vec![start]);
+    let known = Engine::new(root(), &targets, &host, false).paths("app");
+    assert_eq!(known.pairs, own);
+    assert!(host.ran.borrow().is_empty(), "nothing was started");
+    let known = Engine::new(root(), &targets, &host, false).paths("none");
+    assert_eq!(known, Known::default());
 }

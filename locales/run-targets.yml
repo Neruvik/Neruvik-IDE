@@ -186,9 +186,12 @@ targets.paths.target:
 targets.paths.done:
   en: "Done"
   pl: "Gotowe"
-targets.paths.error:
-  en: "Enter a path inside the project and an absolute path in the target"
-  pl: "Podaj ścieżkę wewnątrz projektu i bezwzględną ścieżkę w miejscu uruchomienia"
+targets.paths.error.project:
+  en: "Enter a path inside the project, relative to its directory and with / between names"
+  pl: "Podaj ścieżkę wewnątrz projektu, względem jego katalogu i z / między nazwami"
+targets.paths.error.target:
+  en: "Enter an absolute path in the target, such as /app"
+  pl: "Podaj bezwzględną ścieżkę w miejscu uruchomienia, np. /app"
 targets.secret.set:
   en: "Set. Type to replace it"
   pl: "Ustawiony. Wpisz, aby zmienić"

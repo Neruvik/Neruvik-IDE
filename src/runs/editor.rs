@@ -2,6 +2,7 @@
 
 use super::{TEMPLATES, make_targets, template_name, validate};
 use crate::preferences::Page as Preferences;
+use crate::run_targets::paths::same_directory;
 use crate::run_targets::session::{Answer, Look, Session, Trigger};
 use crate::run_targets::{Launcher, Saved, Secret, Secrets, Target, Typed};
 use crate::workspace::{self, RunConfig};
@@ -32,7 +33,8 @@ pub(super) struct PathDraft {
     pub index: Option<usize>,
     pub project: String,
     pub target: String,
-    pub refused: bool,
+    /// Why it was not taken.
+    pub refused: Option<String>,
 }
 
 /// The pairs of paths that a plugin found for a target.
@@ -478,7 +480,10 @@ impl Editor {
             let own = &mut target.saved.paths;
             own.retain(|pair| pair.origin.is_empty());
             for pair in paths {
-                if !own.iter().any(|own| own.project == pair.project) {
+                if !own
+                    .iter()
+                    .any(|own| own.origin.is_empty() && same_directory(own, &pair))
+                {
                     own.push(pair);
                 }
             }

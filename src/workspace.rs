@@ -1191,7 +1191,8 @@ mod tests {
                 &BTreeMap::new(),
                 &egui::Context::default(),
             )
-            .unwrap();
+            .unwrap()
+            .job;
             let mut output = String::new();
             loop {
                 match job

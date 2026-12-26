@@ -435,6 +435,15 @@ that a target which needs the directory says so. A plugin that has a list of thi
 place, such as a context, should empty it with `set` when the setting of
 `through_field` changes.
 
+The `paths` of a form are pairs of a directory of the project and the same directory in
+the target. Neruvik translates paths with them, such as those in the output of a run, for
+every kind of target alike. When a program has started in a target, Neruvik asks for its form once
+more, without `changed` and `action`, and for its `place`: the pairs that the plugin finds then
+and those that the person wrote count. A pair that a plugin found before and that was saved counts
+only when nobody can look. So a plugin lists every pair that it
+follows by itself, also one that comes only from its settings. No probe with an `effect` runs for this, and a
+failure does not touch the run.
+
 A target on the way that does not answer is the one at fault, not the one
 behind it. Its refusal, or an entry of its `exits` that says that the client failed
 (`stderr` or `client`), ends the check and the run with its name, and the form of the target behind it is

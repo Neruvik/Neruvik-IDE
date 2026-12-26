@@ -6,6 +6,7 @@
 //! the fix loop and anything else that starts programs of the project.
 
 pub(crate) mod engine;
+pub(crate) mod paths;
 pub(crate) mod plugins;
 pub(crate) mod process;
 pub(crate) mod session;
@@ -139,6 +140,16 @@ pub(crate) fn depends(targets: &[Target], id: &str, own: bool) -> String {
     serde_json::json!([own, through]).to_string()
 }
 
+/// Where the project is in a target.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Known {
+    /// For a [`paths::PathMap`].
+    pub pairs: Vec<PathPair>,
+    /// Where a program starts for the project's directory. It can be another place than the
+    /// project, so it is not a pair.
+    pub root: Option<String>,
+}
+
 /// Tells work on other threads to end. It stays set.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cancel(Arc<AtomicBool>);
@@ -217,6 +228,17 @@ impl Launcher {
     /// The host that asks the real plugins and starts real programs.
     pub(crate) fn host(&self, cancel: Cancel) -> plugins::Real {
         plugins::Real::new(self, cancel)
+    }
+
+    /// The pairs of paths that hold for a target now, and where programs start there. It asks the
+    /// plugin and can take long, so it is for a thread of its own; nothing is started for it.
+    ///
+    /// The project's file can come from another computer. So of the pairs that are saved only those
+    /// that a person wrote count, and the plugin says the others anew. What it said before is used
+    /// when it cannot tell.
+    pub(crate) fn paths(&self, id: &str, cancel: &Cancel) -> Known {
+        let host = self.host(cancel.clone());
+        self.engine(&host, false).paths(id)
     }
 
     /// The step of a job that runs a program in a target. The plugins are asked, and what they

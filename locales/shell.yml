@@ -323,6 +323,12 @@ dock.terminal.run:
 dock.terminal.clear:
   en: "Clear"
   pl: "Wyczyść"
+dock.output.open:
+  en: "Open %{file}, line %{line}"
+  pl: "Otwórz %{file}, wiersz %{line}"
+dock.output.gone:
+  en: "%{file} is not in the project any more"
+  pl: "Pliku %{file} nie ma już w projekcie"
 dock.output.empty:
   en: "The output appears after a task runs."
   pl: "Wynik pojawi się po uruchomieniu zadania."
