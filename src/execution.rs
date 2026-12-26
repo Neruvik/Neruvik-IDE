@@ -1,4 +1,5 @@
 use super::{Job, JobEvent, JobResult, PathBuf, TryRecvError};
+use crate::output_links::{Escapes, Links};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stream {
@@ -12,6 +13,9 @@ pub struct Execution {
     pub finished: Option<(Stream, JobResult)>,
     terminal: String,
     output: String,
+    escapes: Escapes,
+    /// What the output leads to.
+    links: Option<Links>,
     /// The person stopped a program that runs in another place, and it is being ended there.
     stopping: bool,
 }
@@ -32,6 +36,18 @@ impl Execution {
             Stream::Terminal => &mut self.terminal,
             Stream::Output => &mut self.output,
         }
+    }
+
+    /// The output of the last run, with its links.
+    pub(crate) fn linked_output(&mut self) -> (&str, Option<&mut Links>) {
+        (&self.output, self.links.as_mut())
+    }
+
+    /// Starts a program of the project, whose output has links.
+    pub(crate) fn start_run(&mut self, run: crate::runs::Run, label: &str) {
+        self.escapes = Escapes::default();
+        self.links = Some(run.links);
+        self.start(Stream::Output, run.job, label);
     }
 
     pub fn start(&mut self, stream: Stream, job: Job, label: &str) {
@@ -68,6 +84,9 @@ impl Execution {
         }
         self.stopping = false;
         if let Some((stream, _job)) = self.active.take() {
+            if let Some(links) = self.links.as_mut().filter(|_| stream == Stream::Output) {
+                links.ended();
+            }
             self.log_mut(stream)
                 .push_str(&format!("\n{}\n", t!("job.stopped_sentence")));
         }
@@ -87,10 +106,24 @@ impl Execution {
     }
 
     pub fn poll(&mut self) {
+        if let Some(links) = &mut self.links {
+            links.poll();
+        }
         if let Some((stream, job)) = self.active.take() {
             let mut active = Some(job);
-            let log = self.log_mut(stream);
-            if let Some(result) = poll_job(&mut active, log) {
+            let mut content = String::new();
+            let result = poll_job(&mut active, &mut content);
+            if stream == Stream::Output && !content.is_empty() {
+                content = self.escapes.clean(&content);
+                if let Some(links) = &mut self.links {
+                    links.started();
+                }
+            }
+            append_log(self.log_mut(stream), &content);
+            if let Some(result) = result {
+                if let Some(links) = self.links.as_mut().filter(|_| stream == Stream::Output) {
+                    links.ended();
+                }
                 let stopped = std::mem::take(&mut self.stopping);
                 let log = self.log_mut(stream);
                 if stopped {
@@ -254,6 +287,9 @@ fn append_log(log: &mut String, content: &str) {
         while !log.is_char_boundary(cut) {
             cut += 1;
         }
+        // A row without its beginning would name another file.
+        let near = log.floor_char_boundary(cut + 4096);
+        cut += log[cut..near].find('\n').map_or(0, |end| end + 1);
         log.drain(..cut);
     }
 }

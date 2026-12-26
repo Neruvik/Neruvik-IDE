@@ -56,7 +56,7 @@ impl Project {
 
     fn launch(&self, config: &RunConfig) -> Result<Job, String> {
         let ctx = egui::Context::default();
-        runs::launch(&self.launcher, config, &BTreeMap::new(), &ctx)
+        runs::launch(&self.launcher, config, &BTreeMap::new(), &ctx).map(|run| run.job)
     }
 }
 
@@ -287,6 +287,38 @@ fn stopping_in_the_app_waits_for_the_target_and_reports_no_failure() {
     );
     assert!(app.execution.finished.is_none());
     assert!(app.views.failed_run.is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_output_leads_to_files_by_the_target_as_it_was() {
+    let Some((mut app, ctx, project)) = app("", "-c 'echo at $PWD/a.txt:2; echo b.txt:1'") else {
+        return;
+    };
+    std::fs::write(project.path().join("a.txt"), "one\ntwo\n").unwrap();
+    app.launch_config(crate::RunTarget::Configured(0), &ctx);
+    // Changed or deleted while the program runs.
+    app.run_targets.clear();
+    poll_until(&mut app, &ctx, |app| app.execution.active.is_none());
+    let log = app.execution.log(crate::Stream::Output).to_owned();
+    let row = log.lines().find(|row| row.starts_with("at ")).unwrap();
+    let limit = Instant::now() + LIMIT;
+    let file = loop {
+        app.poll(&ctx);
+        let links = app.execution.linked_output().1.unwrap();
+        if let Some(link) = links.of(row).and_then(|links| links.first().cloned()) {
+            break link.file;
+        }
+        assert!(Instant::now() < limit, "{log}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(file, "a.txt");
+
+    // The output of another project does not stay.
+    let other = tempfile::tempdir().unwrap();
+    app.open_project(other.path(), &ctx);
+    let (output, links) = app.execution.linked_output();
+    assert!(output.is_empty() && links.is_none());
 }
 
 #[test]

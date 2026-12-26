@@ -10,6 +10,7 @@ pub(crate) use editor::Editor;
 pub(crate) use view::PluginOffer;
 
 use super::{BTreeMap, Context, Job, Path, workspace};
+use crate::output_links::Links;
 use crate::run_targets::Launcher;
 use crate::run_targets::engine::Invocation;
 use neruvik_plugin_api::targets::Directory;
@@ -261,22 +262,36 @@ pub(crate) fn command_line(words: &[String]) -> String {
     words.join(" ")
 }
 
+/// A program of the project that was started, and what its output leads to.
+pub(crate) struct Run {
+    pub job: Job,
+    pub links: Links,
+}
+
 /// Starts a configuration, in its target if it has one. Nothing falls back to this computer.
 pub(crate) fn launch(
     launcher: &Launcher,
     config: &RunConfig,
     environment: &BTreeMap<String, String>,
     ctx: &Context,
-) -> Result<Job, String> {
+) -> Result<Run, String> {
     let before = config.before.trim();
     if before.starts_with('-') {
         return Err(t!("runs.error.make_dash").into_owned());
     }
-    let steps = match &config.target {
-        Some(target) => steps_in_target(launcher, target, config, environment)?,
-        None => steps_here(&launcher.root, config, environment)?,
+    let directory = config.directory.trim();
+    let (steps, links) = if let Some(target) = &config.target {
+        let steps = steps_in_target(launcher, target, config, environment)?;
+        let directory = directory_in_target(directory)?;
+        (steps, Links::there(launcher, target, directory, ctx))
+    } else {
+        let steps = steps_here(&launcher.root, config, environment)?;
+        (steps, Links::here(&launcher.root, directory, ctx))
     };
-    Ok(workspace::run_prepared(steps, ctx))
+    Ok(Run {
+        job: workspace::run_prepared(steps, ctx),
+        links,
+    })
 }
 
 fn steps_in_target(
@@ -457,7 +472,8 @@ mod tests {
             &environment,
             &Context::default(),
         )
-        .unwrap();
+        .unwrap()
+        .job;
         let mut output = String::new();
         let status = loop {
             match job.events.recv_timeout(Duration::from_secs(10)).unwrap() {
@@ -478,7 +494,8 @@ mod tests {
             &environment,
             &Context::default(),
         )
-        .unwrap();
+        .unwrap()
+        .job;
         let mut output = String::new();
         let status = loop {
             match job.events.recv_timeout(Duration::from_secs(10)).unwrap() {

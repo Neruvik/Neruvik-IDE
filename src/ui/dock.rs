@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use super::problem_rows;
 use crate::chrome::paint_icon;
+use crate::output_links::{Link, Links};
 use crate::tool_windows::{Edge, Panel};
 use crate::{
     App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
@@ -33,6 +34,7 @@ impl App {
             .inner;
         match click {
             Some(DockClick::Open(location)) => self.navigate(&location),
+            Some(DockClick::Link(link)) => self.open_link(&link),
             Some(DockClick::Fix(line)) => {
                 self.fix_error(&fixes::Source::Problems(vec![line]), "", ctx);
             }
@@ -47,6 +49,22 @@ impl App {
             }
             None => {}
         }
+    }
+
+    /// Opens the file of a link at its line, if it is still there.
+    fn open_link(&mut self, link: &Link) {
+        let (_, links) = self.execution.linked_output();
+        if !links.is_some_and(|links| links.leads(link)) {
+            self.status = t!("dock.output.gone", file = link.file).into_owned();
+            return;
+        }
+        let position = language::Position {
+            line: link.line.saturating_sub(1),
+            character: link.column.saturating_sub(1),
+        };
+        // A panel over the whole window would hide the file.
+        self.panels.maximized = false;
+        self.open_at(Path::new(&link.file), position);
     }
 
     /// The title of a result panel, then its menu, maximize and hide on the right.
@@ -187,16 +205,21 @@ impl App {
         }
     }
 
-    fn dock_content(&self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
+    fn dock_content(&mut self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
         match dock {
             Dock::Process(stream) => {
-                let log = self.execution.log(stream);
+                let (log, links) = match stream {
+                    Stream::Output => self.execution.linked_output(),
+                    Stream::Terminal => (self.execution.log(stream), None),
+                };
                 if log.is_empty() && stream == Stream::Output {
                     ui.label(RichText::new(t!("dock.output.empty")).color(pal().muted));
                 }
-                if !log.is_empty() {
-                    text_rows(ui, "dock-log", log);
-                }
+                let link = if log.is_empty() {
+                    None
+                } else {
+                    text_rows(ui, "dock-log", log, links)
+                };
                 if self
                     .execution
                     .active
@@ -205,7 +228,7 @@ impl App {
                 {
                     ui.spinner();
                 }
-                None
+                link.map(DockClick::Link)
             }
             Dock::Usages => {
                 if self.usages.is_empty() {
@@ -220,7 +243,7 @@ impl App {
                 open
             }
             Dock::Elasticsearch => {
-                text_rows(ui, "dock-elastic", &self.elastic.result);
+                text_rows(ui, "dock-elastic", &self.elastic.result, None);
                 None
             }
             Dock::Problems => self.problem_list(ui),
@@ -468,6 +491,8 @@ enum MakeAction {
 /// What a click in the dock asks for, handled once the panel is drawn.
 enum DockClick {
     Open(Location),
+    /// Open a file that the output of a run names.
+    Link(Link),
     /// Hand one problem, as `path:line: message`, to the agent.
     Fix(String),
     /// What a feature offers to do about its own problem.
@@ -514,8 +539,9 @@ fn text_key(text: &str) -> (usize, u64) {
 }
 
 /// Long output as one monospace label per line, drawing only the lines in view, with a
-/// button that copies all of it. Lines are split once per change of the text.
-fn text_rows(ui: &mut Ui, id: &str, text: &str) {
+/// button that copies all of it. Lines are split once per change of the text. Returns the link
+/// that was clicked.
+fn text_rows(ui: &mut Ui, id: &str, text: &str, mut links: Option<&mut Links>) -> Option<Link> {
     if ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
         ui.ctx().copy_text(text.to_owned());
     }
@@ -547,13 +573,71 @@ fn text_rows(ui: &mut Ui, id: &str, text: &str) {
     let last = (crate::chrome::whole(((clip.max.y - top) / row_height).ceil()) + 1).min(total);
     ui.spacing_mut().item_spacing.y = 0.0;
     ui.add_space(row_height * first as f32);
+    let mut clicked = None;
     for line in first..last {
         let end = starts.get(line + 1).copied().unwrap_or(text.len());
         let row = text[starts[line]..end].trim_end_matches(['\n', '\r']);
         let row = if row.is_empty() { " " } else { row };
+        let found = links.as_mut().and_then(|links| links.of(row));
+        if let Some(found) = found.filter(|found| !found.is_empty()) {
+            clicked = linked_row(ui, (line, row), &found).or(clicked);
+            continue;
+        }
         ui.add(
             egui::Label::new(RichText::new(row).monospace()).wrap_mode(egui::TextWrapMode::Extend),
         );
     }
     ui.add_space(row_height * total.saturating_sub(last) as f32);
+    clicked
 }
+
+/// A row with links. It stays one label, so that its text is selected and copied as in the other
+/// rows, and the links lie over it.
+fn linked_row(ui: &mut Ui, (line, row): (usize, &str), links: &[Link]) -> Option<Link> {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    let mut add = |text: &str, color| {
+        job.append(text, 0.0, egui::TextFormat::simple(font.clone(), color));
+    };
+    let mut end = 0;
+    for link in links {
+        add(&row[end..link.range.start], egui::Color32::PLACEHOLDER);
+        add(&row[link.range.clone()], pal().accent);
+        end = link.range.end;
+    }
+    add(&row[end..], egui::Color32::PLACEHOLDER);
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let shown = std::sync::Arc::clone(&galley);
+    let label = ui.add(egui::Label::new(galley).wrap_mode(egui::TextWrapMode::Extend));
+    let x = |at: usize| {
+        let cursor = CCursor::new(row[..at].chars().count());
+        label.rect.left() + shown.pos_from_cursor(cursor).left()
+    };
+    let mut clicked = None;
+    for (index, link) in links.iter().enumerate() {
+        let rect = egui::Rect::from_x_y_ranges(
+            x(link.range.start)..=x(link.range.end),
+            label.rect.y_range(),
+        );
+        // Only a click: a drag that starts here selects the text of the label below.
+        let id = ui.scope_id().with(("link", line, index));
+        let response = ui.interact(rect, id, egui::Sense::click());
+        let name = t!("dock.output.open", file = link.file, line = link.line);
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), &*name));
+        if response.hovered() || response.has_focus() {
+            let stroke = egui::Stroke::new(1.0_f32, pal().accent);
+            ui.painter()
+                .hline(rect.x_range(), rect.bottom() - 1.0, stroke);
+        }
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.on_hover_text(&*name).clicked() {
+            clicked = Some(link.clone());
+        }
+    }
+    clicked
+}
+
+#[cfg(test)]
+mod tests;

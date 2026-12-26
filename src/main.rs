@@ -59,6 +59,7 @@ mod map_graph;
 mod merge;
 mod native_plugins;
 mod open_problem;
+mod output_links;
 mod panes;
 mod permission;
 mod phpdoc;
@@ -700,8 +701,8 @@ impl App {
             }
         };
         match runs::launch(&self.launcher(workspace), config, &self.variables(), ctx) {
-            Ok(job) => {
-                self.execution.start(Stream::Output, job, &config.name);
+            Ok(run) => {
+                self.execution.start_run(run, &config.name);
                 self.panels.show(Dock::Process(Stream::Output));
             }
             Err(error) => self.status = format!("{}: {error}", config.name),
@@ -739,8 +740,8 @@ impl App {
             &self.variables(),
             ctx,
         ) {
-            Ok(job) => {
-                self.execution.start(Stream::Output, job, "");
+            Ok(run) => {
+                self.execution.start_run(run, "");
                 self.panels.show(Dock::Process(Stream::Output));
             }
             Err(error) => self.status = format!("make {target}: {error}"),

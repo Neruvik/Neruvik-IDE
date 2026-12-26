@@ -1,0 +1,31 @@
+{
+  "name": "Paths with a line in the output of a run open the file, and other text stays text",
+  "feature": "run.output-links",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"Lint\", \"program\": \"lint\", \"args\": \"all\"}]}",
+    "docs/zażółć gęślą.txt": "one\ntwo\nthree\nfour\n"
+  },
+  "modes": ["headless"],
+  "notes": "Rows are looked at in their order, so the link in the last one tells that the others were looked at too.",
+  "commands": {
+    "lint": [
+      {"args": ["all"], "stdout": "src/main.rs:2:5: warning at 12:30\n${PROJECT}/docs/zażółć gęślą.txt on line 3\n\u001b[31msrc/\u001b[1mlib.rs\u001b[0m(1): error\nsrc/none.rs:4: missing\n../outside.rs:5: outside\nhttp://localhost/src/main.rs:6\nCargo.toml:4: the last row\n"}
+    ]
+  },
+  "steps": [
+    {"click": "Lint"},
+    {"click": "Edit Configurations…"},
+    {"click": "Run"},
+    {"expect": {"visible": "Open Cargo.toml, line 4", "timeout_ms": 20000}},
+    {"expect": {"visible": "Open src/lib.rs, line 1"}},
+    {"expect": {"visible": "src/lib.rs(1): error"}},
+    {"expect": {"visible": "src/none.rs:4: missing", "hidden": "Open src/none.rs, line 4"}},
+    {"expect": {"visible": "../outside.rs:5: outside", "hidden": "Open outside.rs, line 5"}},
+    {"expect": {"visible": "http://localhost/src/main.rs:6", "hidden": "Open src/main.rs, line 6"}},
+    {"click": "Open src/main.rs, line 2"},
+    {"expect": {"active": "src/main.rs", "cursor": [2, 5]}},
+    {"click": "Open docs/zażółć gęślą.txt, line 3"},
+    {"expect": {"active": "docs/zażółć gęślą.txt", "cursor": [3, 1]}}
+  ]
+}

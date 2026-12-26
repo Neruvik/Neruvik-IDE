@@ -5,7 +5,7 @@
 //! plugin asks to run first, and the commands that stop a program, go the same way.
 
 use super::process::{Program, Runnable, Stop, Stops, stop_limit};
-use super::{Target, plugins::Error as PluginError};
+use super::{Known, Target, paths, plugins::Error as PluginError};
 use crate::workspace;
 use neruvik_plugin_api::targets::{
     Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Exit, Form, FormRequest,
@@ -295,36 +295,37 @@ impl<'a> Engine<'a> {
     /// says it: pairs of paths in the project's file can come from another computer, and only the
     /// plugin knows which of them it follows.
     fn place(&self, chain: &Chain<'_>) -> Result<Place, Failure> {
-        let Some(next) = chain.get(1) else {
-            let (os, root) = super::this_system();
-            return Ok(Place {
-                root: root.or_else(|| Some(self.root.to_string_lossy().into_owned())),
-                os: Some(os),
-                home: std::env::home_dir().map(|home| home.to_string_lossy().into_owned()),
-                ..Place::default()
-            });
-        };
-        let saved = &next.saved;
+        if chain.len() > 1 {
+            return self.inside(&chain[1..]);
+        }
+        let (os, root) = super::this_system();
+        Ok(Place {
+            root: root.or_else(|| Some(self.root.to_string_lossy().into_owned())),
+            os: Some(os),
+            home: std::env::home_dir().map(|home| home.to_string_lossy().into_owned()),
+            ..Place::default()
+        })
+    }
+
+    /// What the first target of the chain is for programs in it.
+    fn inside(&self, chain: &Chain<'_>) -> Result<Place, Failure> {
+        let saved = &chain[0].saved;
         let known = self.places.borrow().get(&saved.id).cloned();
         if let Some(place) = known {
             return Ok(place);
         }
-        let reply = self.ask(
-            &chain[1..],
-            Rules::strict(self.effects),
-            |plugin, target| {
-                let request = PlaceRequest {
-                    target,
-                    paths: saved.paths.clone(),
-                    asked: self.effects,
-                };
-                Ok(match self.host.place(plugin, &request)? {
-                    PlaceReply::Probes { probes } => Answer::Probes(probes),
-                    PlaceReply::Known(place) => Answer::Done(Ok(place)),
-                    PlaceReply::Failed { message } => Answer::Done(Err(message)),
-                })
-            },
-        )?;
+        let reply = self.ask(chain, Rules::strict(self.effects), |plugin, target| {
+            let request = PlaceRequest {
+                target,
+                paths: saved.paths.clone(),
+                asked: self.effects,
+            };
+            Ok(match self.host.place(plugin, &request)? {
+                PlaceReply::Probes { probes } => Answer::Probes(probes),
+                PlaceReply::Known(place) => Answer::Done(Ok(place)),
+                PlaceReply::Failed { message } => Answer::Done(Err(message)),
+            })
+        })?;
         let place = Place {
             name: Some(saved.name.clone()),
             ..reply.map_err(|message| failed(&saved.name, message))?
@@ -688,6 +689,22 @@ impl<'a> Engine<'a> {
         };
         let form = self.host.form(&target.saved.plugin, &request).ok()?;
         Some(form.summary)
+    }
+
+    /// Where the project is in a target, see [`super::Launcher::paths`].
+    pub(crate) fn paths(&self, id: &str) -> Known {
+        let own = self.targets.iter().find(|target| target.saved.id == id);
+        let own = own.map_or(&[][..], |target| &target.saved.paths);
+        let pairs = match self.form(id, None, None, &mut |_| {}) {
+            Ok((form, None)) => paths::settled(own, &form.paths),
+            // Nobody could look.
+            Ok((_, Some(_))) | Err(_) => paths::settled(own, own),
+        };
+        let root = self.chain(id).and_then(|chain| self.inside(&chain));
+        Known {
+            pairs,
+            root: root.ok().and_then(|place| place.root),
+        }
     }
 
     /// The settings of a target, and why it cannot be used when the way to it is broken: then the
