@@ -111,6 +111,7 @@ impl Host for Fake {
                 code,
                 message: format!("{plugin} {text}"),
                 stderr: String::new(),
+                client: false,
             })
             .into(),
         }))
@@ -371,7 +372,7 @@ fn steps_after_a_failed_one_are_not_checked() {
     let targets = two();
     let engine = Engine::new(root(), &targets, &fake, false);
     let mut states = vec![StepState::Unknown; 2];
-    engine.check("app", &mut |step, state| states[step] = state);
+    engine.check("app", false, &mut |step, state| states[step] = state);
     assert_eq!(states[0], StepState::Skipped);
     let StepState::Failed(failure) = &states[1] else {
         panic!("{states:?}")
@@ -406,7 +407,7 @@ fn a_broken_way_keeps_the_form_and_names_the_step_at_fault() {
         };
         assert_eq!(named, name);
         let mut states = vec![StepState::Unknown; 2];
-        engine.check("app", &mut |step, state| states[step] = state);
+        engine.check("app", false, &mut |step, state| states[step] = state);
         assert!(
             matches!(states[at_fault], StepState::Failed(_)),
             "{states:?}"

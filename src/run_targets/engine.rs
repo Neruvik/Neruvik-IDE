@@ -9,7 +9,7 @@ use super::{Target, plugins::Error as PluginError};
 use crate::workspace;
 use neruvik_plugin_api::targets::{
     Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Exit, Form, FormRequest,
-    Kind, Launch, Offer, Os, Outcome, Place, Probe, ProbeResult, Target as Request, Value,
+    Kind, Launch, Offer, Outcome, Place, Probe, ProbeResult, Target as Request, Value,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -245,13 +245,9 @@ impl<'a> Engine<'a> {
     /// Where the commands of the first target of the chain run.
     fn place(&self, chain: &Chain<'_>) -> Place {
         let Some(next) = chain.get(1) else {
-            let os = match std::env::consts::OS {
-                "macos" => Os::Macos,
-                "windows" => Os::Windows,
-                _ => Os::Linux,
-            };
+            let (os, root) = super::this_system();
             return Place {
-                root: Some(self.root.to_string_lossy().into_owned()),
+                root: root.or_else(|| Some(self.root.to_string_lossy().into_owned())),
                 os: Some(os),
                 home: std::env::home_dir().map(|home| home.to_string_lossy().into_owned()),
             };
@@ -530,6 +526,7 @@ impl<'a> Engine<'a> {
             program: Program {
                 command: local,
                 input: command.input.clone(),
+                utf16: command.utf16,
             },
             display: Vec::new(),
             stops: Stops::default(),
@@ -539,7 +536,7 @@ impl<'a> Engine<'a> {
 
     /// Checks every step on the way to a target, the closest to this computer first, and reports
     /// each with its place on the way: 0 is the target itself.
-    pub(crate) fn check(&self, id: &str, report: &mut dyn FnMut(usize, StepState)) {
+    pub(crate) fn check(&self, id: &str, asked: bool, report: &mut dyn FnMut(usize, StepState)) {
         let (chain, broken) = self.way(id);
         if let Some((step, failure)) = broken {
             report(step, StepState::Failed(failure));
@@ -550,7 +547,7 @@ impl<'a> Engine<'a> {
         }
         for step in (0..chain.len()).rev() {
             report(step, StepState::Checking);
-            match self.check_step(&chain[step..]) {
+            match self.check_step(&chain[step..], asked) {
                 Ok(detail) => report(step, StepState::Ok(detail)),
                 Err(failure) => {
                     report(step, StepState::Failed(failure));
@@ -563,9 +560,10 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn check_step(&self, chain: &Chain<'_>) -> Result<String, Failure> {
-        self.ask(chain, Rules::strict(false), |plugin, target| {
-            let request = CheckRequest { target };
+    fn check_step(&self, chain: &Chain<'_>, asked: bool) -> Result<String, Failure> {
+        // A check that the person asked for may start what a run would start.
+        self.ask(chain, Rules::strict(asked), |plugin, target| {
+            let request = CheckRequest { target, asked };
             Ok(match self.host.check(plugin, &request)? {
                 Check::Probes { probes } => Answer::Probes(probes),
                 Check::Ok { detail } => Answer::Done(Ok(detail)),

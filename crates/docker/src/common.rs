@@ -71,6 +71,7 @@ pub(crate) fn exec_exits(request: &CommandRequest) -> Vec<Exit> {
         code,
         message: message.into_owned(),
         stderr: String::new(),
+        client: false,
     };
     vec![
         exit(

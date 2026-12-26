@@ -118,7 +118,10 @@ impl Here {
     fn check(self, target: &Target) -> Result<String, String> {
         self.settle(&mut target.clone(), |target| {
             let target = target.clone();
-            match plugin(&target.kind).check(&CheckRequest { target }) {
+            match plugin(&target.kind).check(&CheckRequest {
+                target,
+                asked: false,
+            }) {
                 Check::Probes { probes } => Err(probes),
                 Check::Ok { detail } => Ok(Ok(detail)),
                 Check::Failed { message, .. } => Ok(Err(message)),

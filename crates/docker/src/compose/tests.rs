@@ -192,7 +192,10 @@ type Checked = Result<String, (String, Option<Offer>)>;
 fn check_with(target: Target, engine: impl Fn(&str) -> Outcome) -> (Checked, Vec<String>) {
     settle(&mut { target }, engine, |target| {
         let target = target.clone();
-        match Compose.check(&CheckRequest { target }) {
+        match Compose.check(&CheckRequest {
+            target,
+            asked: false,
+        }) {
             Check::Probes { probes } => Err(probes),
             Check::Ok { detail } => Ok(Ok(detail)),
             Check::Failed { message, offer } => Ok(Err((message, offer))),

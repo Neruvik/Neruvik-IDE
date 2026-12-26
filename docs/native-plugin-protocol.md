@@ -349,9 +349,9 @@ once. A plugin must answer without waiting: a call has ten seconds.
 
 | Method | Parameters besides the target | Result |
 | --- | --- | --- |
-| `targets/kinds` | only `locale` | `kinds`: `id`, `name`, `description`, `badge` (one or two letters), optional `unavailable` (why it cannot be used on this computer) and `through_field` (the setting with the ID of the target to run through) |
+| `targets/kinds` | only `locale` and `os` | `kinds`: `id`, `name`, `description`, `badge` (one or two letters), optional `unavailable` (why it cannot be used on this computer) and `through_field` (the setting with the ID of the target to run through) |
 | `targets/form` | optional `changed` (field) and `action` (button) | `view` (a [declarative view](#declarative-ui-v1)), `stores`, `summary` (`title`, `variant`, `step`), `paths`, `probes` |
-| `targets/check` | none | `status`: `probes`, `ok` with `detail`, or `failed` with `message` and an optional `offer` (`action`, `label`) |
+| `targets/check` | optional `asked` | `status`: `probes`, `ok` with `detail`, or `failed` with `message` and an optional `offer` (`action`, `label`) |
 | `targets/command` | `run`, `program`, `args`, `directory`, `variables`, `paths`, optional `preview` | `status`: `probes`, `launch` with `command`, `display`, `stop` and optional `cleanup` and `exits`, or `failed` with `message` |
 
 Each call about a target carries `kind`, `settings` (texts by field),
@@ -359,6 +359,12 @@ Each call about a target carries `kind`, `settings` (texts by field),
 `locale`. `place` is where the commands of the plugin will run: `root` (the
 project's directory there), `os` and `home`, each absent when Neruvik does not
 know it. A message of a failed call with code `-32002` is shown to the person.
+
+`os` of `targets/kinds` is the system of this computer (`linux`, `macos` or
+`windows`), for kinds that only some systems have. It can be absent. `asked` of
+`targets/check` is true when the person asked for the check, and absent when the
+editor checks by itself, such as when it first shows a target: a plugin then
+starts and changes nothing, and can say what it did not check.
 
 ```json
 {"kind":"container","settings":{"container":"app"},"secrets":[],"place":{"root":"/home/ada/shop","os":"linux","home":"/home/ada"},"results":[],"locale":"en","run":"5f0c21","program":"php","args":["bin/phpunit"],"directory":{"project":"."},"variables":{"APP_ENV":"test"},"paths":[{"project":".","target":"/app"}]}
@@ -373,7 +379,10 @@ in the target, or `"any"` when another target's command does not depend on it. A
 `command` has `program`, `args`, an optional absolute `directory`,
 `variables`, whose values are `{"text": "…"}` or `{"secret": "field"}`, and an
 optional `input`: a text that the program reads from its standard input, which
-ends after it. Without one the input is empty. The
+ends after it. Without one the input is empty. With `utf16: true` a stream that
+starts with the mark of UTF-16LE, or has a line end of it, is read as such, which
+some programs of Windows write; other streams are UTF-8 as always. This is for the
+output of probes and stop commands: the live output of a run is not converted. The
 program is found on the PATH of its place. `display` is the program and
 arguments that the editor shows. It leaves out only the wrapper that makes
 stopping possible.
@@ -390,7 +399,7 @@ results of probes without an effect by target, ID and command until the person
 checks again. A probe with `effect` changes something, such as starting a
 service. Once it has run, the results of the other probes are dropped, and the
 plugin may ask for them again. It is refused when a form is only opened, in a
-check and for the command that the editor shows, where `targets/command` has
+check that the person did not ask for, and for the command that the editor shows, where `targets/command` has
 `preview: true` so that the plugin can answer with what a run would start; it runs once after a button or
 an offer, and in a run, where the plugin asks for it only when the settings
 allow it.
@@ -427,6 +436,8 @@ when the command ends with that code. An optional `stderr` is for a client that 
 the code with the programs that it runs: the entry counts only when the end of the
 standard error (4 KiB) has that text. Then the client failed and not the program: the
 message is the result of the run, and the agent is not asked to repair the project.
+`client: true` says the same about a code that no program can end with, such as
+the -1 of `wsl.exe`, whatever the standard error has.
 The first entry that fits is used. For a target through another one, the
 messages of the farthest target come first.
 
@@ -565,6 +576,47 @@ uses a shared connection (`ControlMaster`) or leaves one open.
 - **Lost connection.** The server is asked every ten seconds and given up after
   three times without an answer. `exits` explains the code 255 only with a message
   of `ssh` for this host, because programs use the code too.
+
+### WSL
+
+`neruvik-wsl` (`crates/wsl`, ID `neruvik.wsl`, kind `wsl`) answers with commands
+of `wsl.exe`. The kind is unavailable on other systems than Windows. Every
+command has `WSL_UTF8=1`, which newer versions of `wsl.exe` follow, and
+`utf16: true` for those that write UTF-16LE.
+
+- **Distributions** come from `--list --quiet`, the running ones from `--list
+  --running --quiet`, and the default one from the `*` of `--list --verbose`: its
+  other texts are translated. None of these starts a distribution. Those of
+  Docker Desktop are not offered, but can be set by hand. Names are compared
+  without their case.
+- **Starting.** A form and a check of the editor never start a stopped
+  distribution. A check that the person asked for and a run do, with a probe with
+  `effect`.
+- **Errors** are told apart by the codes `WSL_E_DISTRO_NOT_FOUND` and
+  `WSL_E_USER_NOT_FOUND` of `wsl.exe` and by the exit code of the script that
+  looks for the directory and `/proc`.
+- **Command.** `wsl.exe --distribution NAME [--user USER] --exec env
+  NERUVIK_RUN_<run>=1 sh -c <script>`. The script is fixed; the directory, the
+  variables, the program and its arguments are its `input`, quoted by
+  `crates/posix-target/src/quote.rs`, so that neither the command line of Windows
+  nor `WSLENV` matters and values are in no list of processes of Windows. The
+  editor shows a short form, `sh -lc "cd … && …"`.
+- **Login shell.** The user's shell from `getent` runs as an interactive login
+  shell (`-l -i`), or as a login shell (`-l`) when the first does not get to the
+  command, and writes its environment to a temporary file of the user. Its own
+  output is dropped and its input is empty. The script then takes that
+  environment and starts the program.
+- **Directory.** A directory of the project on a drive is translated with
+  `wslpath` when the run starts, so another automount root works. One in
+  `\\wsl.localhost\NAME` or `\\wsl$\NAME` is the path inside, only for that
+  distribution; other network paths are refused. A pair of paths that the person
+  wrote counts first; the pairs that the plugin proposes are only shown, because
+  the project can come from another computer.
+- **Stopping** uses another `wsl.exe` with the script of `crates/posix-target`,
+  as the same user.
+
+`crates/wsl/src/distributions.rs` and `paths.rs` know nothing of run targets and
+are meant for other work in a distribution too.
 
 ## Rust SDK
 

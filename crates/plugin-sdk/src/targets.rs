@@ -31,6 +31,13 @@ pub trait Provider {
     /// The kinds of targets, with their texts in this locale.
     fn kinds(&self, locale: &str) -> Vec<Kind>;
 
+    /// The same for a computer with this system. A plugin with kinds that only some systems
+    /// have says which is unavailable here; `None` when an older Neruvik does not tell.
+    fn kinds_on(&self, locale: &str, os: Option<Os>) -> Vec<Kind> {
+        let _ = os;
+        self.kinds(locale)
+    }
+
     /// The settings of a target. A form with probes is shown at once and asked for again.
     ///
     /// # Errors
@@ -75,7 +82,7 @@ pub fn answer(provider: &impl Provider, request: &Request) -> io::Result<bool> {
     match request.method.as_str() {
         KINDS => reply(request, Kinds::is_valid, |request: &KindsRequest| {
             Ok(Kinds {
-                kinds: provider.kinds(&request.locale),
+                kinds: provider.kinds_on(&request.locale, request.os),
             })
         })?,
         FORM => reply(request, Form::is_valid, |request| provider.form(request))?,

@@ -48,3 +48,4 @@ stage neruvik-watch watch neruvik.watch "File Watcher" neruvik.watch.v1
 stage neruvik-docker docker neruvik.docker Docker neruvik.run-targets.v1
 stage neruvik-docker-compose docker neruvik.docker-compose "Docker Compose" neruvik.run-targets.v1
 stage neruvik-ssh ssh neruvik.ssh SSH neruvik.run-targets.v1
+stage neruvik-wsl wsl neruvik.wsl WSL neruvik.run-targets.v1

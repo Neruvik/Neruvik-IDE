@@ -370,6 +370,7 @@ fn an_exit_code_of_a_target_is_explained_after_the_output() {
                     code: 127,
                     message: "There is no such program there.".into(),
                     stderr: String::new(),
+                    client: false,
                 }],
             })
         })),
@@ -394,6 +395,7 @@ fn a_lost_connection_is_told_from_a_program_with_the_same_exit_code() {
                 code: 255,
                 message: message.into(),
                 stderr: stderr.into(),
+                client: false,
             };
             Ok(Prepared {
                 target: "place".into(),
@@ -401,6 +403,7 @@ fn a_lost_connection_is_told_from_a_program_with_the_same_exit_code() {
                 program: process::Program {
                     command,
                     input: "from the input\n".into(),
+                    utf16: false,
                 },
                 stops: process::Stops::default(),
                 exits: vec![

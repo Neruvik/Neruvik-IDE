@@ -1,0 +1,25 @@
+{
+  "name": "Stop ends the program in the distribution",
+  "feature": "run.wsl",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"one\"}], \"run_targets\": [{\"id\": \"one\", \"name\": \"one\", \"plugin\": \"neruvik.wsl\", \"kind\": \"wsl\", \"kind_name\": \"WSL\", \"settings\": {\"login\": \"false\"}}]}"},
+  "modes": ["headless"],
+  "system": {"os": "windows", "root": "C:\\Projekty\\Neruvik"},
+  "notes": "The stand-in fails for a command that no reply fits, so a Stop without the command that ends the program in the distribution shows that it may still be running.",
+  "commands": {
+    "wsl.exe": [
+      {"args": ["--list", "--running", "--quiet"], "stdout": "Ubuntu-24.04\r\n", "utf16": true},
+      {"args": ["--list", "--verbose"], "stdout": "  NAME            STATE           VERSION\r\n* Ubuntu-24.04    Running         2\r\n  Debian          Stopped         2\r\n", "utf16": true},
+      {"args": ["--list", "--quiet"], "stdout": "Ubuntu-24.04\r\nDebian\r\ndocker-desktop\r\n", "utf16": true},
+      {"args": ["--exec", "env", "sh", "-c"], "stdout": "Waiting in Ubuntu\n", "waits_for": "stopped"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "sh", "-c", "*NERUVIK_RUN_*"], "marks": "stopped"},
+      {"args": ["--exec", "sh", "-c", "*neruvik_end*"], "stdout": "neruvik-ready michal\n"}
+    ]
+  },
+  "steps": [
+    {"keys": "Shift+F10"},
+    {"expect": {"visible": "Waiting in Ubuntu", "timeout_ms": 20000}},
+    {"click": "Stop"},
+    {"expect": {"visible": "Stopped.", "timeout_ms": 20000, "hidden": "› The program could not be stopped in its target. It may still be running there."}}
+  ]
+}

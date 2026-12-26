@@ -1,7 +1,7 @@
-//! Words for a shell on another computer.
+//! Words for a shell in another place.
 //!
-//! SSH does not keep arguments apart: it joins them and hands one text to the login shell of the
-//! user, which can be any. [`quote`] is the only place that quotes.
+//! Some ways there hand one text to the login shell of the user, which can be any, and a profile
+//! or a script reads text too. [`quote`] is the only place that quotes.
 
 /// Whether every shell reads the text as one word and as it is.
 fn is_plain(text: &str) -> bool {

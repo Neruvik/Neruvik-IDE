@@ -18,12 +18,17 @@ const OUTPUT_GRACE: Duration = Duration::from_millis(300);
 pub struct Program {
     pub command: Command,
     pub input: String,
+    /// It can write UTF-16LE.
+    pub utf16: bool,
 }
 
 impl From<Command> for Program {
     fn from(command: Command) -> Self {
-        let input = String::new();
-        Self { command, input }
+        Self {
+            command,
+            input: String::new(),
+            utf16: false,
+        }
     }
 }
 
@@ -101,18 +106,46 @@ fn collect(mut stream: impl Read + Send + 'static, ended: mpsc::Sender<()>) -> A
     kept
 }
 
-fn text(bytes: &Mutex<Vec<u8>>) -> String {
+fn text(bytes: &Mutex<Vec<u8>>, utf16: bool) -> String {
     let bytes = bytes.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut text = if utf16 && is_wide(&bytes) {
+        wide(&bytes)
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
     // Replacement characters take more room than the bytes they stand for.
-    let mut text = String::from_utf8_lossy(&bytes).into_owned();
     text.truncate(text.floor_char_boundary(MAX_OUTPUT));
     text
+}
+
+/// Whether bytes are UTF-16LE: they start with its mark, or end a line as it does. Zero bytes
+/// alone do not tell it, because a program can separate the parts of its output with them.
+fn is_wide(bytes: &[u8]) -> bool {
+    let (units, _) = bytes.as_chunks::<2>();
+    bytes.starts_with(&[0xff, 0xfe]) || units.contains(&[b'\n', 0])
+}
+
+/// Reads UTF-16LE, with or without its mark.
+fn wide(bytes: &[u8]) -> String {
+    let units = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair));
+    char::decode_utf16(units)
+        .skip_while(|unit| matches!(unit, Ok('\u{feff}')))
+        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
 }
 
 /// Runs a command to its end, or ends it at the deadline or when the work is cancelled.
 pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) -> Outcome {
     let Runnable { program, stops } = runnable;
-    let Program { mut command, input } = program;
+    let Program {
+        mut command,
+        input,
+        utf16,
+    } = program;
     if let Some(directory) = command.get_current_dir()
         && !directory.is_dir()
     {
@@ -167,7 +200,8 @@ pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) ->
     for _ in 0..2 {
         let _ = ends.recv_timeout(rest.saturating_duration_since(Instant::now()));
     }
-    let output = |bytes: Option<Arc<Mutex<Vec<u8>>>>| bytes.map_or_default(|bytes| text(&bytes));
+    let output =
+        |bytes: Option<Arc<Mutex<Vec<u8>>>>| bytes.map_or_default(|bytes| text(&bytes, utf16));
     Outcome::Exited {
         code: status.code(),
         stdout: output(stdout),
@@ -214,6 +248,22 @@ mod tests {
         let script = "head -c 400000 /dev/zero | tr '\\0' x";
         let outcome = capture(sh(script), LONG, &Cancel::default());
         assert_eq!(outcome.output().map(str::len), Some(MAX_OUTPUT));
+    }
+
+    #[test]
+    fn utf16_is_read_where_a_command_says_so() {
+        let text = "Ubuntu-24.04\r\nZa\u{17c}\u{f3}\u{142}\u{107} 😀\r\n";
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let marked = [&[0xff, 0xfe][..], &bytes].concat();
+        for bytes in [bytes.clone(), marked] {
+            assert_eq!(super::text(&Mutex::new(bytes), true), text);
+        }
+        // Without a zero byte it is UTF-8, as newer programs write.
+        let plain = Mutex::new(text.as_bytes().to_vec());
+        assert_eq!(super::text(&plain, true), text);
+        assert_ne!(super::text(&Mutex::new(bytes), false), text);
+        let separated = Mutex::new(b"a\0bc\0\n".to_vec());
+        assert_eq!(super::text(&separated, true), "a\0bc\0\n");
     }
 
     #[test]

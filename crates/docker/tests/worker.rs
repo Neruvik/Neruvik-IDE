@@ -60,6 +60,7 @@ fn the_compose_worker_describes_its_kind_and_asks_before_it_answers() {
     let (_install, mut host) = started(COMPOSE, compose::ID, "Docker Compose", worker);
     let client = host.client();
     let request = KindsRequest {
+        os: None,
         locale: "pl".into(),
     };
     let kinds: Kinds = ask(&client, targets::KINDS, &request);
@@ -90,6 +91,7 @@ fn the_worker_describes_its_kind_and_asks_before_it_answers() {
 
     let kinds = |locale: &str| {
         let request = KindsRequest {
+            os: None,
             locale: locale.into(),
         };
         let kinds: Kinds = ask(&client, targets::KINDS, &request);

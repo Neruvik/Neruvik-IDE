@@ -11,9 +11,10 @@ pub mod askpass;
 pub mod client;
 pub mod errors;
 pub mod hostkey;
-pub mod quote;
 pub mod remote;
 pub mod target;
+
+pub use neruvik_posix_target::quote;
 
 use neruvik_locales::_rust_i18n_try_translate;
 use rust_i18n::_tr as _rust_i18n_t;

@@ -138,7 +138,10 @@ fn check_with(
 ) -> Result<String, String> {
     settle(&mut target(settings), engine, |target| {
         let target = target.clone();
-        match Docker.check(&CheckRequest { target }) {
+        match Docker.check(&CheckRequest {
+            target,
+            asked: false,
+        }) {
             Check::Probes { probes } => Err(probes),
             Check::Ok { detail } => Ok(Ok(detail)),
             Check::Failed { message, .. } => Ok(Err(message)),
@@ -409,6 +412,7 @@ fn values_that_could_be_options_or_do_not_fit_are_refused() {
     for (settings, field, value, expected) in cases {
         let target = with(settings, field, value);
         let asked = CheckRequest {
+            asked: false,
             target: target.clone(),
         };
         // Nothing is asked with such a value.
@@ -432,6 +436,7 @@ fn values_that_could_be_options_or_do_not_fit_are_refused() {
     ] {
         let target = with(settings, field, "");
         let asked = CheckRequest {
+            asked: false,
             target: target.clone(),
         };
         let Check::Failed { message, .. } = Docker.check(&asked) else {

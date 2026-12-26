@@ -237,7 +237,7 @@ impl Look {
             let host = launcher.host(cancel.clone());
             let mut engine = launcher.engine(&host, false);
             engine.cache = cache;
-            engine.check(&id, &mut |step, state| send((step, state)));
+            engine.check(&id, again, &mut |step, state| send((step, state)));
         }));
     }
 

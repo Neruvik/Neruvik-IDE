@@ -6,78 +6,28 @@
 //! marks the run.
 
 use crate::quote::{line, quote};
-use neruvik_posix_target::process;
+use neruvik_posix_target::{process, script};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 /// Changes the directory, reads the variables if there is a line that ends them, and runs the
 /// program. `env` starts it, so that a command of the shell with the same name is not used.
-const RUN: &str = concat!(
-    r#"[ -z "$1" ] || cd -- "$1" || exit 1; neruvik_end=$2; shift 2; "#,
-    r#"if [ -n "$neruvik_end" ]; then "#,
-    r"neruvik_n=$(printf '\n.'); neruvik_n=${neruvik_n%.}; neruvik_all=; ",
-    r"while IFS= read -r neruvik_line || exit 1; ",
-    r#"[ "$neruvik_line" != "$neruvik_end" ]; do "#,
-    r"neruvik_all=$neruvik_all$neruvik_line$neruvik_n; done; ",
-    r#"eval "$neruvik_all"; fi; env -- "$@"; exit $?"#,
-);
+fn script_to_run() -> String {
+    format!(
+        r#"[ -z "$1" ] || cd -- "$1" || exit 1; neruvik_end=$2; shift 2; if [ -n "$neruvik_end" ]; then {}; fi; env -- "$@"; exit $?"#,
+        script::READ,
+    )
+}
 
 /// Printed by [`ready`] when the host runs what it is told.
 const HERE: &str = "neruvik-ready";
-
-/// Variables that a shell keeps for itself or that change how it works. They are arguments of
-/// `env` for the moment until it has started the program.
-const OWN: &[&str] = &[
-    "BASHOPTS",
-    "BASH_VERSINFO",
-    "EGID",
-    "EUID",
-    "GID",
-    "GROUPS",
-    "IFS",
-    "LINENO",
-    "OLDPWD",
-    "OPTIND",
-    "PATH",
-    "PPID",
-    "PWD",
-    "RANDOM",
-    "SECONDS",
-    "SHELLOPTS",
-    "SHLVL",
-    "SRANDOM",
-    "UID",
-    "_",
-];
-
-fn is_name(name: &str) -> bool {
-    !name.starts_with(|first: char| first.is_ascii_digit())
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-/// The line after the variables. No value can have it: nobody knows the run before.
-fn end(run: &str) -> String {
-    format!("neruvik-end-{run}")
-}
 
 /// What [`run`] reads from its standard input before the program starts. Empty without variables.
 /// The values are neither in the arguments here nor in those there.
 #[must_use]
 pub fn input(run: &str, variables: &BTreeMap<String, String>) -> String {
-    let mut text = String::new();
-    for (name, value) in variables {
-        let written = if is_name(name) && !OWN.contains(&name.as_str()) {
-            writeln!(text, "export {name}={}", quote(value))
-        } else {
-            let pair = quote(&format!("{name}={value}"));
-            writeln!(text, "set -- {pair} \"$@\"")
-        };
-        debug_assert!(written.is_ok(), "a text takes everything");
-    }
+    let mut text = script::variables(variables);
     if !text.is_empty() {
-        text.push_str(&end(run));
+        text.push_str(&script::end(run));
         text.push('\n');
     }
     text
@@ -93,8 +43,15 @@ pub fn run(
     variables: bool,
 ) -> String {
     let mark = process::mark(run);
-    let end = if variables { end(run) } else { String::new() };
-    let mut words = vec!["exec", "env", &mark, "sh", "-c", RUN, "sh", directory, &end];
+    let end = if variables {
+        script::end(run)
+    } else {
+        String::new()
+    };
+    let script = script_to_run();
+    let mut words = vec![
+        "exec", "env", &mark, "sh", "-c", &script, "sh", directory, &end,
+    ];
     if program.contains('=') {
         // `env` would take it for a variable.
         words.extend(["sh", "-c", r#"exec "$0" "$@""#]);
