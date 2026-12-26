@@ -7,7 +7,8 @@
 
 use neruvik_plugin_sdk::targets::{
     Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Form, FormRequest, Kind,
-    Launch, Offer, Outcome, PathPair, Probe, Provider, Store, Summary, Target,
+    Launch, Offer, Outcome, PathPair, Place, PlaceReply, PlaceRequest, Probe, Provider, Store,
+    Summary, Target,
 };
 use neruvik_plugin_sdk::{Control, ControlKind, Panel, fields, targets};
 use std::collections::BTreeMap;
@@ -267,6 +268,14 @@ impl Provider for Example {
             Some(Outcome::TimedOut) => failed("The wrapper does not answer.".into()),
             Some(Outcome::Failed { message }) => failed(message.clone()),
         }
+    }
+
+    /// Programs start where this target's commands do, so it is the same place.
+    fn place(&self, request: &PlaceRequest) -> PlaceReply {
+        PlaceReply::Known(Place {
+            at: Some("in a wrapper".into()),
+            ..request.target.place.clone()
+        })
     }
 
     fn command(&self, request: &CommandRequest) -> CommandReply {

@@ -35,6 +35,16 @@ pub(super) struct PathDraft {
     pub refused: bool,
 }
 
+/// The pairs of paths that a plugin found for a target.
+struct Found {
+    /// The settings that they were found for.
+    about: String,
+    /// None while nobody could look.
+    paths: Option<Vec<PathPair>>,
+    /// The settings changed since then, so the next ones are taken.
+    due: bool,
+}
+
 pub(crate) struct Editor {
     pub drafts: Vec<RunConfig>,
     pub saved: Vec<RunConfig>,
@@ -47,13 +57,15 @@ pub(crate) struct Editor {
     /// Secrets typed or removed and not saved yet.
     pub(super) typed: Typed,
     /// Pairs of paths that the plugins found last, by target.
-    found: BTreeMap<String, Vec<PathPair>>,
+    found: BTreeMap<String, Found>,
     pub(super) path: Option<PathDraft>,
     /// A field was typed in at this time, and the plugin has not heard of it.
     pub(super) typing: Option<(String, String, f64)>,
     pub session: Session,
     /// The tab is being closed with unsaved changes.
     pub closing: bool,
+    /// The target to delete once the person knows what uses it.
+    pub(super) removing: Option<String>,
     /// The drafts are being saved: their secrets are on the way to the credential store.
     pub(super) saving: Option<Saving>,
 }
@@ -93,7 +105,10 @@ pub(crate) enum Action {
     Run(usize),
     /// A new target of this plugin and kind.
     Add(String, Box<Kind>),
+    /// Deletes a target, or asks first when something uses it.
     DeleteTarget(String),
+    /// The answer to that question.
+    Remove(bool),
     Check(String),
     /// Fields of the target's form changed, or a button of it or the offer of a failed check was
     /// clicked. The plugin describes the form again after each one.
@@ -225,6 +240,7 @@ impl Editor {
             typing: None,
             session: Session::default(),
             closing: false,
+            removing: None,
             saving: None,
         }
     }
@@ -264,21 +280,38 @@ impl Editor {
         }
     }
 
-    /// The targets that a program of this one goes through, as far as the kinds are known: this
-    /// one first.
+    /// The target that one runs through. While its plugin does not say which setting that is, it
+    /// is any that names a target.
+    pub(super) fn through(&self, target: &Target) -> Option<&Target> {
+        let mut settings = target.settings();
+        match self.session.kind(target) {
+            Some(kind) => self.target(&settings.remove(kind.through_field.as_ref()?)?),
+            None => settings.values().find_map(|value| self.target(value)),
+        }
+    }
+
+    /// The names of the targets that run through one, and of the configurations that run in it.
+    pub(super) fn users(&self, id: &str) -> (Vec<&str>, Vec<&str>) {
+        let through = |target: &&Target| {
+            let through = self.through(target);
+            target.saved.id != id && through.is_some_and(|other| other.saved.id == id)
+        };
+        let targets = self.targets.iter().filter(through);
+        let inside = |config: &&RunConfig| config.target.as_deref() == Some(id);
+        let configs = self.drafts.iter().filter(inside);
+        (
+            targets.map(|target| target.saved.name.as_str()).collect(),
+            configs.map(|config| config.name.as_str()).collect(),
+        )
+    }
+
+    /// The targets that a program of this one goes through: this one first.
     pub(super) fn way(&self, id: &str) -> Vec<&Target> {
         let mut way: Vec<&Target> = Vec::new();
-        let mut next = Some(id.to_owned());
-        while let Some(target) = next.and_then(|id| self.target(&id)) {
-            if way.contains(&target) {
-                break;
-            }
+        let mut next = self.target(id);
+        while let Some(target) = next.filter(|target| !way.contains(target)) {
             way.push(target);
-            let field = self
-                .session
-                .kind(target)
-                .and_then(|kind| kind.through_field.clone());
-            next = field.and_then(|field| target.settings().remove(&field));
+            next = self.through(target);
         }
         way
     }
@@ -311,6 +344,10 @@ impl Editor {
                 self.session.look_mut(&id).check(&id, launcher, false, ctx);
             }
         }
+        if !self.session.described() {
+            let launcher = self.launcher(base);
+            self.session.describe(launcher, ctx);
+        }
         // Pairs of paths can change with any answer, not only with those that lead to a check.
         let forms: Vec<_> = self
             .targets
@@ -318,11 +355,13 @@ impl Editor {
             .filter_map(|target| {
                 let look = self.session.look(&target.saved.id)?;
                 (!look.loading()).then_some(())?;
-                Some((target.saved.id.clone(), look.form.as_ref()?.paths.clone()))
+                let form = look.form.as_ref()?;
+                let paths = (!look.blind()).then(|| form.paths.clone());
+                Some((target.saved.id.clone(), look.about.clone(), paths))
             })
             .collect();
-        for (id, paths) in forms {
-            self.adopt_paths(&id, paths);
+        for (id, about, paths) in forms {
+            self.adopt_paths(&id, about, paths);
         }
     }
 
@@ -391,17 +430,50 @@ impl Editor {
     }
 
     /// Takes the pairs of paths that a plugin found when they are new: those of a target that was
-    /// just added, or after its settings changed. What the person wrote stays.
-    fn adopt_paths(&mut self, id: &str, paths: Vec<PathPair>) {
+    /// just added, or after its settings changed. What the person wrote stays. `about` is what
+    /// they were found for: other pairs are those of another place. Without `paths` nobody could
+    /// look, which says nothing about the pairs that are there.
+    fn adopt_paths(&mut self, id: &str, about: String, paths: Option<Vec<PathPair>>) {
         let new = !self
             .saved_targets
             .iter()
             .any(|target| target.saved.id == id);
-        let before = self.found.insert(id.to_owned(), paths.clone());
-        let changed = before.map_or(new, |before| before != paths);
-        if !changed {
+        let before = self.found.remove(id);
+        let moved = before.as_ref().is_some_and(|before| before.about != about);
+        let due = before.as_ref().map_or(new, |before| before.due) || moved;
+        let known = before.and_then(|before| before.paths);
+        let Some(paths) = paths else {
+            if moved {
+                self.replace_paths(id, Vec::new());
+            }
+            let found = Found {
+                about,
+                paths: known.filter(|_| !moved),
+                due,
+            };
+            self.found.insert(id.to_owned(), found);
             return;
+        };
+        let changed = match &known {
+            // The same pairs for other settings: one that the person removed stays away.
+            Some(before) if *before == paths => moved && paths.is_empty(),
+            Some(_) => due || !paths.is_empty(),
+            None => due,
+        };
+        if changed {
+            self.replace_paths(id, paths.clone());
         }
+        let lost = paths.is_empty() && !changed;
+        let found = Found {
+            about,
+            paths: known.filter(|_| lost).or(Some(paths)),
+            due: false,
+        };
+        self.found.insert(id.to_owned(), found);
+    }
+
+    /// Puts pairs that a plugin found in the place of those that it found before.
+    fn replace_paths(&mut self, id: &str, paths: Vec<PathPair>) {
         if let Some(target) = self.target_mut(id) {
             let own = &mut target.saved.paths;
             own.retain(|pair| pair.origin.is_empty());
@@ -503,7 +575,19 @@ impl Editor {
                     self.error = Some(error);
                 }
             }
-            Action::DeleteTarget(id) => self.delete_target(&id),
+            Action::DeleteTarget(id) => {
+                let (targets, configs) = self.users(&id);
+                if targets.is_empty() && configs.is_empty() {
+                    self.delete_target(&id);
+                } else {
+                    self.removing = Some(id);
+                }
+            }
+            Action::Remove(sure) => {
+                if let Some(id) = self.removing.take().filter(|_| sure) {
+                    self.delete_target(&id);
+                }
+            }
             Action::KeepOpen => self.closing = false,
             other => return Some(other),
         }

@@ -9,7 +9,7 @@
   "steps": [
     {"click": "Version"},
     {"click": "Edit Configurations…"},
-    {"click": "far (Relay)"},
+    {"click": "far (Relay · through near)"},
     {"expect": {"visible": "The file ready.txt is missing. Not checked: far.", "timeout_ms": 20000}},
     {"expect": {"visible": "near: failed"}},
     {"expect": {"visible": "far: not checked"}},
@@ -18,7 +18,7 @@
     {"click": "Create it"},
     {"expect": {"visible": "near: ready", "timeout_ms": 20000}},
     {"expect": {"files": {"ready.txt": ""}}},
-    {"click": "far (Relay)"},
+    {"click": "far (Relay · through near)"},
     {"click": "Check again"},
     {"expect": {"visible": "far: ready", "timeout_ms": 20000}}
   ]

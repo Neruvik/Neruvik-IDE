@@ -37,7 +37,11 @@ fn harness(sections: &[serde_json::Value]) -> Harness<'static, State> {
         .build_ui_state(
             |ui, state: &mut State| {
                 let targets = [("", "Local"), ("b1", "build · SSH")];
-                let targets = targets.map(|(id, name)| (id.to_owned(), name.to_owned()));
+                let targets = targets.map(|(id, name)| Offered {
+                    id: id.to_owned(),
+                    label: name.to_owned(),
+                    refused: None,
+                });
                 let rows = Rows {
                     id: egui::Id::unique("form"),
                     values: &state.values.clone(),

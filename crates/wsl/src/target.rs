@@ -9,7 +9,8 @@ use crate::paths::{Location, Refused, There};
 use neruvik_plugin_sdk::fields::{self, Field};
 use neruvik_plugin_sdk::targets::{
     Check, CheckRequest, CommandReply, CommandRequest, Directory, Exit, Form, FormRequest, Kind,
-    Launch, Os, Outcome, PathPair, Probe, Provider, Store, Summary, Target,
+    Launch, Os, Outcome, PathPair, Place, PlaceReply, PlaceRequest, Probe, Provider, Store,
+    Summary, Target,
 };
 use neruvik_plugin_sdk::{Panel, ui};
 use neruvik_posix_target::{paths, process};
@@ -175,13 +176,7 @@ fn directory(request: &CommandRequest, distribution: &str) -> Result<Option<Ther
         Directory::Absolute(path) => return Ok(Some(There::Linux(path.clone()))),
         Directory::Project(relative) => paths::plain(relative),
     };
-    let by_hand: Vec<PathPair> = request
-        .paths
-        .iter()
-        .filter(|pair| pair.origin.is_empty())
-        .cloned()
-        .collect();
-    if let Some(mapped) = paths::map(&by_hand, relative) {
+    if let Some(mapped) = paths::map(&by_hand(&request.paths), relative) {
         return Ok(Some(There::Linux(mapped)));
     }
     let Some(root) = target.place.root.as_deref() else {
@@ -196,6 +191,12 @@ fn directory(request: &CommandRequest, distribution: &str) -> Result<Option<Ther
         .and_then(|root| root.join(relative).there(distribution))
         .map(Some)
         .map_err(|why| refused(&why, root, distribution, target))
+}
+
+/// The pairs that the person wrote.
+fn by_hand(pairs: &[PathPair]) -> Vec<PathPair> {
+    let own = pairs.iter().filter(|pair| pair.origin.is_empty());
+    own.cloned().collect()
 }
 
 /// The directory as the person reads it.
@@ -333,6 +334,53 @@ fn launched(request: &CommandRequest, session: &Session, directory: Option<&Ther
     }
 }
 
+/// Where a distribution that runs has a path of Windows, or the probe that tells it. None when it
+/// does not have it.
+fn mounted(
+    target: &Target,
+    distribution: &str,
+    windows: String,
+) -> Result<Option<String>, Box<Probe>> {
+    let Some(outcome) = target.result(ROOT) else {
+        let args = ["--distribution", distribution, "--exec", "wslpath", "-u"];
+        let args = args.into_iter().map(str::to_owned).chain([windows]);
+        return Err(Box::new(Probe::new(ROOT, distributions::client(args))));
+    };
+    let said = outcome.output().map(str::trim);
+    let said = said.filter(|said| said.starts_with('/'));
+    Ok(said.map(str::to_owned))
+}
+
+/// Where a run has the directory of the project, for a target that runs through this one. A
+/// stopped distribution is started only when the person asked for something that needs it.
+fn root(request: &PlaceRequest) -> Result<Option<String>, Unready> {
+    let target = &request.target;
+    let (found, session) = prepared(target)?;
+    if let Some(mapped) = paths::map(&by_hand(&request.paths), ".") {
+        return Ok(Some(mapped));
+    }
+    let Some(root) = target.place.root.as_deref() else {
+        return Ok(None);
+    };
+    let name = &session.distribution;
+    let refused = |why| Unready::Failed(refused(&why, root, name, target));
+    let location = Location::read(root).map_err(refused)?;
+    let windows = match location.there(name).map_err(refused)? {
+        There::Linux(path) => return Ok(Some(path)),
+        There::Windows(windows) => windows,
+    };
+    if !found.is_running(name) {
+        if !request.asked {
+            return Ok(Some(location.guess()));
+        }
+        verify(target, &found, &session, None, true)?;
+    }
+    match mounted(target, name, windows) {
+        Ok(there) => Ok(Some(there.unwrap_or_else(|| location.guess()))),
+        Err(probe) => Err(Unready::Probes(vec![*probe])),
+    }
+}
+
 /// Where the distribution has the directory of the project, for the list of paths. A running one
 /// is asked, because it can mount the drives elsewhere; nothing starts for this.
 fn pair(
@@ -351,15 +399,9 @@ fn pair(
     if let There::Windows(windows) = there
         && found.is_running(distribution)
     {
-        if let Some(outcome) = target.result(ROOT) {
-            let said = outcome.output().map(str::trim);
-            if let Some(said) = said.filter(|said| said.starts_with('/')) {
-                path = said.to_owned();
-            }
-        } else {
-            let args = ["--distribution", distribution, "--exec", "wslpath", "-u"];
-            let args = args.into_iter().map(str::to_owned).chain([windows]);
-            probes.push(Probe::new(ROOT, distributions::client(args)));
+        match mounted(target, distribution, windows) {
+            Ok(there) => path = there.unwrap_or(path),
+            Err(probe) => probes.push(*probe),
         }
     }
     Ok(Some(PathPair {
@@ -502,6 +544,19 @@ impl Provider for Wsl {
                 message,
                 offer: None,
             },
+        }
+    }
+
+    fn place(&self, request: &PlaceRequest) -> PlaceReply {
+        match root(request) {
+            Ok(root) => PlaceReply::Known(Place {
+                root,
+                os: Some(Os::Linux),
+                at: Some(text("wsl.at", &request.target)),
+                ..Place::default()
+            }),
+            Err(Unready::Probes(probes)) => PlaceReply::Probes { probes },
+            Err(Unready::Failed(message)) => PlaceReply::Failed { message },
         }
     }
 

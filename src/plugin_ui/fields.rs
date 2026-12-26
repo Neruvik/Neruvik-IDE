@@ -96,6 +96,14 @@ impl Labels {
     }
 }
 
+/// A run target to choose.
+pub(crate) struct Offered {
+    pub id: String,
+    pub label: String,
+    /// Why it cannot be chosen.
+    pub refused: Option<String>,
+}
+
 /// A form as it is shown.
 pub(crate) struct Rows<'a> {
     /// The same for the same form, so that its fields keep the focus and the caret.
@@ -105,7 +113,7 @@ pub(crate) struct Rows<'a> {
     pub labels: &'a Labels,
     pub secrets: BTreeMap<String, SecretState>,
     /// The run targets to choose from, as IDs with names. The first one is this computer.
-    pub targets: &'a [(String, String)],
+    pub targets: &'a [Offered],
     /// Options that are not known yet will come.
     pub loading: bool,
     /// Whether buttons can be clicked.
@@ -169,7 +177,13 @@ fn hint(fields: &[(&str, Cow<'_, Field>)], rows: &Rows<'_>) -> Option<(String, b
     if !errors.is_empty() {
         return Some((errors.join(" "), true));
     }
-    let gone = fields.iter().find_map(|(id, field)| rows.gone(id, field));
+    let gone = fields.iter().find_map(|(id, field)| {
+        // One that is empty on purpose needs no list.
+        let chosen = rows.value(id, field).is_empty()
+            && matches!(&field.input, Input::Select { options, state: Options::Loading, .. }
+                if options.iter().any(|option| option.value.is_empty()));
+        rows.gone(id, field).filter(|_| !chosen)
+    });
     if let Some(gone) = gone {
         return Some((gone, false));
     }
@@ -523,9 +537,12 @@ impl Rows<'_> {
                 self.open_list(ui, response.rect, (id, field), &before, options)
             }
             Input::Target { .. } => {
-                let choice = |(id, name): &(String, String)| Choice {
-                    value: id.clone(),
-                    label: name.clone(),
+                let choice = |target: &Offered| Choice {
+                    value: target.id.clone(),
+                    label: match &target.refused {
+                        Some(reason) => format!("{} ({reason})", target.label),
+                        None => target.label.clone(),
+                    },
                 };
                 let mut options: Vec<Choice> = self.targets.iter().map(choice).collect();
                 if !options.iter().any(|option| option.value == value) {
@@ -683,9 +700,14 @@ impl Rows<'_> {
             // It closes the list and changes nothing.
             let _ = ui.selectable_label(true, self.labels.get(id, value));
         }
+        let refused = |option: &Choice| {
+            let mut targets = self.targets.iter();
+            matches!(field.input, Input::Target { .. })
+                && targets.any(|target| target.id == option.value && target.refused.is_some())
+        };
         for option in options {
-            let chosen = option.value == value;
-            if ui.selectable_label(chosen, option.shown()).clicked() {
+            let label = egui::Button::selectable(option.value == value, option.shown());
+            if ui.add_enabled(!refused(option), label).clicked() {
                 picked = Some(option.value.clone());
             }
         }

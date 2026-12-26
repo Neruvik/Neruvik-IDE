@@ -53,8 +53,11 @@ pub struct CommandReply {
     #[serde(default)]
     utf16: bool,
     /// These arguments are given, in this order, with any others between them. `*text*` is any
-    /// argument that has the text.
+    /// argument that has the text, and `*text*more*` one that has both in this order.
     args: Vec<String>,
+    /// A text that the standard input has. The program then reads all of it before it answers.
+    #[serde(default)]
+    input: Option<String>,
     /// A text, or a list of values that become lines of JSON. `${PROJECT}` is the project's
     /// directory.
     #[serde(default)]
@@ -364,6 +367,9 @@ fn write_command(script: &Path, replies: &[CommandReply], root: &Path) -> io::Re
         fs::write(part("code"), reply.code.to_string())?;
         if let Some(mark) = &reply.after {
             fs::write(part("after"), mark)?;
+        }
+        if let Some(text) = &reply.input {
+            fs::write(part("input"), text)?;
         }
         if let Some(mark) = &reply.marks {
             fs::write(part("marks"), mark)?;

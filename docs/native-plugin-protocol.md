@@ -349,16 +349,18 @@ once. A plugin must answer without waiting: a call has ten seconds.
 
 | Method | Parameters besides the target | Result |
 | --- | --- | --- |
-| `targets/kinds` | only `locale` and `os` | `kinds`: `id`, `name`, `description`, `badge` (one or two letters), optional `unavailable` (why it cannot be used on this computer) and `through_field` (the setting with the ID of the target to run through) |
+| `targets/kinds` | only `locale` and `os` | `kinds`: `id`, `name`, optional `short_name` (for a list, where more is said beside it), `description`, `badge` (one or two letters), optional `unavailable` (why it cannot be used on this computer) and `through_field` (the setting with the ID of the target to run through) |
 | `targets/form` | optional `changed` (field) and `action` (button) | `view` (a [declarative view](#declarative-ui-v1)), `stores`, `summary` (`title`, `variant`, `step`), `paths`, `probes` |
 | `targets/check` | optional `asked` | `status`: `probes`, `ok` with `detail`, or `failed` with `message` and an optional `offer` (`action`, `label`) |
+| `targets/place` | `paths`, optional `asked` | `status`: `probes`, `known` with `root`, `os`, `home` and `at`, each optional, or `failed` with `message` |
 | `targets/command` | `run`, `program`, `args`, `directory`, `variables`, `paths`, optional `preview` | `status`: `probes`, `launch` with `command`, `display`, `stop` and optional `cleanup` and `exits`, or `failed` with `message` |
 
 Each call about a target carries `kind`, `settings` (texts by field),
 `secrets` (the names of secret fields that have a value), `place`, `results` and
 `locale`. `place` is where the commands of the plugin will run: `root` (the
 project's directory there), `os` and `home`, each absent when Neruvik does not
-know it. A message of a failed call with code `-32002` is shown to the person.
+know it. For another target it also has `name`, that of the target, and `at`, where
+it is as the end of a phrase, such as "on another computer". A message of a failed call with code `-32002` is shown to the person.
 
 `os` of `targets/kinds` is the system of this computer (`linux`, `macos` or
 `windows`), for kinds that only some systems have. It can be absent. `asked` of
@@ -392,8 +394,8 @@ A **probe** is a command whose result the plugin needs: `id`, `command`,
 those without an effect side by side, and calls again with the `results`: `id`
 and an `outcome` with the `status` `exited` (`code`, `stdout`, `stderr`),
 `not_found`, `timed_out` or `failed` (`message`). A form with probes is shown at
-once. When the target that this one runs through cannot run a probe of a form, its
-outcome is `failed` with the reason. A reply may have 16 probes, a call eight rounds, a stream 256 KiB. A probe
+once. When a probe of a form cannot be run because of itself, such as one with a
+secret through another target, its outcome is `failed` with the reason. A reply may have 16 probes, a call eight rounds, a stream 256 KiB. A probe
 has 30 seconds, and five minutes with an effect. An editor session keeps the
 results of probes without an effect by target, ID and command until the person
 checks again. A probe with `effect` changes something, such as starting a
@@ -416,16 +418,38 @@ A target that runs **through** another one is not told which plugin that is. Its
 command becomes the `program`, `args`, `directory` and `variables` of a
 `targets/command` call to the other plugin, until the command is one for this
 computer. Probes and `stop` commands go the same way, each with a `run` of its
-own. The other plugin is asked a second time with the `display` of the first, so
-that what is shown has no wrapper of either. A command that needs a secret
+own. The other plugin is asked a second time, with `preview`, with the `display` and
+the directory of the first, so that what is shown has no wrapper of either. A command that needs a secret
 cannot go through another target, and neither can one with `input`. At most eight targets can follow each other.
 
+`targets/place` asks a target what it is for the one that runs through it, and the
+answer becomes the `place` of that one. `root` is where `targets/command` of the same
+target would start a program for the directory `{"project": "."}`: use the same code
+for both. Leave it out when nothing maps the project. Neruvik does not guess it from the
+pairs of paths, because the project's file, and with it a pair that a plugin
+once found, can come from another computer; which pairs count is for the plugin to
+decide. With `asked` the answer is for a run, or for something else that the
+person asked for: probes may have an `effect`, such as starting the place. Without it
+nothing is started, and the answer can be the best guess. The default of the SDK knows nothing, so
+that a target which needs the directory says so. A plugin that has a list of things in its
+place, such as a context, should empty it with `set` when the setting of
+`through_field` changes.
+
+A target on the way that does not answer is the one at fault, not the one
+behind it. Its refusal, or an entry of its `exits` that says that the client failed
+(`stderr` or `client`), ends the check and the run with its name, and the form of the target behind it is
+shown as described so far, without its probes. When something would have to be started first
+and nobody asked for it, the target behind it is only not checked.
+
 To stop a program, Neruvik runs the `stop` commands, those of the target
-farthest from this computer first, each with eight seconds, and then ends the
-local process tree. All of them are known before the program starts, so a run
+farthest from this computer first, each with eight seconds and four more for every target that it
+goes through, and then ends the
+local process tree. When the program of a farther target was ended and the local client
+then ends by itself within two seconds, there is nothing left for the closer targets. All of them are known before the program starts, so a run
 can be stopped without its plugin. `cleanup` has commands for when one of them
 fails, for example because the program was just starting: they run after the
-local client has ended, when it can start nothing more. They succeed when nothing
+local client has ended, when it can start nothing more, and only those of the target whose
+stop command failed. They succeed when nothing
 of the program is left. When a stop command of a target without `cleanup` fails,
 or a cleanup command, the output says that the program may still be running. Mark the process with `run`, end it with its
 children, and ask it to end before you kill it.
@@ -489,7 +513,8 @@ is chosen.
   about ten seconds in all. A container that the engine makes still later stays,
   never started. The project is
   mounted with `--mount`, which fails when there is no such directory, where `-v`
-  would make an empty one. With an engine on another computer nothing is mounted.
+  would make an empty one. Through another target it is the directory there. With an engine on
+  another computer than the `docker` command, which its context tells, nothing is mounted.
   The entry point of the image stays in effect.
 - Values of variables stay in the environment of the client. The exceptions are
   variables that the client itself reads, such as `DOCKER_HOST`, `HOME`, `PATH` and
@@ -611,7 +636,8 @@ command has `WSL_UTF8=1`, which newer versions of `wsl.exe` follow, and
   `\\wsl.localhost\NAME` or `\\wsl$\NAME` is the path inside, only for that
   distribution; other network paths are refused. A pair of paths that the person
   wrote counts first; the pairs that the plugin proposes are only shown, because
-  the project can come from another computer.
+  the project can come from another computer. A target through this one gets the same
+  directory; only a run or a check that the person asked for starts a distribution for it.
 - **Stopping** uses another `wsl.exe` with the script of `crates/posix-target`,
   as the same user.
 

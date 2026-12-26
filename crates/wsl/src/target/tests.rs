@@ -21,7 +21,7 @@ fn target(settings: &[(&str, &str)]) -> Target {
         place: Place {
             root: Some(r"C:\Projekty\Neruvik".into()),
             os: Some(Os::Windows),
-            home: None,
+            ..Place::default()
         },
         locale: "en".into(),
         ..Target::default()
@@ -417,4 +417,65 @@ fn what_the_editor_shows_and_a_stopped_distribution() {
     preview.target = target;
     let command = launch(&preview).command;
     assert!(!command.args.iter().any(|arg| arg.contains("getent")));
+}
+
+fn place(target: Target, paths: Vec<PathPair>, asked: bool) -> PlaceReply {
+    let request = PlaceRequest {
+        target,
+        paths,
+        asked,
+    };
+    let reply = Wsl.place(&request);
+    assert!(reply.is_valid(), "{reply:?}");
+    reply
+}
+
+fn known(reply: PlaceReply) -> Place {
+    match reply {
+        PlaceReply::Known(place) => place,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_target_through_a_distribution_learns_where_it_has_the_project() {
+    let probe = |reply: PlaceReply| match reply {
+        PlaceReply::Probes { probes } => <[Probe; 1]>::try_from(probes).expect("one probe"),
+        other => panic!("{other:?}"),
+    };
+    let pair = |origin: &str| {
+        vec![PathPair {
+            project: ".".into(),
+            target: "/home/ada/app".into(),
+            origin: origin.into(),
+        }]
+    };
+    // As in a run, a pair that was found, maybe on another computer, does not count.
+    let [asks] = probe(place(listed(&[]), pair("automatically"), false));
+    assert_eq!(asks.id, ROOT);
+    let mounted = with(listed(&[]), &[(ROOT, exited(0, "/windows/c/Neruvik\n"))]);
+    let found = known(place(mounted, Vec::new(), true));
+    assert_eq!(found.root.as_deref(), Some("/windows/c/Neruvik"));
+    assert_eq!(
+        (found.os, found.at.as_deref()),
+        (Some(Os::Linux), Some("in WSL"))
+    );
+    let by_hand = known(place(listed(&[]), pair(""), true));
+    assert_eq!(by_hand.root.as_deref(), Some("/home/ada/app"));
+
+    // Only what the person asked for starts a distribution.
+    let stopped = || listed(&[(DISTRIBUTION, "Debian")]);
+    let guess = known(place(stopped(), Vec::new(), false));
+    assert_eq!(guess.root.as_deref(), Some("/mnt/c/Projekty/Neruvik"));
+    let [starts] = probe(place(stopped(), Vec::new(), true));
+    assert!(starts.effect && starts.id == START);
+    let started = with(stopped(), &[(START, exited(0, "neruvik-ready ada\n"))]);
+    let [asks] = probe(place(started, Vec::new(), true));
+    assert_eq!(asks.id, ROOT);
+
+    let mut nowhere = listed(&[]);
+    nowhere.place.root = None;
+    assert_eq!(known(place(nowhere, Vec::new(), true)).root, None);
+    let gone = place(listed(&[(DISTRIBUTION, "Arch")]), Vec::new(), true);
+    assert!(matches!(gone, PlaceReply::Failed { .. }), "{gone:?}");
 }

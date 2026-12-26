@@ -416,3 +416,31 @@ fn a_form_only_looks_into_known_hosts_until_it_is_asked_for_more() {
     let row = field(&form(silent, Some(FINGERPRINT)), FINGERPRINT);
     assert_eq!(row.error, "The host build does not answer.");
 }
+
+#[test]
+fn a_target_through_the_host_gets_the_directory_of_a_run_without_a_connection() {
+    let place = |settings: &[(&str, &str)], pair: &str| {
+        let pair = PathPair {
+            project: ".".into(),
+            target: pair.into(),
+            ..PathPair::default()
+        };
+        plugin().place(&PlaceRequest {
+            target: target(settings),
+            paths: vec![pair],
+            asked: true,
+        })
+    };
+    let PlaceReply::Known(found) = place(&[], "/old") else {
+        panic!("a place")
+    };
+    assert_eq!(found.root.as_deref(), Some("/srv/app"), "as a run");
+    assert_eq!(found.os, Some(Os::Linux));
+    assert_eq!(found.at.as_deref(), Some("on another computer"));
+    let PlaceReply::Known(found) = place(&[(DIRECTORY, "")], "/old") else {
+        panic!("a place")
+    };
+    assert_eq!(found.root.as_deref(), Some("/old"));
+    let refused = place(&[(DIRECTORY, "app")], "/old");
+    assert!(matches!(refused, PlaceReply::Failed { .. }), "{refused:?}");
+}

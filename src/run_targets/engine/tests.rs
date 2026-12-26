@@ -13,8 +13,18 @@ struct Fake {
     endless: Option<String>,
     secret: Option<String>,
     failing: Option<String>,
+    /// Refuses commands that will run, as a plugin whose host does not answer.
+    unreachable: Option<String>,
+    /// The client of `outer` tells a lost connection from an end of its program.
+    loses: bool,
+    /// How the commands of probes end, by a text in them.
+    ends: Vec<(&'static str, Outcome)>,
+    /// The commands that were asked for, with whether they were only to be shown.
+    previews: RefCell<Vec<(String, String, bool)>>,
+    directories: RefCell<Vec<(String, Directory)>>,
     ran: RefCell<Vec<String>>,
     asked: Cell<usize>,
+    placed: Cell<usize>,
 }
 
 /// The words of a command. Its program is only a name here: one that happens to be installed was
@@ -82,7 +92,27 @@ impl Host for Fake {
         })
     }
 
+    fn place(&self, plugin: &str, request: &PlaceRequest) -> Result<PlaceReply, PluginError> {
+        let own = request.paths.iter().find(|pair| pair.origin.is_empty());
+        self.placed.set(self.placed.get() + 1);
+        let nested = request.target.place.at.as_deref().unwrap_or("here");
+        Ok(PlaceReply::Known(Place {
+            root: own.map(|pair| pair.target.clone()),
+            at: Some(format!("in {plugin} {nested}")),
+            ..Place::default()
+        }))
+    }
+
     fn command(&self, plugin: &str, request: &CommandRequest) -> Result<CommandReply, PluginError> {
+        let asked = (plugin.to_owned(), request.program.clone(), request.preview);
+        self.previews.borrow_mut().push(asked);
+        let started = (request.program.clone(), request.directory.clone());
+        self.directories.borrow_mut().push(started);
+        if self.unreachable.as_deref() == Some(plugin) && !request.preview {
+            return Ok(CommandReply::Failed {
+                message: "No answer".into(),
+            });
+        }
         let probes = self.missing(plugin, &request.target);
         if !probes.is_empty() {
             return Ok(CommandReply::Probes { probes });
@@ -90,10 +120,30 @@ impl Host for Fake {
         let mut command = Command::new(plugin)
             .args(["run", &request.run, &request.program])
             .args(request.args.clone());
+        if plugin == "inner" {
+            command.directory = request.target.place.root.clone();
+        }
         if let Some(field) = self.secret.as_ref().filter(|_| plugin == "inner") {
             command = command.secret("TOKEN", field);
         }
         let shown = [plugin, "run", &request.program].map(str::to_owned);
+        let lost = Exit {
+            code: 255,
+            message: "No answer".into(),
+            stderr: "closed by remote host".into(),
+            client: false,
+        };
+        let own = [
+            (127, "not found"),
+            (if plugin == "inner" { 126 } else { 255 }, "own"),
+        ];
+        let own = own.map(|(code, text)| Exit {
+            code,
+            message: format!("{plugin} {text}"),
+            stderr: String::new(),
+            client: false,
+        });
+        let lost = (self.loses && plugin == "outer").then_some(lost);
         Ok(CommandReply::Launch(Launch {
             command,
             display: shown.into_iter().chain(request.args.clone()).collect(),
@@ -103,23 +153,18 @@ impl Host for Fake {
             } else {
                 Vec::new()
             },
-            exits: [
-                (127, "not found"),
-                (if plugin == "inner" { 126 } else { 255 }, "own"),
-            ]
-            .map(|(code, text)| Exit {
-                code,
-                message: format!("{plugin} {text}"),
-                stderr: String::new(),
-                client: false,
-            })
-            .into(),
+            exits: lost.into_iter().chain(own).collect(),
         }))
     }
 
     fn run(&self, commands: Vec<(Runnable, Duration)>) -> Vec<Outcome> {
         let run = |(runnable, _): (Runnable, Duration)| {
-            self.ran.borrow_mut().push(line(&runnable.program.command));
+            let line = line(&runnable.program.command);
+            let end = self.ends.iter().find(|(text, _)| line.contains(text));
+            self.ran.borrow_mut().push(line.clone());
+            if let Some((_, outcome)) = end {
+                return outcome.clone();
+            }
             Outcome::Exited {
                 code: Some(0),
                 stdout: String::new(),
@@ -203,9 +248,10 @@ fn a_target_through_another_is_wrapped_twice_and_stopped_from_the_far_end() {
     assert_eq!(ready.display.join(" "), "outer run inner run php test");
     let stops: Vec<_> = ready
         .stops
-        .before
+        .0
         .iter()
-        .map(|stop| line(&stop.program.command))
+        .flat_map(|stop| &stop.before)
+        .map(|program| line(&program.command))
         .collect();
     assert_eq!(stops.len(), 2, "{stops:?}");
     assert!(
@@ -217,15 +263,13 @@ fn a_target_through_another_is_wrapped_twice_and_stopped_from_the_far_end() {
     // The command that stops has a mark of its own: it must not be stopped with the program.
     assert!(!stops[0].contains(outer) && inner != outer);
 
-    // Only the target with a cleanup makes up for a stop command that failed.
-    let repaired: Vec<_> = ready
-        .stops
-        .before
-        .iter()
-        .map(|stop| stop.repaired)
-        .collect();
-    assert_eq!(repaired, [true, false]);
-    let [cleanup] = &ready.stops.after[..] else {
+    // Only the target with a cleanup makes up for a stop command that failed. One that has to
+    // be reached first gets more time.
+    let [far, close] = &ready.stops.0[..] else {
+        panic!("one for each target")
+    };
+    assert!(close.after.is_empty() && far.limit > close.limit);
+    let [cleanup] = &far.after[..] else {
         panic!("one cleanup")
     };
     assert!(line(&cleanup.command).starts_with("outer run "));
@@ -233,7 +277,7 @@ fn a_target_through_another_is_wrapped_twice_and_stopped_from_the_far_end() {
     let exits: Vec<_> = ready
         .exits
         .iter()
-        .map(|exit| (exit.code, exit.message.as_str()))
+        .map(|known| (known.exit.code, known.exit.message.as_str()))
         .collect();
     let expected = [
         (127, "inner not found"),
@@ -241,6 +285,12 @@ fn a_target_through_another_is_wrapped_twice_and_stopped_from_the_far_end() {
         (255, "outer own"),
     ];
     assert_eq!(exits, expected);
+    let told = ready
+        .exits
+        .into_iter()
+        .map(|known| known.told("APP").message);
+    let told: Vec<_> = told.collect();
+    assert_eq!(told, ["inner not found", "inner own", "BUILD: outer own"]);
 }
 
 #[test]
@@ -333,10 +383,10 @@ fn input_goes_to_the_program_here_and_through_no_other_target() {
     let input = Command::new("client").input("export A='b'\n");
     let (fake, targets) = (Fake::default(), two());
     let engine = Engine::new(root(), &targets, &fake, true);
-    let ready = engine.local(&[&targets[1]], &input).unwrap();
+    let ready = engine.local(&[&targets[1]], &input, false).unwrap();
     assert_eq!(ready.program.input, input.input);
     assert!(!line(&ready.program.command).contains("export"));
-    let refused = message(engine.local(&[&targets[0], &targets[1]], &input));
+    let refused = message(engine.local(&[&targets[0], &targets[1]], &input, false));
     let expected = t!("targets.error.input_through", through = "BUILD");
     assert_eq!(refused, format!("APP: {expected}"));
 }
@@ -381,10 +431,10 @@ fn steps_after_a_failed_one_are_not_checked() {
 
     let engine = Engine::new(root(), &targets[1..], &fake, false);
     let place = engine.place(&engine.chain("build").unwrap());
-    assert_eq!(place.root.as_deref(), Some("/project"));
+    assert_eq!(place.unwrap().root.as_deref(), Some("/project"));
     let engine = Engine::new(root(), &targets, &fake, false);
     let place = engine.place(&engine.chain("app").unwrap());
-    assert_eq!(place.root.as_deref(), Some("/in/build"));
+    assert_eq!(place.unwrap().root.as_deref(), Some("/in/build"));
 }
 
 #[test]
@@ -460,6 +510,9 @@ fn a_plugin_can_read_again_after_it_changed_something() {
         fn check(&self, _: &str, _: &CheckRequest) -> Result<Check, PluginError> {
             Err(PluginError::Crashed)
         }
+        fn place(&self, _: &str, _: &PlaceRequest) -> Result<PlaceReply, PluginError> {
+            Err(PluginError::Crashed)
+        }
         fn command(&self, _: &str, request: &CommandRequest) -> Result<CommandReply, PluginError> {
             let list = Probe::new("list", Command::new("list"));
             let up = Probe {
@@ -502,4 +555,122 @@ fn a_plugin_can_read_again_after_it_changed_something() {
     let engine = Engine::new(root(), &targets, &service, true);
     engine.prepare("app", &program()).unwrap();
     assert_eq!(*service.0.borrow(), ["list", "up", "list"]);
+}
+
+/// `app` through `build`, where `inner` looks for something first.
+fn looking() -> Fake {
+    let list = Probe::new("list", Command::new("docker").arg("ps"));
+    Fake {
+        probes: BTreeMap::from([("inner".into(), vec![list])]),
+        ..Fake::default()
+    }
+}
+
+fn states(engine: &Engine<'_>, asked: bool) -> Vec<StepState> {
+    let mut states = vec![StepState::Unknown; 2];
+    engine.check("app", asked, &mut |step, state| states[step] = state);
+    states
+}
+
+#[test]
+fn a_target_says_itself_where_it_has_the_project() {
+    let (fake, mut targets) = (Fake::default(), two());
+    targets.push(target("far", "inner", "app"));
+    let engine = Engine::new(root(), &targets, &fake, true);
+    let chain = engine.chain("far").unwrap();
+    let place = engine.place(&chain).unwrap();
+    assert_eq!(place.name.as_deref(), Some("APP"));
+    assert_eq!(place.at.as_deref(), Some("in inner in outer here"));
+    assert_eq!(engine.place(&chain).unwrap(), place);
+    assert_eq!(fake.placed.get(), 2, "each target is asked once");
+
+    // What a plugin found once can come from another computer. It decides about it, not the core.
+    targets[1].saved.paths[0].origin = "found".into();
+    let engine = Engine::new(root(), &targets, &fake, true);
+    let chain = engine.chain("app").unwrap();
+    assert_eq!(engine.place(&chain).unwrap().root, None);
+}
+
+#[test]
+fn only_what_the_editor_shows_is_a_preview() {
+    let (fake, targets) = (looking(), two());
+    let engine = Engine::new(root(), &targets, &fake, false);
+    let ready = engine.prepare("app", &program()).unwrap();
+    assert!(ready.stops.0.is_empty(), "it is never run");
+    let asked = |plugin: &str, program: &str| -> Vec<bool> {
+        let previews = fake.previews.borrow();
+        let asked = previews
+            .iter()
+            .filter(|(p, q, _)| p == plugin && q == program);
+        asked.map(|(.., preview)| *preview).collect()
+    };
+    assert_eq!(
+        asked("inner", "php"),
+        [true, true],
+        "before and after the probe"
+    );
+    assert_eq!(asked("outer", "docker"), [false], "a probe is really run");
+    assert_eq!(
+        asked("outer", "inner"),
+        [true, true],
+        "the command, and what is shown"
+    );
+    // The directory of the wrapped client is shown as well.
+    let directories = fake.directories.borrow();
+    let shown = directories.iter().rfind(|(program, _)| program == "inner");
+    assert_eq!(shown.unwrap().1, Directory::Absolute("/in/build".into()));
+}
+
+#[test]
+fn a_target_on_the_way_that_does_not_answer_is_the_one_at_fault() {
+    let lost = Outcome::Exited {
+        code: Some(255),
+        stdout: String::new(),
+        stderr: "closed by remote host".into(),
+    };
+    let targets = two();
+    let refusing = Fake {
+        unreachable: Some("outer".into()),
+        ..looking()
+    };
+    let losing = Fake {
+        loses: true,
+        ends: vec![("docker ps", lost)],
+        ..looking()
+    };
+    for host in [&refusing, &losing] {
+        let engine = Engine::new(root(), &targets, host, true);
+        assert_eq!(
+            message(engine.prepare("app", &program())),
+            "BUILD: No answer"
+        );
+        let (form, broken) = engine.form("app", None, None, &mut |_| {}).unwrap();
+        assert_eq!(form.probes, []);
+        assert_eq!(broken.unwrap().to_string(), "BUILD: No answer");
+        let states = states(&engine, true);
+        assert_eq!(states[0], StepState::Skipped);
+        assert!(matches!(&states[1], StepState::Failed(_)), "{states:?}");
+    }
+}
+
+#[test]
+fn what_has_to_be_started_first_is_no_failure_of_the_target_behind_it() {
+    let up = Probe {
+        effect: true,
+        ..Probe::new("up", Command::new("start"))
+    };
+    let mut fake = looking();
+    fake.probes.insert("outer".into(), vec![up]);
+    let targets = two();
+    let engine = Engine::new(root(), &targets, &fake, false);
+    let refused = message(engine.prepare("app", &program()));
+    assert_eq!(refused, format!("BUILD: {}", t!("targets.error.effect")));
+    let (_, waiting) = engine.form("app", None, None, &mut |_| {}).unwrap();
+    assert_eq!(waiting, Some(Failure::Waiting("BUILD".into())));
+    assert!(fake.ran.borrow().is_empty(), "nothing was started");
+    // The person asks: it is started, and then the target behind it is looked at.
+    let engine = Engine::new(root(), &targets, &fake, true);
+    let ok = StepState::Ok(String::new());
+    assert_eq!(states(&engine, true), [ok.clone(), ok]);
+    assert_eq!(fake.ran.borrow()[0], "start");
 }

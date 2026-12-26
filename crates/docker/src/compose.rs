@@ -14,7 +14,7 @@ use crate::variables;
 use neruvik_plugin_sdk::fields::{self, Field};
 use neruvik_plugin_sdk::targets::{
     Check, CheckRequest, Command, CommandReply, CommandRequest, Exit, Form, FormRequest, Kind,
-    Launch, Offer, Outcome, PathPair, Probe, Provider, Summary, Target,
+    Launch, Offer, Outcome, PathPair, PlaceReply, PlaceRequest, Probe, Provider, Summary, Target,
 };
 use neruvik_plugin_sdk::{Panel, ui};
 use rust_i18n::t;
@@ -505,6 +505,10 @@ fn service_field(request: &FormRequest, probes: &mut Vec<Probe>) -> Field {
         .description(text("compose.service.note", target))
         .refresh();
     let chosen = || (!service.is_empty()).then(|| (service.to_owned(), String::new()));
+    if target.place.name.is_none() && !target.setting(client::THROUGH).is_empty() {
+        // Nobody can look into that place now, which is not the fault of the files.
+        return field.options(chosen()).loading();
+    }
     if let Some(reason) = project_problem(target) {
         return field.options(chosen()).editable().failed(reason);
     }
@@ -600,20 +604,20 @@ fn view(request: &FormRequest, probes: &mut Vec<Probe>) -> ui::View {
     if let Some(value) = dependent_directory(request) {
         panel = panel.set(DIRECTORY, value);
     }
+    if client::loses_context(request) {
+        panel = panel.set(client::CONTEXT, "");
+    }
     panel.build()
 }
 
 fn summary(target: &Target) -> Summary {
-    let here = target.setting(client::THROUGH).is_empty() && !client::is_remote(target);
     match mode(target) {
         Mode::Running => Summary {
-            title: text(
-                if here {
-                    "compose.summary.running"
-                } else {
-                    "compose.summary.elsewhere"
-                },
+            title: common::title(
                 target,
+                "compose.summary.running",
+                "compose.summary.at",
+                "compose.summary.elsewhere",
             ),
             variant: String::new(),
             step: text("compose.step.service", target),
@@ -859,6 +863,7 @@ impl Provider for Compose {
         vec![Kind {
             id: KIND.into(),
             name: "Docker Compose".into(),
+            short_name: Some("Compose".into()),
             description: t!("compose.description", locale = locale).into_owned(),
             badge: "DC".into(),
             through_field: Some(client::THROUGH.into()),
@@ -887,6 +892,10 @@ impl Provider for Compose {
             Err(Unready::Probes(probes)) => Check::Probes { probes },
             Err(Unready::Failed(message, offer)) => Check::Failed { message, offer },
         }
+    }
+
+    fn place(&self, request: &PlaceRequest) -> PlaceReply {
+        common::place(request, problem(&request.target, DIRECTORY))
     }
 
     fn command(&self, request: &CommandRequest) -> CommandReply {

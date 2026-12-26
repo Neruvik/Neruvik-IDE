@@ -9,7 +9,8 @@
   "steps": [
     {"click": "Version"},
     {"click": "Edit Configurations…"},
-    {"click": "box (Example)"},
+    {"expect": {"visible": "box (Example · default)", "timeout_ms": 20000}},
+    {"click": "box (Example · default)"},
     {"expect": {"visible": "box: ready", "timeout_ms": 20000}},
     {"click": "Add a pair of paths"},
     {"click": "In the target, such as /app"},

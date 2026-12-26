@@ -169,7 +169,13 @@
       "click": "Edit Configurations…"
     },
     {
-      "click": "app (Docker Compose)"
+      "expect": {
+        "visible": "app (Compose · new container)",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "app (Compose · new container)"
     },
     {
       "expect": {

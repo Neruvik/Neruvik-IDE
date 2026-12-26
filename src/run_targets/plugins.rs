@@ -6,7 +6,7 @@ use super::{Cancel, Launcher, Saved, Secrets, Typed};
 use crate::native_plugins::{self, TargetPlugin};
 use neruvik_plugin_api::targets::{
     CHECK, COMMAND, Check, CheckRequest, CommandReply, CommandRequest, FORM, Form, FormRequest,
-    KINDS, Kind, Kinds, KindsRequest, Outcome,
+    KINDS, Kind, Kinds, KindsRequest, Outcome, PLACE, PlaceReply, PlaceRequest,
 };
 use neruvik_plugin_host::{Effect, Error as HostError, Host, RequestOptions, Status};
 use serde::Serialize;
@@ -426,6 +426,11 @@ impl EngineHost for Real {
     fn check(&self, plugin: &str, request: &CheckRequest) -> Result<Check, Error> {
         let check = self.plugins.call(plugin, CHECK, request, &self.cancel)?;
         checked(check, Check::is_valid)
+    }
+
+    fn place(&self, plugin: &str, request: &PlaceRequest) -> Result<PlaceReply, Error> {
+        let reply = self.plugins.call(plugin, PLACE, request, &self.cancel)?;
+        checked(reply, PlaceReply::is_valid)
     }
 
     fn command(&self, plugin: &str, request: &CommandRequest) -> Result<CommandReply, Error> {

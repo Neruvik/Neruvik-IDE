@@ -6,11 +6,11 @@
 
 use super::engine::{Cache, Failure, Invocation, StepState};
 use super::plugins::Plugins;
-use super::{Cancel, Launcher, Target};
+use super::{Cancel, Launcher, Target, depends};
 use crate::plugin_ui::fields::Labels;
 use crate::workspace;
 use egui::Context;
-use neruvik_plugin_api::targets::{Form, Kind};
+use neruvik_plugin_api::targets::{Form, Kind, Summary};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -68,7 +68,8 @@ fn take<T>(work: &mut Option<Work<T>>, mut each: impl FnMut(T)) -> bool {
 enum FormEvent {
     /// Described, while its choices are still being read.
     Shown(Form),
-    /// With why the target cannot be used, when the way to it is broken.
+    /// With why the target cannot be used, or why nothing can be looked at there, when it is
+    /// another target on the way that is at fault.
     Done(Result<(Form, Option<Failure>), Failure>),
 }
 
@@ -116,6 +117,12 @@ pub(crate) struct Look {
     pub labels: Labels,
     /// The states of the steps, this target first.
     pub steps: Vec<StepState>,
+    /// What the form was asked about, see [`depends`]: with the target itself, and only what it
+    /// runs through.
+    pub about: String,
+    through: String,
+    /// The choices could not be read because something has to be started first.
+    unread: bool,
     asked: bool,
     /// Check once the form is there: it is the first one, or an action changed something.
     recheck: bool,
@@ -131,6 +138,11 @@ impl Look {
     /// The plugin does not describe the target: only the saved values can be shown.
     pub(crate) fn unknown(&self) -> bool {
         self.form.is_none() && self.problem.is_some()
+    }
+
+    /// Nobody could look into the place of the target, so what the form lacks says nothing.
+    pub(crate) fn blind(&self) -> bool {
+        self.problem.is_some() || self.unread
     }
 
     /// The choices of the form are still being read.
@@ -198,6 +210,8 @@ impl Look {
         let Some(trigger) = self.waiting.pop_front() else {
             return;
         };
+        self.about = depends(&launcher.targets, id, true);
+        self.through = depends(&launcher.targets, id, false);
         let target = launcher.targets.iter().find(|target| target.saved.id == id);
         self.question = Some(Question {
             trigger: trigger.clone(),
@@ -235,7 +249,8 @@ impl Look {
         let (id, cache) = (id.to_owned(), Cache::clone(&self.cache));
         self.check_work = Some(Work::start(ctx, move |cancel, send| {
             let host = launcher.host(cancel.clone());
-            let mut engine = launcher.engine(&host, false);
+            // What the person asked for may start what a run would start, on the whole way.
+            let mut engine = launcher.engine(&host, again);
             engine.cache = cache;
             engine.check(&id, again, &mut |step, state| send((step, state)));
         }));
@@ -245,7 +260,7 @@ impl Look {
     fn poll(&mut self) -> News {
         let mut forms = Vec::new();
         let mut done = false;
-        let (form, problem) = (&mut self.form, &mut self.problem);
+        let (form, problem, unread) = (&mut self.form, &mut self.problem, &mut self.unread);
         let ended = take(&mut self.form_work, |event| match event {
             FormEvent::Shown(shown) => {
                 *problem = None;
@@ -254,7 +269,8 @@ impl Look {
             }
             FormEvent::Done(Ok((last, broken))) => {
                 done = true;
-                *problem = broken;
+                *unread = matches!(broken, Some(Failure::Waiting(_)));
+                *problem = broken.filter(|_| !*unread);
                 forms.push(last.clone());
                 *form = Some(last);
             }
@@ -287,12 +303,17 @@ impl Look {
             });
         let check = done && self.waiting.is_empty() && std::mem::take(&mut self.recheck);
         let steps = &mut self.steps;
-        take(&mut self.check_work, |(step, state)| {
+        let checked = take(&mut self.check_work, |(step, state)| {
             if steps.len() <= step {
                 steps.resize(step + 1, StepState::Unknown);
             }
             steps[step] = state;
         });
+        let started = !matches!(steps.first(), None | Some(StepState::Skipped));
+        if checked && started && std::mem::take(&mut self.unread) {
+            // What the choices come from was started for the check.
+            self.waiting.push_back(Trigger::Shown);
+        }
         News { answer, check }
     }
 
@@ -322,6 +343,10 @@ pub(crate) struct Session {
     kinds: BTreeMap<String, Result<Vec<Kind>, String>>,
     kinds_work: BTreeMap<String, Option<KindsWork>>,
     looks: BTreeMap<String, Look>,
+    /// What the plugins say about targets that were not opened yet, by ID.
+    summaries: BTreeMap<String, Summary>,
+    summaries_work: Option<Work<(String, Summary)>>,
+    described: bool,
     preview: Preview,
     locale: String,
 }
@@ -355,6 +380,10 @@ impl Session {
                 self.kinds.insert(plugin.clone(), kinds);
             });
         }
+        let summaries = &mut self.summaries;
+        take(&mut self.summaries_work, |(id, summary)| {
+            summaries.insert(id, summary);
+        });
         take(&mut self.preview.work, |result| {
             self.preview.result = Some(result);
         });
@@ -387,12 +416,53 @@ impl Session {
         self.looks.entry(id.to_owned()).or_default()
     }
 
-    /// Asks for the form of a target the first time it is shown.
-    pub(crate) fn open(&mut self, id: &str, launcher: impl FnOnce() -> Launcher, ctx: &Context) {
+    /// Asks for the form of a target the first time it is shown, and again when a target that it
+    /// runs through was changed.
+    pub(crate) fn open(&mut self, id: &str, launcher: Launcher, ctx: &Context) {
         let look = self.look_mut(id);
-        if !look.asked {
-            look.ask(id, launcher(), Trigger::Shown, ctx);
+        let through = depends(&launcher.targets, id, false);
+        if !look.asked || !look.loading() && look.through != through {
+            look.recheck = true;
+            look.ask(id, launcher, Trigger::Shown, ctx);
         }
+    }
+
+    pub(crate) fn described(&self) -> bool {
+        self.described
+    }
+
+    /// Asks once what the plugins say about all targets. Nothing is run for it.
+    pub(crate) fn describe(&mut self, launcher: Launcher, ctx: &Context) {
+        self.described = true;
+        self.summaries_work = Some(Work::start(ctx, move |cancel, send| {
+            let host = launcher.host(cancel.clone());
+            let engine = launcher.engine(&host, false);
+            for target in &launcher.targets {
+                let id = &target.saved.id;
+                if let Some(summary) = engine.summary(id) {
+                    send((id.clone(), summary));
+                }
+            }
+        }));
+    }
+
+    /// What the plugin says about a target: with its form, or before it was opened.
+    pub(crate) fn summary(&self, id: &str) -> Option<&Summary> {
+        let form = self.looks.get(id).and_then(|look| look.form.as_ref());
+        form.map(|form| &form.summary)
+            .or_else(|| self.summaries.get(id))
+    }
+
+    /// Why no program can run in a target, as far as it is known.
+    pub(crate) fn unusable(&self, target: &Target) -> Option<String> {
+        if let Some(kind) = self.kind(target) {
+            return kind.unavailable.clone();
+        }
+        let failed = self.kinds.get(&target.saved.plugin);
+        let failed = failed.and_then(|kinds| kinds.as_ref().err());
+        failed
+            .cloned()
+            .or_else(|| self.plugins.problem(&target.saved))
     }
 
     /// The command of a configuration once it is known. It is asked for when `key` stopped

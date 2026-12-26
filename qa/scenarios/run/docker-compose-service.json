@@ -173,6 +173,7 @@
     {
       "expect": {
         "visible": "app: ready",
+        "hidden": "Unsaved changes",
         "timeout_ms": 20000
       }
     },

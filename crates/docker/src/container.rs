@@ -8,7 +8,7 @@ use crate::variables;
 use neruvik_plugin_sdk::fields::{self, Field};
 use neruvik_plugin_sdk::targets::{
     Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Exit, Form, FormRequest,
-    Kind, Launch, Outcome, PathPair, Probe, Provider, Summary, Target,
+    Kind, Launch, Outcome, PathPair, PlaceReply, PlaceRequest, Probe, Provider, Summary, Target,
 };
 use neruvik_plugin_sdk::{Panel, ui};
 use rust_i18n::t;
@@ -223,6 +223,19 @@ fn dependent_directory(request: &FormRequest) -> Option<String> {
     }
 }
 
+/// Where the list of containers comes from.
+fn container_note(target: &Target) -> String {
+    match &target.place.name {
+        None => text("docker.container.note", target),
+        Some(name) => t!(
+            "docker.container.note_at",
+            locale = &target.locale,
+            name = name
+        )
+        .into_owned(),
+    }
+}
+
 fn view(request: &FormRequest, probes: &mut Vec<Probe>) -> ui::View {
     let target = &request.target;
     let modes = [
@@ -237,7 +250,7 @@ fn view(request: &FormRequest, probes: &mut Vec<Probe>) -> ui::View {
     let directory = match mode(target) {
         Mode::Running => {
             let field = fields::select(CONTAINER, text("docker.container", target))
-                .description(text("docker.container.note", target))
+                .description(container_note(target))
                 .refresh();
             let args = ["ps", "--format", NAMES];
             let listed = list(target, CONTAINERS, &args, field, &[]);
@@ -269,20 +282,20 @@ fn view(request: &FormRequest, probes: &mut Vec<Probe>) -> ui::View {
     if let Some(value) = dependent_directory(request) {
         panel = panel.set(DIRECTORY, value);
     }
+    if client::loses_context(request) {
+        panel = panel.set(client::CONTEXT, "");
+    }
     panel.build()
 }
 
 fn summary(target: &Target) -> Summary {
-    let here = target.setting(client::THROUGH).is_empty() && !client::is_remote(target);
     match mode(target) {
         Mode::Running => Summary {
-            title: text(
-                if here {
-                    "docker.summary.running"
-                } else {
-                    "docker.summary.elsewhere"
-                },
+            title: common::title(
                 target,
+                "docker.summary.running",
+                "docker.summary.at",
+                "docker.summary.elsewhere",
             ),
             variant: String::new(),
             step: text("docker.step.running", target),
@@ -512,6 +525,10 @@ impl Provider for Docker {
                 offer: None,
             },
         }
+    }
+
+    fn place(&self, request: &PlaceRequest) -> PlaceReply {
+        common::place(request, problem(&request.target, DIRECTORY))
     }
 
     fn command(&self, request: &CommandRequest) -> CommandReply {

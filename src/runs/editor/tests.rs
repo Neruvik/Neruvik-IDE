@@ -204,6 +204,7 @@ fn each_value_is_kept_where_its_field_says() -> io::Result<()> {
     again.open_run_editor();
     let editor = again.run_editor.as_mut().unwrap();
     editor.act(Action::DeleteTarget("t1".into()));
+    editor.act(Action::Remove(true));
     save(&mut again, &harness.ctx).unwrap();
     assert!(secrets.read(&root, "t1", "password").is_err());
     let config = fs::read_to_string(root.join(CONFIG))?;
@@ -266,8 +267,8 @@ fn a_new_target_starts_with_the_values_and_paths_of_its_plugin() -> io::Result<(
         target: target.into(),
         origin: origin.into(),
     };
-    editor.adopt_paths(&id, vec![pair("/app", "mount")]);
-    editor.adopt_paths("t1", vec![pair("/app", "mount")]);
+    editor.adopt_paths(&id, String::new(), Some(vec![pair("/app", "mount")]));
+    editor.adopt_paths("t1", String::new(), Some(vec![pair("/app", "mount")]));
     let target = editor.target(&id).unwrap();
     assert_eq!(target.local.values["host"], "first.example");
     assert_eq!(target.saved.paths, [pair("/app", "mount")]);
@@ -278,10 +279,22 @@ fn a_new_target_starts_with_the_values_and_paths_of_its_plugin() -> io::Result<(
 
     // What was removed stays away until the plugin finds something else.
     editor.target_mut(&id).unwrap().saved.paths.clear();
-    editor.adopt_paths(&id, vec![pair("/app", "mount")]);
+    editor.adopt_paths(&id, String::new(), Some(vec![pair("/app", "mount")]));
     assert_eq!(editor.target(&id).unwrap().saved.paths, []);
+
+    // The way to the place is lost: the pairs are still right, but not those of another place.
+    let paths = |editor: &Editor| editor.target(&id).unwrap().saved.paths.clone();
+    editor.adopt_paths(&id, "here".into(), Some(vec![pair("/srv", "mount")]));
+    editor.adopt_paths(&id, "here".into(), Some(vec![]));
+    assert_eq!(paths(editor), [pair("/srv", "mount")]);
+    editor.adopt_paths(&id, "there".into(), Some(vec![]));
+    assert_eq!(paths(editor), []);
+    editor.adopt_paths(&id, "there".into(), Some(vec![pair("/srv", "mount")]));
+    assert_eq!(paths(editor), [pair("/srv", "mount")]);
+
+    editor.adopt_paths(&id, String::new(), Some(vec![pair("/app", "mount")]));
     editor.target_mut(&id).unwrap().saved.paths = vec![pair("/own", "")];
-    editor.adopt_paths(&id, vec![pair("/srv", "mount")]);
+    editor.adopt_paths(&id, String::new(), Some(vec![pair("/srv", "mount")]));
     assert_eq!(editor.target(&id).unwrap().saved.paths, [pair("/own", "")]);
     Ok(())
 }
@@ -537,16 +550,145 @@ fn a_target_runs_through_any_that_does_not_lead_back_to_it() -> io::Result<()> {
     let view = form.view.unwrap();
     let offered = |editor: &Editor, id: &str| -> Vec<String> {
         let offered = editor.offered(id, &view).into_iter();
-        offered.map(|(id, _)| id).collect()
+        offered.map(|target| target.id).collect()
     };
     let editor = harness.editor();
     assert_eq!(offered(editor, "b"), ["", "d"]);
     assert_eq!(offered(editor, "a"), ["", "b", "d"]);
     assert_eq!(offered(editor, "c"), ["", "a", "b", "d"]);
-    let first = editor.offered("a", &view)[1].1.clone();
+    let first = editor.offered("a", &view)[1].label.clone();
     assert_eq!(first, "b · Box");
     // A circle that is there already is shown as it is.
     editor.set("b", "through", "a".into());
     assert_eq!(offered(editor, "b"), ["", "a", "d"]);
+    Ok(())
+}
+
+#[test]
+fn a_target_that_cannot_run_anything_is_offered_with_the_reason() -> io::Result<()> {
+    let target = |id: &str, kind: &str, through: &str| {
+        serde_json::json!({"id": id, "name": id, "plugin": "acme.places", "kind": kind,
+            "kind_name": "Box", "settings": {"through": through}})
+    };
+    let mut targets = vec![target("own", "box", ""), target("away", "off", "")];
+    targets.push(target("behind", "box", "away"));
+    // One after another, up to the limit.
+    targets.push(target("n1", "box", ""));
+    targets.extend((2..=8).map(|n| target(&format!("n{n}"), "box", &format!("n{}", n - 1))));
+    let config = serde_json::json!({"run_targets": targets});
+    let mut harness = Harness::new(&config.to_string())?;
+    let kind = |id: &str, unavailable: Option<String>| Kind {
+        id: id.into(),
+        name: "Box".into(),
+        through_field: Some("through".into()),
+        unavailable,
+        ..Kind::default()
+    };
+    let kinds = vec![
+        kind("box", None),
+        kind("off", Some("Elsewhere only".into())),
+    ];
+    let editor = harness.editor();
+    editor.session.know("acme.places", kinds);
+    let input = serde_json::json!({"type": "target"});
+    let form = fields(
+        &vec![field("through", &input)].into(),
+        &serde_json::json!({}),
+    );
+    let view = form.view.unwrap();
+    let refused = |id: &str, other: &str| {
+        let offered = editor.offered(id, &view);
+        offered
+            .into_iter()
+            .find(|target| target.id == other)
+            .unwrap()
+            .refused
+    };
+    assert_eq!(refused("own", ""), None);
+    assert_eq!(refused("own", "away").as_deref(), Some("Elsewhere only"));
+    assert_eq!(refused("own", "behind").as_deref(), Some("Elsewhere only"));
+    assert_eq!(refused("behind", "away"), None, "it is chosen");
+    assert_eq!(refused("own", "n7"), None);
+    assert!(refused("own", "n8").is_some());
+    Ok(())
+}
+
+#[test]
+fn a_target_that_others_use_is_deleted_only_after_a_question() -> io::Result<()> {
+    let target = |id: &str, name: &str, plugin: &str, settings: &serde_json::Value| {
+        serde_json::json!({"id": id, "name": name, "plugin": plugin, "kind": "box",
+            "kind_name": "Box", "settings": settings})
+    };
+    let json = serde_json::json!({
+        "run_configurations": [
+            {"name": "Tests", "program": "php", "target": "b1"},
+            {"name": "Lint", "program": "php"},
+        ],
+        "run_targets": [
+            target("b1", "build", "acme.places", &serde_json::json!({})),
+            target("c1", "php", "acme.places", &serde_json::json!({"through": "b1"})),
+            // Nobody says which setting of this one names a target.
+            target("d1", "old", "acme.gone", &serde_json::json!({"by": "b1"})),
+        ],
+    });
+    let mut harness = Harness::new(&json.to_string())?;
+    let kind = Kind {
+        id: "box".into(),
+        name: "Box".into(),
+        through_field: Some("through".into()),
+        ..Kind::default()
+    };
+    let editor = harness.editor();
+    editor.session.know("acme.places", vec![kind]);
+    assert_eq!(editor.users("b1"), (vec!["php", "old"], vec!["Tests"]));
+    editor.target_mut("b1").unwrap().saved.name = "renamed".into();
+    assert_eq!(editor.users("b1"), (vec!["php", "old"], vec!["Tests"]));
+
+    editor.act(Action::DeleteTarget("b1".into()));
+    assert_eq!(editor.removing.as_deref(), Some("b1"));
+    editor.act(Action::Remove(false));
+    assert!(editor.removing.is_none() && editor.target("b1").is_some());
+    editor.act(Action::DeleteTarget("b1".into()));
+    editor.act(Action::Remove(true));
+    assert!(editor.target("b1").is_none());
+    // What used it still names it, and nothing runs somewhere else instead.
+    assert_eq!(editor.drafts[0].target.as_deref(), Some("b1"));
+    assert_eq!(editor.target("c1").unwrap().saved.settings["through"], "b1");
+    // Nothing uses this one.
+    editor.act(Action::DeleteTarget("c1".into()));
+    assert!(editor.removing.is_none() && editor.target("c1").is_none());
+    Ok(())
+}
+
+#[test]
+fn pairs_of_a_place_that_could_not_be_looked_at_change_nothing_when_it_is_back() -> io::Result<()> {
+    let mut harness = Harness::new(ONE)?;
+    let editor = harness.editor();
+    let pair = PathPair {
+        project: ".".into(),
+        target: "/app".into(),
+        origin: "mount".into(),
+    };
+    let found = || Some(vec![pair.clone()]);
+    // The host did not answer when the target was opened, and does now.
+    editor.adopt_paths("t1", "here".into(), None);
+    editor.adopt_paths("t1", "here".into(), found());
+    assert!(!editor.dirty(), "it was only looked at");
+    editor.adopt_paths("t1", "here".into(), None);
+    editor.adopt_paths("t1", "here".into(), found());
+    assert!(!editor.dirty());
+    // Other settings bring their pairs, also when the place answers only later.
+    editor.adopt_paths("t1", "there".into(), None);
+    editor.adopt_paths("t1", "there".into(), found());
+    assert_eq!(editor.target("t1").unwrap().saved.paths, found().unwrap());
+    editor.adopt_paths("t1", "elsewhere".into(), None);
+    assert_eq!(editor.target("t1").unwrap().saved.paths, []);
+
+    // A target without a mount was looked at: another container brings its pair.
+    let mut harness = Harness::new(ONE)?;
+    let editor = harness.editor();
+    editor.adopt_paths("t1", "one".into(), Some(vec![]));
+    editor.adopt_paths("t1", "two".into(), found());
+    assert_eq!(editor.target("t1").unwrap().saved.paths, [pair]);
     Ok(())
 }
