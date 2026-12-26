@@ -36,8 +36,6 @@ const NEW: &str = "new";
 const HOME: &str = "/app";
 /// How many containers or networks a list shows.
 const MOST: usize = 200;
-/// How long `docker stop` waits before it kills, in seconds.
-const GRACE: &str = "3";
 
 const CONTAINERS: &str = "containers";
 const NETWORKS: &str = "networks";
@@ -520,29 +518,15 @@ fn launch(request: &CommandRequest, directory: &str) -> Launch {
         .chain(request.args.iter().cloned())
         .collect();
     let (stop, cleanup) = if new {
-        // The engine can still make the container for a client that is gone. No command waits for
-        // that, but this one ends by itself after two seconds. A container that is kept is never
-        // removed here, also when it could not be stopped.
-        let filter = format!("container={name}");
-        let wait = docker(target).args(["events", "--until", "-2s", "--filter", &filter]);
-        let removal = docker(target).args(["rm", "-f", "-v", &name]);
-        let stop = docker(target).args(["stop", "-t", GRACE, &name]);
-        (
-            stop,
-            if remove {
-                vec![wait, removal]
-            } else {
-                Vec::new()
-            },
-        )
+        process::new_container(&docker(target), &name, remove)
     } else {
         let cleanup = process::cleanup(exec(target), run);
-        (process::stop(exec(target), run), vec![cleanup])
+        (vec![process::stop(exec(target), run)], vec![cleanup])
     };
     Launch {
         command,
         display,
-        stop: vec![stop],
+        stop,
         cleanup,
         exits: exits(request),
     }

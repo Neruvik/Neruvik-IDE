@@ -43,6 +43,42 @@ pub fn cleanup(exec: Command, run: &str) -> Command {
     end(exec, run, "0")
 }
 
+/// How long `docker stop` waits before it kills, in seconds.
+const GRACE: &str = "3";
+/// How long a cleanup waits each time for a container that the engine still makes, in seconds.
+/// A command that ends a program has eight.
+const LATE: [&str; 2] = ["-3s", "-6s"];
+
+/// The commands that stop and clean up a new container of one run, named `name`, with `docker`
+/// being the command with its context.
+///
+/// A busy engine can make the container for a client that is gone already, seconds later, and
+/// `docker stop` succeeds for one that was made and not started yet. So a stop first asks for the
+/// processes of the container, which fails unless it runs, and the cleanup waits and removes, then
+/// waits longer and removes again. No command of Docker ends as soon as a container appears: each
+/// wait takes its time. A container that is kept is never removed, also when it could not be
+/// stopped.
+#[must_use]
+pub fn new_container(docker: &Command, name: &str, remove: bool) -> (Vec<Command>, Vec<Command>) {
+    let stop = docker.clone().args(["stop", "-t", GRACE, name]);
+    if !remove {
+        return (vec![stop], Vec::new());
+    }
+    let filter = format!("container={name}");
+    let wait = |time| {
+        docker
+            .clone()
+            .args(["events", "--until", time, "--filter", &filter])
+    };
+    let removal = docker.clone().args(["rm", "-f", "-v", name]);
+    let cleanup = LATE
+        .into_iter()
+        .flat_map(|time| [wait(time), removal.clone()])
+        .collect();
+    let running = docker.clone().args(["top", name]);
+    (vec![running, stop], cleanup)
+}
+
 const NO_PROC: i32 = 70;
 const NO_DIRECTORY: i32 = 71;
 

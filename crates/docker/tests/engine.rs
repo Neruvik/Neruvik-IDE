@@ -43,6 +43,25 @@ impl Here {
         local
     }
 
+    /// Whether a command that ends a program does it before the deadline that Neruvik gives it.
+    fn ends(self, command: &Command) -> bool {
+        let mut child = self.local(command);
+        let child = child.stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = child.spawn().expect("the docker command");
+        let end = Instant::now() + Duration::from_secs(8);
+        loop {
+            if let Some(status) = child.try_wait().expect("a status") {
+                return status.success();
+            }
+            if Instant::now() > end {
+                let _ = child.kill();
+                child.wait().expect("it ended");
+                return false;
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+    }
+
     fn outcome(self, command: &Command) -> Outcome {
         match self.local(command).output() {
             Ok(output) => Outcome::Exited {
@@ -210,7 +229,8 @@ fn request(target: &Target, program: &[&str]) -> CommandRequest {
 }
 
 fn until(what: &str, mut reached: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(15);
+    // Longer than a loaded engine takes; a wait ends as soon as it is reached.
+    let end = Instant::now() + Duration::from_secs(60);
     while !reached() {
         assert!(Instant::now() < end, "{what}");
         thread::sleep(Duration::from_millis(50));
@@ -235,16 +255,29 @@ impl Run {
     }
 
     /// False when the program may still be running.
-    fn stop(mut self) -> bool {
+    fn stop(self) -> bool {
+        self.stop_and_then(|| ())
+    }
+
+    /// The same, with something that happens after the cleanup has removed for the first time.
+    fn stop_and_then(mut self, late: impl FnOnce()) -> bool {
         // Every command runs, also after one that failed.
         let all = |commands: &[Command]| {
-            let ended = |command: &&Command| HERE.outcome(command).output().is_some();
+            let ended = |command: &&Command| HERE.ends(command);
             commands.iter().filter(ended).count() == commands.len()
         };
         let stopped = all(&self.launch.stop);
         let _ = self.client.kill();
         self.client.wait().expect("the client ended");
-        stopped || !self.launch.cleanup.is_empty() && all(&self.launch.cleanup)
+        if stopped || self.launch.cleanup.is_empty() {
+            return stopped;
+        }
+        let mut commands = self.launch.cleanup.iter();
+        let first = commands.position(|command| command.args.iter().any(|arg| arg == "rm"));
+        let (first, rest) = self.launch.cleanup.split_at(first.map_or(0, |at| at + 1));
+        let first = all(first);
+        late();
+        all(rest) && first
     }
 }
 
@@ -358,13 +391,53 @@ fn a_stop_while_the_program_starts_leaves_nothing() {
             });
         }
     });
-    // Longer than an engine takes to start what a client that is gone asked for.
-    thread::sleep(Duration::from_secs(1));
+    // Later than any cleanup, which waits for what a busy engine still makes.
+    thread::sleep(Duration::from_secs(10));
     assert_eq!(container.sleeping("4004"), 0);
     let all = must(&["ps", "-a", "--format", "{{.Names}} {{.Status}}"]);
     for name in names.into_inner().expect("a list") {
         assert!(!all.contains(&name), "{name} is left: {all}");
     }
+}
+
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_container_that_is_made_but_not_started_or_made_late_is_removed() {
+    need(ALPINE);
+    let project = tempfile::tempdir().expect("a project");
+    let settings = [(MODE, "new"), (IMAGE, ALPINE), (DIRECTORY, "/app")];
+    let target = target(&settings, Some(project.path()));
+    // What the engine does for a client that is gone: before the stop, and after the cleanup has
+    // already looked once.
+    thread::scope(|scope| {
+        for late in [false, true] {
+            let target = &target;
+            scope.spawn(move || {
+                let launch = HERE.launch(request(target, &["true"])).expect("a command");
+                let name = launch.command.args.iter();
+                let name = name.skip_while(|arg| *arg != "--name").nth(1);
+                let made = Container(name.expect("a name").clone());
+                let create = || {
+                    must(&["create", "--pull=never", "--name", &made.0, ALPINE]);
+                };
+                let waiting = Command::new("docker").args(["events"]);
+                let client = HERE.local(&waiting).stdout(Stdio::null()).spawn();
+                let run = Run {
+                    client: client.expect("a client"),
+                    launch,
+                };
+                let ended = if late {
+                    run.stop_and_then(create)
+                } else {
+                    create();
+                    run.stop()
+                };
+                assert!(ended, "late: {late}");
+                let left = docker(&["inspect", &made.0]).status.success();
+                assert!(!left, "late: {late}: it is left");
+            });
+        }
+    });
 }
 
 /// A network that is removed at the end.

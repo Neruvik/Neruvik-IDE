@@ -464,7 +464,12 @@ is chosen.
   environment, has its own session and lost its parent, or one that the user of the
   run may not signal.
 - A **new container** gets `docker run --init` with the name `neruvik-<run>` and,
-  unless it is turned off, `--rm`. It is ended with `docker stop`. The project is
+  unless it is turned off, `--rm`. It is ended with `docker stop`. A busy engine can
+  make the container after its client is gone, and `docker stop` succeeds for one
+  that has not started. So a stop first runs `docker top`, which fails then, and the
+  cleanup waits and removes the container, then waits longer and removes it again,
+  about ten seconds in all. A container that the engine makes still later stays,
+  never started. The project is
   mounted with `--mount`, which fails when there is no such directory, where `-v`
   would make an empty one. With an engine on another computer nothing is mounted.
   The entry point of the image stays in effect.
