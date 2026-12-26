@@ -1,8 +1,9 @@
 //! The plugin `neruvik.docker`: a container that is running, or a new one for each run.
 
 use crate::client::{self, LINES, docker};
+use crate::common::{self, text};
 use crate::paths::{self, Mount};
-use crate::process::{self, Lack};
+use crate::process;
 use crate::variables;
 use neruvik_plugin_sdk::fields::{self, Field};
 use neruvik_plugin_sdk::targets::{
@@ -25,8 +26,7 @@ pub const CONTAINER: &str = "container";
 pub const IMAGE: &str = "image";
 pub const NETWORK: &str = "network";
 pub const REMOVE: &str = "remove";
-pub const USER: &str = "user";
-pub const DIRECTORY: &str = "directory";
+pub use crate::common::{DIRECTORY, USER};
 
 /// The values of [`MODE`].
 const RUNNING: &str = "running";
@@ -75,10 +75,6 @@ fn mode(target: &Target) -> Mode {
     } else {
         Mode::Running
     }
-}
-
-fn text(key: &str, target: &Target) -> String {
-    t!(key, locale = &target.locale).into_owned()
 }
 
 /// Why the value of a field cannot be used. Checked before every command, because the settings can
@@ -360,33 +356,10 @@ fn verify(target: &Target, directory: &str) -> Result<String, Unready> {
         let command = process::ready(exec(target), directory);
         return Err(Unready::Probes(vec![Probe::new(READY, command)]));
     };
-    Err(Unready::Failed(match process::lack(outcome) {
-        None => return Ok(detail),
-        Some(Lack::Shell) => t!("docker.error.shell", locale = locale, name = name).into_owned(),
-        Some(Lack::Directory) => t!(
-            "docker.error.missing_directory",
-            locale = locale,
-            directory = directory
-        )
-        .into_owned(),
-        Some(Lack::User) => {
-            let user = target.setting(USER);
-            t!("docker.error.user", locale = locale, user = user).into_owned()
-        }
-        Some(Lack::Other) => {
-            let reason = match outcome {
-                Outcome::Exited { stderr, .. } => client::reason(stderr),
-                _ => client::refusal(outcome, locale).unwrap_or_default(),
-            };
-            t!(
-                "docker.error.exec",
-                locale = locale,
-                name = name,
-                reason = reason
-            )
-            .into_owned()
-        }
-    }))
+    match common::unready(outcome, name, directory, target) {
+        None => Ok(detail),
+        Some(message) => Err(Unready::Failed(message)),
+    }
 }
 
 enum Unready {
@@ -394,32 +367,15 @@ enum Unready {
     Failed(String),
 }
 
-/// Where a program starts in a container. The directory of the target is that of the project
-/// itself, and what is below follows the pairs of paths. Empty is the container's own directory.
+/// Where a program starts in a container. A new one has the project at the directory of the
+/// target.
 fn directory(request: &CommandRequest) -> Result<String, String> {
     let target = &request.target;
-    let own = target.setting(DIRECTORY);
-    let path = match &request.directory {
-        Directory::Any => return Ok(String::new()),
-        Directory::Absolute(path) => return Ok(path.clone()),
-        Directory::Project(path) => paths::plain(path),
-    };
-    if mode(target) == Mode::New {
-        return Ok(paths::join(own, path));
-    }
-    if path == "." && !own.is_empty() {
-        return Ok(own.to_owned());
-    }
-    if let Some(mapped) = paths::map(&request.paths, path) {
-        return Ok(mapped);
-    }
-    match (path, own) {
-        (".", _) => Ok(String::new()),
-        (_, "") => {
-            let locale = &target.locale;
-            Err(t!("docker.error.unmapped", locale = locale, path = path).into_owned())
+    match &request.directory {
+        Directory::Project(path) if mode(target) == Mode::New => {
+            Ok(paths::join(target.setting(DIRECTORY), paths::plain(path)))
         }
-        (path, own) => Ok(paths::join(own, path)),
+        _ => common::mapped_directory(request),
     }
 }
 
@@ -461,26 +417,14 @@ fn options(target: &Target, directory: &str) -> Vec<String> {
 
 /// What the exit codes that Docker shares with programs mean.
 fn exits(request: &CommandRequest) -> Vec<Exit> {
-    let locale = &request.target.locale;
-    let program = &request.program[..request.program.floor_char_boundary(200)];
-    let mut exits = vec![
-        (
-            126,
-            t!("docker.exit.not_run", locale = locale, program = program),
-        ),
-        (
-            127,
-            t!("docker.exit.not_found", locale = locale, program = program),
-        ),
-    ];
+    let mut exits = common::exec_exits(request);
     if mode(&request.target) == Mode::New {
-        exits.push((125, t!("docker.exit.engine", locale = locale)));
+        exits.push(Exit {
+            code: 125,
+            message: text("docker.exit.engine", &request.target),
+        });
     }
-    let exit = |(code, message): (i32, std::borrow::Cow<'_, str>)| Exit {
-        code,
-        message: message.into_owned(),
-    };
-    exits.into_iter().map(exit).collect()
+    exits
 }
 
 fn launch(request: &CommandRequest, directory: &str) -> Launch {

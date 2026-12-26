@@ -97,7 +97,7 @@ jobs:
         shell: bash
         run: |
           cp target/release/neruvik.exe target/release/neruvik-elastic.exe target/release/neruvik-http-script.exe target/windows-release/
-          for worker in neruvik-framework neruvik-watch neruvik-docker neruvik-http-client neruvik-sqlite neruvik-postgres neruvik-mysql; do
+          for worker in neruvik-framework neruvik-watch neruvik-docker neruvik-docker-compose neruvik-http-client neruvik-sqlite neruvik-postgres neruvik-mysql; do
             cp "target/release/$worker.exe" target/windows-release/
           done
           sh scripts/stage-elastic-plugin.sh target/windows-release

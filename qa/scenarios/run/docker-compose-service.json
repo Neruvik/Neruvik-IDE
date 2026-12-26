@@ -1,0 +1,208 @@
+{
+  "name": "A Compose service is checked, shows its command, runs and stops",
+  "feature": "run.docker-compose",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"docker1\", \"name\": \"app\", \"plugin\": \"neruvik.docker-compose\", \"kind\": \"compose\", \"kind_name\": \"Docker Compose\", \"settings\": {\"service\": \"app\", \"user\": \"www-data\", \"directory\": \"/app\"}}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "notes": "The stand-in fails for a command that no reply fits, so a Stop without the command that ends the program in the service shows that it may still be running.",
+  "commands": {
+    "docker": [
+      {
+        "args": [
+          "context",
+          "ls"
+        ],
+        "stdout": [
+          {
+            "Name": "default",
+            "Current": true,
+            "DockerEndpoint": "unix:///var/run/docker.sock"
+          }
+        ]
+      },
+      {
+        "args": [
+          "compose",
+          "version"
+        ],
+        "stdout": "Docker Compose version v5.0.0\n"
+      },
+      {
+        "args": [
+          "version"
+        ],
+        "stdout": {
+          "Client": {
+            "Version": "29.0.0"
+          },
+          "Server": {
+            "Version": "29.0.0"
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--services"
+        ],
+        "stdout": "app\ndb\n"
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--format",
+          "json"
+        ],
+        "stdout": {
+          "name": "shop",
+          "services": {
+            "app": {
+              "working_dir": "/app",
+              "volumes": [
+                {
+                  "type": "bind",
+                  "source": "${PROJECT}",
+                  "target": "/app"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--variables"
+        ],
+        "stdout": "NAME REQUIRED DEFAULT\n"
+      },
+      {
+        "args": [
+          "compose",
+          "ps",
+          "app"
+        ],
+        "stdout": {
+          "ID": "c0ffee",
+          "State": "running",
+          "Labels": "com.docker.compose.oneoff=False"
+        }
+      },
+      {
+        "args": [
+          "inspect",
+          "c0ffee"
+        ],
+        "stdout": {
+          "id": "feedface",
+          "name": "/shop-app-1",
+          "status": "running",
+          "directory": "/app",
+          "number": "1",
+          "mounts": [
+            {
+              "Type": "bind",
+              "Source": "${PROJECT}",
+              "Destination": "/app"
+            }
+          ]
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "--index",
+          "1",
+          "-u",
+          "www-data",
+          "app",
+          "php",
+          "vendor/bin/phpunit"
+        ],
+        "stdout": "Waiting in the service\n",
+        "waits_for": "stopped"
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "--index",
+          "1",
+          "-u",
+          "www-data",
+          "app",
+          "sh",
+          "-c",
+          "sh",
+          "/app"
+        ]
+      },
+      {
+        "args": [
+          "exec",
+          "-u",
+          "www-data",
+          "feedface",
+          "sh",
+          "-c",
+          "sh",
+          "1"
+        ],
+        "marks": "stopped"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "PHPUnit"
+    },
+    {
+      "click": "Edit Configurations…"
+    },
+    {
+      "click": "app (Docker Compose)"
+    },
+    {
+      "expect": {
+        "visible": "app: ready",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "PHPUnit (app)"
+    },
+    {
+      "expect": {
+        "visible": "docker compose exec -T -u www-data -e APP_ENV app php vendor/bin/phpunit --testdox",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Run"
+    },
+    {
+      "expect": {
+        "visible": "Waiting in the service",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Stop"
+    },
+    {
+      "expect": {
+        "visible": "Stopped.",
+        "hidden": "› The program could not be stopped in its target. It may still be running there.",
+        "timeout_ms": 20000
+      }
+    }
+  ]
+}

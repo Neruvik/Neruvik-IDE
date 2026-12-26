@@ -51,9 +51,20 @@ fn is_own(name: &str) -> bool {
 /// client takes the values from its own environment. A variable that the client would obey itself
 /// is the exception: its value is an argument.
 #[must_use]
-pub fn pass(mut command: Command, variables: &BTreeMap<String, String>) -> Command {
+pub fn pass(command: Command, variables: &BTreeMap<String, String>) -> Command {
+    pass_but(command, variables, &[])
+}
+
+/// The same, where `read` names more variables that the client would take for itself, such as
+/// those that a Compose file interpolates.
+#[must_use]
+pub fn pass_but(
+    mut command: Command,
+    variables: &BTreeMap<String, String>,
+    read: &[String],
+) -> Command {
     for (name, value) in variables {
-        command = if is_own(name) {
+        command = if is_own(name) || read.contains(name) {
             command.args(["-e".to_owned(), format!("{name}={value}")])
         } else {
             command.args(["-e", name]).variable(name, value)

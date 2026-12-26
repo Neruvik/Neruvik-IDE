@@ -1,0 +1,205 @@
+{
+  "name": "A new Compose target lists the services and finds the directory and the paths",
+  "feature": "run.docker-compose",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\"}], \"run_targets\": []}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "commands": {
+    "docker": [
+      {
+        "args": [
+          "context",
+          "ls"
+        ],
+        "stdout": [
+          {
+            "Name": "default",
+            "Current": true,
+            "DockerEndpoint": "unix:///var/run/docker.sock"
+          }
+        ]
+      },
+      {
+        "args": [
+          "compose",
+          "version"
+        ],
+        "stdout": "Docker Compose version v5.0.0\n"
+      },
+      {
+        "args": [
+          "version"
+        ],
+        "stdout": {
+          "Client": {
+            "Version": "29.0.0"
+          },
+          "Server": {
+            "Version": "29.0.0"
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--services"
+        ],
+        "stdout": "app\ndb\n"
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--format",
+          "json"
+        ],
+        "stdout": {
+          "name": "shop",
+          "services": {
+            "app": {
+              "working_dir": "/app",
+              "volumes": [
+                {
+                  "type": "bind",
+                  "source": "${PROJECT}",
+                  "target": "/app"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "ps",
+          "app"
+        ],
+        "stdout": {
+          "ID": "c0ffee",
+          "State": "running",
+          "Labels": "com.docker.compose.oneoff=False"
+        }
+      },
+      {
+        "args": [
+          "inspect",
+          "c0ffee"
+        ],
+        "stdout": {
+          "id": "feedface",
+          "name": "/shop-app-1",
+          "status": "running",
+          "directory": "/app",
+          "number": "1",
+          "mounts": [
+            {
+              "Type": "bind",
+              "Source": "${PROJECT}",
+              "Destination": "/app"
+            }
+          ]
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "ps",
+          "db"
+        ],
+        "stdout": ""
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "app",
+          "sh",
+          "-c",
+          "sh",
+          "/app"
+        ]
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--variables"
+        ],
+        "stdout": "NAME REQUIRED DEFAULT\n"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "PHPUnit"
+    },
+    {
+      "click": "Edit Configurations…"
+    },
+    {
+      "click": "New run target"
+    },
+    {
+      "click": "Add Docker Compose"
+    },
+    {
+      "expect": {
+        "visible": "Choose a service.",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Service"
+    },
+    {
+      "click": "app"
+    },
+    {
+      "expect": {
+        "values": {
+          "Service": "app",
+          "Directory": "/app",
+          "Docker context": "Current"
+        },
+        "timeout_ms": 20000,
+        "visible": "Edit the path /app"
+      }
+    },
+    {
+      "expect": {
+        "visible": "from a volume of the service",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Check connection"
+    },
+    {
+      "expect": {
+        "visible": "Docker Compose: ready",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "PHPUnit (local)"
+    },
+    {
+      "click": "Local"
+    },
+    {
+      "click": "Docker Compose · Docker Compose"
+    },
+    {
+      "expect": {
+        "visible": "docker compose exec -T -e APP_ENV app php vendor/bin/phpunit --testdox",
+        "timeout_ms": 20000
+      }
+    }
+  ]
+}

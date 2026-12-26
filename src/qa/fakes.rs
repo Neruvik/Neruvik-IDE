@@ -59,7 +59,10 @@ pub struct CommandReply {
     stderr: String,
     #[serde(default)]
     code: u8,
-    /// Leaves a mark for `waits_for`.
+    /// Used only once another run has left this mark.
+    #[serde(default)]
+    after: Option<String>,
+    /// Leaves a mark for `waits_for` and `after`.
     #[serde(default)]
     marks: Option<String>,
     /// After its output it goes on until another run leaves this mark.
@@ -342,6 +345,9 @@ fn write_command(script: &Path, replies: &[CommandReply], root: &Path) -> io::Re
         fs::write(part("stdout"), stdout)?;
         fs::write(part("stderr"), &reply.stderr)?;
         fs::write(part("code"), reply.code.to_string())?;
+        if let Some(mark) = &reply.after {
+            fs::write(part("after"), mark)?;
+        }
         if let Some(mark) = &reply.marks {
             fs::write(part("marks"), mark)?;
         }

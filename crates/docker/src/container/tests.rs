@@ -109,6 +109,7 @@ fn request(settings: &[(&str, &str)]) -> CommandRequest {
         directory: Directory::Project(".".into()),
         variables: BTreeMap::from([("APP_ENV".into(), "secret value".into())]),
         paths: Vec::new(),
+        preview: false,
     }
 }
 
@@ -562,13 +563,15 @@ fn every_text_is_there_in_both_languages() {
         .lines()
         .filter_map(|line| {
             line.strip_suffix(':')
-                .filter(|key| key.starts_with("docker."))
+                .filter(|key| key.starts_with("docker.") || key.starts_with("compose."))
         })
         .collect();
     assert!(keys.len() > 40);
     let code = [
         include_str!("../container.rs"),
         include_str!("../client.rs"),
+        include_str!("../common.rs"),
+        include_str!("../compose.rs"),
     ]
     .concat();
     for key in keys {

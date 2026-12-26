@@ -45,7 +45,9 @@ fn command(dir: &Path) -> io::Result<ExitCode> {
             break;
         };
         let mut rest = given.iter();
-        if !wanted.lines().all(|word| rest.any(|arg| arg == word)) {
+        let early = fs::read_to_string(part("after"))
+            .is_ok_and(|mark| !dir.join(mark + ".mark").exists());
+        if early || !wanted.lines().all(|word| rest.any(|arg| arg == word)) {
             continue;
         }
         let mut output = io::stdout().lock();
