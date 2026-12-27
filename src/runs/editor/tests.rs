@@ -788,3 +788,31 @@ fn another_plugin_of_a_target_gets_nothing_that_was_entered_for_the_first() -> i
     assert_eq!(secret.as_deref(), Some("hunter2"));
     Ok(())
 }
+
+#[test]
+fn an_edited_pair_is_the_one_that_was_opened_wherever_it_is_now() -> io::Result<()> {
+    let mut harness = Harness::new(ONE)?;
+    let pair = |project: &str, target: &str, origin: &str| PathPair {
+        project: project.into(),
+        target: target.into(),
+        origin: origin.into(),
+    };
+    let editor = harness.editor();
+    let found = pair(".", "/app", "mount");
+    let own = pair("web", "/srv/www", "");
+    editor.targets[0].saved.paths = vec![found.clone(), own.clone()];
+    // The form comes while the second one is being edited, and moves it.
+    editor.replace_paths("t1", vec![found.clone()]);
+    assert_eq!(editor.targets[0].saved.paths, [own.clone(), found.clone()]);
+    let new = pair("web", "/srv/web", "");
+    editor.write_pair("t1", Some(&own), new.clone());
+    assert_eq!(editor.targets[0].saved.paths, [new.clone(), found]);
+    // The one that was opened can be gone.
+    editor.replace_paths("t1", vec![]);
+    editor.write_pair("t1", Some(&own), pair("api", "/api", ""));
+    assert_eq!(
+        editor.targets[0].saved.paths,
+        [new, pair("api", "/api", "")]
+    );
+    Ok(())
+}

@@ -29,8 +29,9 @@ pub(crate) enum Page {
 
 /// A pair of paths being typed.
 pub(super) struct PathDraft {
-    /// The pair that it replaces.
-    pub index: Option<usize>,
+    /// The pair that it replaces. A place in the list would not do: the plugin can find other
+    /// pairs meanwhile, which moves the others.
+    pub old: Option<PathPair>,
     pub project: String,
     pub target: String,
     /// Why it was not taken.
@@ -642,6 +643,23 @@ impl Editor {
                     own.push(pair);
                 }
             }
+        }
+    }
+
+    /// Puts a pair that the person wrote in the place of the one that was opened, wherever that is
+    /// now, or adds it.
+    pub(super) fn write_pair(&mut self, id: &str, old: Option<&PathPair>, pair: PathPair) {
+        let Some(target) = self.target_mut(id) else {
+            return;
+        };
+        let pairs = &mut target.saved.paths;
+        // What a plugin found for the same directory does not count any more.
+        pairs.retain(|other| {
+            other.origin.is_empty() || Some(other) == old || !same_directory(&pair, other)
+        });
+        match pairs.iter_mut().find(|known| Some(&**known) == old) {
+            Some(known) => *known = pair,
+            None => pairs.push(pair),
         }
     }
 

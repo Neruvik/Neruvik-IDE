@@ -9,7 +9,7 @@ use crate::plugin_ui::fields::{
 };
 use crate::preferences::widgets::button;
 use crate::run_targets::engine::{Failure, MAX_DEPTH, StepState};
-use crate::run_targets::paths::{is_absolute, same_directory};
+use crate::run_targets::paths::is_absolute;
 use crate::run_targets::plugins::Absence;
 use crate::run_targets::session::{Look, Trigger};
 use crate::run_targets::{Proposed, Secret, Target};
@@ -638,11 +638,10 @@ impl Editor {
         }
         let root = short_root(&shared.launcher.root);
         card(ui, &t!("targets.paths"), &t!("targets.paths.note"), |ui| {
+            let old = self.path.as_ref().and_then(|path| path.old.as_ref());
+            let edited = pairs.iter().position(|pair| Some(pair) == old);
             for (index, pair) in pairs.iter().enumerate() {
-                let edited = self
-                    .path
-                    .as_ref()
-                    .is_some_and(|path| path.index == Some(index));
+                let edited = edited == Some(index);
                 ui.push_id(index, |ui| {
                     if edited && !kept {
                         self.path_fields(ui, id);
@@ -651,14 +650,15 @@ impl Editor {
                     }
                 });
             }
-            let adding = self.path.as_ref().is_some_and(|path| path.index.is_none());
+            // Also one whose pair is gone: what was typed is not lost.
+            let adding = self.path.is_some() && edited.is_none();
             if adding && !kept {
                 self.path_fields(ui, id);
             } else if !kept {
                 bare_row(ui, 36.0, |ui| {
                     if link(ui, &t!("targets.paths.add")).clicked() {
                         self.path = Some(PathDraft {
-                            index: None,
+                            old: None,
                             project: ".".into(),
                             target: String::new(),
                             refused: None,
@@ -707,7 +707,7 @@ impl Editor {
             paint_arrow(ui, pos2(half + 7.0, rect.center().y));
             if response.clicked() {
                 self.path = Some(PathDraft {
-                    index: Some(index),
+                    old: Some(pair.clone()),
                     project: pair.project.clone(),
                     target: pair.target.clone(),
                     refused: None,
@@ -774,15 +774,7 @@ impl Editor {
                     target: target.into(),
                     origin: String::new(),
                 };
-                if let Some(target) = self.target_mut(id) {
-                    let pairs = &mut target.saved.paths;
-                    match draft.index.and_then(|index| pairs.get_mut(index)) {
-                        Some(old) => *old = pair.clone(),
-                        None => pairs.push(pair.clone()),
-                    }
-                    // What a plugin found for the same directory does not count any more.
-                    pairs.retain(|other| other.origin.is_empty() || !same_directory(&pair, other));
-                }
+                self.write_pair(id, draft.old.as_ref(), pair);
                 return;
             }
         }
