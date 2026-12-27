@@ -650,7 +650,10 @@ impl Session {
 
     fn send(&self, id: u64, bytes: Vec<u8>) -> Result<(), Error> {
         let mut runtime = self.runtime.lock().map_err(|_| Error::Failed)?;
-        let pending = runtime.pending.get_mut(&id).ok_or(Error::Stopped)?;
+        // The session ended since the request was reserved. The reply already says why.
+        let Some(pending) = runtime.pending.get_mut(&id) else {
+            return Ok(());
+        };
         match self.outbox.try_send(Outgoing::Request(id, bytes)) {
             Ok(()) => {
                 pending.submitted = true;

@@ -1,8 +1,12 @@
-use super::{BundledPlugin, Effect, Error, Host, ManifestError, RequestOptions, Status};
+use super::{
+    BundledPlugin, Effect, Error, Host, ManifestError, RequestOptions, Runtime, Session, Status,
+};
 use neruvik_plugin_api::elastic::Config;
 use neruvik_plugin_api::{Execute, Identity, Manifest};
+use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::{Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 fn worker(mode: &str) -> io::Result<(Host, tempfile::TempDir)> {
@@ -411,4 +415,29 @@ fn disabling_one_plugin_keeps_other_plugins_running() -> io::Result<()> {
     assert_eq!(result, "second");
     assert!(matches!(echo.status(), Status::Running { pid, .. } if pid == echo_pid));
     Ok(())
+}
+
+#[test]
+fn a_worker_that_dies_before_a_request_is_sent_is_not_taken_for_a_stopped_one() {
+    let (outbox, _outgoing) = mpsc::sync_channel(1);
+    let session = Session {
+        runtime: Mutex::new(Runtime {
+            status: Status::Running {
+                version: "0.1.0".into(),
+                pid: 1,
+            },
+            reaped: false,
+            stop: false,
+            next_id: 3,
+            pending: BTreeMap::new(),
+        }),
+        changed: Condvar::new(),
+        outbox,
+    };
+    let (id, reply) = session.reserve(false).unwrap();
+    session.finished(Error::Failed);
+    let sent = session.send(id, Vec::new());
+    assert!(sent.is_ok(), "{sent:?}");
+    let answer = reply.recv().unwrap();
+    assert!(matches!(answer, Err(Error::Failed)), "{answer:?}");
 }
