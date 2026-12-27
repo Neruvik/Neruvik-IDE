@@ -13,8 +13,9 @@
 mod report;
 mod select;
 
-use super::runner::{Call, Kit, Pick, Project, Reader, Spot};
-use super::{Title, composer, php};
+use super::php_command::{Script, WithoutReports};
+use super::runner::{Call, Kit, Pick, Project, Reader, Screen, Spot, has_option};
+use super::{Case, Title, composer, php};
 use std::path::Path;
 
 pub(crate) struct Codeception;
@@ -118,6 +119,43 @@ fn word(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+/// The options among the arguments of `codecept run`, without the suite, the test and a filter.
+fn options(args: &[String]) -> Vec<String> {
+    // Those that take the next word.
+    const VALUES: [&str; 14] = [
+        "-o",
+        "--override",
+        "-e",
+        "--ext",
+        "--env",
+        "-g",
+        "--group",
+        "-s",
+        "--skip",
+        "-x",
+        "--skip-group",
+        "--seed",
+        "-c",
+        "--config",
+    ];
+    let mut kept = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--filter" {
+            args.next();
+        } else if arg.starts_with('-') && !arg.starts_with("--filter=") {
+            kept.push(arg.clone());
+            if VALUES.contains(&arg.as_str()) {
+                kept.extend(args.next().cloned());
+            }
+        }
+    }
+    kept
+}
+
 impl Codeception {
     /// `php -r <script> -- <autoload> <mode> <program> …`.
     fn call(project: &Project, mode: &str, rest: impl IntoIterator<Item = String>) -> Call {
@@ -165,6 +203,63 @@ impl Kit for Codeception {
 
     fn is_exact(&self) -> bool {
         true
+    }
+
+    fn levels<'c>(&self, case: &'c Case) -> Vec<&'c str> {
+        let mut levels = vec![case.suite().unwrap_or_default()];
+        levels.extend(php::levels(case.group()));
+        levels
+    }
+
+    /// The program is started by the script, with the arguments as they are.
+    fn follow(&self, project: &Project, command: &Call, picks: &[Pick]) -> Option<Vec<Call>> {
+        let script = Script::of(command)?;
+        let path = script.path.trim_start_matches("./");
+        // Without the packages of the project the script cannot work.
+        if path != program(&project.root) || script.args.first().is_none_or(|word| word != "run") {
+            return None;
+        }
+        if has_option(script.args, &["--help", "-h", "--version", "-V"]) {
+            return None;
+        }
+        let autoload = format!("{}/autoload.php", composer::vendor(&project.root));
+        let start = script.php.iter().cloned().chain([
+            "-r".to_owned(),
+            self::script(),
+            "--".to_owned(),
+            autoload,
+            "follow".to_owned(),
+            path.to_owned(),
+        ]);
+        let start: Vec<_> = start.collect();
+        let php = if script.by_php {
+            command.program.as_str()
+        } else {
+            "php"
+        };
+        let call = |args: Vec<String>| Call {
+            program: php.to_owned(),
+            args: start.iter().cloned().chain(args).collect(),
+        };
+        if picks.is_empty() {
+            return Some(vec![call(script.args.to_vec())]);
+        }
+        let options = options(&script.args[1..]);
+        // Version 4 cannot run every data set alone, and no list told the version here.
+        let version = project
+            .version
+            .or_else(|| composer::installed(&project.root, "codeception/codeception"));
+        let targets = select::targets(version, picks).into_iter();
+        let calls = targets.map(|target| {
+            let run = std::iter::once("run".to_owned()).chain(options.iter().cloned());
+            let what = [Some("--".to_owned()), Some(target.what), target.file];
+            call(run.chain(what.into_iter().flatten()).collect())
+        });
+        Some(calls.collect())
+    }
+
+    fn screen(&self, _: &Call) -> Box<dyn Screen> {
+        Box::new(WithoutReports::default())
     }
 
     /// It has the script, which would fill what a person reads.

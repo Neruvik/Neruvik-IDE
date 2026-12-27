@@ -1,0 +1,100 @@
+{
+  "name": "A PHPUnit configuration shows its tests, keeps the usual output in the console and runs the failed ones again",
+  "feature": "run.test-results",
+  "fixture": "unicode",
+  "files": {
+    "phpunit.xml": "<phpunit/>\n",
+    "tests/CalcTest.php": "<?php\n\nnamespace App\\Tests;\n\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class CalcTest extends TestCase\n{\n    public function testAdds(): void\n    {\n        self::assertSame(5, 2 + 2);\n    }\n\n    /** @dataProvider sums */\n    public function testSums(int $a): void\n    {\n        self::assertSame(1, $a);\n    }\n}\n",
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"Unit tests\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit\"}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "notes": "PHP is a stand-in. The reports are asked for besides the usual output, and the second run answers only to a filter with exactly what failed.",
+  "commands": {
+    "php": [
+      {
+        "args": [
+          "vendor/bin/phpunit",
+          "--log-teamcity",
+          "php://stderr",
+          "--log-junit",
+          "php://stderr",
+          "--filter",
+          "/^(?:App\\\\Tests\\\\CalcTest::(?:testAdds(?: .*)?|testSums with data set \\x22big sum\\x22))$/sD"
+        ],
+        "stdout": "OK (2 tests, 2 assertions)\n",
+        "stderr": "##teamcity[testCount count='2' flowId='7']\n##teamcity[testSuiteStarted name='App\\Tests\\CalcTest' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest' flowId='7']\n##teamcity[testStarted name='testAdds' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testAdds' flowId='7']\n##teamcity[testFinished name='testAdds' duration='0' flowId='7']\n##teamcity[testStarted name='testSums with data set \"big sum\"' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testSums with data set \"big sum\"' flowId='7']\n##teamcity[testFinished name='testSums with data set \"big sum\"' duration='0' flowId='7']\n##teamcity[testSuiteFinished name='App\\Tests\\CalcTest' flowId='7']\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n<testsuite name=\"App\\Tests\\CalcTest\">\n<testcase name=\"testAdds\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"/>\n<testcase name=\"testSums with data set &quot;big sum&quot;\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"/>\n</testsuite>\n</testsuites>\n"
+      },
+      {
+        "args": [
+          "vendor/bin/phpunit",
+          "--log-teamcity",
+          "php://stderr",
+          "--log-junit",
+          "php://stderr"
+        ],
+        "stdout": "PHPUnit 12.5.51 by Sebastian Bergmann and contributors.\n\nF.F                              3 / 3 (100%)\n\nThere were 2 failures:\n\nTests: 3, Assertions: 3, Failures: 2.\n",
+        "stderr": "##teamcity[testCount count='3' flowId='7']\n##teamcity[testSuiteStarted name='App\\Tests\\CalcTest' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest' flowId='7']\n##teamcity[testStarted name='testAdds' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testAdds' flowId='7']\n##teamcity[testFailed name='testAdds' message='Failed asserting that 4 is identical to 5.' details='${PROJECT}/tests/CalcTest.php:11|n' duration='0' flowId='7']\n##teamcity[testFinished name='testAdds' duration='0' flowId='7']\n##teamcity[testStarted name='testSums with data set #0' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testSums with data set #0' flowId='7']\n##teamcity[testFinished name='testSums with data set #0' duration='0' flowId='7']\n##teamcity[testStarted name='testSums with data set \"big sum\"' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testSums with data set \"big sum\"' flowId='7']\n##teamcity[testFailed name='testSums with data set \"big sum\"' message='Failed asserting that 9 is identical to 1.' details='${PROJECT}/tests/CalcTest.php:17|n' duration='0' flowId='7']\n##teamcity[testFinished name='testSums with data set \"big sum\"' duration='0' flowId='7']\n##teamcity[testSuiteFinished name='App\\Tests\\CalcTest' flowId='7']\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n<testsuite name=\"App\\Tests\\CalcTest\">\n<testcase name=\"testAdds\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"><failure type=\"PHPUnit\\Framework\\ExpectationFailedException\">App\\Tests\\CalcTest::testAdds\nFailed asserting that 4 is identical to 5.\n\n${PROJECT}/tests/CalcTest.php:11</failure></testcase>\n<testcase name=\"testSums with data set #0\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"/>\n<testcase name=\"testSums with data set &quot;big sum&quot;\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"><failure type=\"PHPUnit\\Framework\\ExpectationFailedException\">App\\Tests\\CalcTest::testSums with data set &quot;big sum&quot;\nFailed asserting that 9 is identical to 1.\n\n${PROJECT}/tests/CalcTest.php:17</failure></testcase>\n</testsuite>\n</testsuites>\n",
+        "code": 1
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "Unit tests"
+    },
+    {
+      "click": "Run Unit tests once"
+    },
+    {
+      "expect": {
+        "visible": "testAdds: failed",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Failed asserting that 4 is identical to 5."
+      }
+    },
+    {
+      "click": "Open tests/CalcTest.php, line 11"
+    },
+    {
+      "expect": {
+        "active": "tests/CalcTest.php",
+        "cursor": [
+          11,
+          1
+        ]
+      }
+    },
+    {
+      "click": "Console page"
+    },
+    {
+      "expect": {
+        "visible": "Tests: 3, Assertions: 3, Failures: 2.",
+        "hidden": "testAdds: failed"
+      }
+    },
+    {
+      "click": "Tests page"
+    },
+    {
+      "click": "Run Failed (2)"
+    },
+    {
+      "expect": {
+        "visible": "testAdds: passed",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "All tests passed"
+      }
+    }
+  ]
+}

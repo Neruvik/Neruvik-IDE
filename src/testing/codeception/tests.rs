@@ -50,7 +50,10 @@ fn read(mut reader: Box<dyn Reader>, streams: (&str, &str), result: &JobResult) 
     for index in 0..output.len().max(errors.len()) {
         for (stream, pieces) in [(Stream::Output, &output), (Stream::Errors, &errors)] {
             if let Some(piece) = pieces.get(index) {
-                live += reader.read(stream, piece).len();
+                let found = reader.read(stream, piece).into_iter();
+                live += found
+                    .filter(|found| found.status != Status::Running)
+                    .count();
             }
         }
     }

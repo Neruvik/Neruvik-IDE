@@ -26,6 +26,7 @@
     {"click": "Edit Configurations…"},
     {"click": "PHPUnit (php-cli)"},
     {"click": "Run"},
+    {"click": "Console page"},
     {"expect": {"visible": "Waiting in the container", "timeout_ms": 20000}},
     {"click": "Stop"},
     {"expect": {"visible": "Stopped.", "hidden": "› The program could not be stopped in its target. It may still be running there.", "timeout_ms": 20000}}

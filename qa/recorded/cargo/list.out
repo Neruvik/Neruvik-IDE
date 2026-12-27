@@ -1,0 +1,22 @@
+tests::adds: test
+tests::panics: test
+tests::says: test
+tests::slow: test
+
+4 tests, 0 benchmarks
+adds: test
+
+1 test, 0 benchmarks
+custom output
+adds: test
+bad: test
+
+2 tests, 0 benchmarks
+src/lib.rs - add (line 1): test
+src/lib.rs - add (line 4): test
+
+2 tests, 0 benchmarks
+src/lib.rs - add (line 7): test
+
+1 test, 0 benchmarks
+all doctests ran in 0.20s; merged doctests compilation took 0.20s

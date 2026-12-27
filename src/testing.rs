@@ -4,13 +4,16 @@
 //! [`runner`] has the kinds of tests. Each says how to list and run them and reads the output:
 //! Rust (`cargo test`), Go (`go test`), Python (`pytest`) and PHP (`PHPUnit` and Codeception). [`session`] runs
 //! the programs away from the thread that draws, on this computer or in a run target, and
-//! [`explorer`] keeps the lists and [`actions`] does what the person asks for.
+//! [`explorer`] keeps the lists and [`actions`] does what the person asks for. [`follow`] reads the
+//! tests of a run configuration while its output goes on to the Output panel.
 
 mod actions;
 mod cargo;
 mod codeception;
 mod composer;
 mod explorer;
+pub(crate) mod failure;
+mod follow;
 mod go;
 mod junit;
 #[cfg(test)]
@@ -18,14 +21,29 @@ mod live;
 mod open;
 mod pcre;
 mod php;
+mod php_command;
 mod phpunit;
 mod pytest;
+mod run;
 mod runner;
 mod session;
 mod teamcity;
 
 pub(crate) use explorer::{Choice, Explorer, List, Place, gutter_marks};
+pub(crate) use follow::plan;
+pub(crate) use run::{Page, RunTests};
 pub(crate) use runner::{Pick, Runner};
+
+use std::time::Duration;
+
+/// Whose results are meant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// The runner that the Tests panel shows.
+    Explorer,
+    /// A run of a configuration.
+    Run(crate::execution::RunId),
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
@@ -92,13 +110,23 @@ impl Status {
     }
 }
 
+/// What the ID of a result names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Scope {
+    #[default]
+    Test,
+    /// A whole group, whose tests could not run.
+    Group,
+    /// A whole suite, which has ended: only its time is told.
+    Suite,
+}
+
 /// What a runner told about a test.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Found {
     /// As in [`Case::id`].
     pub id: String,
-    /// The ID is that of a whole group, whose tests could not run.
-    pub group: bool,
+    pub scope: Scope,
     pub set: Option<String>,
     pub status: Status,
     pub output: String,
@@ -106,6 +134,8 @@ pub(crate) struct Found {
     pub file: Option<String>,
     /// How to show it, when its ID does not tell.
     pub title: Option<Title>,
+    /// How long it took, when the runner told.
+    pub time: Option<Duration>,
 }
 
 /// The names under which a test is shown.
@@ -130,10 +160,11 @@ impl Found {
 /// A test with one set of data from its provider.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Set {
-    /// `#0` or `"name"`.
+    /// `#0` or `"name"`, `[value]` of pytest, or the name of a subtest of Go.
     pub label: String,
     pub status: Status,
     pub output: String,
+    pub time: Option<Duration>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -142,13 +173,14 @@ pub struct Case {
     /// `App\CalcTest::testAdd`.
     pub id: String,
     pub status: Status,
-    /// What the test printed when it failed.
+    /// What the runner told about it, such as why it failed.
     pub output: String,
     pub sets: Vec<Set>,
     /// Its file, as the runner sees it, when the runner told it.
     pub file: Option<String>,
     /// Set by a runner that has suites.
     pub title: Option<Title>,
+    pub time: Option<Duration>,
 }
 
 impl Case {
@@ -172,11 +204,6 @@ impl Case {
             None => self.id.rsplit_once("::").map_or("", |(group, _)| group),
         }
     }
-}
-
-/// The names of tests for a command line.
-fn ids_of(picks: &[Pick]) -> impl Iterator<Item = &str> {
-    picks.iter().map(|pick| pick.id.as_str())
 }
 
 /// Listed tests by their names, each once.

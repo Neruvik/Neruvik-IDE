@@ -37,6 +37,12 @@ pub(crate) fn short(name: &str) -> &str {
     name.rsplit('\\').next().unwrap_or(name)
 }
 
+/// The namespace of a class, and its name in it.
+pub(super) fn levels(class: &str) -> Vec<&str> {
+    let (space, name) = class.rsplit_once('\\').unwrap_or(("", class));
+    vec![space, name]
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Method {
     pub name: String,

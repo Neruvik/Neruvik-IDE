@@ -99,8 +99,8 @@ tests_panel.refresh:
   en: "Refresh List"
   pl: "Odśwież listę"
 tests_panel.filter.hint:
-  en: "Filter tests"
-  pl: "Filtruj testy"
+  en: "Search tests"
+  pl: "Szukaj testu"
 tests_panel.empty:
   en: "No tests."
   pl: "Brak testów."
@@ -116,9 +116,6 @@ tests_panel.fix:
 tests_panel.fix.tooltip:
   en: "The agent fixes the code in Execute mode; you review the changes before keeping them"
   pl: "Agent poprawia kod w trybie Wykonaj; zmiany przejrzysz przed zachowaniem"
-tests_panel.output:
-  en: "Output"
-  pl: "Wynik"
 tests_panel.run_one:
   en: "Run %{name}"
   pl: "Uruchom %{name}"
@@ -146,15 +143,6 @@ tests_panel.ask:
 tests_panel.ask_here:
   en: "Listing tests runs code of the project. Choose “%{button}” to list them."
   pl: "Pobranie listy testów uruchamia kod projektu. Wybierz „%{button}”, aby ją pobrać."
-tests_panel.sets.one:
-  en: "%{n} data set"
-  pl: "%{n} zestaw danych"
-tests_panel.sets.few:
-  en: "%{n} data sets"
-  pl: "%{n} zestawy danych"
-tests_panel.sets.many:
-  en: "%{n} data sets"
-  pl: "%{n} zestawów danych"
 tests_panel.status.passed:
   en: "passed"
   pl: "zaliczony"
@@ -166,7 +154,7 @@ tests_panel.status.risky:
   pl: "ryzykowny"
 tests_panel.status.failed:
   en: "failed"
-  pl: "niezaliczony"
+  pl: "nieudany"
 tests_panel.status.errored:
   en: "error"
   pl: "błąd"
@@ -182,6 +170,219 @@ tests_panel.status.running:
 tests_panel.status.unknown:
   en: "no result"
   pl: "bez wyniku"
+testing.go.unbuilt:
+  en: "These packages cannot be built, so their tests did not run:\n%{output}"
+  pl: "Tych pakietów nie da się zbudować, więc ich testy się nie wykonały:\n%{output}"
+testing.pytest.uncollected:
+  en: "These files could not be read, so their tests did not run:\n%{output}"
+  pl: "Tych plików nie udało się wczytać, więc ich testy się nie wykonały:\n%{output}"
+results.page.tests:
+  en: "Tests"
+  pl: "Testy"
+results.page.console:
+  en: "Console"
+  pl: "Konsola"
+results.waiting:
+  en: "Waiting for the first test…"
+  pl: "Czekam na pierwszy test…"
+results.none:
+  en: "No test has a result. The console has what the program wrote."
+  pl: "Żaden test nie ma wyniku. W konsoli jest to, co wypisał program."
+results.tree:
+  en: "Test results"
+  pl: "Wyniki testów"
+results.nothing_shown:
+  en: "No test fits the search and the filters."
+  pl: "Żaden test nie pasuje do wyszukiwania i filtrów."
+results.group:
+  en: "Group by"
+  pl: "Grupowanie"
+results.previous_failure:
+  en: "Previous Failure"
+  pl: "Poprzedni błąd"
+results.next_failure:
+  en: "Next Failure"
+  pl: "Następny błąd"
+results.run:
+  en: "Run"
+  pl: "Uruchom"
+results.open:
+  en: "Open"
+  pl: "Otwórz"
+results.run_group:
+  en: "Run all in %{name}"
+  pl: "Uruchom wszystko w %{name}"
+results.details.not_run:
+  en: "This test has not run."
+  pl: "Ten test nie był uruchomiony."
+results.details.running:
+  en: "This test is running."
+  pl: "Ten test działa."
+results.part.expected:
+  en: "Expected"
+  pl: "Oczekiwano"
+results.part.actual:
+  en: "Actual"
+  pl: "Otrzymano"
+results.part.left:
+  en: "Left"
+  pl: "Lewa strona"
+results.part.right:
+  en: "Right"
+  pl: "Prawa strona"
+results.part.trace:
+  en: "Trace"
+  pl: "Ślad"
+results.part.code:
+  en: "Code"
+  pl: "Kod"
+results.count.failed:
+  en: "%{count} failed"
+  pl: "%{count} nie przeszło"
+results.count.passed:
+  en: "%{count} passed"
+  pl: "%{count} przeszło"
+results.count.skipped:
+  en: "%{count} skipped"
+  pl: "%{count} pominięto"
+results.count.running:
+  en: "%{count} running"
+  pl: "%{count} działa"
+results.count.unknown:
+  en: "%{count} without a result"
+  pl: "%{count} bez wyniku"
+results.failures.one:
+  en: "%{n} failure"
+  pl: "%{n} błąd"
+results.failures.few:
+  en: "%{n} failures"
+  pl: "%{n} błędy"
+results.failures.many:
+  en: "%{n} failures"
+  pl: "%{n} błędów"
+results.filter:
+  en: "Show %{state}: %{count}"
+  pl: "Pokaż %{state}: %{count}"
+results.group.structure:
+  en: "Structure"
+  pl: "Struktura"
+results.group.directory:
+  en: "Directories"
+  pl: "Katalogi"
+results.page:
+  en: "%{page} page"
+  pl: "Strona: %{page}"
+results.stop:
+  en: "Stop Tests"
+  pl: "Zatrzymaj testy"
+results.again:
+  en: "Run Again"
+  pl: "Uruchom ponownie"
+results.done_of:
+  en: "%{done} of %{all}"
+  pl: "%{done} z %{all}"
+results.done:
+  en: "%{done} finished"
+  pl: "Ukończono %{done}"
+results.stopped:
+  en: "Stopped · %{done} of %{all}"
+  pl: "Zatrzymane · %{done} z %{all}"
+results.stopped_at:
+  en: "Stopped · %{done} finished"
+  pl: "Zatrzymane · ukończono %{done}"
+results.stopped_title:
+  en: "The tests were stopped"
+  pl: "Testy zostały zatrzymane"
+results.not_started:
+  en: "Tests did not start"
+  pl: "Testy nie wystartowały"
+results.code:
+  en: "code %{code}"
+  pl: "kod %{code}"
+results.failed_of:
+  en: "%{failed} of %{all} tests failed"
+  pl: "Nieudane testy: %{failed} z %{all}"
+results.errored_of:
+  en: "%{failed} of %{all} tests with an error"
+  pl: "Testy z błędem: %{failed} z %{all}"
+results.not_compiled:
+  en: "The project did not compile, so there are no test results."
+  pl: "Projekt się nie skompilował, więc nie ma wyników testów."
+results.ended_early:
+  en: "The program ended before any test ran, so there are no test results."
+  pl: "Program zakończył działanie, zanim wykonał się jakikolwiek test, więc nie ma wyników."
+results.missing.hint:
+  en: "The results of the tests that ended stay in the list."
+  pl: "Wyniki zakończonych testów zostają na liście."
+results.all_passed:
+  en: "All tests passed"
+  pl: "Wszystkie testy przeszły"
+results.details.choose:
+  en: "Choose a test to see its output."
+  pl: "Wybierz test, żeby zobaczyć jego wyjście."
+results.details.later_cargo:
+  en: "Cargo shows the details when the tests of this binary have ended."
+  pl: "Cargo pokaże szczegóły, gdy skończą się testy tej binarki."
+results.details.later:
+  en: "The details come when the tests have ended."
+  pl: "Szczegóły pojawią się, gdy skończą się testy."
+results.details.untold:
+  en: "The program ended before it said why this test failed."
+  pl: "Program zakończył działanie, zanim podał, dlaczego ten test się nie powiódł."
+results.run_chosen:
+  en: "Run This Test"
+  pl: "Uruchom ten test"
+results.run_chosen_group:
+  en: "Run This Group"
+  pl: "Uruchom tę grupę"
+results.open_group:
+  en: "Expand %{name}"
+  pl: "Rozwiń %{name}"
+results.close_group:
+  en: "Collapse %{name}"
+  pl: "Zwiń %{name}"
+results.part.output:
+  en: "Test output"
+  pl: "Wyjście testu"
+results.part.empty:
+  en: "empty"
+  pl: "puste"
+results.frames.one:
+  en: "packages · %{n} frame"
+  pl: "pakiety · %{n} ramka"
+results.frames.few:
+  en: "packages · %{n} frames"
+  pl: "pakiety · %{n} ramki"
+results.frames.many:
+  en: "packages · %{n} frames"
+  pl: "pakiety · %{n} ramek"
+results.missing.one:
+  en: "%{n} test did not run"
+  pl: "%{n} test nie został uruchomiony"
+results.missing.few:
+  en: "%{n} tests did not run"
+  pl: "%{n} testy nie zostały uruchomione"
+results.missing.many:
+  en: "%{n} tests did not run"
+  pl: "%{n} testów nie zostało uruchomionych"
+results.passed.one:
+  en: "%{n} test passed"
+  pl: "%{n} test przeszedł"
+results.passed.few:
+  en: "%{n} tests passed"
+  pl: "%{n} testy przeszły"
+results.passed.many:
+  en: "%{n} tests passed"
+  pl: "%{n} testów przeszło"
+results.skipped.one:
+  en: "%{n} skipped"
+  pl: "%{n} pominięty"
+results.skipped.few:
+  en: "%{n} skipped"
+  pl: "%{n} pominięte"
+results.skipped.many:
+  en: "%{n} skipped"
+  pl: "%{n} pominiętych"
 debug_panel.hint:
   en: "Click the margin next to a line number to set a breakpoint, then press F5. Python: debugpy; Rust/C/C++: lldb-dap or gdb."
   pl: "Kliknij margines obok numeru wiersza, żeby postawić pułapkę, potem F5. Python: debugpy; Rust/C/C++: lldb-dap albo gdb."

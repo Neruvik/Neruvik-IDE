@@ -125,12 +125,9 @@
     },
     {
       "expect": {
-        "status_contains": "Tests: 0 passed, 2 failed",
+        "status_contains": "Tests: 1 passed, 2 failed",
         "timeout_ms": 20000
       }
-    },
-    {
-      "click": "testAdds: Output"
     },
     {
       "click": "Open tests/CalcTest.php, line 11"
@@ -145,7 +142,10 @@
       }
     },
     {
-      "click": "testSums"
+      "click": "Next Failure"
+    },
+    {
+      "click": "Open"
     },
     {
       "expect": {

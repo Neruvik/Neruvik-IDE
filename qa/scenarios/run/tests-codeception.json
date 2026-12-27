@@ -103,9 +103,6 @@
       }
     },
     {
-      "click": "tryWrong: Output"
-    },
-    {
       "expect": {
         "visible": "Failed asserting that two strings are identical."
       }

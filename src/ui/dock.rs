@@ -6,7 +6,7 @@ use crate::output_links::{Link, Links};
 use crate::tool_windows::{Edge, Panel};
 use crate::{
     App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
-    chrome, fixes, language, make, pal, workspace,
+    chrome, fixes, language, make, pal, testing, workspace,
 };
 
 impl App {
@@ -18,12 +18,13 @@ impl App {
                 .as_ref()
                 .map(|workspace| make::targets(workspace.root()));
         }
-        self.dock_header(ui, dock);
+        self.dock_header(ui, ctx, dock);
         // The response draws its own rows and rules, edge to edge.
         let margin = if matches!(
             dock,
-            Dock::Http | Dock::Problems | Dock::History | Dock::Branches
-        ) {
+            Dock::Http | Dock::Problems | Dock::History | Dock::Branches | Dock::Tests
+        ) || dock == Dock::Process(Stream::Output)
+        {
             egui::Margin::ZERO
         } else {
             egui::Margin::symmetric(12, 6)
@@ -72,7 +73,7 @@ impl App {
     }
 
     /// The title of a result panel, then its menu, maximize and hide on the right.
-    fn dock_header(&mut self, ui: &mut Ui, dock: Dock) {
+    fn dock_header(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) {
         let panel = Panel::Dock(dock);
         let header = Frame::new().fill(pal().panel).show(ui, |ui| {
             let size = egui::vec2(ui.available_width(), 32.0);
@@ -87,6 +88,12 @@ impl App {
                         && chrome::maximize_button(ui, self.panels.maximized).clicked()
                     {
                         self.panels.maximized = !self.panels.maximized;
+                    }
+                    let runs = dock == Dock::Process(Stream::Output)
+                        && !self.execution.runs.tabs().is_empty();
+                    if runs {
+                        self.output_tabs(ui, ctx);
+                        return;
                     }
                     // Painted, because the panel's icon has the same name for screen readers.
                     let (rect, _) =
@@ -118,8 +125,7 @@ impl App {
                 self.terminal_input(ui, ctx);
             }
             Dock::Process(Stream::Output) => {
-                self.output_tabs(ui, ctx);
-                self.fix_bar(ui, ctx);
+                return self.output_view(ui, ctx);
             }
             Dock::History => {
                 self.history_view(ui, ctx);
@@ -148,12 +154,59 @@ impl App {
             }
             _ => {}
         }
+        if matches!(dock, Dock::Process(_) | Dock::Elasticsearch) {
+            return self.dock_text(ui, dock, true);
+        }
         let mut click = None;
-        let output = dock == Dock::Process(Stream::Output);
-        let run = self.execution.runs.shown().filter(|_| output);
         egui::ScrollArea::vertical()
-            .id_salt(("dock-content", run.map(|tab| tab.id)))
-            .stick_to_bottom(matches!(dock, Dock::Process(_)))
+            .id_salt("dock-content")
+            .auto_shrink([false, true])
+            .show(ui, |ui| click = self.dock_content(ui, dock));
+        click
+    }
+
+    /// The tabs of the runs, and what the shown one has: its results, or what it wrote.
+    fn output_view(&mut self, ui: &mut Ui, ctx: &Context) -> Option<DockClick> {
+        let page = self.run_results(ui, ctx);
+        if page == Some(testing::Page::Tests) {
+            return None;
+        }
+        Frame::new()
+            .inner_margin(egui::Margin::symmetric(12, 6))
+            .show(ui, |ui| {
+                match self.no_results() {
+                    Some(text) => self.no_results_bar(ui, &text, ctx),
+                    None => self.fix_bar(ui, ctx),
+                }
+                // The bar of a run with tests has the button that copies.
+                self.dock_text(ui, Dock::Process(Stream::Output), page.is_none())
+            })
+            .inner
+    }
+
+    /// The text of a program or an answer. It scrolls both ways, and the button that copies it
+    /// stays in place.
+    fn dock_text(&mut self, ui: &mut Ui, dock: Dock, copies: bool) -> Option<DockClick> {
+        let run = self.execution.runs.shown();
+        let run = run.filter(|_| dock == Dock::Process(Stream::Output));
+        let id = ("dock-content", run.map(|tab| tab.id));
+        let text = match dock {
+            Dock::Process(Stream::Terminal) => self.execution.terminal.log(),
+            Dock::Process(Stream::Output) => {
+                let shown = self.execution.runs.shown();
+                shown.map_or("", |tab| tab.console.log())
+            }
+            _ => &self.elastic.result,
+        };
+        let copies = copies && (!text.is_empty() || dock == Dock::Elasticsearch);
+        if copies && ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
+            ui.ctx().copy_text(text.to_owned());
+        }
+        let mut click = None;
+        egui::ScrollArea::both()
+            .id_salt(id)
+            .auto_shrink([false, false])
+            .stick_to_bottom(dock != Dock::Elasticsearch)
             .show(ui, |ui| click = self.dock_content(ui, dock));
         click
     }
@@ -219,7 +272,7 @@ impl App {
             Dock::Process(Stream::Terminal) => {
                 let terminal = &self.execution.terminal;
                 if !terminal.log().is_empty() {
-                    text_rows(ui, "dock-terminal", terminal.log(), None);
+                    text_rows(ui, "dock-terminal", terminal.log(), None, |_| None);
                 }
                 if terminal.is_active() {
                     ui.spinner();
@@ -231,13 +284,14 @@ impl App {
                     ui.label(RichText::new(t!("dock.output.empty")).color(pal().muted));
                     return None;
                 };
-                let id = tab.id;
+                let (id, tests) = (tab.id, tab.tests.is_some());
                 let (log, links) = tab.console.linked();
                 if log.is_empty() {
                     return None;
                 }
                 // Outputs of the same length and with the same ends are not the same.
-                let link = ui.push_id(id, |ui| text_rows(ui, ("dock-log", id), log, links));
+                let tint = if tests { test_line } else { |_: &str| None };
+                let link = ui.push_id(id, |ui| text_rows(ui, ("dock-log", id), log, links, tint));
                 link.inner.map(DockClick::Link)
             }
             Dock::Usages => {
@@ -253,7 +307,7 @@ impl App {
                 open
             }
             Dock::Elasticsearch => {
-                text_rows(ui, "dock-elastic", &self.elastic.result, None);
+                text_rows(ui, "dock-elastic", &self.elastic.result, None, |_| None);
                 None
             }
             Dock::Problems => self.problem_list(ui),
@@ -532,6 +586,8 @@ pub(super) fn dock_title(dock: Dock) -> Cow<'static, str> {
 #[derive(Clone)]
 struct LineIndex {
     key: (usize, u64),
+    /// The widest line that was drawn. The rows in view alone would move the horizontal bar.
+    width: f32,
     starts: std::sync::Arc<[usize]>,
 }
 
@@ -546,21 +602,19 @@ fn text_key(text: &str) -> (usize, u64) {
     (bytes.len(), hasher.finish())
 }
 
-/// Long output as one monospace label per line, drawing only the lines in view, with a
-/// button that copies all of it. Lines are split once per change of the text. Returns the link
-/// that was clicked.
-fn text_rows(
+/// Long output as one monospace label per line, drawing only the lines in view. Lines are split
+/// once per change of the text. Returns the link that was clicked.
+pub(super) fn text_rows(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     text: &str,
     mut links: Option<&mut Links>,
+    tint: impl Fn(&str) -> Option<egui::Color32>,
 ) -> Option<Link> {
-    if ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
-        ui.ctx().copy_text(text.to_owned());
-    }
     let key = text_key(text);
     let slot = egui::Id::unique(id);
     let cached = ui.data(|data| data.get_temp::<LineIndex>(slot));
+    let width = cached.as_ref().map_or(0.0, |index| index.width);
     let starts = match cached {
         Some(index) if index.key == key => index.starts,
         _ => {
@@ -572,6 +626,7 @@ fn text_rows(
             let starts: std::sync::Arc<[usize]> = starts.into();
             let index = LineIndex {
                 key,
+                width,
                 starts: std::sync::Arc::clone(&starts),
             };
             ui.data_mut(|data| data.insert_temp(slot, index));
@@ -585,6 +640,7 @@ fn text_rows(
     let first = crate::chrome::whole(((clip.min.y - top) / row_height).floor()).min(total);
     let last = (crate::chrome::whole(((clip.max.y - top) / row_height).ceil()) + 1).min(total);
     ui.spacing_mut().item_spacing.y = 0.0;
+    ui.set_min_width(width);
     ui.add_space(row_height * first as f32);
     let mut clicked = None;
     for line in first..last {
@@ -596,12 +652,32 @@ fn text_rows(
             clicked = linked_row(ui, (line, row), &found).or(clicked);
             continue;
         }
-        ui.add(
-            egui::Label::new(RichText::new(row).monospace()).wrap_mode(egui::TextWrapMode::Extend),
-        );
+        let mut shown = RichText::new(row).monospace();
+        if let Some(color) = tint(row) {
+            shown = shown.color(color);
+        }
+        ui.add(egui::Label::new(shown).wrap_mode(egui::TextWrapMode::Extend));
     }
     ui.add_space(row_height * total.saturating_sub(last) as f32);
+    let drawn = ui.min_rect().width();
+    if drawn > width {
+        ui.data_mut(|data| {
+            if let Some(mut index) = data.get_temp::<LineIndex>(slot) {
+                index.width = drawn;
+                data.insert_temp(slot, index);
+            }
+        });
+    }
     clicked
+}
+
+/// The color of a line in the console of a run with tests: its command, and errors of a compiler.
+fn test_line(line: &str) -> Option<egui::Color32> {
+    if line.starts_with("› ") {
+        Some(pal().muted)
+    } else {
+        (line.starts_with("error:") || line.starts_with("error[")).then(|| pal().error)
+    }
 }
 
 /// A row with links. It stays one label, so that its text is selected and copied as in the other

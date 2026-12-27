@@ -4,7 +4,7 @@ use super::explorer::{Active, Finding, Linked, List, Place, Wanted};
 use super::open::Sought;
 use super::runner::{Ending, Pick, Project, Runner};
 use super::session::{Order, Session, Update, Work};
-use super::{Set, tail};
+use super::{Set, Source, tail};
 use crate::output_links::Links;
 use crate::run_targets::depends;
 use crate::workspace::JobResult;
@@ -267,6 +267,9 @@ impl App {
             }
         }
         self.poll_opening(ctx);
+        if self.execution.runs.poll_tests(FRAME) {
+            ctx.request_repaint();
+        }
         let started = Instant::now();
         while let Some(active) = &self.tests.active {
             let Some(update) = active.session.next() else {
@@ -288,6 +291,11 @@ impl App {
                 Update::Found(found) => {
                     if !listing {
                         list.take(found);
+                    }
+                }
+                Update::Count(count) => {
+                    if !listing {
+                        list.count = Some(count);
                     }
                 }
                 Update::Ended(result, ending) => {
@@ -342,6 +350,7 @@ impl App {
             let some = !ending.found.is_empty();
             list.take(ending.found);
             let missing = list.finish(ending.whole);
+            list.stopped = stopped;
             let telling = missing > 0 && (kit.is_exact() || !result.success());
             if !stopped && list.error.is_none() && (telling || !some && !result.success()) {
                 // Often a build error and not a test: the person sees what the runner said.
@@ -380,7 +389,7 @@ impl App {
         }
         // Without a list the tests from before can still be run.
         if !empty || !kit.is_exact() {
-            list.relist(ending.found);
+            list.relist(ending.found, !kit.lists_sets());
         }
         if let Some(picks) = after.filter(|_| ready) {
             self.start_tests(runner, Some(picks), ctx);
@@ -428,7 +437,7 @@ impl App {
         if self.tests.runners.contains(&runner) {
             self.tests.runner = Some(runner);
         }
-        let listed = |list: &List| list.case_for(&wanted.path, &wanted.spot).is_some();
+        let listed = |list: &List| list.case_for(runner, &wanted.path, &wanted.spot).is_some();
         if !self.tests.lists.get(&runner).is_some_and(listed)
             || !self.run_wanted(runner, &wanted, ctx)
         {
@@ -441,7 +450,7 @@ impl App {
     /// the list, which one broken test elsewhere can empty.
     fn run_wanted(&mut self, runner: Runner, wanted: &Wanted, ctx: &Context) -> bool {
         let list = self.tests.list_mut(runner);
-        let case = list.case_for(&wanted.path, &wanted.spot);
+        let case = list.case_for(runner, &wanted.path, &wanted.spot);
         let known = case.map(|case| (case.id.clone(), case.file.clone()));
         let (id, file) = match (known, &wanted.spot.id) {
             (Some(known), _) => known,
@@ -453,22 +462,54 @@ impl App {
             file,
             ..Pick::whole(id)
         };
-        self.tests.view.reveal = Some(pick.id.clone());
+        self.tests.view.choose(pick.id.clone(), None);
         self.run_tests_of(runner, vec![pick], ctx);
         true
     }
 
+    /// The results of a source. A run has what leads from its output to the files beside them, and
+    /// a list of the explorer has it inside.
+    fn results(&mut self, source: Source) -> Option<(Runner, &mut List, Option<&mut Links>)> {
+        match source {
+            Source::Explorer => {
+                let runner = self.tests.runner?;
+                Some((runner, self.tests.lists.get_mut(&runner)?, None))
+            }
+            Source::Run(id) => {
+                let tab = self.execution.runs.tab_mut(id)?;
+                let tests = tab.tests.as_mut()?;
+                Some((tests.runner, &mut tests.list, tab.console.linked().1))
+            }
+        }
+    }
+
     /// The agent fixes the code so the failed test passes, in the Execute mode.
-    pub(crate) fn fix_test(&mut self, id: &str, set: Option<&str>, ctx: &Context) {
-        if let Some((label, request)) = self.fix_request(id, set) {
+    pub(crate) fn fix_test(
+        &mut self,
+        source: Source,
+        (id, set): (&str, Option<&str>),
+        ctx: &Context,
+    ) {
+        if let Some((label, request)) = self.fix_request(source, id, set) {
             let _ = self.start_work(label, &request, crate::agent::Followup::ShowAgent, ctx);
         }
     }
 
     /// What the agent is asked to do about a failed test, with the label for the person.
-    pub(super) fn fix_request(&mut self, id: &str, set: Option<&str>) -> Option<(String, String)> {
-        let runner = self.tests.runner?;
-        let place = self.test_place(runner);
+    pub(super) fn fix_request(
+        &mut self,
+        source: Source,
+        id: &str,
+        set: Option<&str>,
+    ) -> Option<(String, String)> {
+        let (place, config) = match source {
+            Source::Explorer => (self.test_place(self.tests.runner?), None),
+            Source::Run(run) => {
+                let config = &self.execution.runs.tab(run)?.what.config;
+                let place = config.target.clone().map_or(Place::Local, Place::Target);
+                (place, Some(config.clone()))
+            }
+        };
         let target = match &place {
             Place::Local => None,
             Place::Target(id) => {
@@ -478,13 +519,14 @@ impl App {
             }
         };
         let root = self.workspace.as_ref().map(|it| it.root().to_path_buf());
-        let list = self.tests.list_mut(runner);
+        let (runner, list, links) = self.results(source)?;
         let case = list.case(id).cloned()?;
         let project = Project {
             root: root.unwrap_or_default(),
             version: list.version,
             ..Project::default()
         };
+        let command = list.command.clone();
         let sets = case.sets.iter().filter(|it| match set {
             Some(set) => it.label == set,
             None => it.status.is_failure(),
@@ -495,7 +537,11 @@ impl App {
             printed.push_str(&format!("[{}]\n{}\n", set.label, set.output));
         }
         // The agent works on the files here.
-        let printed = list.links().map_or(printed.clone(), |links| {
+        let links = match source {
+            Source::Explorer => list.links(),
+            Source::Run(_) => links,
+        };
+        let printed = links.map_or(printed.clone(), |links| {
             let lines = printed.lines().map(|line| links.here_line(line));
             lines.collect::<Vec<_>>().join("\n")
         });
@@ -507,16 +553,24 @@ impl App {
         let check = match target {
             None => format!("Check the result with the command `{line}`."),
             Some(name) => {
-                let how = if list.command.is_empty() {
+                let how = if command.is_empty() {
                     String::new()
                 } else {
-                    let command = tail(&list.command, 2000);
+                    let command = tail(&command, 2000);
                     format!(" Neruvik last started it there with `{command}`.")
                 };
                 format!(
                     "The tests run in the run target `{name}`, not on this computer. Check the result there with the command `{line}`.{how}"
                 )
             }
+        };
+        // The person can have configured options and variables that matter.
+        let check = match config {
+            Some(config) => format!(
+                "{check} The person ran it with the run configuration `{}`: `{} {}`.",
+                config.name, config.program, config.args
+            ),
+            None => check,
         };
         let name = match set {
             Some(set) => format!("{id} with data set {set}"),
@@ -532,10 +586,8 @@ impl App {
     }
 
     /// Open the file and line of a test.
-    pub(crate) fn open_test(&mut self, id: &str) {
-        if let Some(runner) = self.tests.runner {
-            self.tests.opening = Some((runner, id.to_owned()));
-        }
+    pub(crate) fn open_test(&mut self, source: Source, id: &str) {
+        self.tests.opening = Some((source, id.to_owned()));
     }
 
     fn poll_opening(&mut self, ctx: &Context) {
@@ -553,33 +605,34 @@ impl App {
                 }
             }
         }
-        let Some((runner, id)) = &self.tests.opening else {
+        let Some((source, id)) = self.tests.opening.take() else {
             return;
         };
-        let runner = *runner;
-        let Some(list) = self.tests.lists.get_mut(&runner) else {
-            self.tests.opening = None;
+        let Some((runner, list, links)) = self.results(source) else {
             return;
         };
-        let Some(case) = list.case(id).cloned() else {
-            self.tests.opening = None;
+        let Some(case) = list.case(&id).cloned() else {
             return;
         };
-        let links = list.links();
+        let links = match source {
+            Source::Explorer => list.links(),
+            Source::Run(_) => links,
+        };
         let file = match (&case.file, links) {
             (Some(file), Some(links)) => match links.project_path(file) {
                 Some(file) => Some(file),
                 // The paths of the target are still being found out.
-                None if links.is_looking() => return,
+                None if links.is_looking() => {
+                    self.tests.opening = Some((source, id));
+                    return;
+                }
                 None => {
                     self.status = t!("testing.file_outside", file = file).into_owned();
-                    self.tests.opening = None;
                     return;
                 }
             },
             _ => None,
         };
-        self.tests.opening = None;
         let Some(workspace) = &self.workspace else {
             return;
         };
@@ -587,8 +640,7 @@ impl App {
             root: workspace.root().to_path_buf(),
             files: workspace.files.clone(),
             runner,
-            group: case.group().to_owned(),
-            name: case.name().to_owned(),
+            case,
             file,
         };
         let (sender, opened) = mpsc::channel();

@@ -45,6 +45,7 @@
     {"click": "PHPUnit (php)"},
     {"expect": {"visible": "ssh build \"docker exec -u www-data -w /app -e APP_ENV neruvik-php-1 php vendor/bin/phpunit --testdox\"", "timeout_ms": 20000}},
     {"click": "Run"},
+    {"click": "Console page"},
     {"expect": {"visible": "Waiting in the container on build", "timeout_ms": 20000}},
     {"click": "Stop"},
     {"expect": {"visible": "Stopped.", "timeout_ms": 20000, "hidden": "› The program could not be stopped in its target. It may still be running there."}}

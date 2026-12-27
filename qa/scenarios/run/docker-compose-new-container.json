@@ -190,6 +190,9 @@
       "click": "Run"
     },
     {
+      "click": "Console page"
+    },
+    {
       "expect": {
         "visible": "Waiting in a new container",
         "timeout_ms": 20000

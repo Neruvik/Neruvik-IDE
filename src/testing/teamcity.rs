@@ -6,6 +6,7 @@
 //! print such messages itself, so only those of the program, by their `flowId`, count.
 
 use super::Status;
+use std::time::Duration;
 
 const START: &str = "##teamcity[";
 /// More text than any message or line has. The rest is left out.
@@ -107,6 +108,7 @@ pub(crate) struct Outcome {
     pub status: Status,
     /// What went wrong, and where.
     pub text: String,
+    pub time: Option<Duration>,
 }
 
 /// Follows the messages of one run.
@@ -129,6 +131,7 @@ pub(crate) struct Reader {
 /// What was read.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Event {
+    /// A test that starts, with the status [`Status::Running`], or that has ended.
     Test(Outcome),
     /// A line that is not a message.
     Printed(String),
@@ -230,7 +233,9 @@ impl Reader {
                     place: place.unwrap_or_else(|| self.within(name)),
                     status: Status::Running,
                     text: String::new(),
+                    time: None,
                 });
+                events.extend(self.current.clone().map(Event::Test));
             }
             "testFailed" => {
                 let status = told(message).unwrap_or(Status::Failed);
@@ -262,6 +267,10 @@ impl Reader {
                 if test.status == Status::Running {
                     test.status = Status::Passed;
                 }
+                // In milliseconds.
+                let time = message.get("duration").and_then(|time| time.parse().ok());
+                let time = time.map(|time: f64| Duration::try_from_secs_f64(time / 1000.0));
+                test.time = time.and_then(Result::ok);
                 self.finished += 1;
                 self.printed.clear();
                 events.push(Event::Test(test));
@@ -309,6 +318,7 @@ impl Reader {
                 place: self.within(name),
                 status,
                 text: text.to_owned(),
+                time: None,
             }));
         }
     }
@@ -399,8 +409,10 @@ mod tests {
         let tests: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
-                Event::Test(test) => Some((test.place.class.as_str(), test.place.test.as_str())),
-                Event::Printed(_) => None,
+                Event::Test(test) if test.status != Status::Running => {
+                    Some((test.place.class.as_str(), test.place.test.as_str()))
+                }
+                _ => None,
             })
             .collect();
         assert_eq!(tests, [("N\\ATest", "testA")]);
@@ -423,8 +435,10 @@ mod tests {
         let tests: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
-                Event::Test(test) => Some((test.place.test.as_str(), test.status)),
-                Event::Printed(_) => None,
+                Event::Test(test) if test.status != Status::Running => {
+                    Some((test.place.test.as_str(), test.status))
+                }
+                _ => None,
             })
             .collect();
         assert_eq!(tests, [("A:x", Status::Failed)]);

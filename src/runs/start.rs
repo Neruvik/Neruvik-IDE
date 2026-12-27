@@ -6,6 +6,7 @@ use super::{Chosen, launch, quote, script, steps};
 use crate::execution::{Console, Finished, Key, Restart, RunId, Start, Started, Tab};
 use crate::preferences::widgets::button;
 use crate::run_targets::Launcher;
+use crate::testing::Pick;
 use crate::workspace::RunConfig;
 use crate::{App, Closing, Context, Dock, RichText, RunTarget, Stream};
 use egui::{Align, Layout};
@@ -18,6 +19,7 @@ impl Start {
             key,
             config,
             kept: None,
+            picks: Vec::new(),
             tab: None,
             fix: None,
         }
@@ -64,12 +66,18 @@ impl App {
     /// Starts the run of a tab again: as its configuration is now, or as it was when the project
     /// does not have it any more.
     pub(crate) fn run_again(&mut self, id: RunId, ctx: &Context) {
+        self.run_picked_again(id, Vec::new(), ctx);
+    }
+
+    /// The same for only some of its tests.
+    pub(crate) fn run_picked_again(&mut self, id: RunId, picks: Vec<Pick>, ctx: &Context) {
         let (Some(workspace), Some(tab)) = (&self.workspace, self.execution.runs.tab(id)) else {
             return;
         };
         let what = &tab.what;
         let mut start = Start::new(what.key.clone(), what.config.clone());
         start.tab = Some(id);
+        start.picks = picks;
         if let Key::Config(chosen) = &what.key {
             if let Some(at) = chosen.position(&workspace.runs) {
                 start.config = workspace.runs[at].clone();
@@ -152,6 +160,7 @@ impl App {
         let Start {
             key,
             config,
+            picks,
             tab,
             fix,
             ..
@@ -159,7 +168,7 @@ impl App {
         let Some(workspace) = &self.workspace else {
             return false;
         };
-        let run = match launch(&launcher, &config, &variables, ctx) {
+        let run = match launch(&launcher, &config, &variables, &picks, ctx) {
             Ok(run) => run,
             Err(error) => {
                 self.status = format!("{}: {error}", config.name);
@@ -171,7 +180,8 @@ impl App {
             Key::Make(_) => "",
             _ => config.name.as_str(),
         };
-        let console = Console::of_run(run, label);
+        let tests = run.tests;
+        let console = Console::of_run(run.job, run.links, label);
         let what = Started {
             key,
             config,
@@ -181,6 +191,12 @@ impl App {
         let held = self.fix.as_ref().and_then(|fix| fix.run);
         let runs = &mut self.execution.runs;
         let (id, gone) = runs.open(what, console, (tab, held), &workspace.runs);
+        if let Some(opened) = runs.tab_mut(id) {
+            let earlier = std::mem::replace(&mut opened.tests, tests);
+            if let (Some(tests), Some(earlier)) = (&mut opened.tests, earlier) {
+                tests.follow(earlier, &picks);
+            }
+        }
         if show {
             runs.show(id);
             self.panels.show(Dock::Process(Stream::Output));

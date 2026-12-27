@@ -12,7 +12,7 @@
       {"args": ["-G", "build"], "stdout": "user deploy\nhostname build.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
       {"args": ["LogLevel=DEBUG1", "StrictHostKeyChecking=yes", "build", "*neruvik-ready*"], "stdout": "neruvik-ready\n", "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n"},
       {"args": ["ConnectTimeout=4", "build", "*NERUVIK_RUN_*"], "marks": "stopped"},
-      {"args": ["LogLevel=INFO", "StrictHostKeyChecking=yes", "build", "*php vendor/bin/phpunit --testdox*"], "stdout": "Waiting on the host\n", "waits_for": "stopped"}
+      {"args": ["LogLevel=INFO", "StrictHostKeyChecking=yes", "build", "*php vendor/bin/phpunit*--testdox*"], "stdout": "Waiting on the host\n", "waits_for": "stopped"}
     ],
     "ssh-keygen": [
       {"args": ["-F", "build.example.com"], "stdout": "# Host build.example.com found: line 1\n"},
@@ -24,6 +24,7 @@
     {"click": "Edit Configurations…"},
     {"click": "PHPUnit (server)"},
     {"click": "Run"},
+    {"click": "Console page"},
     {"expect": {"visible": "Waiting on the host", "timeout_ms": 20000}},
     {"click": "Stop"},
     {"expect": {"visible": "Stopped.", "timeout_ms": 20000, "hidden": "› The program could not be stopped in its target. It may still be running there."}}

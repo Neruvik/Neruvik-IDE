@@ -26,7 +26,7 @@
       {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "set -- docker version", "stdout": "{\"Client\": {\"Version\": \"29.0.0\"}, \"Server\": {\"Version\": \"29.0.0\"}}\n"},
       {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "set -- docker context ls", "stdout": "{\"Name\": \"default\", \"Current\": true, \"DockerEndpoint\": \"unix:///var/run/docker.sock\"}\n"},
       {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "set -- docker inspect", "stdout": "{\"id\": \"feedface\", \"name\": \"/shop-app-1\", \"status\": \"running\", \"directory\": \"/srv\", \"number\": \"1\", \"mounts\": [{\"Type\": \"bind\", \"Source\": \"/mnt/c/Projekty/Neruvik\", \"Destination\": \"/app\"}]}\n"},
-      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "php vendor/bin/phpunit --testdox", "stdout": "Waiting in the service in Ubuntu\n", "waits_for": "stopped"},
+      {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "php vendor/bin/phpunit --log-teamcity", "stdout": "Waiting in the service in Ubuntu\n", "waits_for": "stopped"},
       {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "set -- docker exec -u www-data feedface sh -c", "stdout": "", "marks": "stopped"},
       {"args": ["--distribution", "Ubuntu-24.04", "--exec", "env", "sh", "-c"], "input": "cd -- /mnt/c/Projekty/Neruvik || exit 1\nset -- docker compose exec -T --index 1 -u www-data app sh -c", "stdout": ""},
       {"args": ["--distribution", "Ubuntu-24.04", "--exec", "sh", "-c"], "input": "neruvik-ready", "stdout": "neruvik-ready michal\n"}
@@ -52,6 +52,7 @@
     {"click": "PHPUnit (app)"},
     {"expect": {"visible": "wsl.exe --distribution Ubuntu-24.04 --exec sh -c \"cd /mnt/c/Projekty/Neruvik && docker compose exec -T -u www-data -w /app -e APP_ENV app php vendor/bin/phpunit --testdox\"", "timeout_ms": 20000}},
     {"click": "Run"},
+    {"click": "Console page"},
     {"expect": {"visible": "Waiting in the service in Ubuntu", "timeout_ms": 20000}},
     {"click": "Stop"},
     {"expect": {"visible": "Stopped.", "timeout_ms": 20000, "hidden": "› The program could not be stopped in its target. It may still be running there."}}

@@ -51,44 +51,35 @@
     },
     {
       "expect": {
-        "visible": "Run testAdds",
+        "visible": "testAdds: no result",
         "timeout_ms": 20000
       }
     },
     {
       "expect": {
-        "visible": "testSums: 2 data sets",
+        "visible": "testSums: no result",
         "hidden": "Test runner"
       }
     },
     {
-      "click": "testSums: 2 data sets"
+      "click": "Expand testSums"
     },
     {
       "expect": {
-        "visible": "Run #0"
+        "visible": "#0: no result"
       }
     },
     {
-      "click": "testSums: 2 data sets"
+      "click": "Collapse testSums"
     },
     {
       "click": "Run All"
     },
     {
       "expect": {
-        "status_contains": "Tests: 0 passed, 2 failed",
+        "status_contains": "Tests: 1 passed, 2 failed",
         "timeout_ms": 20000
       }
-    },
-    {
-      "expect": {
-        "visible": "Run \"big sum\"",
-        "hidden": "Run #0"
-      }
-    },
-    {
-      "click": "testAdds: Output"
     },
     {
       "expect": {
@@ -108,7 +99,20 @@
       }
     },
     {
-      "click": "testSums"
+      "click": "Next Failure"
+    },
+    {
+      "expect": {
+        "visible": "big sum: failed"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Failed asserting that 9 is identical to 1."
+      }
+    },
+    {
+      "click": "Open"
     },
     {
       "expect": {
@@ -123,8 +127,8 @@
     },
     {
       "expect": {
-        "status_contains": "Tests: 2 passed, 0 failed",
-        "hidden": "Run \"big sum\"",
+        "status_contains": "Tests: 3 passed, 0 failed",
+        "hidden": "big sum: failed",
         "timeout_ms": 20000
       }
     }

@@ -1,0 +1,80 @@
+{
+  "name": "A cargo test configuration groups the tests by target and module, by directory too, and filters them",
+  "feature": "run.test-results",
+  "fixture": "rust-basic",
+  "files": {
+    "src/calc.rs": "#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {\n        assert_eq!(2 + 2, 5);\n    }\n}\n",
+    "tests/it.rs": "#[test]\nfn adds() {}\n",
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"All tests\", \"program\": \"cargo\", \"args\": \"test --no-fail-fast\"}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "commands": {
+    "cargo": [
+      {
+        "args": [
+          "test",
+          "--no-fail-fast"
+        ],
+        "stdout": "\nrunning 2 tests\ntest calc::tests::adds ... FAILED\ntest calc::tests::says ... ok\n\nfailures:\n\n---- calc::tests::adds stdout ----\n\nthread 'calc::tests::adds' (7) panicked at src/calc.rs:5:9:\nassertion `left == right` failed\n  left: 4\n right: 5\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    calc::tests::adds\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n\nrunning 1 test\ntest adds ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n",
+        "stderr": "     Running unittests src/lib.rs (target/debug/deps/qa_fixture-1)\n     Running tests/it.rs (target/debug/deps/it-1)\n",
+        "code": 101
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "All tests"
+    },
+    {
+      "click": "Run All tests once"
+    },
+    {
+      "expect": {
+        "visible": "qa_fixture · lib: 1 failure",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "says: passed"
+      }
+    },
+    {
+      "click": "Open src/calc.rs, line 5"
+    },
+    {
+      "expect": {
+        "active": "src/calc.rs",
+        "cursor": [
+          5,
+          9
+        ]
+      }
+    },
+    {
+      "click": "Show passed: 2"
+    },
+    {
+      "expect": {
+        "visible": "adds: failed",
+        "hidden": "says: passed"
+      }
+    },
+    {
+      "click": "Show passed: 2"
+    },
+    {
+      "click": "Group by"
+    },
+    {
+      "click": "Directories"
+    },
+    {
+      "expect": {
+        "visible": "src: 1 failure"
+      }
+    }
+  ]
+}

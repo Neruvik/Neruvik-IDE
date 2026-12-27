@@ -190,6 +190,9 @@
       "click": "Run"
     },
     {
+      "click": "Console page"
+    },
+    {
       "expect": {
         "visible": "Waiting in the service",
         "timeout_ms": 20000

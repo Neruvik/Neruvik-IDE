@@ -7,6 +7,7 @@
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::reader::Reader;
+use std::time::Duration;
 
 /// More text than one test can say anything useful with.
 const LONGEST: usize = 256 * 1024;
@@ -26,6 +27,7 @@ pub(crate) struct Entry {
     pub class: String,
     pub name: String,
     pub file: String,
+    pub time: Option<Duration>,
     /// The first thing that went wrong: what it is, its `type`, and the text.
     pub problem: Option<(Kind, String, String)>,
     /// What the test printed.
@@ -142,6 +144,10 @@ fn started(tag: &BytesStart<'_>, entry: &mut Option<Entry>, inside: &mut Option<
                 class: attribute(tag, "class"),
                 name: attribute(tag, "name"),
                 file: attribute(tag, "file"),
+                time: attribute(tag, "time")
+                    .parse()
+                    .ok()
+                    .and_then(|time: f64| Duration::try_from_secs_f64(time).ok()),
                 ..Entry::default()
             });
             return;
