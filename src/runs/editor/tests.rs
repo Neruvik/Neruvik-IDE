@@ -844,3 +844,25 @@ fn without_its_plugin_a_target_is_not_said_to_run_through_anything() -> io::Resu
     assert_eq!(through(editor), [None, Some("build".into())]);
     Ok(())
 }
+
+#[test]
+fn a_wrong_value_in_the_projects_file_is_told_with_its_place() -> io::Result<()> {
+    let mut harness = Harness::new(ONE)?;
+    let other = harness.directory.path().join("other");
+    fs::create_dir_all(other.join(".neruvik"))?;
+    let text = "{\n  \"run_configurations\": [\n    {\"name\": 5}]}";
+    fs::write(other.join(CONFIG), text)?;
+    harness.app.open_project(&other, &harness.ctx);
+    let status = &harness.app.status;
+    let reason = "invalid type: integer `5`, expected a string";
+    let place = t!(
+        "app.error.file_place",
+        file = CONFIG,
+        line = 3,
+        column = 14,
+        reason = reason
+    );
+    assert_eq!(*status, t!("app.status.open_failed", error = place));
+    assert_eq!(fs::read_to_string(other.join(CONFIG))?, text);
+    Ok(())
+}

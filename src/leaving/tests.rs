@@ -125,6 +125,7 @@ fn another_project_is_not_touched_before_the_person_agrees() {
     fs::write(old.path().join(".kern/config.json"), "{").unwrap();
     app.open_project(old.path(), &ctx);
     assert!(app.closing == Closing::No && !app.status.is_empty());
+    assert!(app.status.contains(".kern/config.json"), "{}", app.status);
     assert_eq!(
         (names(old.path()), app.going().len()),
         (vec![".kern".into()], 1)

@@ -141,9 +141,35 @@ type Moved = Option<Result<(), String>>;
 /// project that is open.
 fn look_at_project(path: &Path) -> io::Result<(PathBuf, Settings, Session)> {
     let (root, folder) = Project::look(path)?;
-    let settings = workspace::read_json(&folder.join("config.json"))?;
-    let session = workspace::read_json(&folder.join("session.json"))?;
+    let settings = read_named(&root, &folder.join("config.json"))?;
+    let session = read_named(&root, &folder.join("session.json"))?;
     Ok((root, settings, session))
+}
+
+/// Reads a file of the project. The error names it and, when its text is wrong, the place in it.
+fn read_named<T: Default + serde::de::DeserializeOwned>(root: &Path, path: &Path) -> io::Result<T> {
+    workspace::read_json(path).map_err(|error| {
+        let file = path.strip_prefix(root).unwrap_or(path);
+        let file = file.to_string_lossy().replace('\\', "/");
+        let wrong = error.get_ref().and_then(|inner| inner.downcast_ref());
+        let message = if let Some(wrong) = wrong {
+            let wrong: &serde_json::Error = wrong;
+            let (line, column) = (wrong.line(), wrong.column());
+            let reason = wrong.to_string();
+            let place = format!(" at line {line} column {column}");
+            let reason = reason.strip_suffix(&place).unwrap_or(&reason);
+            t!(
+                "app.error.file_place",
+                file = file,
+                line = line,
+                column = column,
+                reason = reason
+            )
+        } else {
+            t!("app.error.file", file = file, reason = error)
+        };
+        io::Error::new(error.kind(), message.into_owned())
+    })
 }
 
 /// Prepares the folder of a project that the person opens.
