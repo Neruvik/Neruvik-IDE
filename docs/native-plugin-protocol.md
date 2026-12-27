@@ -37,20 +37,21 @@ hyphens. The generic slot currently grants no IDE permissions and has no
 registered dependency peers.
 
 **Install** verifies the artifact and checks the staged manifest before saving
-the registration in the user profile for the open project. The signed release
+the registration in the user profile, for all projects. The signed release
 supplies the manifest data. The IDE stages the executable in a private slot
 under its own Marketplace directory with a fixed launcher name. Project
 configuration supplies neither an installation root nor a launcher.
-**Allow and run** approves startup separately for that installation and
-verifies the package again. The host checks the worker identity at the
-handshake. After startup, **Open plugin panel** mounts the default view of a
+**Allow and run** approves startup separately for that version. The IDE keeps
+the consent with the SHA-256 of the package, starts the plugin with each project
+from then on and verifies the package again every time; an update asks once more.
+The host checks the worker identity at the handshake. After startup, **Open plugin panel** mounts the default view of a
 third-party worker that declares `neruvik.ui.v1`. Its view ID is the plugin ID
 and can contain up to 96 bytes. The Marketplace renders text fields, selectors,
 buttons and [settings forms](#settings-form-fields), and forwards button events
 and changes of fields with `refresh` with the mounted revision.
 **Close plugin panel** releases that revision and leaves the worker running.
 Named regions, integration output tabs and host actions are reserved for bundled
-integrations. Closing the project or choosing **Stop plugin** stops the worker.
+integrations. Closing the project or choosing **Stop** stops the worker.
 
 ### Permissions and dependencies
 
@@ -505,8 +506,8 @@ the form when they change; `region`, `tabs` and `outputs` are refused. The kind
 `showcase` of the example has every field.
 
 Bundled run target plugins are listed in `TARGETS` in `src/native_plugins.rs`,
-the only place in the IDE that names them. Each project can disable them in the
-plugin panel. A Marketplace release can declare the capability too.
+the only place in the IDE that names them. A person can turn them off for all
+projects in the settings. A Marketplace release can declare the capability too.
 
 ### Docker
 
@@ -706,11 +707,11 @@ catalog can install each engine by its own ID and manifest capability
 `neruvik.database.v1`.
 
 `neruvik-framework` handles `framework/discover` for Symfony and Vercube and
-provides their task definitions. The IDE honors project plugin settings and
+provides their task definitions. The IDE honors the switches of the settings and
 continues to launch chosen tasks through its existing task runner.
 
 `neruvik-watch` watches the files of the open project. It is part of the editor:
-the Plugins panel shows its state and restarts it, and has no switch for it.
+the settings show its state and can restart it, but it cannot be turned off.
 `watch/start` takes the number of the watch, the project root and what to skip:
 directory names such as `.git` and `.neruvik`, and the files, directories and
 patterns the user excluded. It replaces the watch before it. `watch/next` takes that number and

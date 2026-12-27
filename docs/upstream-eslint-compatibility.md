@@ -24,7 +24,7 @@ printf '%s\n' "module.exports = [{ rules: { 'no-unused-vars': 'error' } }];" > "
 touch "$fixture/index.js"
 ```
 
-Open the fixture directory in Neruvik. Use **Plugins → VS Code Extensions → Install VSIX…** and select `upstream-eslint.vsix`. In a test using Neruvik's installer, the package was rejected with `Add onLanguage:javascript to activationEvents in the VSIX manifest.` The [manifest](https://github.com/microsoft/vscode-eslint/blob/395c7bd36f2a81f3271bf2e303949d4358c231a1/package.json#L32-L52) declares `onStartupFinished` and `main: "./client/out/extension"`. After supporting that activation event, the [installer](../src/extension_host/vsix.rs) also needs to resolve the extensionless path to the packaged `client/out/extension.js`.
+Open the fixture directory in Neruvik. Use **Settings → Plugins → Install VSIX…** and select `upstream-eslint.vsix`. In a test using Neruvik's installer, the package was rejected with `Add onLanguage:javascript to activationEvents in the VSIX manifest.` The [manifest](https://github.com/microsoft/vscode-eslint/blob/395c7bd36f2a81f3271bf2e303949d4358c231a1/package.json#L32-L52) declares `onStartupFinished` and `main: "./client/out/extension"`. After supporting that activation event, the [installer](../src/extension_host/vsix.rs) also needs to resolve the extensionless path to the packaged `client/out/extension.js`.
 
 Pass the extracted entry directly to the unmodified [Neruvik host](../src/extension_host/host.cjs) to test module loading. Run the probe from the Neruvik repository root and set `vsix` to the absolute path to `upstream-eslint.vsix`.
 

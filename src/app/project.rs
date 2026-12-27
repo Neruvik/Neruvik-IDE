@@ -5,9 +5,8 @@ use crate::leaving::Way;
 use crate::workspace::RunConfig;
 use crate::{
     App, Closing, Dock, Document, Execution, Project, Session, Settings, Stream, Tree, Workspace,
-    agent, database, elastic_workspace, elasticsearch, execution, extension_host, git, http,
-    recipes, review, runs, search, specs, tasks, testing, trace, trust, usage, watch, welcome,
-    workspace, worktree,
+    agent, elastic_workspace, elasticsearch, execution, extension_host, git, http, recipes, review,
+    runs, search, specs, tasks, testing, trace, trust, usage, watch, welcome, workspace, worktree,
 };
 use egui::Context;
 use std::{
@@ -209,7 +208,7 @@ impl App {
         self.clients.clear();
         #[cfg(feature = "marketplace")]
         self.reset_marketplace_project();
-        self.extensions = extension_host::Extensions::default();
+        self.extensions = self.installed_extensions();
         self.failed_servers.clear();
         self.server_crashes.clear();
         self.custom_lsp = false;
@@ -332,21 +331,21 @@ impl App {
         }
     }
 
-    fn configure_optional_integrations(&mut self, settings: &Settings) {
-        let disabled = &settings.disabled_plugins;
+    /// Applies the switches of the bundled plugins.
+    pub(crate) fn configure_plugins(&mut self) {
+        let disabled = &self.preferences.disabled_plugins;
         self.target_plugins.configure(disabled);
-        self.http_host.set_enabled(
-            !disabled
-                .iter()
-                .any(|id| id == neruvik_http::transport::PLUGIN_ID),
-        );
-        for kind in neruvik_database::Kind::ENGINES {
-            self.db.enable_engine(
-                kind,
-                database::plugin::enabled(kind)
-                    && !disabled.iter().any(|id| id == kind.plugin_id()),
-            );
+        let http = neruvik_http::transport::PLUGIN_ID;
+        let on = !disabled.iter().any(|id| id == http);
+        if on == (self.http_host.status() == neruvik_plugin_host::Status::Disabled) {
+            self.http_host.set_enabled(on);
         }
+    }
+
+    /// The extensions that the person installed from files, all of them stopped.
+    pub(crate) fn installed_extensions(&self) -> extension_host::Extensions {
+        let preferences = self.preferences_path.as_deref();
+        extension_host::Extensions::load(preferences.map(|path| path.with_file_name("extensions")))
     }
 
     pub(crate) fn start_framework_discovery(
@@ -406,7 +405,9 @@ impl App {
         self.http.collection = None;
         self.runtimes.clear();
         self.reset_project();
-        self.configure_optional_integrations(&settings);
+        self.configure_plugins();
+        #[cfg(feature = "marketplace")]
+        self.enable_engines();
         self.panels.show_at_bottom(Dock::Process(Stream::Terminal));
         self.status = match moved {
             None => String::new(),
@@ -417,10 +418,9 @@ impl App {
         self.usage_today = usage::load_today(&root);
         self.tasks = tasks::Board::load(&root);
         let framework_probe = self.start_framework_discovery(&root, ctx);
-        self.extensions = extension_host::Extensions::load(&root);
         // Once on this thread, so that the project opens with its configurations. Later the
         // files are read on another one.
-        let detected = runs::detected(&root, &[], &settings);
+        let detected = runs::detected(&root, &[], &self.preferences.disabled_plugins);
         let listed = runs::compose(
             &settings.run_configurations,
             &detected,

@@ -119,29 +119,6 @@ static SCRATCHES: Drawing = Drawing {
     circles: &[],
 };
 
-/// Three blocks and one on its way to them.
-static PLUGINS: Drawing = Drawing {
-    lines: &[
-        &[
-            (-0.9, -0.1),
-            (-0.1, -0.1),
-            (-0.1, 0.9),
-            (-0.9, 0.9),
-            (-0.9, -0.1),
-        ],
-        &[(-0.9, -0.1), (-0.9, -0.9), (-0.1, -0.9), (-0.1, -0.1)],
-        &[(-0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (-0.1, 0.9)],
-        &[
-            (0.25, -0.9),
-            (0.95, -0.9),
-            (0.95, -0.25),
-            (0.25, -0.25),
-            (0.25, -0.9),
-        ],
-    ],
-    circles: &[],
-};
-
 /// A trunk with two branches.
 static BRANCHES: Drawing = Drawing {
     lines: &[
@@ -250,7 +227,6 @@ pub(crate) fn panel_icon(panel: Panel) -> PanelIcon {
         Panel::Side(Sidebar::Specs) => Drawn(&TASKS),
         Panel::Side(Sidebar::Databases) => Drawn(&DATABASE),
         Panel::Side(Sidebar::Scratches) => Drawn(&SCRATCHES),
-        Panel::Side(Sidebar::Plugins) => Drawn(&PLUGINS),
         Panel::Agent => Strip(7),
         Panel::Http => Drawn(&EXCHANGE),
         Panel::Dock(Dock::Process(Stream::Terminal)) => Strip(4),

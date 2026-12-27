@@ -1,4 +1,5 @@
-use super::{catalog, store::Store, transfer, worker};
+use super::store::{Permit, Store};
+use super::{catalog, transfer, worker};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use catalog::{Catalog, Format, NativeKind, Release, Source, SourceKind, hex};
 use ring::signature::{Ed25519KeyPair, KeyPair as _};
@@ -242,15 +243,14 @@ fn signed_local_source_is_available_after_offline_restart_and_rejects_bad_refres
     assert!(transfer::refresh(&mut store, &client, &subscription).is_err());
     drop(store);
     assert_eq!(
-        Store::open(&db)?.snapshot(None)?.releases[0].release.sha256,
+        Store::open(&db)?.snapshot()?.releases[0].release.sha256,
         first.sha256
     );
     Ok(())
 }
 
 #[test]
-fn install_update_rollback_and_project_override_use_the_same_verified_package() -> Result<(), String>
-{
+fn install_update_and_rollback_ask_again_before_another_version_runs() -> Result<(), String> {
     let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
     let root = temp.path();
     let cache = root.join("cache");
@@ -259,56 +259,115 @@ fn install_update_rollback_and_project_override_use_the_same_verified_package() 
     store.subscribe(&source(root, "Local", &key))?;
     let subscription = store.sources()?.remove(0);
     let client = transfer::client()?;
-    let project = root.join("first_project");
-    let other = root.join("second_project");
     for version in [1, 2] {
         let filename = format!("release-{version}.vsix");
         let release = vsix(root, &filename, version)?;
+        let sha256 = release.sha256.clone();
         write_catalog(
             root,
             &key,
             &catalog(u32::try_from(version).expect("fixture revision"), release),
         )?;
         transfer::refresh(&mut store, &client, &subscription)?;
-        let before = store.snapshot(Some(&project))?;
-        assert_eq!(before.updates().len(), usize::from(version == 2));
-        let selection = store.snapshot(None)?.releases.remove(0);
-        worker::install(&store, &cache, &client, &project, &selection)?;
-        assert_eq!(
-            store.installations(&project)?[0]
-                .package
-                .release
-                .version
-                .major,
-            version
-        );
+        assert_eq!(store.snapshot()?.updates().len(), usize::from(version == 2));
+        let selection = store.snapshot()?.releases.remove(0);
+        worker::install(&store, &cache, &client, &selection)?;
+        let installed = store.installations()?.remove(0);
+        assert_eq!(installed.package.release.version.major, version);
+        assert_eq!(installed.permit(), Permit::Waiting, "version {version}");
+        assert!(worker::prepare_activation(&store, &cache, &selection).is_err());
+        assert!(store.allow(ID, "another package").is_err());
+        store.allow(ID, &sha256)?;
+        assert_eq!(store.installations()?[0].permit(), Permit::On);
         assert!(matches!(
-            transfer::prepare(&cache, &selection)?.runtime,
+            worker::prepare_activation(&store, &cache, &selection)?.runtime,
             transfer::Runtime::Vsix(_)
         ));
     }
-    let installed = store.installations(&project)?.remove(0);
-    assert_eq!(
-        installed
-            .previous
-            .as_ref()
-            .map(|old| old.release.version.major),
-        Some(1)
-    );
+    let installed = store.installations()?.remove(0);
     let previous = installed.previous.clone().expect("rollback target");
+    assert_eq!(previous.release.version.major, 1);
     let mut impostor = installed.package;
     impostor.source.public_key = "different key".into();
     impostor.release.version.major = 3;
-    assert!(store.validate_upgrade(&project, &impostor).is_err());
-    store.set_disabled(&project, ID, true)?;
-    store.rollback(&project, ID, &previous)?;
-    let rolled_back = store.installations(&project)?.remove(0);
+    assert!(store.validate_upgrade(&impostor).is_err());
+    store.disable(ID)?;
+    assert_eq!(store.installations()?[0].permit(), Permit::Off);
+    store.rollback(ID, &previous)?;
+    let rolled_back = store.installations()?.remove(0);
     assert_eq!(rolled_back.package.release.version.major, 1);
-    assert!(rolled_back.disabled);
-    assert!(store.installations(&other)?.is_empty());
-    assert!(store.installations(&project)?[0].disabled);
-    store.remove(&project, ID)?;
-    assert!(store.installations(&project)?.is_empty());
+    assert_eq!(rolled_back.permit(), Permit::Waiting);
+    store.remove(ID)?;
+    assert!(store.installations()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn turning_a_vscode_extension_on_turns_the_other_one_off() -> Result<(), String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let root = temp.path();
+    let store = Store::open(&root.join("catalog.sqlite3"))?;
+    let release = vsix(root, "fixture.vsix", 1)?;
+    let mut package = super::store::Package {
+        subscription: 1,
+        source: source(root, "Local", &signer(1)),
+        release,
+    };
+    let native = super::store::Package {
+        release: sdk_release(b"fixture"),
+        ..package.clone()
+    };
+    store.save_package(&native)?;
+    store.allow(&native.release.id, &native.release.sha256)?;
+    let sha256 = package.release.sha256.clone();
+    for id in ["example.first", "example.second"] {
+        package.release.id = id.into();
+        store.save_package(&package)?;
+        store.allow(id, &sha256)?;
+    }
+    let on: Vec<_> = store
+        .installations()?
+        .into_iter()
+        .filter(|entry| entry.permit() == Permit::On)
+        .map(|entry| entry.package.release.id)
+        .collect();
+    assert_eq!(on, ["example.echo", "example.second"]);
+    Ok(())
+}
+
+#[test]
+fn installations_of_single_projects_become_one_that_waits_for_consent() -> Result<(), String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let root = temp.path();
+    let path = root.join("catalog.sqlite3");
+    let db = rusqlite::Connection::open(&path).map_err(super::store::sql)?;
+    db.execute_batch(
+        "CREATE TABLE installation (
+           project TEXT NOT NULL, plugin TEXT NOT NULL, current TEXT NOT NULL, previous TEXT,
+           disabled INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project, plugin)
+         );",
+    )
+    .map_err(super::store::sql)?;
+    for (project, version) in [("/first", 1), ("/second", 2)] {
+        let package = super::store::Package {
+            subscription: 1,
+            source: source(root, "Local", &signer(1)),
+            release: vsix(root, "fixture.vsix", version)?,
+        };
+        let package = serde_json::to_string(&package).map_err(|error| error.to_string())?;
+        db.execute(
+            "INSERT INTO installation(project, plugin, current) VALUES (?1, ?2, ?3)",
+            [project, ID, &package],
+        )
+        .map_err(super::store::sql)?;
+    }
+    drop(db);
+    for _ in 0..2 {
+        let installed = Store::open(&path)?.installations()?;
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].package.release.version.major, 2);
+        assert_eq!(installed[0].permit(), Permit::Waiting);
+    }
     Ok(())
 }
 
@@ -325,11 +384,11 @@ fn an_incomplete_or_unverified_artifact_never_becomes_an_installation() -> Resul
     let client = transfer::client()?;
     let subscription = store.sources()?.remove(0);
     transfer::refresh(&mut store, &client, &subscription)?;
-    let selection = store.snapshot(None)?.releases.remove(0);
+    let selection = store.snapshot()?.releases.remove(0);
     fs::write(root.join("fixture.vsix"), b"Incomplete response")
         .map_err(|error| error.to_string())?;
-    assert!(worker::install(&store, &output, &client, root, &selection).is_err());
-    assert!(store.installations(root)?.is_empty());
+    assert!(worker::install(&store, &output, &client, &selection).is_err());
+    assert!(store.installations()?.is_empty());
     assert!(
         !output
             .join("packages")
@@ -436,26 +495,28 @@ fn sdk_registration_requires_a_verified_selection_and_valid_declarations() -> Re
     let client = transfer::client()?;
     write_catalog(root, &signer(2), &catalog(1, release.clone()))?;
     assert!(transfer::refresh(&mut store, &client, &subscription).is_err());
-    assert!(store.snapshot(None)?.releases.is_empty());
+    assert!(store.snapshot()?.releases.is_empty());
 
     release
         .permissions
         .push(neruvik_plugin_api::Permission::Network);
     write_catalog(root, &key, &catalog(1, release.clone()))?;
     transfer::refresh(&mut store, &client, &subscription)?;
-    let selection = store.snapshot(None)?.releases.remove(0);
-    assert!(worker::install(&store, &cache, &client, root, &selection).is_err());
-    assert!(store.installations(root)?.is_empty());
+    let selection = store.snapshot()?.releases.remove(0);
+    assert!(worker::install(&store, &cache, &client, &selection).is_err());
+    assert!(store.installations()?.is_empty());
 
     release.permissions.clear();
     write_catalog(root, &key, &catalog(2, release))?;
     transfer::refresh(&mut store, &client, &subscription)?;
-    assert!(worker::install(&store, &cache, &client, root, &selection).is_err());
-    let approved = store.snapshot(None)?.releases.remove(0);
-    assert!(worker::prepare_activation(&store, &cache, root, &approved).is_err());
-    worker::install(&store, &cache, &client, root, &approved)?;
-    assert!(worker::prepare_activation(&store, &cache, root, &selection).is_err());
-    let staged = worker::prepare_activation(&store, &cache, root, &approved)?;
+    assert!(worker::install(&store, &cache, &client, &selection).is_err());
+    let approved = store.snapshot()?.releases.remove(0);
+    assert!(worker::prepare_activation(&store, &cache, &approved).is_err());
+    worker::install(&store, &cache, &client, &approved)?;
+    assert!(worker::prepare_activation(&store, &cache, &approved).is_err());
+    store.allow("example.echo", &approved.release.sha256)?;
+    assert!(worker::prepare_activation(&store, &cache, &selection).is_err());
+    let staged = worker::prepare_activation(&store, &cache, &approved)?;
     let transfer::Runtime::Native(NativeKind::Sdk, registration) = staged.runtime else {
         return Err("Expected a generic SDK registration".into());
     };
@@ -465,12 +526,12 @@ fn sdk_registration_requires_a_verified_selection_and_valid_declarations() -> Re
         fs::read(staged.directory.path().join(exe)).map_err(super::store::io_error)?,
         binary
     );
-    store.set_disabled(root, "example.echo", true)?;
-    assert!(worker::prepare_activation(&store, &cache, root, &approved).is_err());
-    store.set_disabled(root, "example.echo", false)?;
+    store.disable("example.echo")?;
+    assert!(worker::prepare_activation(&store, &cache, &approved).is_err());
+    store.allow("example.echo", &approved.release.sha256)?;
     let cached = cache.join("packages").join(&approved.release.sha256);
     fs::write(cached, b"changed after installation").map_err(super::store::io_error)?;
-    assert!(worker::prepare_activation(&store, &cache, root, &approved).is_err());
+    assert!(worker::prepare_activation(&store, &cache, &approved).is_err());
     Ok(())
 }
 
@@ -510,8 +571,8 @@ fn a_signed_elasticsearch_package_mounts_through_the_native_host() -> Result<(),
     write_catalog(root, &key, &catalog(1, release))?;
     let client = transfer::client()?;
     transfer::refresh(&mut store, &client, &subscription)?;
-    let selection = store.snapshot(None)?.releases.remove(0);
-    worker::install(&store, &cache, &client, root, &selection)?;
+    let selection = store.snapshot()?.releases.remove(0);
+    worker::install(&store, &cache, &client, &selection)?;
     let plugin = transfer::prepare(&cache, &selection)?;
     assert!(matches!(
         plugin.runtime,

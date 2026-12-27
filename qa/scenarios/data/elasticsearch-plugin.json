@@ -17,26 +17,39 @@
       }
     }
   },
-  "modes": ["headless"],
+  "modes": [
+    "headless"
+  ],
   "steps": [
     {"open": "health.es"},
     {"expect": {"hidden": "Elastic"}},
     {"keys": "Mod+P"},
-    {"type": "Project Plugins"},
-    {"click": "Project Plugins"},
-    {"expect": {"visible": "Elasticsearch is disabled. Enable it in Plugins."}},
+    {"keys": "Mod+A"},
+    {"type": "Manage Plugins"},
+    {"click": "Manage Plugins"},
+    {"expect": {"values": {"Enable Elasticsearch": "false"}}},
     {"click": "Enable Elasticsearch"},
     {"expect": {"visible": "Idle"}},
+    {"open": "health.es"},
     {"click": "Run ⌘/Ctrl+Enter"},
-    {"expect": {"visible": "Running"}},
+    {"keys": "Mod+P"},
+    {"keys": "Mod+A"},
+    {"type": "Manage Plugins"},
+    {"click": "Manage Plugins"},
+    {"expect": {"visible": "Stop"}},
     {"click": "Stop"},
-    {"expect": {"visible": "Elasticsearch is stopped. Select Restart in Plugins to resume."}},
-    {"click": "Restart"},
+    {"expect": {"visible": "Stopped"}},
+    {"click": "Start"},
     {"expect": {"visible": "Idle"}},
+    {"open": "health.es"},
     {"click": "Run ⌘/Ctrl+Enter"},
-    {"expect": {"visible": "Running"}},
-    {"click": "Enable Elasticsearch"},
-    {"expect": {"hidden": "Elastic"}},
-    {"expect": {"visible": "Elasticsearch is disabled. Enable it in Plugins."}}
+    {"keys": "Mod+P"},
+    {"keys": "Mod+A"},
+    {"type": "Manage Plugins"},
+    {"click": "Manage Plugins"},
+    {"expect": {"visible": "Restart"}},
+    {"click": "Enabled"},
+    {"expect": {"hidden": "Elastic", "values": {"Enable Elasticsearch": "false"}}},
+    {"expect": {"hidden": "Restart"}}
   ]
 }

@@ -21,7 +21,7 @@ assert!(view.is_valid());
 Open an unpacked development build with a configured Elasticsearch connection.
 Open **Elastic**, select **REST**, run a safe read, and leave an edit in the
 request body. Record the IDE PID and hash of its executable and the worker PID
-shown in **Plugins**. Select **Stop** before replacing the worker on Windows.
+shown in **Settings → Plugins**. Select **Stop** before replacing the worker on Windows.
 
 1. Add the `raw` tab to the panel in `crates/elastic/src/panel.rs`. To test the
    action too, change how a read-only test query is prepared in `panel::event`.

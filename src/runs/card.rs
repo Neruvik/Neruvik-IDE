@@ -212,7 +212,7 @@ pub(crate) fn glyph(ui: &mut Ui, text: &str, name: &str, chosen: bool) -> Respon
 }
 
 /// The letters of a kind of target in a square.
-pub(super) fn badge(ui: &Ui, rect: Rect, letters: &str, bright: bool) {
+pub(crate) fn badge(ui: &Ui, rect: Rect, letters: &str, bright: bool) {
     let (fill, ink) = if bright {
         (pal().accent_line, pal().ink)
     } else {
@@ -225,7 +225,7 @@ pub(super) fn badge(ui: &Ui, rect: Rect, letters: &str, bright: bool) {
 }
 
 /// The caption over a list or a group of cards.
-pub(super) fn group_caption(ui: &mut Ui, text: &str) {
+pub(crate) fn group_caption(ui: &mut Ui, text: &str) {
     let format = egui::TextFormat {
         font_id: FontId::proportional(11.0),
         extra_letter_spacing: 0.8,
@@ -242,12 +242,12 @@ pub(super) fn group_caption(ui: &mut Ui, text: &str) {
 }
 
 /// The colored dot of a state.
-pub(super) fn dot(ui: &Ui, center: egui::Pos2, color: Color32) {
+pub(crate) fn dot(ui: &Ui, center: egui::Pos2, color: Color32) {
     ui.painter().circle_filled(center, 4.0, color);
 }
 
 /// The main button of a page.
-pub(super) fn primary(ui: &mut Ui, text: &str, enabled: bool) -> Response {
+pub(crate) fn primary(ui: &mut Ui, text: &str, enabled: bool) -> Response {
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = vec2(14.0, 0.0);
         let button = egui::Button::new(RichText::new(text).size(13.0)).min_size(vec2(0.0, CONTROL));

@@ -1,9 +1,9 @@
 //! Plugins with run targets from the Marketplace: what the project has installed, and what the
 //! subscribed catalogs offer.
 
-use super::Marketplace;
-use super::store::Package;
+use super::store::{Package, Permit};
 use super::worker::Task;
+use super::{Activity, Marketplace};
 use crate::App;
 use crate::run_targets::plugins::{Absence, Plugins};
 use crate::runs::PluginOffer;
@@ -26,9 +26,6 @@ impl Marketplace {
 
     fn offered(&self) -> BTreeMap<&str, &Package> {
         let mut newest: BTreeMap<&str, &Package> = BTreeMap::new();
-        if self.project.is_none() || self.displayed_project != self.project {
-            return newest;
-        }
         for package in &self.snapshot.releases {
             let release = &package.release;
             if !release.has_run_targets() || release.compatibility().is_err() {
@@ -44,61 +41,54 @@ impl Marketplace {
 }
 
 impl App {
-    /// Tells the registry of run targets which Marketplace plugins the project has.
+    /// Tells the registry of run targets which Marketplace plugins there are.
     pub(super) fn sync_target_plugins(&mut self) {
         let market = &self.marketplace;
-        let current = market.project.is_some() && market.displayed_project == market.project;
+        let root = self.workspace.as_ref().map(crate::Workspace::root);
         let installed = market.snapshot.installed.iter().filter(|entry| {
             let release = &entry.package.release;
-            current && release.has_run_targets()
+            root.is_some() && release.has_run_targets()
         });
         let plugins = installed.map(|entry| {
             let release = &entry.package.release;
             let active = market.sdk.get(&release.id);
-            let host = if entry.disabled {
-                Err(Absence::Disabled)
-            } else {
-                active
+            let host = match market.activity(entry, root) {
+                Activity::Waiting => Err(Absence::Waiting),
+                Activity::Off => Err(Absence::Disabled),
+                Activity::Stopped | Activity::Failed(_) => Err(Absence::Stopped),
+                Activity::Running | Activity::Starting | Activity::NoProject => active
                     .map(super::sdk::ActiveSdk::shared_host)
-                    .ok_or(Absence::Waiting)
+                    .ok_or(Absence::Starting),
             };
             (release.id.clone(), release.name.clone(), host)
         });
         self.target_plugins.set_third_party(plugins);
     }
 
-    /// Lets the project use an installed plugin again. False when it is not from here.
+    /// Turns an installed plugin on or starts it again. A version that the person did not allow
+    /// to run yet goes on waiting. False when the plugin is not from here.
     pub(crate) fn enable_marketplace_plugin(&mut self, id: &str) -> bool {
         let market = &mut self.marketplace;
-        let Some(project) = market.project.clone() else {
+        let Some(entry) = market.installed(id) else {
             return false;
         };
-        let installed = &market.snapshot.installed;
-        if !installed.iter().any(|entry| entry.package.release.id == id) {
-            return false;
+        match entry.permit() {
+            Permit::On => market.forgive(id),
+            Permit::Off => market.allow(id),
+            Permit::Waiting => {}
         }
-        market.send(Task::SetDisabled(project, id.to_owned(), false));
         true
     }
 
     /// Starts an installed plugin: the person allowed it to run.
     pub(crate) fn allow_target_plugin(&mut self, id: &str) {
-        let market = &mut self.marketplace;
-        let installed = &market.snapshot.installed;
-        let entry = installed
-            .iter()
-            .find(|entry| entry.package.release.id == id);
-        let package = entry.map(|entry| Box::new(entry.package.clone()));
-        if let (Some(project), Some(package)) = (market.project.clone(), package) {
-            market.activate(project, package);
-        }
+        self.marketplace.allow(id);
     }
 
     pub(crate) fn install_target_plugin(&mut self, id: &str) {
         let market = &mut self.marketplace;
-        let package = market.offered().remove(id).cloned().map(Box::new);
-        if let (Some(project), Some(package)) = (market.project.clone(), package) {
-            market.send(Task::Install(project, package));
+        if let Some(package) = market.offered().remove(id).cloned() {
+            market.send(Task::Install(Box::new(package)));
         }
     }
 }

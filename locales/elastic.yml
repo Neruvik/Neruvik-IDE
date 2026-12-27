@@ -903,30 +903,12 @@ es.queries.error:
   en: "Query failed. %{reason}"
   pl: "Zapytanie nie powiodło się. %{reason}"
 
-elastic_plugin.enable:
-  en: "Enable Elasticsearch"
-  pl: "Włącz Elasticsearch"
-elastic_plugin.preferences:
-  en: "Manage installed integrations for all projects"
-  pl: "Zarządzaj zainstalowanymi integracjami dla wszystkich projektów"
-elastic_plugin.checking:
-  en: "Checking installation…"
-  pl: "Sprawdzanie instalacji…"
-elastic_plugin.idle:
-  en: "Idle"
-  pl: "Bezczynny"
-elastic_plugin.starting:
-  en: "Starting Elasticsearch…"
-  pl: "Uruchamianie Elasticsearch…"
-elastic_plugin.running:
-  en: "Running"
-  pl: "Uruchomiony"
 elastic_plugin.disabled:
-  en: "Elasticsearch is disabled. Enable it in Plugins."
-  pl: "Elasticsearch jest wyłączony. Włącz go w panelu Wtyczki."
+  en: "Elasticsearch is disabled. Enable it in Settings → Plugins."
+  pl: "Elasticsearch jest wyłączony. Włącz go w Ustawieniach → Wtyczki."
 elastic_plugin.stopped:
-  en: "Elasticsearch is stopped. Select Restart in Plugins to resume."
-  pl: "Elasticsearch jest zatrzymany. Wybierz Uruchom ponownie w panelu Wtyczki."
+  en: "Elasticsearch is stopped. Select Restart in Settings → Plugins to resume."
+  pl: "Elasticsearch jest zatrzymany. Wybierz Uruchom ponownie w Ustawieniach → Wtyczki."
 elastic_plugin.stopping:
   en: "Elasticsearch is stopping. Wait for the worker to exit."
   pl: "Zatrzymywanie Elasticsearch. Poczekaj na zakończenie procesu."
@@ -940,11 +922,11 @@ elastic_plugin.incompatible:
   en: "The Elasticsearch plugin is incompatible. Install a matching version and select Restart."
   pl: "Wtyczka Elasticsearch jest niezgodna. Zainstaluj pasującą wersję i wybierz Uruchom ponownie."
 elastic_plugin.startup_failed:
-  en: "Elasticsearch could not start. Check the installation and select Restart in Plugins."
-  pl: "Nie udało się uruchomić Elasticsearch. Sprawdź instalację i wybierz Uruchom ponownie w panelu Wtyczki."
+  en: "Elasticsearch could not start. Check the installation and select Restart in Settings → Plugins."
+  pl: "Nie udało się uruchomić Elasticsearch. Sprawdź instalację i wybierz Uruchom ponownie w Ustawieniach → Wtyczki."
 elastic_plugin.failed:
-  en: "Connection to the Elasticsearch worker was lost. Select Restart in Plugins."
-  pl: "Utracono połączenie z procesem Elasticsearch. Wybierz Uruchom ponownie w panelu Wtyczki."
+  en: "Connection to the Elasticsearch worker was lost. Select Restart in Settings → Plugins."
+  pl: "Utracono połączenie z procesem Elasticsearch. Wybierz Uruchom ponownie w Ustawieniach → Wtyczki."
 elastic_plugin.busy:
   en: "Elasticsearch has too many requests in progress."
   pl: "Elasticsearch obsługuje zbyt wiele żądań jednocześnie."

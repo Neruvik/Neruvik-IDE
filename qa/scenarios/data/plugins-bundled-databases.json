@@ -1,0 +1,19 @@
+{
+  "name": "The settings list the bundled database engines, which cannot be turned off",
+  "feature": "data.database",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {"keys": "Mod+P"},
+    {"keys": "Mod+A"},
+    {"type": "Manage Plugins"},
+    {"click": "Manage Plugins"},
+    {"click": "Search plugins"},
+    {"type": "sql"},
+    {"expect": {"values": {"Enable SQLite": "true", "Enable PostgreSQL": "true", "Enable MySQL / MariaDB": "true"}, "hidden": "Docker"}},
+    {"click": "PostgreSQL"},
+    {"expect": {"visible": "Neruvik needs it, so it cannot be turned off."}}
+  ]
+}

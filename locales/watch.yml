@@ -12,14 +12,11 @@ watch.limited:
   en: "The system limit of watched directories is used up, so some changes will not show up on their own."
   pl: "Limit obserwowanych katalogów w systemie jest wyczerpany, więc część zmian nie pojawi się sama."
 watch.failed:
-  en: "File watching stopped. Select Restart file watching in Plugins."
-  pl: "Obserwowanie plików zatrzymało się. Wybierz Wznów obserwowanie plików w panelu Wtyczki."
+  en: "File watching stopped. Select Restart in Settings → Plugins."
+  pl: "Obserwowanie plików zatrzymało się. Wybierz Uruchom ponownie w Ustawieniach → Wtyczki."
 watch.missing:
   en: "The file watching plugin is missing or does not match this version. Reinstall Neruvik."
   pl: "Brak wtyczki obserwowania plików lub nie pasuje do tej wersji. Zainstaluj Neruvik ponownie."
-watch.restart:
-  en: "Restart file watching"
-  pl: "Wznów obserwowanie plików"
 watch.changed:
   en: "This file changed on disk, and you have unsaved changes."
   pl: "Ten plik zmienił się na dysku, a masz niezapisane zmiany."

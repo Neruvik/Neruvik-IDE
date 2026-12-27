@@ -228,6 +228,17 @@ pub struct Panel {
 }
 
 impl Panel {
+    /// The host of an engine, to see what its worker does.
+    pub(super) fn engine_host(&self, kind: Kind) -> &neruvik_plugin_host::Host {
+        self.engines.host(kind)
+    }
+
+    /// Ends the connections of an engine. Its worker starts again with the next one.
+    pub(super) fn restart_engine(&mut self, kind: Kind) {
+        self.unlink_engine(kind);
+        self.engines.host_mut(kind).restart();
+    }
+
     fn engine_enabled(&self, kind: Kind) -> bool {
         self.engines.host(kind).status() != neruvik_plugin_host::Status::Disabled
     }
@@ -301,6 +312,7 @@ impl Panel {
         self.engines.replace(kind, host)
     }
 
+    #[cfg(feature = "marketplace")]
     pub(super) fn enable_engine(&mut self, kind: Kind, enabled: bool) {
         if self.engine_enabled(kind) != enabled {
             self.unlink_engine(kind);

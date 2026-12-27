@@ -57,6 +57,12 @@ targets.error.plugin_disabled:
 targets.error.plugin_waiting:
   en: "The %{name} plugin is waiting for your permission to run."
   pl: "Wtyczka %{name} czeka na zgodę na uruchomienie."
+targets.error.plugin_starting:
+  en: "The %{name} plugin is starting. Try again in a moment."
+  pl: "Wtyczka %{name} się uruchamia. Spróbuj za chwilę."
+targets.error.plugin_stopped:
+  en: "The %{name} plugin is not running."
+  pl: "Wtyczka %{name} nie działa."
 targets.error.plugin_crashed:
   en: "The %{name} plugin stopped working."
   pl: "Wtyczka %{name} przestała działać."
@@ -120,6 +126,9 @@ targets.install_named:
 targets.allow_run:
   en: "Allow and run"
   pl: "Zezwól i uruchom"
+targets.start:
+  en: "Start plugin"
+  pl: "Uruchom wtyczkę"
 targets.enable:
   en: "Enable plugin"
   pl: "Włącz wtyczkę"
@@ -301,8 +310,14 @@ targets.absence.missing:
   en: "Not installed"
   pl: "Nie jest zainstalowana"
 targets.absence.disabled:
-  en: "Disabled in this project"
-  pl: "Wyłączona w tym projekcie"
+  en: "Disabled"
+  pl: "Wyłączona"
+targets.absence.starting:
+  en: "Starting…"
+  pl: "Uruchamianie…"
+targets.absence.stopped:
+  en: "Not running"
+  pl: "Nie działa"
 targets.absence.waiting:
   en: "Waits for your permission"
   pl: "Czeka na zgodę"

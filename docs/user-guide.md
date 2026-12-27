@@ -126,9 +126,15 @@ Codeception is found by `codeception.yml` or `codeception.dist.yml` in the proje
 
 Codeception tests run where PHPUnit's would: in the chosen place, with PHP and the packages there. Neruvik runs `php` with a script of its own that loads `vendor/autoload.php` and starts `vendor/bin/codecept run`, and writes nothing into the project but what Codeception itself generates: missing actions of the testers (`_generated`). The output directory is a temporary one, so reports of failures do not stay in `tests/_output`; a run that made some, such as a screenshot or a page, keeps them and names them in the output of the test. The settings of the configuration stay otherwise as they are, with its extensions and modules.
 
+### Plugins
+
+**Settings → Plugins** lists every plugin: those from catalogs, VS Code extensions from files and the ones that come with Neruvik. Select one to see what it adds, what it does now and what it may use. The switches hold for all projects. Plugins that Neruvik needs, such as file watching, have a switch that cannot be turned off, and WSL can be turned on only on Windows. Neruvik no longer reads `disabled_plugins` from `.neruvik/config.json`.
+
+**Catalog** shows the plugins of your sources and installs them; add a source, a catalog signed with a key that you trust, in **Sources**. An installed plugin waits until you allow it to run, because it is a program with the permissions of your account. From then on it starts with each project. After an update Neruvik asks again. Plugins that earlier versions installed in single projects are taken over for all projects and ask once more too.
+
 ### VS Code extensions
 
-With a project open and Node.js 20.19 or later on your PATH, open **Plugins → VS Code Extensions → Install VSIX…** and select a local package. Enable the installed extension in the same panel and open a JavaScript file. Installed packages stay in `.neruvik/extensions/`. The pilot runs one extension at a time and requires you to enable it for each project session. Enabled extensions run with your local permissions.
+With Node.js 20.19 or later on your PATH, open **Settings → Plugins**, choose **Install VSIX…** under the list and select a local package. Allow it to run and open a JavaScript file. The extension is installed and enabled for all projects; its files are in the `extensions` directory beside your preferences. The pilot runs one extension at a time, so turning one on turns the other off. Enabled extensions run with your local permissions. Earlier versions kept extensions in `.neruvik/extensions/` of each project; install those again.
 
 The pilot supports CommonJS extensions that declare `onLanguage:javascript`. It provides open document snapshots, document events, and diagnostic collections. If activation fails, the status message points to the host log in `.neruvik/logs/`.
 

@@ -104,9 +104,6 @@ rail.databases:
 rail.scratches:
   en: "Scratches"
   pl: "Scratche"
-rail.plugins:
-  en: "Plugins"
-  pl: "Wtyczki"
 panels.left_top:
   en: "Left, top"
   pl: "Lewa strona, góra"
@@ -197,21 +194,18 @@ sidebar.palette.no_results:
 sidebar.plugins.title:
   en: "Plugins"
   pl: "Wtyczki"
-sidebar.plugins.open_folder:
-  en: "Open a project folder."
-  pl: "Otwórz katalog projektu."
 sidebar.plugins.allow_lsp:
   en: "Allow LSP commands from this project"
   pl: "Zezwól na polecenia LSP z tego projektu"
-sidebar.plugins.none_detected:
-  en: "Neither Symfony nor Vercube was detected."
-  pl: "Nie wykryto Symfony ani Vercube."
+prefs.allow_lsp.hint:
+  en: "The project names its own language servers. They are programs that run with your permissions."
+  pl: "Projekt podaje własne serwery językowe. To programy, które działają z Twoimi uprawnieniami."
 sidebar.action.open_file:
   en: "Open File"
   pl: "Otwórz plik"
 sidebar.action.plugins:
-  en: "Project Plugins"
-  pl: "Wtyczki projektu"
+  en: "Manage Plugins"
+  pl: "Zarządzaj wtyczkami"
 sidebar.action.save:
   en: "Save Active File"
   pl: "Zapisz aktywny plik"

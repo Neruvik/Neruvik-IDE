@@ -465,10 +465,7 @@ impl App {
             .unwrap_or((tab.view.cursor, tab.view.cursor));
         let edit = match action {
             LineAction::Comment => {
-                let disabled = self.workspace.as_ref().map_or_else(
-                    || [].as_slice(),
-                    |workspace| workspace.settings.disabled_plugins.as_slice(),
-                );
+                let disabled = self.preferences.disabled_plugins.as_slice();
                 if let Some(prefix) = comment_prefix(&tab.relative).or_else(|| {
                     crate::native_plugins::languages::comment_prefix(&tab.relative, disabled)
                 }) {

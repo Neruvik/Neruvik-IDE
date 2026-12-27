@@ -52,7 +52,6 @@ pub(super) fn title(panel: Panel) -> Cow<'static, str> {
         Panel::Side(Sidebar::Specs) => t!("rail.tasks"),
         Panel::Side(Sidebar::Databases) => t!("rail.databases"),
         Panel::Side(Sidebar::Scratches) => t!("rail.scratches"),
-        Panel::Side(Sidebar::Plugins) => t!("rail.plugins"),
         Panel::Agent => Cow::Borrowed("Agent"),
         Panel::Http => Cow::Borrowed("HTTP"),
         Panel::Dock(dock) => super::dock::dock_title(dock),

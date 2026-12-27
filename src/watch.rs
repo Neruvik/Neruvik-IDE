@@ -306,24 +306,30 @@ impl App {
         }
     }
 
-    /// The plugin's line in the Plugins panel. It belongs to the editor, so there is no switch.
-    pub(crate) fn watch_status(&mut self, ui: &mut egui::Ui) {
-        if self.workspace.is_none() {
-            return;
+    /// Starts the watch again because the person asked for it.
+    pub(crate) fn start_watch_again(&mut self, ctx: &Context) {
+        self.watch.restarts = 0;
+        self.restart_watch(ctx);
+    }
+}
+
+impl Watch {
+    /// Why changes of the files do not show up on their own.
+    pub(crate) fn problem(&self) -> Option<String> {
+        match &self.state {
+            State::Failed(error) => Some(failure(error.clone())),
+            State::Starting | State::Watching { .. } => None,
         }
-        ui.label(egui::RichText::new(t!("watch.name")).strong());
-        ui.label(match &self.watch.state {
-            State::Starting => t!("watch.starting").into_owned(),
-            State::Watching { limited: false } => t!("watch.running").into_owned(),
-            State::Watching { limited: true } => t!("watch.limited").into_owned(),
-            State::Failed(error) => failure(error.clone()),
-        });
-        if matches!(self.watch.state, State::Failed(_)) && ui.button(t!("watch.restart")).clicked()
-        {
-            self.watch.restarts = 0;
-            self.restart_watch(&ui.ctx().clone());
+    }
+
+    /// What the plugin does now, when it works.
+    pub(crate) fn summary(&self) -> String {
+        match &self.state {
+            State::Watching { limited: false } => t!("watch.running"),
+            State::Watching { limited: true } => t!("watch.limited"),
+            State::Starting | State::Failed(_) => t!("watch.starting"),
         }
-        ui.separator();
+        .into_owned()
     }
 }
 

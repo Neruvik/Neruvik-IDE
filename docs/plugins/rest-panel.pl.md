@@ -21,7 +21,7 @@ assert!(view.is_valid());
 Uruchom deweloperskie IDE z zapisanym połączeniem Elasticsearch. Otwórz
 **Elastic**, przejdź do **REST**, wykonaj bezpieczne zapytanie odczytujące i
 zostaw szkic w polu treści żądania. Zapisz PID i sumę SHA-256 pliku IDE oraz PID
-pluginu z panelu **Plugins**. W Windows użyj **Stop** przed wymianą pliku pluginu.
+pluginu z **Settings → Plugins**. W Windows użyj **Stop** przed wymianą pliku pluginu.
 
 1. Dodaj zakładkę `raw` w `crates/elastic/src/panel.rs`. Jeśli sprawdzasz też
    akcję, zmień w `panel::event` przygotowanie testowego zapytania odczytującego.

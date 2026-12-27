@@ -1,5 +1,7 @@
 use super::transfer::{self, Prepared};
 use crate::plugin_ui::panel::PluginView;
+use crate::plugins::parts;
+use crate::preferences::widgets::Hint;
 use crate::run_targets::plugins::SharedHost;
 use egui::Ui;
 use neruvik_plugin_api::ui::{self, ControlKind};
@@ -39,7 +41,14 @@ impl ActiveSdk {
     }
 
     pub fn stop(&self) {
-        self.lock().stop();
+        let mut host = self.lock();
+        if !matches!(host.status(), Status::Stopping | Status::Stopped) {
+            host.stop();
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        self.lock().status()
     }
 
     pub fn stopped(&self) -> bool {
@@ -51,26 +60,14 @@ impl ActiveSdk {
         std::thread::spawn(move || drop(self));
     }
 
+    /// The button and the panel of a plugin that has one.
     pub fn show(&mut self, ui: &mut Ui) {
-        let status = self.lock().status();
-        match &status {
-            Status::Starting => ui.label(t!("marketplace.native_starting")),
-            Status::Running { .. } => ui.label(t!("marketplace.native_running")),
-            Status::Stopping | Status::Stopped => ui.label(t!("marketplace.native_stopping")),
-            Status::Failed(error) => {
-                ui.label(transfer::native_error(error));
-                return;
-            }
-            _ => return,
-        };
+        let status = self.status();
+        // The worker does not say when it changes.
         ui.ctx().request_repaint_after(Duration::from_millis(250));
+        let mut capabilities = self.package.release.capabilities.iter();
         if matches!(status, Status::Running { .. })
-            && self
-                .package
-                .release
-                .capabilities
-                .iter()
-                .any(|name| name == ui::CAPABILITY)
+            && capabilities.any(|name| name == ui::CAPABILITY)
         {
             self.show_panel(ui, &status);
         }
@@ -78,15 +75,20 @@ impl ActiveSdk {
 
     fn show_panel(&mut self, ui: &mut Ui, status: &Status) {
         let client = self.lock().client();
+        let label = t!("plugins.panel");
+        let hint = t!("plugins.panel.hint");
+        let hint = Hint::quiet(&hint);
         if let Some(panel) = &mut self.panel
-            && ui.button(t!("marketplace.close_native_panel")).clicked()
+            && parts::action(ui, &label, hint, &t!("marketplace.close_native_panel"))
         {
             panel.close(client);
             self.panel = None;
             self.rejected_action = false;
             return;
         }
-        if self.panel.is_none() && ui.button(t!("marketplace.open_native_panel")).clicked() {
+        if self.panel.is_none()
+            && parts::action(ui, &label, hint, &t!("marketplace.open_native_panel"))
+        {
             let panel = PluginView::new(
                 &self.package.release.id,
                 panel_error,
@@ -95,6 +97,8 @@ impl ActiveSdk {
             self.panel = Some(panel.in_project(self.root.clone()));
         }
         let Some(panel) = &mut self.panel else { return };
+        ui.add_space(12.0);
+        ui.spacing_mut().item_spacing.y = 6.0;
         let action = panel.show_with(ui, &client, status, false, |form, ui, view, enabled| {
             if !view.outputs.is_empty()
                 || view

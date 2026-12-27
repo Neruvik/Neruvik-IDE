@@ -1,7 +1,4 @@
 _version: 2
-marketplace.title:
-  en: "Plugin Marketplace"
-  pl: "Katalog wtyczek"
 marketplace.sources:
   en: "Catalog sources"
   pl: "Źródła katalogu"
@@ -9,23 +6,14 @@ marketplace.refresh:
   en: "Refresh catalogs"
   pl: "Odśwież katalogi"
 marketplace.hours:
-  en: "Refresh interval (hours)"
-  pl: "Częstotliwość odświeżania (godziny)"
-marketplace.unsubscribe:
-  en: "Remove source"
-  pl: "Usuń źródło"
+  en: "Refresh every"
+  pl: "Odświeżaj co"
 marketplace.subscribe:
   en: "Add source"
   pl: "Dodaj źródło"
 marketplace.source_name:
   en: "Source name"
   pl: "Nazwa źródła"
-marketplace.catalog_location:
-  en: "HTTPS catalog URL or absolute local path"
-  pl: "Adres HTTPS katalogu lub bezwzględna ścieżka lokalna"
-marketplace.public_key:
-  en: "Trusted Ed25519 public key (Base64)"
-  pl: "Zaufany klucz publiczny Ed25519 (Base64)"
 marketplace.registry:
   en: "Registry"
   pl: "Rejestr"
@@ -56,57 +44,21 @@ marketplace.save_token:
 marketplace.search:
   en: "Search the local catalog"
   pl: "Szukaj w katalogu lokalnym"
-marketplace.all:
-  en: "All plugins"
-  pl: "Wszystkie wtyczki"
-marketplace.installed:
-  en: "Installed"
-  pl: "Zainstalowane"
-marketplace.updates:
-  en: "Updates available"
-  pl: "Dostępne aktualizacje"
-marketplace.entry_source:
-  en: "%{id} · %{publisher} · %{source}"
-  pl: "%{id} · %{publisher} · %{source}"
 marketplace.no_results:
   en: "No plugins match the search."
   pl: "Brak wtyczek pasujących do wyszukiwania."
-marketplace.open_project:
-  en: "Open a project to install or run a plugin."
-  pl: "Otwórz projekt, aby zainstalować lub uruchomić wtyczkę."
 marketplace.unavailable:
   en: "The marketplace needs a user configuration directory."
   pl: "Katalog wtyczek wymaga katalogu ustawień użytkownika."
 marketplace.install:
   en: "Install"
   pl: "Zainstaluj"
-marketplace.installed_notice:
-  en: "Package verified and installed. Use Allow and run to start it."
-  pl: "Paczka zweryfikowana i zainstalowana. Użyj Zezwól i uruchom, aby ją uruchomić."
 marketplace.version_installed:
   en: "Installed version %{version}"
   pl: "Zainstalowana wersja %{version}"
 marketplace.allow_run:
   en: "Allow and run"
   pl: "Zezwól i uruchom"
-marketplace.execution_trust:
-  en: "Run only code you trust. Plugins run with your local user permissions."
-  pl: "Uruchamiaj tylko zaufany kod. Wtyczki działają z uprawnieniami użytkownika."
-marketplace.allow_project:
-  en: "Allow activation in this project"
-  pl: "Zezwól na uruchamianie w tym projekcie"
-marketplace.stop:
-  en: "Stop plugin"
-  pl: "Zatrzymaj wtyczkę"
-marketplace.native_starting:
-  en: "Starting native plugin…"
-  pl: "Uruchamianie wtyczki natywnej…"
-marketplace.native_running:
-  en: "Native plugin is running."
-  pl: "Wtyczka natywna działa."
-marketplace.native_stopping:
-  en: "Stopping native plugin…"
-  pl: "Zatrzymywanie wtyczki natywnej…"
 marketplace.open_native_panel:
   en: "Open plugin panel"
   pl: "Otwórz panel wtyczki"
@@ -128,9 +80,6 @@ marketplace.update:
 marketplace.rollback:
   en: "Restore previous version"
   pl: "Przywróć poprzednią wersję"
-marketplace.remove:
-  en: "Remove plugin"
-  pl: "Usuń wtyczkę"
 marketplace.error.source_name:
   en: "Enter a unique source name up to 80 characters."
   pl: "Podaj unikalną nazwę źródła o długości do 80 znaków."
@@ -185,9 +134,6 @@ marketplace.error.version:
 marketplace.error.rollback:
   en: "There is no previous version to restore."
   pl: "Nie ma poprzedniej wersji do przywrócenia."
-marketplace.error.project:
-  en: "The marketplace cannot store this project path."
-  pl: "Katalog wtyczek nie może zapisać tej ścieżki projektu."
 marketplace.error.busy:
   en: "The marketplace is busy or unavailable. Try again after the refresh."
   pl: "Trwa odświeżanie lub katalog jest niedostępny. Spróbuj ponownie po odświeżeniu."
@@ -198,8 +144,8 @@ marketplace.error.expired:
   en: "The release changed during refresh. Select it again in the catalog."
   pl: "Wydanie zmieniło się podczas odświeżania. Wybierz je ponownie w katalogu."
 marketplace.error.enable_elastic:
-  en: "Enable Elasticsearch in Plugins to run this package."
-  pl: "Włącz Elasticsearch w panelu wtyczek, aby uruchomić tę paczkę."
+  en: "Enable Elasticsearch in Settings → Plugins to run this package."
+  pl: "Włącz Elasticsearch w Ustawieniach → Wtyczki, aby uruchomić tę paczkę."
 marketplace.error.native_start:
   en: "The native plugin failed to start or its process exited."
   pl: "Nie udało się uruchomić wtyczki natywnej lub jej proces zakończył działanie."

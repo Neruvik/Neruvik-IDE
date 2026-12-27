@@ -2,21 +2,35 @@
   "name": "Approve and start a signed SDK plugin with a new ID",
   "feature": "extensions.native-registration",
   "fixture": "rust-basic",
-  "modes": ["headless"],
+  "modes": [
+    "headless"
+  ],
   "files": {
     ".neruvik/config.json": "{\"native_plugins\":{\"example.echo\":{\"executable\":\"./project-worker\",\"launcher\":\"./project-worker\"}}}",
     "project-worker": "This project file must never be selected as the launcher."
   },
   "steps": [
     {"keys": "Mod+P"},
-    {"type": "Project Plugins"},
-    {"click": "Project Plugins"},
+    {"keys": "Mod+A"},
+    {"type": "Manage Plugins"},
+    {"click": "Manage Plugins"},
+    {"click": "Catalog"},
     {"expect": {"visible": "SDK Echo Fixture"}},
     {"click": "Install"},
-    {"expect": {"visible": "Allow and run", "hidden": "Native plugin is running."}},
+    {"expect": {"visible": "Allow this plugin to run?", "hidden": "Running"}},
+    {"click": "Enable SDK Echo Fixture"},
+    {"expect": {"visible": "Allow this plugin to run?", "hidden": "Running"}},
     {"click": "Allow and run"},
-    {"expect": {"visible": "Native plugin is running."}},
-    {"click": "Stop plugin"},
-    {"expect": {"visible": "Allow and run", "hidden": "Native plugin is running."}}
+    {"expect": {"visible": "Stop", "values": {"Enabled": "true"}}},
+    {"click": "Stop"},
+    {"expect": {"visible": "Stopped", "hidden": "Stop"}},
+    {"click": "Start"},
+    {"expect": {"visible": "Stop"}},
+    {"click": "Enabled"},
+    {"expect": {"hidden": "Stop", "values": {"Enable SDK Echo Fixture": "false"}}},
+    {"click": "Enabled"},
+    {"expect": {"visible": "Stop", "hidden": "Allow this plugin to run?"}},
+    {"click": "Remove SDK Echo Fixture"},
+    {"expect": {"hidden": "SDK Echo Fixture"}}
   ]
 }

@@ -38,7 +38,6 @@ pub(crate) enum Error {
 pub(crate) enum Absence {
     /// Not installed.
     Missing,
-    /// Turned off in this project.
     Disabled,
     /// Installed from the Marketplace, but the person did not allow it to run yet.
     #[cfg_attr(
@@ -46,6 +45,24 @@ pub(crate) enum Absence {
         expect(dead_code, reason = "only the Marketplace has plugins that wait")
     )]
     Waiting,
+    /// Allowed to run, and it will in a moment.
+    #[cfg_attr(
+        not(feature = "marketplace"),
+        expect(
+            dead_code,
+            reason = "only plugins of the Marketplace start with the project"
+        )
+    )]
+    Starting,
+    /// The person stopped it, or it did not start.
+    #[cfg_attr(
+        not(feature = "marketplace"),
+        expect(
+            dead_code,
+            reason = "only plugins of the Marketplace start with the project"
+        )
+    )]
+    Stopped,
 }
 
 impl Absence {
@@ -55,6 +72,8 @@ impl Absence {
             Self::Missing => t!("targets.error.plugin_missing", name = name),
             Self::Disabled => t!("targets.error.plugin_disabled", name = name),
             Self::Waiting => t!("targets.error.plugin_waiting", name = name),
+            Self::Starting => t!("targets.error.plugin_starting", name = name),
+            Self::Stopped => t!("targets.error.plugin_stopped", name = name),
         }
         .into_owned()
     }
@@ -65,6 +84,8 @@ impl Absence {
             Self::Missing => t!("targets.absence.missing"),
             Self::Disabled => t!("targets.absence.disabled"),
             Self::Waiting => t!("targets.absence.waiting"),
+            Self::Starting => t!("targets.absence.starting"),
+            Self::Stopped => t!("targets.absence.stopped"),
         }
         .into_owned()
     }
@@ -113,7 +134,7 @@ impl Plugin {
     }
 }
 
-/// The plugins of the open project, as they are now. Clones share the running workers.
+/// The plugins as they are now. Clones share the running workers.
 #[derive(Clone, Default)]
 pub(crate) struct Plugins(Vec<Plugin>);
 
@@ -273,7 +294,7 @@ fn checked<T>(reply: T, valid: impl FnOnce(&T) -> bool) -> Result<T, Error> {
 /// The plugins that the app knows, whether they can be asked or not.
 pub(crate) struct Registry {
     bundled: Vec<Bundled>,
-    /// From the Marketplace: those installed in the open project.
+    /// From the Marketplace.
     third_party: Vec<Plugin>,
 }
 
@@ -324,11 +345,26 @@ impl Registry {
         }
     }
 
-    /// The plugins of this distribution, with whether each one is on.
-    pub(crate) fn bundled(&self) -> impl Iterator<Item = (&str, &'static str, bool)> {
+    /// The plugins of this distribution: the ID and the name of each one.
+    pub(crate) fn bundled(&self) -> impl Iterator<Item = (&str, &'static str)> {
         self.bundled
             .iter()
-            .map(|plugin| (plugin.id.as_str(), plugin.name, plugin.enabled))
+            .map(|plugin| (plugin.id.as_str(), plugin.name))
+    }
+
+    /// What the worker of a bundled plugin does now.
+    pub(crate) fn status(&self, id: &str) -> Option<Status> {
+        let plugin = self.bundled.iter().find(|plugin| plugin.id == id)?;
+        let host = lock(&plugin.host);
+        host.inspect();
+        Some(host.status())
+    }
+
+    /// Starts the worker of a bundled plugin again with the next call.
+    pub(crate) fn restart(&self, id: &str) {
+        if let Some(plugin) = self.bundled.iter().find(|plugin| plugin.id == id) {
+            lock(&plugin.host).restart();
+        }
     }
 
     /// The project is closed: its workers end, and start again when they are asked.
@@ -345,7 +381,7 @@ impl Registry {
         }
     }
 
-    /// Takes over what the Marketplace installed in the project. True when it changed.
+    /// Takes over what the Marketplace installed. True when it changed.
     #[cfg(feature = "marketplace")]
     pub(crate) fn set_third_party(
         &mut self,

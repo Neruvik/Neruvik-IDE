@@ -135,6 +135,8 @@ fn files_of_an_older_version_stay_as_they_are_and_gain_what_is_detected() -> io:
     let saved = project.config();
     let mut expected: serde_json::Value = serde_json::from_str(OLD_CONFIG)?;
     expected["run_configurations"][0]["variables"] = "A=1".into();
+    // The switches of plugins hold for all projects now, so the project does not keep them.
+    expected.as_object_mut().unwrap().remove("disabled_plugins");
     assert_eq!(saved, expected);
     Ok(())
 }

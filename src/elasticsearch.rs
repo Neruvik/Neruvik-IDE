@@ -206,79 +206,21 @@ fn fetch(
 }
 
 impl App {
-    pub(super) fn elastic_plugin_ui(&mut self, ui: &mut egui::Ui) {
-        use neruvik_plugin_host::Status;
-
-        self.elastic_host.inspect();
-        let status = self.elastic_host.status();
-        let mut enabled = self.preferences.elasticsearch_enabled;
-        if ui
-            .checkbox(&mut enabled, t!("elastic_plugin.enable"))
-            .changed()
-        {
-            self.note_pending_elastic_write();
-            self.preferences.elasticsearch_enabled = enabled;
-            self.elastic_host.set_enabled(enabled);
-            if !enabled {
-                self.close_tool(crate::tools::Tool::Elasticsearch);
-                self.elastic = Panel::default();
-                self.panels.hide(Dock::Elasticsearch);
-            }
+    /// Turns the Elasticsearch plugin on or off in all projects.
+    pub(super) fn enable_elastic(&mut self, on: bool) {
+        self.note_pending_elastic_write();
+        self.preferences.elasticsearch_enabled = on;
+        self.elastic_host.set_enabled(on);
+        if !on {
+            self.close_tool(crate::tools::Tool::Elasticsearch);
+            self.elastic = Panel::default();
+            self.panels.hide(Dock::Elasticsearch);
         }
-        if matches!(
-            status,
-            Status::Starting | Status::Stopping | Status::Idle { version: None }
-        ) {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
-        }
-        ui.label(match &status {
-            Status::Disabled => t!("elastic_plugin.disabled").into_owned(),
-            Status::Stopped => t!("elastic_plugin.stopped").into_owned(),
-            Status::Idle { version: None } => t!("elastic_plugin.checking").into_owned(),
-            Status::Idle { version: Some(_) } => t!("elastic_plugin.idle").into_owned(),
-            Status::Starting => t!("elastic_plugin.starting").into_owned(),
-            Status::Running { .. } => t!("elastic_plugin.running").into_owned(),
-            Status::Stopping => t!("elastic_plugin.stopping").into_owned(),
-            Status::Failed(error) => plugin_error(error.clone()),
-        });
-        match &status {
-            Status::Idle {
-                version: Some(version),
-            } => {
-                ui.label(format!("v{version}"));
-            }
-            Status::Running { version, pid } => {
-                ui.label(format!("v{version} · PID {pid}"));
-            }
-            _ => {}
-        }
-        if enabled {
-            ui.horizontal_wrapped(|ui| {
-                let can_stop = matches!(
-                    status,
-                    Status::Running { .. } | Status::Starting | Status::Idle { .. }
-                );
-                let can_restart = status != Status::Stopping;
-                if ui
-                    .add_enabled(can_stop, egui::Button::new(t!("elastic_plugin.stop")))
-                    .clicked()
-                {
-                    self.note_pending_elastic_write();
-                    self.elastic_host.stop();
-                }
-                if ui
-                    .add_enabled(can_restart, egui::Button::new(t!("elastic_plugin.restart")))
-                    .clicked()
-                {
-                    self.note_pending_elastic_write();
-                    self.elastic_host.restart();
-                }
-            });
-        }
+        #[cfg(feature = "marketplace")]
+        self.marketplace.forgive(neruvik_plugin_api::ELASTIC_ID);
     }
 
-    fn note_pending_elastic_write(&mut self) {
+    pub(super) fn note_pending_elastic_write(&mut self) {
         if self.elastic_host.pending_write() {
             self.status = plugin_error(Error::OutcomeUnknown);
         }

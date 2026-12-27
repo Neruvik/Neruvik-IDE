@@ -1,7 +1,7 @@
 pub(super) mod vsix;
 
 use crate::{App, Document, diagnostics::Diagnostic, language, workspace};
-use egui::{Context, Ui};
+use egui::Context;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -22,10 +22,16 @@ const PROTOCOL_VERSION: u64 = 1;
 
 #[derive(Default)]
 pub(super) struct Extensions {
+    /// Where the extensions from files are. Without a profile nothing can be installed.
+    directory: Option<PathBuf>,
     installed: Vec<Extension>,
     installing: Option<Receiver<io::Result<Extension>>>,
     host: Option<Host>,
     next_document: u64,
+    /// Why the extension from a file that is on does not run, until the person tries again.
+    failed: Option<String>,
+    /// The person stopped it until they start it, or open a project.
+    stopped: bool,
 }
 
 struct Host {
@@ -370,11 +376,64 @@ impl Extensions {
         self.host.is_some()
     }
 
-    pub fn load(project: &Path) -> Self {
+    pub fn load(directory: Option<PathBuf>) -> Self {
         Self {
-            installed: vsix::installed(project),
+            installed: directory.as_deref().map_or_default(vsix::installed),
+            directory,
             ..Self::default()
         }
+    }
+
+    pub fn installed(&self) -> &[Extension] {
+        &self.installed
+    }
+
+    pub fn installing(&self) -> bool {
+        self.installing.is_some()
+    }
+
+    /// Whether a package can be installed now.
+    pub fn can_install(&self) -> bool {
+        self.directory.is_some() && self.installing.is_none()
+    }
+
+    /// Why the extension that is on does not run.
+    pub fn failure(&self) -> Option<&str> {
+        self.failed.as_deref()
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// Whether the extension runs, and whether it answered already.
+    pub fn running(&self, id: &str) -> Option<bool> {
+        let host = self.host.as_ref()?;
+        (host.extension_id == id).then_some(host.initialized)
+    }
+
+    /// Ends the extension until the person starts it again.
+    pub fn pause(&mut self) {
+        self.stop();
+        self.stopped = true;
+    }
+
+    /// Lets the extension that is on start again.
+    pub fn forgive(&mut self) {
+        self.failed = None;
+        self.stopped = false;
+    }
+
+    /// Deletes an extension that was installed from a file.
+    pub fn remove(&mut self, id: &str) -> io::Result<()> {
+        if self.running(id).is_some() {
+            self.stop();
+        }
+        if let Some(directory) = &self.directory {
+            vsix::remove(directory, id)?;
+            self.installed.retain(|extension| extension.id != id);
+        }
+        Ok(())
     }
 
     pub fn close(&mut self, path: &Path) {
@@ -405,24 +464,27 @@ impl Extensions {
         Ok(())
     }
 
-    fn install(&mut self, project: &Path, ctx: &Context) {
+    pub fn install(&mut self, ctx: &Context) {
+        let Some(directory) = self.directory.clone() else {
+            return;
+        };
         let Some(package) = rfd::FileDialog::new()
             .add_filter("VSIX", &["vsix"])
             .pick_file()
         else {
             return;
         };
-        let project = project.to_owned();
         let ctx = ctx.clone();
         let (sender, receiver) = mpsc::channel();
         self.installing = Some(receiver);
         std::thread::spawn(move || {
-            let _ = sender.send(vsix::install(&project, &package));
+            let _ = sender.send(vsix::install(&directory, &package));
             ctx.request_repaint();
         });
     }
 
-    fn poll_installation(&mut self) -> Option<String> {
+    /// The ID of a new extension, or why it was not installed.
+    fn poll_installation(&mut self) -> Option<Result<String, String>> {
         let result = match self.installing.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return None,
@@ -433,13 +495,13 @@ impl Extensions {
         self.installing = None;
         Some(match result {
             Ok(extension) => {
-                let message = t!("extension.status.installed", name = extension.name).into_owned();
+                let id = extension.id.clone();
                 self.installed.push(extension);
                 self.installed
                     .sort_by(|first, second| first.id.cmp(&second.id));
-                message
+                Ok(id)
             }
-            Err(error) => t!("extension.error.install", error = error).into_owned(),
+            Err(error) => Err(t!("extension.error.install", error = error).into_owned()),
         })
     }
 }
@@ -456,86 +518,45 @@ fn host_error(id: &str, error: &io::Error, log: &Path) -> String {
 
 impl App {
     pub(super) fn poll_extensions(&mut self, ctx: &Context) {
+        match self.extensions.poll_installation() {
+            Some(Ok(id)) => self.plugins_page.show_extension(id),
+            Some(Err(message)) => self.status = message,
+            None => {}
+        }
+        self.start_extension(ctx);
         let Some(project) = self.workspace.as_ref().map(crate::Workspace::root) else {
             return;
         };
-        if let Some(message) = self.extensions.poll_installation() {
-            self.status = message;
-        }
         if let Some(host) = &mut self.extensions.host
             && let Err(error) =
                 host.poll(project, &self.tabs, &mut self.extensions.next_document, ctx)
         {
             self.status = host_error(&host.extension_id, &error, &host.log);
+            if self.preferences.extension.as_ref() == Some(&host.extension_id) {
+                self.extensions.failed = Some(self.status.clone());
+            }
             #[cfg(feature = "marketplace")]
             self.marketplace.report_vsix_failure(&self.status);
             self.extensions.stop();
         }
     }
 
-    pub(super) fn extension_panel(&mut self, ui: &mut Ui) {
-        let Some(project) = self
-            .workspace
-            .as_ref()
-            .map(|workspace| workspace.root().to_owned())
-        else {
+    /// Starts the extension from a file that the person turned on, once in each project.
+    fn start_extension(&mut self, ctx: &Context) {
+        let extensions = &mut self.extensions;
+        if extensions.active() || extensions.stopped || extensions.failed.is_some() {
+            return;
+        }
+        let (Some(project), Some(on)) = (&self.workspace, &self.preferences.extension) else {
             return;
         };
-        ui.separator();
-        ui.strong(t!("extension.heading"));
-        if ui
-            .add_enabled(
-                self.extensions.installing.is_none(),
-                egui::Button::new(t!("extension.install")),
-            )
-            .clicked()
-        {
-            self.extensions.install(&project, ui.ctx());
-        }
-        if self.extensions.installing.is_some() {
-            ui.spinner();
-        }
-        if !self.extensions.installed.is_empty() {
-            ui.label(t!("extension.trust"));
-        }
-        let mut toggled = None;
-        for (index, extension) in self.extensions.installed.iter().enumerate() {
-            let mut active = self
-                .extensions
-                .host
-                .as_ref()
-                .is_some_and(|host| host.extension_id == extension.id);
-            if ui
-                .checkbox(&mut active, &extension.name)
-                .on_hover_text(&extension.id)
-                .changed()
-            {
-                toggled = Some((index, active));
-            }
-        }
-        if let Some((index, active)) = toggled {
-            #[cfg(feature = "marketplace")]
-            self.stop_marketplace_vsix();
-            if active {
-                let extension = self.extensions.installed[index].clone();
-                if let Err(message) = self
-                    .extensions
-                    .activate(&project, &extension, None, ui.ctx())
-                {
-                    self.status = message;
-                }
-            } else {
-                self.extensions.stop();
-            }
-            ui.ctx().request_repaint();
-        }
-        if self
-            .extensions
-            .host
-            .as_ref()
-            .is_some_and(|host| !host.initialized)
-        {
-            ui.spinner();
+        let Some(extension) = extensions.installed.iter().find(|one| one.id == *on) else {
+            return;
+        };
+        let extension = extension.clone();
+        if let Err(message) = extensions.activate(project.root(), &extension, None, ctx) {
+            extensions.failed = Some(message.clone());
+            self.status = message;
         }
     }
 }
@@ -643,7 +664,6 @@ exports.activate = ({subscriptions}) => {
             name: "Fixture".into(),
             root: root.clone(),
             entry,
-            #[cfg(feature = "marketplace")]
             version: None,
         };
         app.extensions
@@ -708,6 +728,50 @@ exports.activate = ({subscriptions}) => {
             "{}",
             app.status
         );
+        language::stop_all(std::iter::empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_extension_that_is_on_starts_with_the_project_until_it_is_stopped() -> io::Result<()> {
+        if workspace::locate("node").is_none() {
+            return Ok(());
+        }
+        let _host_test = language::one_at_a_time();
+        let project = tempfile::tempdir()?;
+        let root = dunce::canonicalize(project.path())?;
+        fs::write(root.join("index.js"), "one")?;
+        fs::write(root.join("notes.txt"), "notes")?;
+        let profile = tempfile::tempdir()?;
+        let extension = profile.path().join("extensions/example.lint");
+        fs::create_dir_all(&extension)?;
+        let manifest = json!({
+            "publisher": "example", "name": "lint", "main": "index.cjs",
+            "activationEvents": ["onLanguage:javascript"]
+        });
+        fs::write(extension.join("package.json"), manifest.to_string())?;
+        fs::write(extension.join("index.cjs"), FIXTURE)?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.preferences_path = Some(profile.path().join("preferences.json"));
+        app.open_project(&root, &ctx);
+        app.poll_extensions(&ctx);
+        assert_eq!(app.extensions.installed().len(), 1);
+        assert!(!app.extensions.active(), "the person did not turn it on");
+        app.preferences.extension = Some("example.lint".into());
+        app.open_tab(Path::new("notes.txt"));
+        app.open_tab(Path::new("index.js"));
+        wait_for(&mut app, &ctx, |app| app.problem_counts() == (2, 0));
+        app.extensions.pause();
+        app.poll_extensions(&ctx);
+        assert!(!app.extensions.active(), "it stays stopped");
+        app.extensions.forgive();
+        app.poll_extensions(&ctx);
+        assert!(app.extensions.active());
+        app.extension_off();
+        app.poll_extensions(&ctx);
+        assert!(!app.extensions.active());
+        assert_eq!(app.preferences.extension, None);
         language::stop_all(std::iter::empty());
         Ok(())
     }

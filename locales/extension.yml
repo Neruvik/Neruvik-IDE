@@ -5,12 +5,6 @@ extension.heading:
 extension.install:
   en: "Install VSIX…"
   pl: "Zainstaluj VSIX…"
-extension.trust:
-  en: "Enable only extensions you trust. An enabled extension runs local code with your permissions."
-  pl: "Włączaj tylko zaufane rozszerzenia. Włączone rozszerzenie uruchamia lokalny kod z Twoimi uprawnieniami."
-extension.status.installed:
-  en: "Installed %{name}. Enable it in the Plugins panel."
-  pl: "Zainstalowano %{name}. Włącz rozszerzenie w panelu wtyczek."
 extension.error.package:
   en: "Choose a valid VSIX with an extension/package.json manifest."
   pl: "Wybierz prawidłowy plik VSIX z manifestem extension/package.json."

@@ -122,7 +122,7 @@ impl Header<'_> {
 }
 
 /// The letters for a target whose plugin does not say them.
-fn initial(name: &str) -> String {
+pub(crate) fn initial(name: &str) -> String {
     name.chars().take(1).flat_map(char::to_uppercase).collect()
 }
 
@@ -745,7 +745,8 @@ impl Editor {
         let id = plugin.id.clone();
         if let Some(absence) = plugin.absence() {
             let button = match absence {
-                Absence::Missing => None,
+                Absence::Missing | Absence::Starting => None,
+                Absence::Stopped => Some((t!("targets.start"), Action::EnablePlugin(id))),
                 Absence::Disabled => Some((t!("targets.enable"), Action::EnablePlugin(id))),
                 Absence::Waiting => Some((t!("targets.allow_run"), Action::AllowPlugin(id))),
             };

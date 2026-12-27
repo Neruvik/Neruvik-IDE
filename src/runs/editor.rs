@@ -1130,30 +1130,14 @@ impl App {
         }
     }
 
-    /// Turns a plugin on again in this project.
+    /// Turns a plugin on again, or starts one that was stopped.
     fn enable_target_plugin(&mut self, id: &str) {
         #[cfg(feature = "marketplace")]
         if self.enable_marketplace_plugin(id) {
             return;
         }
-        self.set_target_plugin(id, true);
-    }
-
-    /// Turns a plugin with run targets on or off in this project.
-    pub(crate) fn set_target_plugin(&mut self, id: &str, enabled: bool) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        let disabled = &mut workspace.settings.disabled_plugins;
-        disabled.retain(|other| other != id);
-        if !enabled {
-            disabled.push(id.to_owned());
-        }
-        self.target_plugins.configure(disabled);
-        let path = workspace.root().join(".neruvik/config.json");
-        if let Err(error) = workspace::write_json(&path, &workspace.settings) {
-            self.status = error.to_string();
-        }
+        self.switch_bundled(id, true);
+        self.save_preferences();
     }
 }
 
