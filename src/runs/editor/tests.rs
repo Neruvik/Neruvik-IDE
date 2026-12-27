@@ -730,6 +730,34 @@ fn pairs_of_a_place_that_could_not_be_looked_at_change_nothing_when_it_is_back()
 }
 
 #[test]
+fn settings_changed_before_the_first_answer_bring_their_pairs() -> io::Result<()> {
+    let mut harness = Harness::new(ONE)?;
+    let editor = harness.editor();
+    let pair = PathPair {
+        project: ".".into(),
+        target: "/app".into(),
+        origin: "mount".into(),
+    };
+    editor.session.look_mut("t1").about = "first".into();
+    editor.note_first_settings();
+    // The person changes a field, so the first question is never answered.
+    editor.session.look_mut("t1").about = "second".into();
+    editor.note_first_settings();
+    editor.adopt_paths("t1", "second".into(), Some(vec![pair.clone()]));
+    let paths = &editor.target("t1").unwrap().saved.paths;
+    assert_eq!(paths, std::slice::from_ref(&pair));
+
+    // An answer about the settings that were saved changes nothing.
+    let mut harness = Harness::new(ONE)?;
+    let editor = harness.editor();
+    editor.session.look_mut("t1").about = "first".into();
+    editor.note_first_settings();
+    editor.adopt_paths("t1", "first".into(), Some(vec![pair]));
+    assert!(!editor.dirty(), "it was only looked at");
+    Ok(())
+}
+
+#[test]
 fn saving_on_a_branch_without_a_target_keeps_what_this_computer_knows_about_it() -> io::Result<()> {
     let mut harness = Harness::new(ONE)?;
     harness.describe("t1", form());

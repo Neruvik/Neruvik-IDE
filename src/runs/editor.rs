@@ -503,6 +503,7 @@ impl Editor {
             let launcher = self.launcher(base);
             self.session.describe(launcher, ctx);
         }
+        self.note_first_settings();
         // Pairs of paths can change with any answer, not only with those that lead to a check.
         let forms: Vec<_> = self
             .targets
@@ -517,6 +518,26 @@ impl Editor {
             .collect();
         for (id, about, paths) in forms {
             self.adopt_paths(&id, about, paths);
+        }
+    }
+
+    /// Remembers what each target was first asked about. Its settings can change before the first
+    /// answer is complete, and then the pairs that come are those of other settings.
+    fn note_first_settings(&mut self) {
+        for target in &self.targets {
+            let id = &target.saved.id;
+            let look = self.session.look(id);
+            let Some(look) = look.filter(|look| !look.about.is_empty()) else {
+                continue;
+            };
+            if !self.found.contains_key(id) {
+                let found = Found {
+                    about: look.about.clone(),
+                    paths: None,
+                    due: !self.saved_targets.iter().any(|saved| saved.saved.id == *id),
+                };
+                self.found.insert(id.clone(), found);
+            }
         }
     }
 
