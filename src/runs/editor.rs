@@ -884,7 +884,8 @@ impl App {
             ..
         } = saving;
         let root = workspace.root().to_path_buf();
-        self.target_storage.save(&root, &targets)?;
+        self.target_storage
+            .save(&root, &editor.saved_targets, &targets)?;
         let mut settings = workspace.settings.clone();
         // Saving a target alone does not touch what is said about configurations.
         if configs != editor.saved || hidden != editor.saved_hidden {

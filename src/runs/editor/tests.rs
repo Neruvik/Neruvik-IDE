@@ -706,3 +706,30 @@ fn pairs_of_a_place_that_could_not_be_looked_at_change_nothing_when_it_is_back()
     assert_eq!(editor.target("t1").unwrap().saved.paths, [pair]);
     Ok(())
 }
+
+#[test]
+fn saving_on_a_branch_without_a_target_keeps_what_this_computer_knows_about_it() -> io::Result<()> {
+    let mut harness = Harness::new(ONE)?;
+    harness.describe("t1", form());
+    harness.editor().set("t1", "host", "own.example".into());
+    harness.editor().set("t1", "password", "hunter2".into());
+    harness.save().unwrap();
+    let root = harness.app.workspace.as_ref().unwrap().root().to_path_buf();
+    let with = fs::read_to_string(root.join(CONFIG))?;
+    let open = |harness: &mut Harness| {
+        harness.app.close_run_editor();
+        harness.app.open_project(&root, &harness.ctx);
+        harness.app.open_run_editor();
+    };
+    let without = r#"{"run_configurations":[{"name":"Test","program":"php"}]}"#;
+    fs::write(root.join(CONFIG), without)?;
+    open(&mut harness);
+    harness.editor().drafts[0].args = "-v".into();
+    harness.save().unwrap();
+    fs::write(root.join(CONFIG), with)?;
+    open(&mut harness);
+    let local = &harness.app.run_targets[0].local;
+    assert_eq!(local.values["host"], "own.example");
+    assert!(local.secrets.contains("password"));
+    Ok(())
+}

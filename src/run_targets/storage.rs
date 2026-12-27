@@ -142,19 +142,36 @@ impl Storage {
         saved.iter().map(load).collect()
     }
 
-    /// Keeps the values of this computer for the targets of a project. Those of targets that are
-    /// gone are removed.
+    /// Keeps the values of this computer that changed since `before`, and removes those of targets
+    /// that were there then and are not in `targets`. Everything else in the file stays: a target
+    /// can be missing in the project's file only for now, such as on another branch, and another
+    /// window can have written meanwhile.
     ///
     /// # Errors
     /// Fails when the file cannot be read or written, or there is none for values to keep.
-    pub(crate) fn save(&self, root: &Path, targets: &[Target]) -> Result<(), String> {
-        let kept: BTreeMap<String, Local> = targets
+    pub(crate) fn save(
+        &self,
+        root: &Path,
+        before: &[Target],
+        targets: &[Target],
+    ) -> Result<(), String> {
+        let find = |list: &'_ [Target], id: &str| list.iter().position(|it| it.saved.id == id);
+        let changed: Vec<&Target> = targets
             .iter()
-            .filter(|target| target.local != Local::default())
-            .map(|target| (target.saved.id.clone(), target.local.clone()))
+            .filter(|target| {
+                let old = find(before, &target.saved.id).map(|at| &before[at].local);
+                old.unwrap_or(&Local::default()) != &target.local
+            })
             .collect();
+        let gone: Vec<&Target> = before
+            .iter()
+            .filter(|old| find(targets, &old.saved.id).is_none())
+            .collect();
+        if changed.is_empty() && gone.is_empty() {
+            return Ok(());
+        }
         let Some(path) = &self.path else {
-            return if kept.is_empty() {
+            return if changed.is_empty() {
                 Ok(())
             } else {
                 Err(t!("targets.error.no_preferences").into_owned())
@@ -162,13 +179,20 @@ impl Storage {
         };
         let mut file: File = workspace::read_json(path).map_err(|error| error.to_string())?;
         let project = root.to_string_lossy().into_owned();
-        if file.projects.get(&project).unwrap_or(&BTreeMap::new()) == &kept {
-            return Ok(());
+        let kept = file.projects.entry(project.clone()).or_default();
+        for old in gone {
+            kept.remove(&old.saved.id);
+        }
+        for target in changed {
+            let id = &target.saved.id;
+            if target.local == Local::default() {
+                kept.remove(id);
+            } else {
+                kept.insert(id.clone(), target.local.clone());
+            }
         }
         if kept.is_empty() {
             file.projects.remove(&project);
-        } else {
-            file.projects.insert(project, kept);
         }
         workspace::write_json(path, &file).map_err(|error| error.to_string())
     }
@@ -188,8 +212,9 @@ mod tests {
         target.saved.settings = BTreeMap::from([("user".into(), "shared".into())]);
         target.local.values = BTreeMap::from([("host".into(), "own.example".into())]);
         let saved = [target.saved.clone()];
-        storage.save(first, std::slice::from_ref(&target)).unwrap();
-        storage.save(second, &[]).unwrap();
+        let targets = std::slice::from_ref(&target);
+        storage.save(first, &[], targets).unwrap();
+        storage.save(second, &[], &[]).unwrap();
         assert_eq!(storage.load(first, &saved), [target.clone()]);
         assert_eq!(storage.load(second, &saved)[0].local, Local::default());
         let settings = target.settings();
@@ -197,8 +222,45 @@ mod tests {
             (&*settings["user"], &*settings["host"]),
             ("shared", "own.example")
         );
-        storage.save(first, &[]).unwrap();
+        storage.save(first, targets, &[]).unwrap();
         assert_eq!(storage.load(first, &saved)[0].local, Local::default());
+    }
+
+    #[test]
+    fn only_what_changed_here_is_written_and_only_what_was_deleted_goes() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = Storage::in_memory(directory.path().join("run-targets.json"));
+        let root = Path::new("/project");
+        let target = |id: &str, host: &str| {
+            let mut target = Target::default();
+            target.saved.id = id.into();
+            target.local.values = BTreeMap::from([("host".into(), host.into())]);
+            target
+        };
+        let hosts = |ids: [&str; 3]| {
+            let saved = ids.map(|id| target(id, "").saved);
+            let targets = storage.load(root, &saved);
+            targets
+                .into_iter()
+                .map(|mut target| target.local.values.remove("host").unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
+        let all = ["a", "b", "c"];
+        let both = [target("a", "one"), target("b", "two")];
+        storage.save(root, &[], &both).unwrap();
+        // On another branch the project's file has none of them.
+        storage.save(root, &[], &[target("c", "three")]).unwrap();
+        assert_eq!(hosts(all), ["one", "two", "three"]);
+        // Another window has written since this one read them.
+        storage
+            .save(root, &both, &[target("a", "new"), both[1].clone()])
+            .unwrap();
+        storage
+            .save(root, &both, &[both[0].clone(), target("b", "other")])
+            .unwrap();
+        assert_eq!(hosts(all), ["new", "other", "three"]);
+        storage.save(root, &both, &both[1..]).unwrap();
+        assert_eq!(hosts(all), ["", "other", "three"]);
     }
 
     #[test]
