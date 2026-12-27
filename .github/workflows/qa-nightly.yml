@@ -136,11 +136,28 @@ jobs:
     needs: [scenarios, mutants]
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
+      # On a pull request, a platform whose job never got a runner is reported as not
+      # tested instead of failed: such a job is cancelled without having run any step.
+      # The nightly run still counts it as failed.
+      - name: Find platforms that never got a runner
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          not_started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
+            [.jobs[]
+              | select(.conclusion == "cancelled" and (.steps | length) == 0)
+              | .name | capture("^scenarios \\((?<os>.+)\\)$").os]
+            | join(" ")')
+          echo "QA_NOT_STARTED=$not_started" >> "$GITHUB_ENV"
       - name: Summarize
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

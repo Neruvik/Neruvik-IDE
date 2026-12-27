@@ -181,3 +181,5 @@ A scenario with `known_issue` reproduces a bug that is not fixed yet. Its run mu
 - on Sundays, `cargo mutants` over the editing modules, to measure how many deliberate bugs the tests catch.
 
 The results are posted to the `#qa-reports` Discord channel.
+
+The workflow also runs on pull requests that change it or `scripts/qa-summary.py`. There, a platform whose job never got a runner is listed as not tested instead of failing the run; the nightly run counts it as failed.
