@@ -156,7 +156,8 @@ pub struct Command {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub input: String,
     /// The program can write UTF-16LE, as some programs of Windows do. A stream of its output
-    /// that has a zero byte is read as such, the others as UTF-8 like always.
+    /// that starts with the mark of UTF-16LE, or has a line end of it, is read as such, the
+    /// others as UTF-8 like always.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub utf16: bool,
 }
