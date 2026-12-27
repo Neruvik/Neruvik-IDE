@@ -1,5 +1,4 @@
 use super::*;
-use crate::run_targets::Saved;
 use neruvik_plugin_api::targets::PathPair;
 use std::cell::Cell;
 
@@ -182,7 +181,8 @@ impl Host for Fake {
         commands.into_iter().map(run).collect()
     }
 
-    fn secret(&self, target: &str, field: &str) -> Result<String, String> {
+    fn secret(&self, target: &Saved, field: &str) -> Result<String, String> {
+        let target = &target.id;
         Ok(format!("{target}-{field}-value"))
     }
 
@@ -551,7 +551,7 @@ fn a_plugin_can_read_again_after_it_changed_something() {
             };
             commands.into_iter().map(run).collect()
         }
-        fn secret(&self, _: &str, _: &str) -> Result<String, String> {
+        fn secret(&self, _: &Saved, _: &str) -> Result<String, String> {
             Err(String::new())
         }
         fn cancelled(&self) -> bool {

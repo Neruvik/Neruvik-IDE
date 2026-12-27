@@ -5,7 +5,7 @@
 //! plugin asks to run first, and the commands that stop a program, go the same way.
 
 use super::process::{Program, Runnable, Stop, Stops, stop_limit};
-use super::{Known, Target, paths, plugins::Error as PluginError};
+use super::{Known, Saved, Target, paths, plugins::Error as PluginError};
 use crate::workspace;
 use neruvik_plugin_api::targets::{
     Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Exit, Form, FormRequest,
@@ -38,7 +38,7 @@ pub(crate) trait Host {
     fn command(&self, plugin: &str, request: &CommandRequest) -> Result<CommandReply, PluginError>;
     /// Runs commands side by side, each with its deadline, and gives their outcomes in order.
     fn run(&self, commands: Vec<(Runnable, Duration)>) -> Vec<Outcome>;
-    fn secret(&self, target: &str, field: &str) -> Result<String, String>;
+    fn secret(&self, target: &Saved, field: &str) -> Result<String, String>;
     fn cancelled(&self) -> bool;
 }
 
@@ -607,7 +607,7 @@ impl<'a> Engine<'a> {
             match value {
                 Value::Text(text) => local.env(name, text),
                 Value::Secret(field) => {
-                    let secret = self.host.secret(&target.saved.id, field);
+                    let secret = self.host.secret(&target.saved, field);
                     let secret = secret.map_err(|error| {
                         let message = t!("targets.error.secret", field = field, error = error);
                         failed(&target.saved.name, message)

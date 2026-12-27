@@ -101,7 +101,12 @@ fn a_configuration_runs_in_its_target_with_make_before_it() {
     local.secrets.insert("token".into());
     let secrets = &project.launcher.secrets;
     secrets
-        .write(&root, "place", "token", Some("hidden"))
+        .write(
+            &root,
+            &project.launcher.targets[0].saved,
+            "token",
+            Some("hidden"),
+        )
         .unwrap();
     let script =
         "-c 'echo $EXAMPLE_TARGET:$EXAMPLE_PROFILE:$EXAMPLE_HOST:$EXAMPLE_TOKEN:$OWN; pwd; exit 3'";

@@ -1,5 +1,6 @@
 use super::*;
 use crate::plugin_ui::fields::{Edit, SecretEdit};
+use crate::run_targets::Local;
 use neruvik_plugin_api::ui::{Control, ControlKind, Section, View};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -199,8 +200,9 @@ fn each_value_is_kept_where_its_field_says() -> io::Result<()> {
     );
     let root = harness.app.workspace.as_ref().unwrap().root().to_path_buf();
     let secrets = harness.app.target_storage.secrets.clone();
+    let saved = harness.app.run_targets[0].saved.clone();
     assert_eq!(
-        secrets.read(&root, "t1", "password").as_deref(),
+        secrets.read(&root, &saved, "password").as_deref(),
         Ok("hunter2")
     );
 
@@ -215,7 +217,7 @@ fn each_value_is_kept_where_its_field_says() -> io::Result<()> {
     editor.act(Action::DeleteTarget("t1".into()));
     editor.act(Action::Remove(true));
     save(&mut again, &harness.ctx).unwrap();
-    assert!(secrets.read(&root, "t1", "password").is_err());
+    assert!(secrets.read(&root, &saved, "password").is_err());
     let config = fs::read_to_string(root.join(CONFIG))?;
     assert!(!config.contains("own.example") && !config.contains("hunter2"));
     // A configuration that names the target does not become a local one.
@@ -518,7 +520,7 @@ fn what_is_typed_while_a_secret_is_saved_stays() -> io::Result<()> {
     let root = harness.app.workspace.as_ref().unwrap().root().to_path_buf();
     let kept = |harness: &Harness| {
         let secrets = &harness.app.target_storage.secrets;
-        secrets.read(&root, "t1", "password")
+        secrets.read(&root, &harness.app.run_targets[0].saved, "password")
     };
     assert_eq!(kept(&harness).as_deref(), Ok("first"));
     harness.save().unwrap();
@@ -731,5 +733,38 @@ fn saving_on_a_branch_without_a_target_keeps_what_this_computer_knows_about_it()
     let local = &harness.app.run_targets[0].local;
     assert_eq!(local.values["host"], "own.example");
     assert!(local.secrets.contains("password"));
+    Ok(())
+}
+
+#[test]
+fn another_plugin_of_a_target_gets_nothing_that_was_entered_for_the_first() -> io::Result<()> {
+    let mut harness = Harness::new(ONE)?;
+    harness.describe("t1", form());
+    harness.editor().set("t1", "host", "own.example".into());
+    harness.editor().set("t1", "password", "hunter2".into());
+    harness.save().unwrap();
+    let root = harness.app.workspace.as_ref().unwrap().root().to_path_buf();
+    let first = fs::read_to_string(root.join(CONFIG))?;
+    let mut open = |config: &str| {
+        fs::write(root.join(CONFIG), config).unwrap();
+        harness.app.close_run_editor();
+        harness.app.open_project(&root, &harness.ctx);
+        harness.app.open_run_editor();
+        let secrets = &harness.app.target_storage.secrets;
+        let target = harness.app.run_targets[0].clone();
+        let secret = secrets.read(&root, &target.saved, "password").ok();
+        // Saved again with what it has now, which must not reach what the first one has.
+        harness.editor().targets[0].local.values = BTreeMap::from([("port".into(), "1".into())]);
+        harness.save().unwrap();
+        (target.local, secret)
+    };
+    for (from, to) in [("acme.places", "other.places"), ("\"box\"", "\"crate\"")] {
+        let changed = first.replace(from, to);
+        assert_ne!(changed, first);
+        assert_eq!(open(&changed), (Local::default(), None));
+    }
+    let (local, secret) = open(&first);
+    assert_eq!(local.values["host"], "own.example");
+    assert_eq!(secret.as_deref(), Some("hunter2"));
     Ok(())
 }

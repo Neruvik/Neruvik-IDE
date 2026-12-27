@@ -4,6 +4,7 @@
 use super::{Local, Saved, Target};
 use crate::{credentials, workspace};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 #[cfg(test)]
@@ -24,9 +25,13 @@ pub(crate) enum Secrets {
     Memory(Arc<Mutex<BTreeMap<String, String>>>),
 }
 
-/// The name of a secret in the credential store.
-fn account(root: &Path, target: &str, field: &str) -> String {
-    format!("{}\n{target}\n{field}", root.display())
+/// The name of a secret in the credential store. It has the plugin that the secret was entered for:
+/// the project's file can name another one for the same target.
+fn account(root: &Path, target: &Saved, field: &str) -> String {
+    let Saved {
+        id, plugin, kind, ..
+    } = target;
+    format!("{}\n{plugin}\n{kind}\n{id}\n{field}", root.display())
 }
 
 impl Secrets {
@@ -37,7 +42,7 @@ impl Secrets {
 
     /// # Errors
     /// Fails when the store has no such secret or refuses it.
-    pub(crate) fn read(&self, root: &Path, target: &str, field: &str) -> Result<String, String> {
+    pub(crate) fn read(&self, root: &Path, target: &Saved, field: &str) -> Result<String, String> {
         let account = account(root, target, field);
         match self {
             Self::System => credentials::entry(SERVICE, &account)?
@@ -62,7 +67,7 @@ impl Secrets {
     pub(crate) fn write(
         &self,
         root: &Path,
-        target: &str,
+        target: &Saved,
         field: &str,
         value: Option<&str>,
     ) -> Result<(), String> {
@@ -94,11 +99,32 @@ impl Secrets {
     }
 }
 
-/// The values of this computer, by project and target.
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct File {
-    projects: BTreeMap<String, BTreeMap<String, Local>>,
+    targets: Vec<Entry>,
+}
+
+/// The values of this computer for one target. They are for the plugin and the kind that they were
+/// entered for: when the project's file names others, the target has none.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Entry {
+    project: String,
+    target: String,
+    plugin: String,
+    kind: String,
+    #[serde(flatten)]
+    local: Local,
+}
+
+impl Entry {
+    fn is_of(&self, project: &str, target: &Saved) -> bool {
+        self.project == project
+            && self.target == target.id
+            && self.plugin == target.plugin
+            && self.kind == target.kind
+    }
 }
 
 /// Reads and writes what is kept on this computer.
@@ -133,8 +159,12 @@ impl Storage {
             .as_deref()
             .and_then(|path| workspace::read_json(path).ok())
             .unwrap_or_default();
-        let values = file.projects.get(&*root.to_string_lossy());
-        let local = |saved: &Saved| values.and_then(|values| values.get(&saved.id)).cloned();
+        let project = root.to_string_lossy();
+        let local = |saved: &Saved| {
+            let mut entries = file.targets.iter();
+            let entry = entries.find(|entry| entry.is_of(&project, saved));
+            entry.map(|entry| entry.local.clone())
+        };
         let load = |saved: &Saved| Target {
             local: local(saved).unwrap_or_default(),
             saved: saved.clone(),
@@ -179,20 +209,21 @@ impl Storage {
         };
         let mut file: File = workspace::read_json(path).map_err(|error| error.to_string())?;
         let project = root.to_string_lossy().into_owned();
-        let kept = file.projects.entry(project.clone()).or_default();
-        for old in gone {
-            kept.remove(&old.saved.id);
-        }
+        let replaced = |entry: &Entry| {
+            let mut targets = gone.iter().chain(&changed);
+            targets.any(|target| entry.is_of(&project, &target.saved))
+        };
+        file.targets.retain(|entry| !replaced(entry));
         for target in changed {
-            let id = &target.saved.id;
-            if target.local == Local::default() {
-                kept.remove(id);
-            } else {
-                kept.insert(id.clone(), target.local.clone());
+            if target.local != Local::default() {
+                file.targets.push(Entry {
+                    project: project.clone(),
+                    target: target.saved.id.clone(),
+                    plugin: target.saved.plugin.clone(),
+                    kind: target.saved.kind.clone(),
+                    local: target.local.clone(),
+                });
             }
-        }
-        if kept.is_empty() {
-            file.projects.remove(&project);
         }
         workspace::write_json(path, &file).map_err(|error| error.to_string())
     }
@@ -261,6 +292,27 @@ mod tests {
         assert_eq!(hosts(all), ["new", "other", "three"]);
         storage.save(root, &both, &both[1..]).unwrap();
         assert_eq!(hosts(all), ["", "other", "three"]);
+    }
+
+    #[test]
+    fn entries_of_builds_that_did_not_name_the_plugin_are_no_values_and_go() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("run-targets.json");
+        let old =
+            r#"{"projects":{"/project":{"a":{"values":{"host":"old"},"secrets":["token"]}}}}"#;
+        std::fs::write(&path, old).unwrap();
+        let storage = Storage::in_memory(path.clone());
+        let mut target = Target::default();
+        target.saved.id = "a".into();
+        let root = Path::new("/project");
+        assert_eq!(
+            storage.load(root, std::slice::from_ref(&target.saved)),
+            [target.clone()]
+        );
+        target.local.values = BTreeMap::from([("host".into(), "new".into())]);
+        storage.save(root, &[], &[target]).unwrap();
+        let written = std::fs::read_to_string(path).unwrap();
+        assert!(written.contains("new") && !written.contains("old"));
     }
 
     #[test]

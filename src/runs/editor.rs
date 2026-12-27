@@ -203,11 +203,18 @@ fn settle(target: &mut Target, form: &Form) {
     }
 }
 
-/// Writes secrets to the credential store on another thread. Without a value one is removed.
+/// A field of a target with the secret to keep. Without a value the one that is kept is removed.
+struct SecretChange {
+    target: Saved,
+    field: String,
+    value: Option<Secret>,
+}
+
+/// Writes secrets to the credential store on another thread.
 fn write_secrets(
     secrets: Secrets,
     root: &Path,
-    changes: Vec<((String, String), Option<Secret>)>,
+    changes: Vec<SecretChange>,
     ctx: &Context,
 ) -> Receiver<Result<(), String>> {
     let (sender, result) = mpsc::channel();
@@ -217,8 +224,9 @@ fn write_secrets(
     }
     let (root, ctx) = (root.to_path_buf(), ctx.clone());
     std::thread::spawn(move || {
-        let written = changes.iter().try_for_each(|((target, field), value)| {
-            secrets.write(&root, target, field, value.as_ref().map(Secret::expose))
+        let written = changes.iter().try_for_each(|change| {
+            let value = change.value.as_ref().map(Secret::expose);
+            secrets.write(&root, &change.target, &change.field, value)
         });
         let _ = sender.send(written);
         ctx.request_repaint();
@@ -821,7 +829,15 @@ impl App {
                 settle(target, form);
             }
         }
-        let changes: Vec<_> = editor.typed.clone().into_iter().collect();
+        let change = |((id, field), value): (&(String, String), &Option<Secret>)| {
+            let target = editor.target(id)?;
+            Some(SecretChange {
+                target: target.saved.clone(),
+                field: field.clone(),
+                value: value.clone(),
+            })
+        };
+        let changes: Vec<_> = editor.typed.iter().filter_map(change).collect();
         let done = changes.is_empty();
         let secrets = self.target_storage.secrets.clone();
         let result = write_secrets(secrets, workspace.root(), changes, ctx);
@@ -917,8 +933,12 @@ impl App {
             .iter()
             .filter(|old| !targets.iter().any(|kept| kept.saved.id == old.saved.id));
         let gone: Vec<_> = gone
-            .flat_map(|old| old.local.secrets.iter().map(|field| (&old.saved.id, field)))
-            .map(|(id, field)| ((id.clone(), field.clone()), None))
+            .flat_map(|old| old.local.secrets.iter().map(|field| (&old.saved, field)))
+            .map(|(target, field)| SecretChange {
+                target: target.clone(),
+                field: field.clone(),
+                value: None,
+            })
             .collect();
         if !gone.is_empty() {
             let secrets = self.target_storage.secrets.clone();
