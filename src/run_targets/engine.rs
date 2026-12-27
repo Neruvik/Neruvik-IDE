@@ -26,6 +26,9 @@ const MAX_ROUNDS: usize = 8;
 const MAX_TIME: Duration = Duration::from_mins(10);
 const SHORTEST: Duration = Duration::from_millis(100);
 const LONGEST: Duration = Duration::from_secs(30);
+/// How much longer a probe gets for each target that it goes through. The way there does not count
+/// against the program at its end: `ssh` alone waits ten seconds for a host, and then logs in.
+const LONGEST_STEP: Duration = Duration::from_secs(15);
 /// Starting services can include downloading them.
 const LONGEST_EFFECT: Duration = Duration::from_mins(5);
 
@@ -470,7 +473,10 @@ impl<'a> Engine<'a> {
         } else {
             LONGEST
         };
-        let timeout = Duration::from_millis(probe.timeout_ms).clamp(SHORTEST, longest);
+        let way = LONGEST_STEP * u32::try_from(chain.len() - 1).unwrap_or(u32::MAX);
+        let own = Duration::from_millis(probe.timeout_ms).clamp(SHORTEST, longest);
+        let left = MAX_TIME.saturating_sub(self.started.elapsed());
+        let timeout = (own + way).min(left).max(SHORTEST);
         let ready = self.local(chain, &probe.command, false)?;
         Ok(Prepared {
             probe,

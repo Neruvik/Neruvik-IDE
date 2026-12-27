@@ -403,7 +403,7 @@ and an `outcome` with the `status` `exited` (`code`, `stdout`, `stderr`),
 `not_found`, `timed_out` or `failed` (`message`). A form with probes is shown at
 once. When a probe of a form cannot be run because of itself, such as one with a
 secret through another target, its outcome is `failed` with the reason. A reply may have 16 probes, a call eight rounds, a stream 256 KiB. A probe
-has 30 seconds, and five minutes with an effect. An editor session keeps the
+has 30 seconds, and five minutes with an effect. For each target that it goes through it gets 15 more than its `timeout_ms`, because reaching that one is not its affair. An editor session keeps the
 results of probes without an effect by target, ID and command until the person
 checks again. A probe with `effect` changes something, such as starting a
 service. Once it has run, the results of the other probes are dropped, and the

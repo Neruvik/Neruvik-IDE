@@ -28,6 +28,7 @@ struct Fake {
     hosts: RefCell<Vec<(String, String)>>,
     directories: RefCell<Vec<(String, Directory)>>,
     ran: RefCell<Vec<String>>,
+    limits: RefCell<Vec<Duration>>,
     asked: Cell<usize>,
     placed: Cell<usize>,
 }
@@ -175,8 +176,9 @@ impl Host for Fake {
     }
 
     fn run(&self, commands: Vec<(Runnable, Duration)>) -> Vec<Outcome> {
-        let run = |(runnable, _): (Runnable, Duration)| {
+        let run = |(runnable, limit): (Runnable, Duration)| {
             let line = line(&runnable.program.command);
+            self.limits.borrow_mut().push(limit);
             let end = self.ends.iter().find(|(text, _)| line.contains(text));
             self.ran.borrow_mut().push(line.clone());
             if let Some((_, outcome)) = end {
@@ -632,6 +634,29 @@ fn every_target_on_the_way_hears_whether_the_person_asked() {
     }
     // A run, also for what it shows of its command.
     assert!(askers(true, &prepare).iter().all(|(_, asked)| *asked));
+}
+
+#[test]
+fn the_way_to_a_probe_does_not_count_against_it() {
+    let limit = |targets: &[Target], timeout_ms: u64| {
+        let mut fake = looking();
+        for probe in fake.probes.values_mut().flatten() {
+            probe.timeout_ms = timeout_ms;
+        }
+        let engine = Engine::new(root(), targets, &fake, false);
+        engine.form("app", None, None, &mut |_| {}).unwrap();
+        fake.limits.take()[0]
+    };
+    let own = Duration::from_secs(10);
+    let here = [target("app", "inner", "")];
+    assert_eq!(limit(&here, 10_000), own);
+    assert_eq!(limit(&two(), 10_000), own + LONGEST_STEP);
+    let mut far = two();
+    far[1].saved.settings.insert("through".into(), "far".into());
+    far.push(target("far", "outer", ""));
+    assert_eq!(limit(&far, 10_000), own + 2 * LONGEST_STEP);
+    // What a plugin asks for stays bounded.
+    assert_eq!(limit(&two(), u64::MAX), LONGEST + LONGEST_STEP);
 }
 
 #[test]
