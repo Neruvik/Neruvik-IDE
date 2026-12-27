@@ -525,11 +525,14 @@ impl Editor {
         } else {
             name
         };
+        let gone = |id: &String| self.target(id).is_none();
+        let gone = config.target.as_ref().is_some_and(gone);
         let place = config.target.as_ref().map(|_| self.where_short(config));
         let detected = index >= self.own();
         let subtitle = match place {
             None if detected => t!("runs.subtitle.detected"),
             None => t!("runs.subtitle.local"),
+            Some(_) if gone => t!("runs.subtitle.gone"),
             Some(place) => t!("runs.subtitle.target", name = place),
         };
         let mut action = None;

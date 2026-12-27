@@ -23,6 +23,8 @@
     {"click": "Delete anyway"},
     {"expect": {"visible": "far (Relay)", "timeout_ms": 20000, "hidden": "near (Example · default)"}},
     {"expect": {"visible": "Version (Missing target)", "timeout_ms": 20000}},
+    {"click": "Version (Missing target)"},
+    {"expect": {"visible": "Its run target no longer exists, so it does not run", "timeout_ms": 20000}},
     {"click": "far (Relay)"},
     {"expect": {"visible": "The run target no longer exists", "timeout_ms": 20000}},
     {"click": "round (Relay · through about)"},

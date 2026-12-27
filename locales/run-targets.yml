@@ -267,6 +267,9 @@ runs.subtitle.local:
 runs.subtitle.detected:
   en: "Detected in the project"
   pl: "Wykryta w projekcie"
+runs.subtitle.gone:
+  en: "Its run target no longer exists, so it does not run"
+  pl: "Jej miejsce uruchomienia już nie istnieje, więc się nie uruchomi"
 runs.subtitle.target:
   en: "Runs in %{name}"
   pl: "Uruchamia się w miejscu %{name}"
