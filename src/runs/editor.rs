@@ -894,7 +894,8 @@ impl App {
         settings.run_targets = targets.iter().map(|target| target.saved.clone()).collect();
         workspace::write_json(&root.join(".neruvik/config.json"), &settings)
             .map_err(|error| error.to_string())?;
-        workspace.settings = settings;
+        let old = std::mem::replace(&mut workspace.settings, settings);
+        let old = old.run_configurations;
         editor.take_over(configs, own, hidden);
         for target in &mut editor.targets {
             let find = |other: &&Target| other.saved.id == target.saved.id;
@@ -924,6 +925,11 @@ impl App {
                 .push(write_secrets(secrets, &root, gone, ctx));
         }
         self.run_targets = targets;
+        let new = &workspace.settings.run_configurations;
+        self.execution.runs.follow(&old, new);
+        if let Some(fix) = &mut self.fix {
+            fix.key.follow(&old, new);
+        }
         let selected = match editor.page {
             Page::Config(index) => index,
             _ => self.task,
@@ -983,7 +989,6 @@ impl App {
         let context = super::view::Shared {
             launcher: &launcher,
             environment: self.variables(),
-            running: self.execution.active.is_some(),
             #[cfg(feature = "marketplace")]
             offers: self.marketplace.target_offers(&launcher.plugins),
             #[cfg(not(feature = "marketplace"))]

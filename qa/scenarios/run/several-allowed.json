@@ -1,0 +1,25 @@
+{
+  "name": "A configuration that allows it runs twice at once, and one of them is stopped",
+  "feature": "run.several",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"Worker\", \"program\": \"worker\", \"args\": \"go\"}]}"
+  },
+  "modes": ["headless"],
+  "commands": {
+    "worker": [{"args": ["go"], "stdout": "Working\n", "waits_for": "never"}]
+  },
+  "steps": [
+    {"click": "Worker"},
+    {"click": "Edit Configurations…"},
+    {"click": "Allow several runs"},
+    {"expect": {"values": {"Allow several runs": "true"}}},
+    {"click": "Run"},
+    {"expect": {"visible": "Worker (running)", "timeout_ms": 20000}},
+    {"click": "Run"},
+    {"expect": {"visible": "Worker (2) (running)", "hidden": "Worker is already running", "timeout_ms": 20000}},
+    {"click": "Stop Worker (2)"},
+    {"expect": {"visible": "Worker (2) (stopped)", "timeout_ms": 20000}},
+    {"expect": {"visible": "Worker (running)"}}
+  ]
+}

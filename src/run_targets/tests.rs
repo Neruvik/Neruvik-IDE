@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::RunConfig;
+#[cfg(unix)]
+use crate::execution::State;
 use crate::runs;
 use crate::workspace::{Job, JobEvent, JobResult};
 use neruvik_plugin_host::Status;
@@ -255,14 +257,26 @@ fn app(settings: &str, args: &str) -> Option<(crate::App, egui::Context, tempfil
     Some((app, ctx, project))
 }
 
+/// The output of the shown run.
+fn log(app: &crate::App) -> String {
+    let shown = app.execution.runs.shown();
+    shown.map_or_else(String::new, |tab| tab.console.log().to_owned())
+}
+
+/// Whether the panel offers to repair the project after the shown run.
+fn blames_project(app: &crate::App) -> bool {
+    let shown = app.execution.runs.shown();
+    shown.is_some_and(|tab| tab.console.blames_project())
+}
+
+fn is_active(app: &crate::App) -> bool {
+    app.execution.runs.going().next().is_some()
+}
+
 fn poll_until(app: &mut crate::App, ctx: &egui::Context, done: impl Fn(&crate::App) -> bool) {
     let limit = Instant::now() + LIMIT;
     while !done(app) {
-        assert!(
-            Instant::now() < limit,
-            "{}",
-            app.execution.log(crate::Stream::Output)
-        );
+        assert!(Instant::now() < limit, "{}", log(app));
         app.poll(ctx);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -274,19 +288,58 @@ fn stopping_in_the_app_waits_for_the_target_and_reports_no_failure() {
     let Some((mut app, ctx, _project)) = app("", "-c 'echo up; exec sleep 60'") else {
         return;
     };
-    let log = |app: &crate::App| app.execution.log(crate::Stream::Output).to_owned();
     app.launch_config(crate::RunTarget::Configured(0), &ctx);
     poll_until(&mut app, &ctx, |app| log(app).contains("\nup"));
-    app.execution.stop();
-    assert!(app.execution.active.is_some(), "it is being ended there");
-    poll_until(&mut app, &ctx, |app| app.execution.active.is_none());
+    let id = app.execution.runs.shown().unwrap().id;
+    app.execution.runs.stop_for_good(id);
+    assert!(is_active(&app), "it is being ended there");
+    poll_until(&mut app, &ctx, |app| !is_active(app));
     assert!(
         log(&app).contains(&*t!("job.stopped_sentence")),
         "{}",
         log(&app)
     );
-    assert!(app.execution.finished.is_none());
-    assert!(app.views.failed_run.is_none());
+    assert!(app.execution.runs.is(id, State::Stopped));
+    assert!(!blames_project(&app));
+}
+
+#[cfg(unix)]
+#[test]
+fn two_runs_in_one_target_end_apart_and_go_on_without_its_plugin() {
+    let Some((mut app, ctx, _project)) = app("", "-c 'echo pid $$; exec sleep 60'") else {
+        return;
+    };
+    let workspace = app.workspace.as_mut().unwrap();
+    workspace.settings.run_configurations[0].allow_several = true;
+    app.recompose_runs();
+    let pid = |app: &crate::App| {
+        let log = log(app);
+        let found = log.lines().find_map(|row| row.strip_prefix("pid "));
+        found.map(str::to_owned)
+    };
+    let mut started = Vec::new();
+    for _ in 0..2 {
+        app.launch_config(crate::RunTarget::Configured(0), &ctx);
+        poll_until(&mut app, &ctx, |app| pid(app).is_some());
+        started.push((app.execution.runs.shown().unwrap().id, pid(&app).unwrap()));
+    }
+    let runs = |pid: &str| {
+        let mut kill = std::process::Command::new("kill");
+        kill.args(["-0", pid]).output().unwrap().status.success()
+    };
+    let (one, two) = (&started[0], &started[1]);
+    assert_ne!(one.1, two.1);
+    assert!(runs(&one.1) && runs(&two.1), "{started:?} {}", log(&app));
+    // The plugin is gone: neither notices it, and both can be stopped.
+    app.target_plugins.stop();
+    app.execution.runs.stop_for_good(one.0);
+    poll_until(&mut app, &ctx, |app| {
+        app.execution.runs.is(one.0, State::Stopped)
+    });
+    assert!(!runs(&one.1), "it ended in the target too");
+    assert!(app.execution.runs.is(two.0, State::Running) && runs(&two.1));
+    app.shutdown();
+    assert!(!runs(&two.1));
 }
 
 #[cfg(unix)]
@@ -299,13 +352,21 @@ fn the_output_leads_to_files_by_the_target_as_it_was() {
     app.launch_config(crate::RunTarget::Configured(0), &ctx);
     // Changed or deleted while the program runs.
     app.run_targets.clear();
-    poll_until(&mut app, &ctx, |app| app.execution.active.is_none());
-    let log = app.execution.log(crate::Stream::Output).to_owned();
+    poll_until(&mut app, &ctx, |app| !is_active(app));
+    let log = log(&app);
     let row = log.lines().find(|row| row.starts_with("at ")).unwrap();
     let limit = Instant::now() + LIMIT;
     let file = loop {
         app.poll(&ctx);
-        let links = app.execution.linked_output().1.unwrap();
+        let links = app
+            .execution
+            .runs
+            .shown_mut()
+            .unwrap()
+            .console
+            .linked()
+            .1
+            .unwrap();
         if let Some(link) = links.of(row).and_then(|links| links.first().cloned()) {
             break link.file;
         }
@@ -317,8 +378,7 @@ fn the_output_leads_to_files_by_the_target_as_it_was() {
     // The output of another project does not stay.
     let other = tempfile::tempdir().unwrap();
     app.open_project(other.path(), &ctx);
-    let (output, links) = app.execution.linked_output();
-    assert!(output.is_empty() && links.is_none());
+    assert!(app.execution.runs.tabs().is_empty());
 }
 
 #[test]
@@ -326,12 +386,12 @@ fn the_fix_loop_ends_when_the_target_is_not_ready() {
     let Some((mut app, ctx, _project)) = app("ready", "-c true") else {
         return;
     };
-    app.fix_current_run(true, &ctx);
-    assert!(app.fix.is_some() && app.execution.active.is_some());
+    app.fix_current_run(&ctx);
+    assert!(app.fix.is_some() && is_active(&app));
     poll_until(&mut app, &ctx, |app| app.fix.is_none());
     assert_eq!(app.status, "place: The file ready is missing.");
     assert!(app.agent_job.is_none() && app.agent_turns.is_empty());
-    assert!(app.views.failed_run.is_none());
+    assert!(!blames_project(&app));
 }
 
 #[test]
@@ -339,13 +399,16 @@ fn the_fix_loop_does_not_run_again_after_a_lost_connection() {
     let Some((mut app, ctx, _project)) = app("", "-c true") else {
         return;
     };
-    app.fix_current_run(true, &ctx);
+    app.fix_current_run(&ctx);
     assert!(app.fix.is_some());
+    let id = app.execution.runs.shown().unwrap().id;
     app.run_finished(
+        id,
         &JobResult::TargetFailed("The connection was lost.".into()),
+        false,
         &ctx,
     );
-    assert!(app.fix.is_none() && app.views.failed_run.is_none());
+    assert!(app.fix.is_none() && !blames_project(&app));
     assert_eq!(app.status, "The connection was lost.");
     assert!(app.agent_job.is_none() && app.agent_turns.is_empty());
 }

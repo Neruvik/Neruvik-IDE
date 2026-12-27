@@ -6,7 +6,7 @@ use super::card::{
 };
 use super::editor::{Action, Editor, Page};
 use super::{TEMPLATES, command_line, invocation, split_args, template_name};
-use crate::preferences::widgets::{button, dropdown, paint_semibold};
+use crate::preferences::widgets::{button, dropdown, paint_semibold, toggle};
 use crate::run_targets::plugins::{Absence, Plugin};
 use crate::run_targets::{Launcher, Target};
 use crate::workspace::RunConfig;
@@ -35,7 +35,6 @@ pub(super) struct Shared<'a> {
     pub launcher: &'a Launcher,
     /// The variables of the project's environment.
     pub environment: BTreeMap<String, String>,
-    pub running: bool,
     pub offers: Vec<PluginOffer>,
 }
 
@@ -541,13 +540,7 @@ impl Editor {
             badge: None,
         };
         header.show(ui, |ui| {
-            if primary(
-                ui,
-                &t!("runs.run"),
-                !shared.running && self.saving.is_none(),
-            )
-            .clicked()
-            {
+            if primary(ui, &t!("runs.run"), self.saving.is_none()).clicked() {
                 action = Some(Action::Run(index));
             }
             let save = self.save_buttons(ui, false);
@@ -844,6 +837,10 @@ fn config_rows(ui: &mut Ui, config: &mut RunConfig, make: &[String]) {
     row(ui, &t!("runs.form.before"), None, one, |ui| {
         let width = control_width(ui, FIELD);
         before_picker(ui, &mut config.before, make, width);
+    });
+    let (label, hint) = (t!("runs.form.several"), t!("runs.form.several.hint"));
+    row(ui, &label, Some((&hint, pal().muted)), one, |ui| {
+        toggle(ui, &mut config.allow_several, &label);
     });
 }
 

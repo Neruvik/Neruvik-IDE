@@ -111,7 +111,7 @@ impl App {
             }
         });
         if fix {
-            let output = self.execution.log(crate::Stream::Terminal).to_owned();
+            let output = self.execution.terminal.log().to_owned();
             self.fix_error(&Source::Command(command), &output, ctx);
         }
     }

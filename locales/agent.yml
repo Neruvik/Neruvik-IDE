@@ -255,8 +255,8 @@ agent_panel.attach_file:
   en: "Attach Active File"
   pl: "Dołącz aktywny plik"
 agent_panel.attach_output:
-  en: "Attach Last Output"
-  pl: "Dołącz ostatni wynik"
+  en: "Attach Output: %{name}"
+  pl: "Dołącz wynik: %{name}"
 agent_panel.queue:
   en: "Queue"
   pl: "Do kolejki"
@@ -314,9 +314,9 @@ agent_panel.claude_login:
 agent_panel.steps:
   en: "Steps · %{n}"
   pl: "Kroki · %{n}"
-agent_panel.last_output:
-  en: "Last output"
-  pl: "Ostatni wynik"
+agent_panel.output:
+  en: "Output: %{name}"
+  pl: "Wynik: %{name}"
 agent_panel.remove_context:
   en: "Remove from context"
   pl: "Usuń z kontekstu"
@@ -467,9 +467,6 @@ agent.undo_failed:
 agent.unsaved_before_undo:
   en: "%{file} has unsaved changes. Save or discard them before undoing."
   pl: "%{file} ma niezapisane zmiany. Zapisz albo odrzuć je przed cofnięciem."
-agent.stop_run_first:
-  en: "Stop the current run before fixing."
-  pl: "Zatrzymaj bieżące uruchomienie przed naprawą."
 agent.fix.label:
   en: "Fix “%{name}” · attempt %{attempt}/%{max}"
   pl: "Napraw „%{name}” · próba %{attempt}/%{max}"
@@ -572,3 +569,12 @@ recipes.file_name:
 recipes.template:
   en: "---\ntitle: My Recipe\nmode: ask\n---\nDescribe what the agent should do. You can use {file} (active file), {selection} (selection), {diff} (uncommitted changes) and {input} (text after the recipe name).\n"
   pl: "---\ntitle: Mój przepis\nmode: zapytaj\n---\nOpisz, co agent ma zrobić. Możesz użyć {file} (aktywny plik), {selection} (zaznaczenie), {diff} (niezacommitowane zmiany) i {input} (tekst po nazwie przepisu).\n"
+agent.fix.busy:
+  en: "The agent already works on %{name}. Stop that first."
+  pl: "Agent pracuje już nad: %{name}. Najpierw to przerwij."
+agent.fix.runs:
+  en: "%{name} was started again meanwhile, so the agent no longer works on it."
+  pl: "%{name} uruchomiono w międzyczasie, więc agent już nad tym nie pracuje."
+agent.fix.stopped:
+  en: "%{name} was stopped, so the agent no longer works on it."
+  pl: "%{name} przerwano, więc agent już nad tym nie pracuje."

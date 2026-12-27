@@ -4,6 +4,7 @@ pub(crate) mod card;
 pub(crate) mod detect;
 mod editor;
 pub(crate) mod follow;
+pub(crate) mod start;
 mod target_view;
 mod view;
 
@@ -101,7 +102,8 @@ pub(crate) fn detected(
         .collect()
 }
 
-/// Whether two configurations start the same thing in the same way, whatever they are called.
+/// Whether two configurations start the same thing in the same way, whatever they are called and
+/// however many of them may run at once.
 fn same_run(one: &RunConfig, other: &RunConfig) -> bool {
     let directory = |config: &RunConfig| {
         let parts = config.directory.trim().split(['/', '\\']);
@@ -181,6 +183,14 @@ impl Chosen {
         }
     }
 
+    /// Whether both mean the same one, when it is in no list.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        match (&self.detected, &other.detected) {
+            (Some(one), Some(two)) => one == two,
+            _ => self.name == other.name,
+        }
+    }
+
     pub(crate) fn position(&self, list: &[RunConfig]) -> Option<usize> {
         let by_id = self.detected.as_ref().and_then(|id| {
             list.iter()
@@ -188,6 +198,27 @@ impl Chosen {
         });
         by_id.or_else(|| list.iter().position(|config| config.name == self.name))
     }
+}
+
+/// What became of `old[at]` in the list that was saved over the old one. A name that is gone was
+/// changed: to that of a new one that runs the same, or else of a new one in the same place.
+pub(crate) fn successor<'a>(
+    old: &[RunConfig],
+    new: &'a [RunConfig],
+    at: usize,
+) -> Option<&'a RunConfig> {
+    let before = &old[at];
+    if let Some(kept) = Chosen::of(before).position(new) {
+        return Some(&new[kept]);
+    }
+    let known = |config: &RunConfig| old.iter().any(|other| other.name == config.name);
+    let mut fresh = new.iter().filter(|config| !known(config));
+    let same = fresh.find(|config| same_run(config, before));
+    let place = || {
+        let config = new.get(at).filter(|_| old.len() == new.len())?;
+        (!known(config)).then_some(config)
+    };
+    same.or_else(place)
 }
 
 pub fn quote(arg: &str) -> String {
@@ -372,23 +403,31 @@ pub(crate) fn launch(
     environment: &BTreeMap<String, String>,
     ctx: &Context,
 ) -> Result<Run, String> {
-    let before = config.before.trim();
-    if before.starts_with('-') {
-        return Err(t!("runs.error.make_dash").into_owned());
-    }
+    let steps = steps(launcher, config, environment)?;
     let directory = config.directory.trim();
-    let (steps, links) = if let Some(target) = &config.target {
-        let steps = steps_in_target(launcher, target, config, environment)?;
-        let directory = directory_in_target(directory)?;
-        (steps, Links::there(launcher, target, directory, ctx))
-    } else {
-        let steps = steps_here(&launcher.root, config, environment)?;
-        (steps, Links::here(&launcher.root, directory, ctx))
+    let links = match &config.target {
+        Some(target) => Links::there(launcher, target, directory_in_target(directory)?, ctx),
+        None => Links::here(&launcher.root, directory, ctx),
     };
     Ok(Run {
         job: workspace::run_prepared(steps, ctx),
         links,
     })
+}
+
+/// What a configuration starts, or why it cannot. Nothing runs yet.
+fn steps(
+    launcher: &Launcher,
+    config: &RunConfig,
+    environment: &BTreeMap<String, String>,
+) -> Result<Vec<Step>, String> {
+    if config.before.trim().starts_with('-') {
+        return Err(t!("runs.error.make_dash").into_owned());
+    }
+    match &config.target {
+        Some(target) => steps_in_target(launcher, target, config, environment),
+        None => steps_here(&launcher.root, config, environment),
+    }
 }
 
 fn steps_in_target(

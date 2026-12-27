@@ -53,6 +53,7 @@ mod images;
 mod inline_agent;
 mod language;
 mod large_file;
+mod leaving;
 mod make;
 mod map;
 mod map_graph;
@@ -291,7 +292,11 @@ enum Closing {
         start: usize,
         revisions: Vec<(PathBuf, u64)>,
     },
-    /// The user chose to close without saving.
+    /// The project is closed, and asks first because programs run.
+    Project(leaving::Way),
+    /// The user chose to close, and what ran is being ended.
+    Ending,
+    /// The window closes.
     Allowed,
 }
 
@@ -381,6 +386,8 @@ struct App {
     task: usize,
     environment: String,
     execution: Execution,
+    /// Programs of the closed window or project that are being ended.
+    leaving: leaving::Leaving,
     command_line: String,
     command_history: execution::History,
     make: Option<Vec<make::Target>>,
@@ -570,6 +577,7 @@ impl App {
             task: 0,
             environment: String::new(),
             execution: Execution::default(),
+            leaving: leaving::Leaving::default(),
             command_line: String::new(),
             command_history: execution::History::default(),
             make: None,
@@ -675,47 +683,6 @@ impl App {
             .map_or_default(|workspace| workspace.settings.variables(&self.environment))
     }
 
-    fn run_task(&mut self, ctx: &Context) {
-        self.launch_config(RunTarget::Configured(self.task), ctx);
-    }
-
-    fn launch_config(&mut self, target: RunTarget, ctx: &Context) {
-        if self.execution.active.is_some() {
-            return;
-        }
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        let script;
-        let config = match target {
-            RunTarget::Configured(index) => {
-                let Some(config) = workspace.runs.get(index) else {
-                    return;
-                };
-                config
-            }
-            RunTarget::ActiveFile => {
-                let Some(config) = self
-                    .active
-                    .and_then(|i| self.tabs.get(i))
-                    .filter(|tab| !tab.dirty() && !tab.saving())
-                    .and_then(|tab| runs::script(&tab.relative))
-                else {
-                    return;
-                };
-                script = config;
-                &script
-            }
-        };
-        match runs::launch(&self.launcher(workspace), config, &self.variables(), ctx) {
-            Ok(run) => {
-                self.execution.start_run(run, &config.name);
-                self.panels.show(Dock::Process(Stream::Output));
-            }
-            Err(error) => self.status = format!("{}: {error}", config.name),
-        }
-    }
-
     /// What it takes to run programs of the project in its targets.
     fn launcher(&self, workspace: &Workspace) -> run_targets::Launcher {
         run_targets::Launcher {
@@ -724,34 +691,6 @@ impl App {
             plugins: self.target_plugins.plugins(),
             secrets: self.target_storage.secrets.clone(),
             typed: run_targets::Typed::new(),
-        }
-    }
-
-    fn run_make(&mut self, target: &str, ctx: &Context) {
-        if self.execution.active.is_some() {
-            return;
-        }
-        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-            return;
-        };
-        let config = RunConfig {
-            name: format!("make {target}"),
-            program: "make".into(),
-            args: runs::quote(target),
-            directory: ".".into(),
-            ..RunConfig::default()
-        };
-        match runs::launch(
-            &run_targets::Launcher::local(&root),
-            &config,
-            &self.variables(),
-            ctx,
-        ) {
-            Ok(run) => {
-                self.execution.start_run(run, "");
-                self.panels.show(Dock::Process(Stream::Output));
-            }
-            Err(error) => self.status = format!("make {target}: {error}"),
         }
     }
 
@@ -827,26 +766,7 @@ impl App {
         #[cfg(feature = "marketplace")]
         self.poll_marketplace(ctx);
         self.complete_after_pause(ctx);
-        let running = self.execution.active.is_some();
-        self.execution.poll();
-        if running && self.execution.active.is_none() {
-            self.git.wanted = true;
-            // It may have installed what the project runs, where nothing is watched.
-            self.request_detection(ctx);
-        }
-        if let Some((stream, result)) = self.execution.finished.take() {
-            match stream {
-                Stream::Output => self.run_finished(&result, ctx),
-                Stream::Terminal => {
-                    self.views.failed_command = self
-                        .command_history
-                        .entries()
-                        .last()
-                        .filter(|_| !result.success())
-                        .cloned();
-                }
-            }
-        }
+        self.poll_programs(ctx);
         self.poll_agent(ctx);
         self.send_queued(ctx);
         self.poll_tasks(ctx);
@@ -1007,6 +927,7 @@ impl App {
             || self.runs_dirty()
             || self.single.as_ref().is_some_and(single::File::dirty)
             || self.tasks.running() > 0
+            || !self.going().is_empty()
     }
 }
 
@@ -1039,8 +960,8 @@ impl eframe::App for App {
 impl App {
     /// Stop the extension host and the language servers.
     fn shutdown(&mut self) {
-        self.execution.end();
-        self.tests.end();
+        self.leave_programs();
+        self.leaving.wait();
         self.target_plugins.stop();
         self.elastic_host.stop();
         self.watch_host.stop();
@@ -1053,16 +974,22 @@ impl App {
         self.track_window(ctx);
         if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
-            if self.saving_files() {
+            if self.closing == Closing::Ending {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if self.saving_files() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.status = t!("app.status.saving").into_owned();
                 self.closing = Closing::AfterSave;
             } else if self.close_needs_asking() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.closing = Closing::Asking;
+            } else if self.has_programs() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.end_and_close(ctx);
             }
         }
         self.poll(ctx);
+        self.poll_leaving(ctx);
         if self.closing == Closing::AfterSave && !self.saving_files() {
             if self.close_needs_asking() {
                 self.closing = Closing::Asking;
@@ -1076,6 +1003,7 @@ impl App {
     /// Draw one frame of the whole window.
     fn draw(&mut self, root: &mut Ui) {
         let ctx = &root.ctx().clone();
+        self.ending_window(ctx);
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);
         if self.workspace.is_none() && self.single.is_some() {
@@ -1104,6 +1032,7 @@ impl App {
             self.workbench(root);
         }
         self.covering_panels(ctx, center);
+        self.restart_window(ctx);
         self.dialogs(ctx);
         self.editing_dialogs(ctx);
         self.project_search(ctx);

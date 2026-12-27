@@ -11,12 +11,8 @@ use egui::Context;
 use neruvik_plugin_api::targets::Directory;
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// How long closing the window waits for tests in another place to end.
-const END_WAIT: Duration = Duration::from_secs(10);
-/// The same for tests on this computer.
-const END_WAIT_HERE: Duration = Duration::from_secs(3);
 /// How often a stop is looked for.
 const PAUSE: Duration = Duration::from_millis(40);
 
@@ -49,7 +45,6 @@ pub(super) enum Update {
 pub(super) struct Session {
     updates: Receiver<Update>,
     cancel: Cancel,
-    elsewhere: bool,
 }
 
 impl Drop for Session {
@@ -62,7 +57,6 @@ impl Session {
     pub(super) fn start(order: Order, ctx: &Context) -> Self {
         let (sender, updates) = mpsc::channel();
         let cancel = Cancel::default();
-        let elsewhere = matches!(order.place, Place::Target(_));
         let (cancelled, ctx) = (cancel.clone(), ctx.clone());
         let tools = workspace::tools_dir();
         std::thread::spawn(move || {
@@ -71,11 +65,7 @@ impl Session {
             let _ = sender.send(Update::Ended(result, Box::new(ending)));
             ctx.request_repaint();
         });
-        Self {
-            updates,
-            cancel,
-            elsewhere,
-        }
+        Self { updates, cancel }
     }
 
     /// The next thing that happened.
@@ -94,21 +84,16 @@ impl Session {
         self.cancel.set();
     }
 
-    /// Ends the program before the window closes.
-    pub(super) fn end(self) {
+    /// Ends the program, also in its target. Returns what tells its end.
+    pub(super) fn leave(self) -> crate::leaving::Ended {
         self.stop();
-        let wait = if self.elsewhere {
-            END_WAIT
-        } else {
-            END_WAIT_HERE
-        };
-        let limit = Instant::now() + wait;
-        let left = || limit.saturating_duration_since(Instant::now());
-        while let Ok(update) = self.updates.recv_timeout(left()) {
-            if matches!(update, Update::Ended(..)) {
-                return;
+        Box::new(move || {
+            loop {
+                if let Update::Ended(result, _) = self.next()? {
+                    return Some(result);
+                }
             }
-        }
+        })
     }
 }
 

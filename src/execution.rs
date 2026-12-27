@@ -1,5 +1,12 @@
+//! The programs that the person runs, the history of the Terminal panel and the agent's turns.
+
+mod console;
+mod tabs;
+
+pub(crate) use console::{Console, State};
+pub(crate) use tabs::{Key, Restart, RunId, Runs, Start, Started, Tab};
+
 use super::{Job, JobEvent, JobResult, PathBuf, TryRecvError};
-use crate::output_links::{Escapes, Links};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stream {
@@ -7,138 +14,76 @@ pub enum Stream {
     Output,
 }
 
+/// The programs that the person started: one command of the Terminal panel at a time, and any
+/// number of runs, each with its own output.
 #[derive(Default)]
 pub struct Execution {
-    pub active: Option<(Stream, Job)>,
-    pub finished: Option<(Stream, JobResult)>,
-    terminal: String,
-    output: String,
-    escapes: Escapes,
-    /// What the output leads to.
-    links: Option<Links>,
-    /// The person stopped a program that runs in another place, and it is being ended there.
-    stopping: bool,
+    pub terminal: Console,
+    pub(crate) runs: Runs,
+    /// Who takes output first in the next frame.
+    turn: usize,
 }
 
-/// How long closing the window waits for a program in another place to end.
-const END_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// A program that ended.
+pub(crate) struct Finished {
+    /// Which run it was; none is the command of the Terminal panel.
+    pub run: Option<RunId>,
+    pub result: JobResult,
+    /// The person stopped it.
+    pub stopped: bool,
+}
+
+/// How many pieces of output, of 4 KB at most, one frame takes from all programs together.
+const EVENTS: usize = 64;
 
 impl Execution {
-    pub fn log(&self, stream: Stream) -> &str {
-        match stream {
-            Stream::Terminal => &self.terminal,
-            Stream::Output => &self.output,
+    /// Takes what the programs wrote since the last frame. Their share of a frame is bounded, so
+    /// that many noisy ones do not hold it up; what is left waits for the next one.
+    pub(crate) fn poll(&mut self, ctx: &egui::Context) -> Vec<Finished> {
+        let terminal = std::iter::once((None, &mut self.terminal));
+        let runs = self
+            .runs
+            .consoles()
+            .map(|(id, console)| (Some(id), console));
+        let mut going: Vec<_> = terminal
+            .chain(runs)
+            .filter_map(|(id, console)| {
+                console.poll_links();
+                console.is_active().then_some((id, console))
+            })
+            .collect();
+        let count = going.len();
+        if count == 0 {
+            return Vec::new();
         }
-    }
-
-    fn log_mut(&mut self, stream: Stream) -> &mut String {
-        match stream {
-            Stream::Terminal => &mut self.terminal,
-            Stream::Output => &mut self.output,
-        }
-    }
-
-    /// The output of the last run, with its links.
-    pub(crate) fn linked_output(&mut self) -> (&str, Option<&mut Links>) {
-        (&self.output, self.links.as_mut())
-    }
-
-    /// Starts a program of the project, whose output has links.
-    pub(crate) fn start_run(&mut self, run: crate::runs::Run, label: &str) {
-        self.escapes = Escapes::default();
-        self.links = Some(run.links);
-        self.start(Stream::Output, run.job, label);
-    }
-
-    pub fn start(&mut self, stream: Stream, job: Job, label: &str) {
-        let log = self.log_mut(stream);
-        if stream != Stream::Terminal {
-            log.clear();
-        }
-        if !label.is_empty() {
-            append_log(log, &format!("› {label}\n"));
-        }
-        self.active = Some((stream, job));
-        self.stopping = false;
-    }
-
-    pub fn clear(&mut self, stream: Stream) {
-        self.log_mut(stream).clear();
-    }
-
-    /// Ends the program. One in another place stays until it is ended there, or until this is
-    /// called again.
-    pub fn stop(&mut self) {
-        if let Some((stream, job)) = &self.active
-            && job.elsewhere
-            && !self.stopping
-        {
-            job.stop();
-            let stream = *stream;
-            self.stopping = true;
-            append_log(
-                self.log_mut(stream),
-                &format!("\n› {}\n", t!("targets.stop.stopping")),
-            );
-            return;
-        }
-        self.stopping = false;
-        if let Some((stream, _job)) = self.active.take() {
-            if let Some(links) = self.links.as_mut().filter(|_| stream == Stream::Output) {
-                links.ended();
+        self.turn = (self.turn + 1) % count;
+        going.rotate_left(self.turn);
+        let mut left = EVENTS;
+        let mut finished = Vec::new();
+        for (index, (run, console)) in going.into_iter().enumerate() {
+            let share = left.div_ceil(count - index);
+            let taken = console.poll(share);
+            left -= taken.events;
+            if taken.events == share {
+                // A program that ended meanwhile asks for no more frames.
+                ctx.request_repaint();
             }
-            self.log_mut(stream)
-                .push_str(&format!("\n{}\n", t!("job.stopped_sentence")));
+            if let Some((result, stopped)) = taken.end {
+                finished.push(Finished {
+                    run,
+                    result,
+                    stopped,
+                });
+            }
         }
+        finished
     }
 
-    /// Ends the program before the window closes.
-    pub fn end(&mut self) {
-        let Some((_, job)) = self.active.take() else {
-            return;
-        };
-        if job.elsewhere {
-            job.stop();
-            let limit = std::time::Instant::now() + END_WAIT;
-            let left = || limit.saturating_duration_since(std::time::Instant::now());
-            while let Ok(JobEvent::Output(_) | JobEvent::Errors(_)) =
-                job.events.recv_timeout(left())
-            {}
-        }
-    }
-
-    pub fn poll(&mut self) {
-        if let Some(links) = &mut self.links {
-            links.poll();
-        }
-        if let Some((stream, job)) = self.active.take() {
-            let mut active = Some(job);
-            let mut content = String::new();
-            let result = poll_job(&mut active, &mut content);
-            if stream == Stream::Output && !content.is_empty() {
-                content = self.escapes.clean(&content);
-                if let Some(links) = &mut self.links {
-                    links.started();
-                }
-            }
-            append_log(self.log_mut(stream), &content);
-            if let Some(result) = result {
-                if let Some(links) = self.links.as_mut().filter(|_| stream == Stream::Output) {
-                    links.ended();
-                }
-                let stopped = std::mem::take(&mut self.stopping);
-                let log = self.log_mut(stream);
-                if stopped {
-                    append_log(log, &format!("\n{}\n", t!("job.stopped_sentence")));
-                } else {
-                    if !result.success() {
-                        append_log(log, &format!("\n{result}\n"));
-                    }
-                    self.finished = Some((stream, result));
-                }
-            }
-            self.active = active.map(|job| (stream, job));
-        }
+    /// Hands over every program that is not at its end, with its name.
+    pub(crate) fn leave(&mut self) -> Vec<(String, Job)> {
+        let command = self.terminal.label().to_owned();
+        let terminal = self.terminal.leave().map(|job| (command, job));
+        terminal.into_iter().chain(self.runs.leave()).collect()
     }
 }
 
@@ -264,22 +209,28 @@ impl AgentTurn {
 }
 
 pub fn poll_job(job: &mut Option<Job>, log: &mut String) -> Option<JobResult> {
-    let events = &job.as_ref()?.events;
-    for _ in 0..64 {
-        match events.try_recv() {
-            Ok(JobEvent::Output(content) | JobEvent::Errors(content)) => append_log(log, &content),
-            Ok(JobEvent::Done(result)) => {
-                *job = None;
-                return Some(result);
+    take_events(job, log, EVENTS).1
+}
+
+/// Takes at most `most` events of a job. Returns how many there were, and how it ended.
+fn take_events(job: &mut Option<Job>, log: &mut String, most: usize) -> (usize, Option<JobResult>) {
+    let Some(events) = job.as_ref().map(|job| &job.events) else {
+        return (0, None);
+    };
+    for taken in 0..most {
+        let result = match events.try_recv() {
+            Ok(JobEvent::Output(content) | JobEvent::Errors(content)) => {
+                append_log(log, &content);
+                continue;
             }
-            Err(TryRecvError::Disconnected) => {
-                *job = None;
-                return Some(JobResult::NoResult);
-            }
-            Err(TryRecvError::Empty) => break,
-        }
+            Ok(JobEvent::Done(result)) => result,
+            Err(TryRecvError::Disconnected) => JobResult::NoResult,
+            Err(TryRecvError::Empty) => return (taken, None),
+        };
+        *job = None;
+        return (taken, Some(result));
     }
-    None
+    (most, None)
 }
 
 fn append_log(log: &mut String, content: &str) {
@@ -299,38 +250,63 @@ fn append_log(log: &mut String, content: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{App, workspace};
+    use crate::App;
     use egui::Context;
-    use std::collections::BTreeMap;
-    use std::io;
-    use std::time::{Duration, Instant};
 
+    /// Two programs that wrote more than one frame takes and ended before anybody looked.
     #[test]
-    fn streams_preserve_separate_real_command_output() -> io::Result<()> {
-        let root = tempfile::tempdir()?;
+    fn noisy_programs_share_a_frame_and_nothing_of_them_is_left_behind() {
         let ctx = Context::default();
-        let mut run = Execution::default();
-        for (stream, token) in [
-            (Stream::Terminal, "shell_result"),
-            (Stream::Output, "task_result"),
-        ] {
-            let job = workspace::terminal(
-                root.path(),
-                &format!("echo {token}"),
-                &BTreeMap::new(),
-                &ctx,
-            );
-            run.start(stream, job, "");
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while run.active.is_some() && Instant::now() < deadline {
-                run.poll();
-                std::thread::sleep(Duration::from_millis(10));
+        let mut execution = Execution::default();
+        let config = |name: &str| crate::RunConfig {
+            name: name.into(),
+            ..crate::RunConfig::default()
+        };
+        let mut played = Vec::new();
+        for name in ["one", "two"] {
+            let (playing, job) = crate::workspace::Played::new(false);
+            for index in 0..63 {
+                playing.write(&format!("{name} {index}\n"));
             }
-            assert!(run.active.is_none());
-            assert_eq!(run.log(stream).trim(), token);
+            playing.end(JobResult::Exited(std::process::ExitStatus::default()));
+            let mut console = Console::default();
+            console.start(job, "");
+            let what = Started {
+                key: Key::Script(name.into()),
+                config: config(name),
+                variables: std::collections::BTreeMap::new(),
+                targets: Vec::new(),
+            };
+            execution.runs.open(what, console, (None, None), &[]);
+            played.push(playing);
         }
-        assert_eq!(run.log(Stream::Terminal).trim(), "shell_result");
-        Ok(())
+        let mut finished = Vec::new();
+        let mut frames = 0;
+        // As in a window where nothing else happens: another frame only when it was asked for.
+        loop {
+            let output = crate::RunUiQuiet::run_ui_quiet(&ctx, egui::RawInput::default(), |_| {
+                let rows = |execution: &Execution| {
+                    let tabs = execution.runs.tabs().iter();
+                    let rows = tabs.map(|tab| tab.console.log().lines().count());
+                    rows.sum::<usize>()
+                };
+                let before = rows(&execution);
+                finished.extend(execution.poll(&ctx).into_iter().map(|end| end.run));
+                assert!(rows(&execution) - before <= EVENTS);
+                frames += 1;
+            });
+            let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            if delay > std::time::Duration::ZERO {
+                break;
+            }
+            assert!(frames < 50, "it asks for frames without an end");
+        }
+        assert_eq!(finished.len(), 2);
+        assert!(frames >= 2);
+        for tab in execution.runs.tabs() {
+            let last = format!("{} 62", tab.title());
+            assert_eq!(tab.console.log().lines().last(), Some(last.as_str()));
+        }
     }
 
     #[test]

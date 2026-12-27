@@ -479,11 +479,17 @@ impl Explorer {
         (spots, own)
     }
 
-    /// Ends the tests before the window closes.
-    pub(crate) fn end(&mut self) {
-        if let Some(active) = self.active.take() {
-            active.session.end();
-        }
+    /// The runner whose tests run; none while they are only listed.
+    pub(crate) fn running_tests(&self) -> Option<Runner> {
+        let active = self.active.as_ref()?;
+        active.picks.as_ref().map(|_| active.runner)
+    }
+
+    /// Asks the tests to end, and hands them over with their name.
+    pub(crate) fn leave(&mut self) -> Option<(String, crate::leaving::Ended)> {
+        let active = self.active.take()?;
+        let name = t!("leaving.tests", name = active.runner.name()).into_owned();
+        Some((name, active.session.leave()))
     }
 
     pub(super) fn list_mut(&mut self, runner: Runner) -> &mut List {

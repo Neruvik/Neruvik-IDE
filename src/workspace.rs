@@ -59,6 +59,9 @@ pub struct RunConfig {
     pub directory: String,
     pub variables: String,
     pub before: String,
+    /// It can be started again while it runs, without a question.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub allow_several: bool,
     /// The ID of the run target; without one it runs on this computer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
@@ -517,6 +520,8 @@ pub enum JobEvent {
 pub enum JobResult {
     Exited(std::process::ExitStatus),
     Stopped,
+    /// It was stopped here, but what ends it in its run target failed: it may still run there.
+    MayRun,
     NoResult,
     Failed(String),
     /// What the program needs to start was not there, such as its run target. The program is not
@@ -531,6 +536,11 @@ impl JobResult {
     pub fn success(&self) -> bool {
         matches!(self, Self::Exited(status) if status.success())
     }
+
+    /// The person stopped it.
+    pub fn was_stopped(&self) -> bool {
+        matches!(self, Self::Stopped | Self::MayRun)
+    }
 }
 
 impl std::fmt::Display for JobResult {
@@ -538,6 +548,7 @@ impl std::fmt::Display for JobResult {
         match self {
             Self::Exited(status) => write!(f, "{status}"),
             Self::Stopped => f.write_str(&t!("job.stopped")),
+            Self::MayRun => f.write_str(&t!("targets.stop.may_run")),
             Self::NoResult => f.write_str(&t!("job.no_result")),
             Self::Failed(error) | Self::NotStarted(error) | Self::TargetFailed(error) => {
                 f.write_str(error)
@@ -576,6 +587,47 @@ impl Job {
         let _ = self.cancel.send(());
     }
 }
+
+/// A job that a test plays: what it writes, and whether it was asked to end.
+#[cfg(test)]
+pub(crate) struct Played {
+    pub events: mpsc::SyncSender<JobEvent>,
+    stopped: Receiver<()>,
+}
+
+#[cfg(test)]
+impl Played {
+    pub(crate) fn new(elsewhere: bool) -> (Self, Job) {
+        let (sender, events) = mpsc::sync_channel(64);
+        let (cancel, stopped) = mpsc::channel();
+        let job = Job {
+            events,
+            cancel,
+            cancelled: Cancel::default(),
+            elsewhere,
+            input: None,
+        };
+        let played = Self {
+            events: sender,
+            stopped,
+        };
+        (played, job)
+    }
+
+    pub(crate) fn write(&self, text: &str) {
+        self.events.send(JobEvent::Output(text.into())).unwrap();
+    }
+
+    pub(crate) fn end(&self, result: JobResult) {
+        self.events.send(JobEvent::Done(result)).unwrap();
+    }
+
+    /// Whether it was asked to end since the last look.
+    pub(crate) fn asked_to_end(&self) -> bool {
+        self.stopped.try_recv().is_ok()
+    }
+}
+
 impl Drop for Job {
     fn drop(&mut self) {
         self.stop();
@@ -800,6 +852,20 @@ impl Tail {
     }
 }
 
+/// Ends a program because the person stopped it.
+fn end(
+    stops: Stops,
+    child: &mut std::process::Child,
+    tx: &mpsc::SyncSender<JobEvent>,
+) -> JobResult {
+    if stops.run(child) {
+        return JobResult::Stopped;
+    }
+    let notice = t!("targets.stop.may_run");
+    let _ = tx.send(JobEvent::Output(format!("\n› {notice}\n")));
+    JobResult::MayRun
+}
+
 fn execute(
     mut command: Command,
     input: Input,
@@ -903,11 +969,7 @@ fn execute(
             .recv_timeout(std::time::Duration::from_millis(60))
             .is_ok()
         {
-            if !stops.run(&mut child) {
-                let notice = t!("targets.stop.may_run");
-                let _ = tx.send(JobEvent::Output(format!("\n› {notice}\n")));
-            }
-            return Ok(JobResult::Stopped);
+            return Ok(end(stops, &mut child, tx));
         }
         if let Some(status) = child.try_wait()? {
             break status;

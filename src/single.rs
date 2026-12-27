@@ -391,8 +391,7 @@ impl App {
                         t!("shell.closing.quit")
                     };
                     if ui.button(close).clicked() {
-                        self.closing = Closing::Allowed;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        self.end_and_close(ctx);
                     }
                 });
             });

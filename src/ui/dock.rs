@@ -35,7 +35,8 @@ impl App {
         match click {
             Some(DockClick::Open(location)) => self.navigate(&location),
             Some(DockClick::Link(link)) => {
-                let (_, links) = self.execution.linked_output();
+                let tab = self.execution.runs.shown_mut();
+                let links = tab.and_then(|tab| tab.console.linked().1);
                 let there = links.is_some_and(|links| links.leads(&link));
                 self.open_link(&link, there);
             }
@@ -116,7 +117,10 @@ impl App {
                 self.failed_command_bar(ui, ctx);
                 self.terminal_input(ui, ctx);
             }
-            Dock::Process(Stream::Output) => self.fix_bar(ui, ctx),
+            Dock::Process(Stream::Output) => {
+                self.output_tabs(ui, ctx);
+                self.fix_bar(ui, ctx);
+            }
             Dock::History => {
                 self.history_view(ui, ctx);
                 return None;
@@ -145,8 +149,10 @@ impl App {
             _ => {}
         }
         let mut click = None;
+        let output = dock == Dock::Process(Stream::Output);
+        let run = self.execution.runs.shown().filter(|_| output);
         egui::ScrollArea::vertical()
-            .id_salt("dock-content")
+            .id_salt(("dock-content", run.map(|tab| tab.id)))
             .stick_to_bottom(matches!(dock, Dock::Process(_)))
             .show(ui, |ui| click = self.dock_content(ui, dock));
         click
@@ -210,28 +216,29 @@ impl App {
 
     fn dock_content(&mut self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
         match dock {
-            Dock::Process(stream) => {
-                let (log, links) = match stream {
-                    Stream::Output => self.execution.linked_output(),
-                    Stream::Terminal => (self.execution.log(stream), None),
-                };
-                if log.is_empty() && stream == Stream::Output {
-                    ui.label(RichText::new(t!("dock.output.empty")).color(pal().muted));
+            Dock::Process(Stream::Terminal) => {
+                let terminal = &self.execution.terminal;
+                if !terminal.log().is_empty() {
+                    text_rows(ui, "dock-terminal", terminal.log(), None);
                 }
-                let link = if log.is_empty() {
-                    None
-                } else {
-                    text_rows(ui, "dock-log", log, links)
-                };
-                if self
-                    .execution
-                    .active
-                    .as_ref()
-                    .is_some_and(|(active, _)| *active == stream)
-                {
+                if terminal.is_active() {
                     ui.spinner();
                 }
-                link.map(DockClick::Link)
+                None
+            }
+            Dock::Process(Stream::Output) => {
+                let Some(tab) = self.execution.runs.shown_mut() else {
+                    ui.label(RichText::new(t!("dock.output.empty")).color(pal().muted));
+                    return None;
+                };
+                let id = tab.id;
+                let (log, links) = tab.console.linked();
+                if log.is_empty() {
+                    return None;
+                }
+                // Outputs of the same length and with the same ends are not the same.
+                let link = ui.push_id(id, |ui| text_rows(ui, ("dock-log", id), log, links));
+                link.inner.map(DockClick::Link)
             }
             Dock::Usages => {
                 if self.usages.is_empty() {
@@ -343,18 +350,17 @@ impl App {
 
     /// Makefile targets with a run button and a link to their line.
     fn make_targets(&self, ui: &mut Ui) -> Option<MakeAction> {
-        let busy = self.execution.active.is_some();
         let mut action = None;
         for target in self.make.iter().flatten() {
             ui.horizontal(|ui| {
                 let (rect, run) =
                     ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
-                if run.hovered() && !busy {
+                if run.hovered() {
                     ui.painter().rect_filled(rect, 5.0, pal().hover);
                 }
-                let color = if busy { pal().muted } else { pal().green };
+                let color = pal().green;
                 paint_icon(ui, self.icon_atlas.as_ref(), 10, rect.center(), 12.0, color);
-                if run.on_hover_text(format!("make {}", target.name)).clicked() && !busy {
+                if run.on_hover_text(format!("make {}", target.name)).clicked() {
                     action = Some(MakeAction::Run(target.name.clone()));
                 }
                 ui.label(RichText::new(&target.name).monospace().color(pal().ink));
@@ -385,7 +391,7 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("›").monospace().color(pal().accent));
-                    let busy = self.execution.active.is_some();
+                    let busy = self.execution.terminal.is_active();
                     let id = egui::Id::unique("terminal-input");
                     if ui.memory(|memory| memory.has_focus(id)) {
                         let (up, down) = ui.input_mut(|input| {
@@ -426,7 +432,7 @@ impl App {
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     if busy {
                         if ui.add(crate::theme::compact(t!("common.stop"))).clicked() {
-                            self.execution.stop();
+                            self.execution.terminal.stop();
                         }
                     } else {
                         let clean = self.command_line.trim().is_empty();
@@ -439,8 +445,7 @@ impl App {
                             let line = std::mem::take(&mut self.command_line);
                             self.command_history.push(&line);
                             remember = true;
-                            self.execution.start(
-                                Stream::Terminal,
+                            self.execution.terminal.start(
                                 workspace::terminal(
                                     workspace.root(),
                                     &line,
@@ -455,7 +460,7 @@ impl App {
                                 .add(crate::theme::compact(t!("dock.terminal.clear")))
                                 .clicked()
                         {
-                            self.execution.clear(Stream::Terminal);
+                            self.execution.terminal.clear();
                         }
                     }
                 });
@@ -544,7 +549,12 @@ fn text_key(text: &str) -> (usize, u64) {
 /// Long output as one monospace label per line, drawing only the lines in view, with a
 /// button that copies all of it. Lines are split once per change of the text. Returns the link
 /// that was clicked.
-fn text_rows(ui: &mut Ui, id: &str, text: &str, mut links: Option<&mut Links>) -> Option<Link> {
+fn text_rows(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    text: &str,
+    mut links: Option<&mut Links>,
+) -> Option<Link> {
     if ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
         ui.ctx().copy_text(text.to_owned());
     }

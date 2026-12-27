@@ -1,6 +1,6 @@
 //! The texts sent to the agent, and the context and earlier turns added to them.
 
-use super::{AgentTurn, Chip, Purpose, RunConfig};
+use super::{AgentTurn, Chip, Purpose, RunConfig, RunId};
 
 const LOG_TAIL: usize = 6000;
 
@@ -59,7 +59,8 @@ pub fn conversation(turns: &[AgentTurn], session: u32, engine: &str) -> String {
     text
 }
 
-pub fn context(chips: &[Chip], output: &str) -> String {
+/// What the chips say to the agent. `output` finds the output of a run that still has its tab.
+pub(crate) fn context<'a>(chips: &[Chip], output: impl Fn(RunId) -> Option<&'a str>) -> String {
     let mut text = String::new();
     for chip in chips {
         match chip {
@@ -67,14 +68,23 @@ pub fn context(chips: &[Chip], output: &str) -> String {
                 "\n\nFile in context: {} (read it if needed).",
                 path.display()
             )),
-            Chip::Output if !output.trim().is_empty() => text.push_str(&format!(
-                "\n\nLast run output:\n```\n{}\n```",
-                tail(output, OUTPUT_TAIL)
-            )),
-            Chip::Output => {}
+            Chip::Output { run, name, kept } => {
+                let output = kept.as_deref().or_else(|| output(*run)).unwrap_or_default();
+                if !output.trim().is_empty() {
+                    text.push_str(&format!(
+                        "\n\nOutput of the run \"{name}\":\n```\n{}\n```",
+                        output_tail(output)
+                    ));
+                }
+            }
         }
     }
     text
+}
+
+/// The part of an output that the agent gets.
+pub(super) fn output_tail(output: &str) -> &str {
+    tail(output, OUTPUT_TAIL)
 }
 
 fn tail(text: &str, limit: usize) -> &str {
@@ -144,13 +154,27 @@ mod tests {
 
     #[test]
     fn context_lists_files_and_the_output_tail() {
-        let chips = [Chip::File("src/a.rs".into()), Chip::Output];
-        let text = context(&chips, "error[E0425]");
+        let (one, other) = (RunId::default(), RunId::numbered(7));
+        let output = |run| Chip::Output {
+            run,
+            name: "Tests".into(),
+            kept: None,
+        };
+        let log = |run| (run == one).then_some("error[E0425]");
+        let mut chips = [Chip::File("src/a.rs".into()), output(one), output(other)];
+        let text = context(&chips, log);
         assert!(
             text.contains("src/a.rs") && text.contains("error[E0425]"),
             "{text}"
         );
-        assert!(!context(&[Chip::Output], "  ").contains("wynik"));
+        assert_eq!(text.matches("Output of the run").count(), 1, "{text}");
+
+        // The tab has another run now: the attached output stays.
+        chips[1].keep(one, "the first output");
+        chips[1].keep(one, "never");
+        let text = context(&chips, log);
+        assert!(text.contains("the first output"), "{text}");
+        assert!(!text.contains("E0425") && !text.contains("never"), "{text}");
     }
 
     #[test]

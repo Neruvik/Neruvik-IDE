@@ -1,7 +1,8 @@
 use crate::chrome::paint_icon;
+use crate::execution::{Key, RunId};
 use crate::{
-    App, Context, FontId, Path, RichText, RunTarget, Stroke, Ui, bar, caption, chrome, name, pal,
-    runs, welcome,
+    App, Context, Dock, FontId, Path, RichText, RunTarget, Stream, Stroke, Ui, bar, caption,
+    chrome, name, pal, runs, welcome,
 };
 
 impl App {
@@ -24,7 +25,7 @@ impl App {
                     self.project_menu(ui, ctx);
                     let screen = ctx.content_rect();
                     let actions_width = if self.workspace.is_some() {
-                        302.0
+                        302.0 + self.run_controls_width()
                     } else {
                         35.0
                     };
@@ -83,6 +84,26 @@ impl App {
         });
     }
 
+    /// The runs of the chosen configuration.
+    fn chosen_runs(&self) -> Vec<RunId> {
+        let Some(workspace) = &self.workspace else {
+            return Vec::new();
+        };
+        let config = workspace.runs.get(self.task);
+        config.map_or_default(|config| {
+            let key = Key::Config(runs::Chosen::of(config));
+            self.execution.runs.going_of(&key, &workspace.runs)
+        })
+    }
+
+    /// The room for what is shown only while something runs.
+    fn run_controls_width(&self) -> f32 {
+        let chosen = self.chosen_runs().len();
+        let stop = if chosen > 0 { 32.0 } else { 0.0 };
+        let others = self.execution.runs.going().count() > chosen;
+        stop + if others { COUNTER + 4.0 } else { 0.0 }
+    }
+
     /// Window controls and, with a project, shelves and run controls.
     fn title_actions(&self, ui: &mut Ui, ctx: &Context) -> Option<TopAction> {
         let mut action = None;
@@ -94,11 +115,8 @@ impl App {
         if chrome::settings_button(ui, &t!("titlebar.run.edit_tooltip")).clicked() {
             action = Some(TopAction::EditRuns);
         }
-        if self.execution.active.is_some() {
-            if chrome::stop_button(ui, &t!("common.stop")).clicked() {
-                action = Some(TopAction::Stop);
-            }
-        } else if chrome::run_button(
+        let chosen = self.chosen_runs();
+        if chrome::run_button(
             ui,
             &t!("titlebar.run.tooltip"),
             workspace.runs.get(self.task).is_some(),
@@ -107,8 +125,18 @@ impl App {
         {
             action = Some(TopAction::Run(RunTarget::Configured(self.task)));
         }
+        // Left of the other one, which so stays in its place when this one goes: a second click
+        // on it starts nothing.
+        if !chosen.is_empty() && chrome::stop_button(ui, &t!("common.stop")).clicked() {
+            action = Some(TopAction::Stop);
+        }
         if let Some(picked) = run_picker(ui, self) {
             action = Some(picked);
+        }
+        if self.execution.runs.going().count() > chosen.len()
+            && let Some(id) = running_menu(ui, self)
+        {
+            action = Some(TopAction::ShowRun(id));
         }
         action
     }
@@ -116,7 +144,15 @@ impl App {
     fn top_action(&mut self, action: TopAction, ctx: &Context) {
         match action {
             TopAction::Run(target) => self.launch_config(target, ctx),
-            TopAction::Stop => self.execution.stop(),
+            TopAction::Stop => {
+                for id in self.chosen_runs() {
+                    self.execution.runs.stop_for_good(id);
+                }
+            }
+            TopAction::ShowRun(id) => {
+                self.execution.runs.show(id);
+                self.panels.show(Dock::Process(Stream::Output));
+            }
             TopAction::Select(index) => self.choose_run(index),
             TopAction::EditRuns => self.open_run_editor(),
             TopAction::Detect => {
@@ -124,7 +160,7 @@ impl App {
                 ctx.request_repaint();
             }
             TopAction::Shelves => self.open_shelves(),
-            TopAction::RunAndFix => self.fix_current_run(true, ctx),
+            TopAction::RunAndFix => self.fix_current_run(ctx),
         }
     }
 }
@@ -175,7 +211,10 @@ enum TopAction {
     Shelves,
     Run(RunTarget),
     RunAndFix,
+    /// Ends the runs of the chosen configuration.
     Stop,
+    /// Shows the output of a run.
+    ShowRun(RunId),
     Select(usize),
     EditRuns,
     /// The list of configurations was opened.
@@ -248,6 +287,52 @@ fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> b
     response.on_hover_text(t!("titlebar.search")).clicked()
 }
 
+/// The width of the button that says how many runs go.
+const COUNTER: f32 = 42.0;
+
+/// How many runs go, with a menu that leads to the output of each. It is there while other
+/// configurations than the chosen one run.
+fn running_menu(ui: &mut Ui, app: &App) -> Option<RunId> {
+    let going: Vec<_> = app.execution.runs.going().collect();
+    let names: Vec<_> = going.iter().map(|tab| tab.title()).collect();
+    let label = t!("titlebar.run.running", names = names.join(", "));
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(COUNTER, 28.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
+    let border = if response.has_focus() {
+        pal().accent
+    } else {
+        pal().line
+    };
+    let fill = if response.hovered() {
+        pal().hover
+    } else {
+        pal().side
+    };
+    let stroke = Stroke::new(1.0_f32, border);
+    let inside = egui::StrokeKind::Inside;
+    ui.painter().rect(rect, 9, fill, stroke, inside);
+    let left = rect.left_center() + egui::vec2(14.0, 0.0);
+    chrome::paint_play(ui, left, 0.8, pal().green);
+    ui.painter().text(
+        left + egui::vec2(9.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        going.len(),
+        FontId::proportional(12.5),
+        pal().ink,
+    );
+    let mut picked = None;
+    egui::Popup::menu(&response).show(|ui| {
+        for (tab, name) in going.iter().zip(names) {
+            let label = t!("titlebar.run.output", name = name);
+            if ui.button(label).clicked() {
+                picked = Some(tab.id);
+            }
+        }
+    });
+    response.on_hover_text(&*label);
+    picked
+}
+
 fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
     let workspace = app.workspace.as_ref()?;
     let task = app.task;
@@ -257,14 +342,27 @@ fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
         .runs
         .get(task)
         .map_or(&*none, |config| config.name.as_str());
-    let picker = chrome::picker(ui, "run-configuration", 160.0, selected, None, |ui| {
-        let idle = app.execution.active.is_none();
+    let going: Vec<_> = app
+        .execution
+        .runs
+        .going()
+        .map(|tab| &tab.what.key)
+        .collect();
+    let going: Vec<_> = going
+        .into_iter()
+        .filter_map(|key| match key {
+            Key::Config(chosen) => chosen.position(&workspace.runs),
+            _ => None,
+        })
+        .collect();
+    let dot = going.contains(&task).then(|| pal().green);
+    let picker = chrome::picker(ui, "run-configuration", 160.0, selected, dot, |ui| {
         if let Some(tab) = app.active.and_then(|i| app.tabs.get(i))
             && let Some(config) = runs::script(&tab.relative)
         {
             let saved = !tab.dirty() && !tab.saving();
             let label = t!("titlebar.run.file", file = config.name);
-            let mut response = ui.add_enabled(idle && saved, egui::Button::new(label));
+            let mut response = ui.add_enabled(saved, egui::Button::new(label));
             if !saved {
                 response = response.on_disabled_hover_text(t!("titlebar.run.save_first"));
             }
@@ -281,7 +379,7 @@ fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
             }
             ui.horizontal(|ui| {
                 let label = t!("titlebar.run.once", name = config.name);
-                if chrome::run_button(ui, &label, idle).clicked() {
+                if chrome::run_button(ui, &label, true).clicked() {
                     action = Some(TopAction::Run(RunTarget::Configured(index)));
                 }
                 if ui
@@ -290,6 +388,10 @@ fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
                     .clicked()
                 {
                     action = Some(TopAction::Select(index));
+                }
+                if going.contains(&index) {
+                    let state = RichText::new(t!("dock.run.running")).size(11.0);
+                    ui.label(state.color(pal().green));
                 }
             });
         }
@@ -348,7 +450,7 @@ mod tests {
         app.open_tab(path);
         app.tabs[0].text.push(' ');
         app.top_action(TopAction::Run(RunTarget::ActiveFile), &ctx);
-        assert!(app.execution.active.is_none());
+        assert!(app.execution.runs.tabs().is_empty());
         Ok(())
     }
 

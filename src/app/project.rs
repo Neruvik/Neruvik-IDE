@@ -1,6 +1,7 @@
 //! Opening, indexing, closing and restoring a project, and the list of recent ones.
 
 use crate::exclusions::{Form, Found};
+use crate::leaving::Way;
 use crate::workspace::RunConfig;
 use crate::{
     App, Closing, Dock, Document, Execution, Project, Session, Settings, Stream, Tree, Workspace,
@@ -132,6 +133,25 @@ fn read_recent_without(path: Option<&Path>, temp_dir: &Path) -> Vec<PathBuf> {
     kept
 }
 
+/// How the background tasks were taken over from the old name of the project's own folder, when it
+/// had one.
+type Moved = Option<Result<(), String>>;
+
+/// Reads what a project keeps in its folder.
+fn read_project(path: &Path) -> io::Result<(Project, Settings, Session, Moved)> {
+    let project = Project::open(path)?;
+    let moved = project
+        .moved_legacy_folder()
+        .then(|| worktree::reattach_moved(project.root()));
+    let settings_path = project.root().join(".neruvik/config.json");
+    let settings: Settings = workspace::read_json(&settings_path)?;
+    if !settings_path.exists() {
+        workspace::write_json(&settings_path, &settings)?;
+    }
+    let session = workspace::read_json(&project.root().join(".neruvik/session.json"))?;
+    Ok((project, settings, session, moved))
+}
+
 impl App {
     /// Open what Neruvik was started with: a folder as a project, a file on its own.
     pub(crate) fn open_argument(&mut self, path: &Path, ctx: &Context) {
@@ -144,7 +164,9 @@ impl App {
 
     fn reset_project(&mut self) {
         self.exclusion_form = Form::default();
-        if matches!(self.closing, Closing::Files { .. }) {
+        // Before anything else: tests and runs of this project end, and nobody waits for them.
+        self.leave_programs();
+        if matches!(self.closing, Closing::Files { .. } | Closing::Project(_)) {
             self.closing = Closing::No;
         }
         self.recipe_library = recipes::Library::default();
@@ -187,7 +209,9 @@ impl App {
         self.elastic = elasticsearch::Panel::default();
         self.elastic_workspace = elastic_workspace::Panel::default();
         self.git = git::Panel::default();
-        self.fix = None;
+        // The output is gone.
+        let kept = |chip: &agent::Chip| matches!(chip, agent::Chip::File(_));
+        self.agent_chips.retain(kept);
         self.views = agent::Views::default();
         self.specs = specs::Panel::new();
         self.reviews = review::Panel::default();
@@ -220,7 +244,12 @@ impl App {
         true
     }
 
+    /// Closes the project. While something runs in it, asks first.
     pub(crate) fn close_project(&mut self) {
+        self.leave_project(false);
+    }
+
+    fn leave_project(&mut self, sure: bool) {
         if self.workspace.is_none() {
             return;
         }
@@ -231,6 +260,9 @@ impl App {
         if self.keeps_unsaved(&t!("app.status.save_before_close")) {
             return;
         }
+        if !sure && self.asks_about_programs(Way::Close) {
+            return;
+        }
         self.persist_session();
         self.reset_project();
         self.workspace = None;
@@ -238,6 +270,24 @@ impl App {
         self.palette.open = false;
         self.status.clear();
         self.welcome = welcome::Screen::default();
+    }
+
+    /// Whether something runs. Then the window asks whether to end it and go this way.
+    fn asks_about_programs(&mut self, way: Way) -> bool {
+        let asks = !self.going().is_empty();
+        if asks {
+            self.closing = Closing::Project(way);
+        }
+        asks
+    }
+
+    /// Leaves the project after the person agreed that what runs in it ends.
+    pub(crate) fn go_way(&mut self, way: Way, ctx: &Context) {
+        self.closing = Closing::No;
+        match way {
+            Way::Close => self.leave_project(true),
+            Way::Open(path) => self.switch_project(&path, true, ctx),
+        }
     }
 
     pub(crate) fn open_single_recent(&mut self, ctx: &Context) {
@@ -281,7 +331,15 @@ impl App {
         receiver
     }
 
+    /// Opens a project in place of the open one. While something runs in that, asks first.
     pub(crate) fn open_project(&mut self, path: &Path, ctx: &Context) {
+        self.switch_project(path, false, ctx);
+    }
+
+    fn switch_project(&mut self, path: &Path, sure: bool, ctx: &Context) {
+        if self.closing == Closing::Ending {
+            return;
+        }
         if self.saving_files() {
             self.status = t!("app.status.saving").into_owned();
             return;
@@ -293,30 +351,19 @@ impl App {
             self.status = t!("app.status.tasks_running").into_owned();
             return;
         }
-        self.make = None;
-        self.http.collection = None;
-        self.runtimes.clear();
-        let result = (|| -> io::Result<_> {
-            let project = Project::open(path)?;
-            let moved = project
-                .moved_legacy_folder()
-                .then(|| worktree::reattach_moved(project.root()));
-            let settings_path = project.root().join(".neruvik/config.json");
-            let settings: Settings = workspace::read_json(&settings_path)?;
-            if !settings_path.exists() {
-                workspace::write_json(&settings_path, &settings)?;
-            }
-            let session: Session =
-                workspace::read_json(&project.root().join(".neruvik/session.json"))?;
-            Ok((project, settings, session, moved))
-        })();
-        let (project, settings, session, moved) = match result {
+        let (project, settings, session, moved) = match read_project(path) {
             Ok(project) => project,
             Err(error) => {
                 self.status = t!("app.status.open_failed", error = error).into_owned();
                 return;
             }
         };
+        if !sure && self.asks_about_programs(Way::Open(path.to_path_buf())) {
+            return;
+        }
+        self.make = None;
+        self.http.collection = None;
+        self.runtimes.clear();
         self.reset_project();
         self.configure_optional_integrations(&settings);
         self.panels.show_at_bottom(Dock::Process(Stream::Terminal));

@@ -288,3 +288,24 @@ targets.absence.disabled:
 targets.absence.waiting:
   en: "Waits for your permission"
   pl: "Czeka na zgodę"
+runs.form.several:
+  en: "Allow several runs"
+  pl: "Pozwól na kilka uruchomień"
+runs.form.several.hint:
+  en: "Starts another one beside it, without asking."
+  pl: "Uruchamia kolejne obok, bez pytania."
+runs.restart.title:
+  en: "%{name} is already running"
+  pl: "%{name} już działa"
+runs.restart.text:
+  en: "It will be stopped, and started again once it has ended."
+  pl: "Działające uruchomienie zostanie zatrzymane, a nowe ruszy, gdy tamto się zakończy."
+runs.restart.hint:
+  en: "To run it several times at once, turn on Allow several runs in its configuration."
+  pl: "Aby uruchamiać kilka naraz, włącz w konfiguracji „Pozwól na kilka uruchomień”."
+runs.restart.confirm:
+  en: "Restart"
+  pl: "Uruchom ponownie"
+runs.restart.refused:
+  en: "%{name} was not started again, because it may still be running."
+  pl: "%{name} nie uruchomiono ponownie, bo może nadal działać."

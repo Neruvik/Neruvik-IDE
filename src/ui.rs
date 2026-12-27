@@ -11,6 +11,7 @@ pub(crate) use highlight::timings as text_timings;
 pub(crate) use highlight::{colored_lines, colored_text};
 pub(crate) mod commit_menu;
 pub(crate) mod menu_icons;
+mod output_tabs;
 mod panel_icons;
 mod panes;
 mod problem_card;
@@ -127,20 +128,31 @@ impl App {
     pub(super) fn closing_window(&mut self, ctx: &Context) {
         let files = match &self.closing {
             Closing::Files { revisions, .. } => Some(revisions.len()),
-            Closing::Asking => None,
+            Closing::Asking | Closing::Project(_) => None,
             _ => return,
         };
-        let unsaved_files = files.is_some() || self.tabs.iter().any(crate::Document::dirty);
-        let unsaved_runs = files.is_none() && self.runs_dirty();
-        let unsaved = unsaved_files || unsaved_runs;
-        let running = if files.is_some() {
-            0
-        } else {
-            self.tasks.running()
+        let way = match &self.closing {
+            Closing::Project(way) => Some(way.clone()),
+            _ => None,
         };
-        let plain = files.is_none() && !unsaved && running == 0;
-        let title = if plain {
+        let window = files.is_none() && way.is_none();
+        let unsaved_files =
+            files.is_some() || window && self.tabs.iter().any(crate::Document::dirty);
+        let unsaved_runs = window && self.runs_dirty();
+        let unsaved = unsaved_files || unsaved_runs;
+        let running = if window { self.tasks.running() } else { 0 };
+        let going = if files.is_none() {
+            self.going()
+        } else {
+            Vec::new()
+        };
+        let plain = window && !unsaved && running == 0 && going.is_empty();
+        let title = if way.is_some() {
+            t!("leaving.project_title")
+        } else if plain {
             t!("shell.closing.confirm_title")
+        } else if !going.is_empty() {
+            t!("leaving.window_title")
         } else if running > 0 {
             t!("shell.closing.tasks_title")
         } else {
@@ -175,6 +187,12 @@ impl App {
                 if running > 0 {
                     ui.label(t!("shell.closing.running", running = running));
                 }
+                if !going.is_empty() {
+                    ui.label(t!("leaving.names"));
+                    crate::leaving::show_names(ui, going.iter().map(String::as_str));
+                } else if way.is_some() {
+                    ui.label(t!("leaving.nothing"));
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if ui.button(t!("shell.closing.back")).clicked() {
@@ -182,6 +200,9 @@ impl App {
                     }
                     let label = match (unsaved, running > 0) {
                         _ if plain => t!("shell.closing.quit"),
+                        _ if way.is_some() && going.is_empty() => t!("titlebar.project.close"),
+                        (true, _) if !going.is_empty() => t!("leaving.discard_and_stop"),
+                        (false, _) if !going.is_empty() => t!("leaving.stop"),
                         (true, true) => t!("shell.closing.discard_and_stop"),
                         (false, true) => t!("shell.closing.stop"),
                         _ => t!("shell.closing.discard"),
@@ -189,9 +210,10 @@ impl App {
                     if ui.button(RichText::new(label).color(pal().error)).clicked() {
                         if files.is_some() {
                             self.confirm_file_close();
+                        } else if let Some(way) = way {
+                            self.go_way(way, ctx);
                         } else {
-                            self.closing = Closing::Allowed;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            self.end_and_close(ctx);
                         }
                     }
                 });

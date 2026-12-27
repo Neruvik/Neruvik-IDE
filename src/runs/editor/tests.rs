@@ -222,7 +222,7 @@ fn each_value_is_kept_where_its_field_says() -> io::Result<()> {
     let run = again.workspace.as_ref().unwrap().runs[0].clone();
     assert_eq!(run.target.as_deref(), Some("t1"));
     again.launch_config(RunTarget::Configured(0), &harness.ctx);
-    assert!(again.execution.active.is_none());
+    assert!(again.execution.runs.tabs().is_empty());
     assert_eq!(
         again.status,
         format!("Test: {}", t!("targets.error.missing"))

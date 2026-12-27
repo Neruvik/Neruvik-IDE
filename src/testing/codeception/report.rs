@@ -292,7 +292,7 @@ impl Reader for Run {
         self.messages.end(&mut events);
         self.take(events);
         let whole = self.messages.closed > 0 && self.messages.is_whole();
-        let stopped = *result == JobResult::Stopped;
+        let stopped = result.was_stopped();
         let said = tail(self.said.trim(), SAID).to_owned();
         let last = tail(&said, 3000);
         if let Some((mut test, printed)) = self.messages.unfinished().filter(|_| !stopped) {

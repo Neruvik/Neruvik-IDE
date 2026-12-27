@@ -247,7 +247,9 @@ impl App {
             return;
         }
         let runner = active.runner;
-        self.tests.active = None;
+        if let Some((name, ended)) = self.tests.leave() {
+            self.leaving.add(name, ended);
+        }
         self.tests.list_mut(runner).finish(false);
     }
 
@@ -317,7 +319,7 @@ impl App {
         if let Some(links) = list.links() {
             links.ended();
         }
-        let stopped = *result == JobResult::Stopped;
+        let stopped = result.was_stopped();
         // The place of the tests, and not a test, is to blame.
         let elsewhere = match result {
             JobResult::NotStarted(message) | JobResult::TargetFailed(message) => {

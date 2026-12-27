@@ -314,7 +314,7 @@ impl Reader for Run {
         if !errors.is_empty() {
             self.say(&errors);
         }
-        let stopped = *result == JobResult::Stopped;
+        let stopped = result.was_stopped();
         let died = !ended && !stopped;
         if let Some((mut test, printed)) = unfinished.filter(|_| !stopped) {
             test.status = Status::Errored;

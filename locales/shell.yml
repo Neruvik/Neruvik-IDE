@@ -504,3 +504,72 @@ sidebar.plugins.http:
 sidebar.plugins.dockerfile:
   en: "Dockerfile editing"
   pl: "Edycja Dockerfile"
+titlebar.run.running:
+  en: "Running: %{names}"
+  pl: "Działa: %{names}"
+titlebar.run.output:
+  en: "Output of %{name}"
+  pl: "Wynik: %{name}"
+dock.run.tab:
+  en: "%{name} (%{state})"
+  pl: "%{name} (%{state})"
+dock.run.running:
+  en: "running"
+  pl: "działa"
+dock.run.stopping:
+  en: "stopping"
+  pl: "przerywanie"
+dock.run.restarting:
+  en: "restarting"
+  pl: "uruchamianie ponownie"
+dock.run.passed:
+  en: "succeeded"
+  pl: "powodzenie"
+dock.run.failed:
+  en: "failed"
+  pl: "błąd"
+dock.run.stopped:
+  en: "stopped"
+  pl: "przerwano"
+dock.run.stop:
+  en: "Stop %{name}"
+  pl: "Zatrzymaj: %{name}"
+dock.run.again:
+  en: "Run %{name} Again"
+  pl: "Uruchom ponownie: %{name}"
+dock.run.close:
+  en: "Close Output of %{name}"
+  pl: "Zamknij wynik: %{name}"
+leaving.command:
+  en: "Command: %{command}"
+  pl: "Polecenie: %{command}"
+leaving.tests:
+  en: "Tests: %{name}"
+  pl: "Testy: %{name}"
+leaving.more:
+  en: "and %{n} more"
+  pl: "i jeszcze %{n}"
+leaving.names:
+  en: "These programs are still running and will be stopped:"
+  pl: "Te programy jeszcze działają i zostaną zatrzymane:"
+leaving.nothing:
+  en: "Everything that was running has ended."
+  pl: "Wszystko, co działało, już się zakończyło."
+leaving.project_title:
+  en: "Leave This Project?"
+  pl: "Opuścić ten projekt?"
+leaving.window_title:
+  en: "Programs Are Running"
+  pl: "Programy jeszcze działają"
+leaving.stop:
+  en: "Stop and Close"
+  pl: "Zatrzymaj i zamknij"
+leaving.discard_and_stop:
+  en: "Close Without Saving and Stop"
+  pl: "Zamknij bez zapisu i zatrzymaj"
+leaving.title:
+  en: "Stopping programs…"
+  pl: "Zatrzymywanie programów…"
+leaving.may_run:
+  en: "Could not be stopped in its target and may still be running there: %{names}"
+  pl: "Nie udało się zatrzymać w miejscu uruchomienia, więc może tam nadal działać: %{names}"
