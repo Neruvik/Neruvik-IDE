@@ -260,6 +260,12 @@ app.status.save_before_switch:
 app.status.tasks_running:
   en: "Background tasks are still running: stop them before switching projects."
   pl: "Zadania w tle wciąż pracują: zatrzymaj je przed przełączeniem projektu."
+app.error.file:
+  en: "%{file} cannot be read: %{reason}"
+  pl: "nie można odczytać pliku %{file}: %{reason}"
+app.error.file_place:
+  en: "%{file} is not valid at line %{line}, column %{column}: %{reason}"
+  pl: "plik %{file} ma błąd w wierszu %{line}, w kolumnie %{column}: %{reason}"
 app.status.open_failed:
   en: "Cannot open the project: %{error}"
   pl: "Nie można otworzyć projektu: %{error}"

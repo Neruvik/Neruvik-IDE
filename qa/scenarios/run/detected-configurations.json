@@ -1,0 +1,39 @@
+{
+  "name": "Detected configurations follow the project, a changed one is saved, a hidden one comes back",
+  "feature": "run.tasks",
+  "fixture": "rust-basic",
+  "files": {
+    "package.json": "{\"scripts\":{\"dev\":\"echo dev\",\"preinstall\":\"echo hook\"}}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"frames": 60},
+    {"click": "Cargo · Tests"},
+    {"click": "Edit Configurations…"},
+    {"expect": {"visible": "DETECTED"}},
+    {"expect": {"visible": "npm run dev (local)", "hidden": "npm run preinstall (local)"}},
+    {"write_file": {"path": "Makefile", "text": "all:\n\t@echo all\n"}},
+    {"expect": {"visible": "Make · Default Target (local)", "timeout_ms": 8000}},
+    {"delete_file": "Makefile"},
+    {"expect": {"hidden": "Make · Default Target (local)", "timeout_ms": 8000}},
+    {"click": "npm run dev (local)"},
+    {"click": "Variables"},
+    {"type": "CI=1"},
+    {"write_file": {"path": "package.json", "text": "{\"scripts\":{\"dev\":\"echo dev\",\"lint\":\"echo lint\"}}"}},
+    {"expect": {"visible": "npm run lint (local)", "timeout_ms": 8000}},
+    {"expect": {"values": {"Variables": "CI=1"}, "visible": "Unsaved changes"}},
+    {"click": "Save"},
+    {"expect": {"status_contains": "Run configurations saved", "hidden": "Unsaved changes"}},
+    {"click": "npm run lint (local)"},
+    {"click": "More actions"},
+    {"click": "Hide"},
+    {"expect": {"hidden": "npm run lint (local)", "visible": "Hidden: 1"}},
+    {"click": "Save"},
+    {"expect": {"hidden": "Unsaved changes"}},
+    {"click": "Hidden: 1"},
+    {"click": "Show npm run lint"},
+    {"expect": {"visible": "npm run lint (local)", "hidden": "Hidden: 1"}},
+    {"click": "Save"},
+    {"expect": {"hidden": "Unsaved changes"}}
+  ]
+}

@@ -1,0 +1,144 @@
+{
+  "name": "List and run Codeception tests by suite, open a failure at its line and run only what failed",
+  "feature": "run.tests",
+  "fixture": "unicode",
+  "files": {
+    "codeception.yml": "namespace: Tests\npaths:\n    tests: tests\n",
+    "tests/Functional/LoginCest.php": "<?php\n\nnamespace Tests\\Functional;\n\nclass LoginCest\n{\n    public function tryLogin($I): void\n    {\n    }\n\n    public function tryWrong($I): void\n    {\n        $I->assertSame('in', 'out');\n    }\n}\n",
+    "tests/Functional/sum.feature": "Feature: Sums\n\n  Scenario: Adding two numbers\n    Given I have 1\n",
+    "tests/Unit/CalcTest.php": "<?php\n\nnamespace Tests\\Unit;\n\nclass CalcTest extends \\Codeception\\Test\\Unit\n{\n    public function testAdds(): void\n    {\n    }\n}\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "notes": "PHP is a stand-in that answers the script Neruvik gives it as Codeception 5 did. The run of the failed test answers only to a filter with its name, and the run of the suite makes a test of it fail.",
+  "commands": {
+    "php": [
+      {
+        "args": [
+          "-r",
+          "--",
+          "vendor/autoload.php",
+          "list",
+          "vendor/bin/codecept"
+        ],
+        "stdout": "##neruvik-list\n{\"version\": \"5.4.0\", \"tests\": [{\"suite\": \"Unit\", \"id\": \"Tests\\\\Unit\\\\CalcTest:testAdds\", \"set\": null, \"file\": \"tests/Unit/CalcTest.php\"}, {\"suite\": \"Functional\", \"id\": \"Tests\\\\Functional\\\\LoginCest:tryLogin\", \"set\": null, \"file\": \"tests/Functional/LoginCest.php\"}, {\"suite\": \"Functional\", \"id\": \"Tests\\\\Functional\\\\LoginCest:tryWrong\", \"set\": null, \"file\": \"tests/Functional/LoginCest.php\"}, {\"suite\": \"Functional\", \"id\": \"sum.feature:Adding two numbers\", \"set\": null, \"file\": \"tests/Functional/sum.feature\"}], \"unloaded\": [\"tests/Functional/OldCdest.php\"]}\n##neruvik-end\n"
+      },
+      {
+        "args": [
+          "run",
+          "vendor/bin/codecept",
+          "*tryWrong*"
+        ],
+        "stdout": "Codeception PHP Testing Framework v5.4.0\n",
+        "stderr": "##teamcity[testSuiteStarted name='run' flowId='7']\n##teamcity[testStarted name='Tests\\Functional\\LoginCest:tryWrong' locationHint='php_qn://${PROJECT}/tests/Functional/LoginCest.php::\\Functional::Tests\\Functional\\LoginCest:tryWrong' flowId='7']\n##teamcity[testFinished name='Tests\\Functional\\LoginCest:tryWrong' flowId='7']\n##teamcity[testSuiteFinished name='run' flowId='7']\n",
+        "code": 0
+      },
+      {
+        "args": [
+          "run",
+          "vendor/bin/codecept",
+          "Unit"
+        ],
+        "stdout": "Codeception PHP Testing Framework v5.4.0\n",
+        "stderr": "##teamcity[testSuiteStarted name='run' flowId='7']\n##teamcity[testStarted name='Tests\\Unit\\CalcTest:testAdds' locationHint='php_qn://${PROJECT}/tests/Unit/CalcTest.php::\\Unit::Tests\\Unit\\CalcTest:testAdds' flowId='7']\n##teamcity[testFailed name='Tests\\Unit\\CalcTest:testAdds' kind='failure' message='no longer adds' flowId='7']\n##teamcity[testFinished name='Tests\\Unit\\CalcTest:testAdds' flowId='7']\n##teamcity[testSuiteFinished name='run' flowId='7']\n",
+        "code": 1
+      },
+      {
+        "args": [
+          "run",
+          "vendor/bin/codecept"
+        ],
+        "stdout": "Codeception PHP Testing Framework v5.4.0\n",
+        "stderr": "##teamcity[testSuiteStarted name='run' flowId='7']\n##teamcity[testStarted name='Tests\\Functional\\LoginCest:tryLogin' locationHint='php_qn://${PROJECT}/tests/Functional/LoginCest.php::\\Functional::Tests\\Functional\\LoginCest:tryLogin' flowId='7']\n##teamcity[testFinished name='Tests\\Functional\\LoginCest:tryLogin' flowId='7']\n##teamcity[testStarted name='Tests\\Functional\\LoginCest:tryWrong' locationHint='php_qn://${PROJECT}/tests/Functional/LoginCest.php::\\Functional::Tests\\Functional\\LoginCest:tryWrong' flowId='7']\n##teamcity[testFailed name='Tests\\Functional\\LoginCest:tryWrong' kind='failure' message='Failed asserting that two strings are identical.|n|n${PROJECT}/tests/Functional/LoginCest.php:13' flowId='7']\n##teamcity[testFinished name='Tests\\Functional\\LoginCest:tryWrong' flowId='7']\n##teamcity[testStarted name='sum.feature:Adding two numbers' locationHint='php_qn://${PROJECT}/tests/Functional/sum.feature::\\Functional::sum.feature:Adding two numbers' flowId='7']\n##teamcity[testFinished name='sum.feature:Adding two numbers' flowId='7']\n##teamcity[testStarted name='Tests\\Unit\\CalcTest:testAdds' locationHint='php_qn://${PROJECT}/tests/Unit/CalcTest.php::\\Unit::Tests\\Unit\\CalcTest:testAdds' flowId='7']\n##teamcity[testFinished name='Tests\\Unit\\CalcTest:testAdds' flowId='7']\n##teamcity[testSuiteFinished name='run' flowId='7']\n",
+        "code": 1
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "Tests"
+    },
+    {
+      "expect": {
+        "visible": "Not listed or not run",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Not listed or not run"
+    },
+    {
+      "expect": {
+        "visible": "Codeception does not load these files, so their tests do not run:\ntests/Functional/OldCdest.php"
+      }
+    },
+    {
+      "click": "Maximize panel"
+    },
+    {
+      "expect": {
+        "visible": "Run tryLogin",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Run suite Unit",
+        "hidden": "Test runner"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Run suite Functional"
+      }
+    },
+    {
+      "click": "Run All"
+    },
+    {
+      "expect": {
+        "status_contains": "Tests: 3 passed, 1 failed",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "tryWrong: Output"
+    },
+    {
+      "expect": {
+        "visible": "Failed asserting that two strings are identical."
+      }
+    },
+    {
+      "click": "Open tests/Functional/LoginCest.php, line 13"
+    },
+    {
+      "expect": {
+        "active": "tests/Functional/LoginCest.php",
+        "cursor": [
+          13,
+          1
+        ]
+      }
+    },
+    {
+      "click": "Run Failed (1)"
+    },
+    {
+      "expect": {
+        "status_contains": "Tests: 4 passed, 0 failed",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Run suite Unit"
+    },
+    {
+      "expect": {
+        "status_contains": "Tests: 3 passed, 1 failed",
+        "timeout_ms": 20000
+      }
+    }
+  ]
+}

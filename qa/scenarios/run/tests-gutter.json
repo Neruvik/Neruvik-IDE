@@ -1,0 +1,62 @@
+{
+  "name": "The mark beside a PHPUnit test runs it and shows its result",
+  "feature": "run.tests",
+  "fixture": "rust-basic",
+  "files": {
+    "phpunit.xml": "<phpunit/>\n",
+    "tests/CalcTest.php": "<?php\n\nnamespace App\\Tests;\n\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class CalcTest extends TestCase\n{\n    public function testAdds(): void\n    {\n        self::assertSame(5, 2 + 2);\n    }\n\n    /** @dataProvider sums */\n    public function testSums(int $a): void\n    {\n        self::assertSame(1, $a);\n    }\n}\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "notes": "The project also has Rust tests, which come first in the panel. The mark of a PHP file chooses PHPUnit.",
+  "commands": {
+    "cargo": [],
+    "php": [
+      {
+        "args": [
+          "--list-tests-xml"
+        ],
+        "stdout": "PHPUnit 12.5.51 by Sebastian Bergmann and contributors.\n\n<?xml version=\"1.0\"?>\n<testSuite xmlns=\"https://xml.phpunit.de/testSuite\">\n <tests>\n  <testClass name=\"App\\Tests\\CalcTest\" file=\"${PROJECT}/tests/CalcTest.php\">\n   <testMethod id=\"App\\Tests\\CalcTest::testAdds\" name=\"testAdds\"/>\n   <testMethod id=\"App\\Tests\\CalcTest::testSums#0\" name=\"testSums\"/>\n   <testMethod id=\"App\\Tests\\CalcTest::testSums#big sum\" name=\"testSums\"/>\n  </testClass>\n </tests>\n</testSuite>\nWrote list of tests that would have been run to php://stdout\n"
+      },
+      {
+        "args": [
+          "--teamcity",
+          "--filter",
+          "/^(?:App\\\\Tests\\\\CalcTest::(?:testAdds(?: .*)?))$/sD"
+        ],
+        "stdout": "PHPUnit 12.5.51 by Sebastian Bergmann and contributors.\n\n##teamcity[testCount count='1' flowId='7']\n##teamcity[testSuiteStarted name='App\\Tests\\CalcTest' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest' flowId='7']\n##teamcity[testStarted name='testAdds' locationHint='php_qn://${PROJECT}/tests/CalcTest.php::\\App\\Tests\\CalcTest::testAdds' flowId='7']\n##teamcity[testFailed name='testAdds' message='Failed asserting that 4 is identical to 5.' details='${PROJECT}/tests/CalcTest.php:11|n' duration='0' flowId='7']\n##teamcity[testFinished name='testAdds' duration='0' flowId='7']\n##teamcity[testSuiteFinished name='App\\Tests\\CalcTest' flowId='7']\n\nTime: 00:00.004, Memory: 14.00 MB\n",
+        "stderr": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n<testsuite name=\"App\\Tests\\CalcTest\">\n<testcase name=\"testAdds\" file=\"${PROJECT}/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"><failure type=\"PHPUnit\\Framework\\ExpectationFailedException\">App\\Tests\\CalcTest::testAdds\nFailed asserting that 4 is identical to 5.\n\n${PROJECT}/tests/CalcTest.php:11</failure></testcase>\n</testsuite>\n</testsuites>\n",
+        "code": 1
+      }
+    ]
+  },
+  "steps": [
+    {
+      "open": "tests/CalcTest.php"
+    },
+    {
+      "expect": {
+        "visible": "Run testSums: no result"
+      }
+    },
+    {
+      "click": "Run testAdds: no result"
+    },
+    {
+      "expect": {
+        "visible": "Run testAdds: failed",
+        "status_contains": "Tests: 0 passed, 1 failed",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "values": {
+          "Test runner": "PHPUnit"
+        },
+        "visible": "Run testSums: no result"
+      }
+    }
+  ]
+}

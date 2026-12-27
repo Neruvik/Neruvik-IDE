@@ -274,6 +274,9 @@ impl App {
                 if panel == Dock::Process(Stream::Terminal).into() {
                     self.shell.focus = open;
                 }
+                if open && panel == Dock::Tests.into() {
+                    self.tests.enter();
+                }
                 self.git.wanted |= open
                     && matches!(
                         panel,
@@ -1060,6 +1063,55 @@ mod tests {
         harness.drag(line, line + vec2(400.0, 0.0));
         let narrow = harness.rect(Panel::Http);
         assert!(narrow.width() < start.width() - 30.0, "{narrow}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_panel_with_tests_that_was_open_before_the_project_runs_nothing() -> io::Result<()> {
+        const TESTS: Panel = Panel::Dock(Dock::Tests);
+        let mut harness = Harness::new()?;
+        // Each of these has a list that would run a program of the project.
+        let next = tempfile::tempdir()?;
+        for file in [
+            "Cargo.toml",
+            "go.mod",
+            "pytest.ini",
+            "phpunit.xml",
+            "codeception.yml",
+        ] {
+            fs::write(next.path().join(file), "")?;
+        }
+        // No program here is a real one.
+        crate::workspace::set_tools_dir(Some(next.path().into()));
+        let settle = |harness: &mut Harness| {
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            harness.rest();
+            while harness.app.tests.busy() {
+                assert!(std::time::Instant::now() < limit);
+                harness.app.poll_tests(&harness.ctx);
+            }
+            harness.rest();
+        };
+        let listed = |harness: &Harness| {
+            let lists = harness.app.tests.lists.values();
+            lists.filter(|list| list.loaded).count()
+        };
+        // The bottom is closed with its project, and a side stays open.
+        harness.app.panels.move_to(TESTS, Slot::RightTop, None);
+        harness.rest();
+        harness.click(harness.icon(TESTS));
+        settle(&mut harness);
+        harness.app.open_project(next.path(), &harness.ctx);
+        settle(&mut harness);
+        assert!(harness.app.panels.shows(TESTS));
+        assert_eq!(harness.app.tests.runners.len(), 5);
+        assert_eq!(listed(&harness), 0);
+
+        harness.click(harness.icon(TESTS));
+        assert_eq!(listed(&harness), 0, "closed");
+        harness.click(harness.icon(TESTS));
+        settle(&mut harness);
+        assert_eq!(listed(&harness), 1, "the person opened it");
         Ok(())
     }
 

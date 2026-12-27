@@ -1,0 +1,26 @@
+{
+  "name": "Add a run target, choose it in a configuration and run there",
+  "feature": "run.targets",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"config --file qa.ini qa.name\"}]}",
+    "qa.ini": "[qa]\n\tname = configured\n"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"click": "New run target"},
+    {"click": "Add Example"},
+    {"expect": {"visible": "Example: ready", "timeout_ms": 20000}},
+    {"expect": {"visible": "Example (Example · default)"}},
+    {"click": "Version (local)"},
+    {"click": "Local"},
+    {"click": "Example · Example · default"},
+    {"expect": {"visible": "wrapper run git config --file qa.ini qa.name", "timeout_ms": 20000}},
+    {"expect": {"visible": "Unsaved changes"}},
+    {"click": "Run"},
+    {"expect": {"visible": "› wrapper run git config --file qa.ini qa.name", "timeout_ms": 20000}},
+    {"expect": {"visible": "configured", "hidden": "Unsaved changes", "timeout_ms": 20000}}
+  ]
+}

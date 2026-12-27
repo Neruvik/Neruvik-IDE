@@ -2,8 +2,11 @@
 
 Use the repository root. The default IDE enables WGPU, accessibility, all three database drivers and the HTTP script client. Release packaging builds the workers separately.
 
+`cargo all` builds the IDE and every bundled plugin, puts the plugin manifests beside them, and prints where the program is, `target/debug/neruvik` by default. `cargo all --release` does the same for a release build. It needs Git on Windows, whose shell runs the staging scripts, but no Git Bash window. The alias is in `.cargo/config.toml`, so it works in any directory of the repository, and the program behind it is [`crates/xtask`](../crates/xtask/src/main.rs).
+
 | Task | Command |
 | --- | --- |
+| Build the IDE with all bundled plugins | `cargo all` or `cargo all --release` |
 | Check the editor without linking | `cargo quick` |
 | Build or launch the minimal IDE | `cargo fast` or `cargo start` |
 | Include selected integrations | `cargo fast --features sqlite,http-scripts` |
@@ -11,6 +14,9 @@ Use the repository root. The default IDE enables WGPU, accessibility, all three 
 | Test HTTP body encoding, SSE, clock and secret metadata | `cargo test -p neruvik-http` |
 | Test database drivers | `cargo test -p neruvik-database --all-features` |
 | Test the Elasticsearch client and worker | `cargo test -p neruvik-elastic` |
+| Build the Docker and Docker Compose run targets | `cargo build --locked -p neruvik-docker`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
+| Build the SSH run targets | `cargo build --locked -p neruvik-ssh`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
+| Build the WSL run targets | `cargo build --locked -p neruvik-wsl`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
 | Build the full IDE and both workers | `cargo build --locked -p neruvik -p neruvik-elastic -p neruvik-http-script` |
 | Run all default tests | `cargo test --locked --workspace` |
 

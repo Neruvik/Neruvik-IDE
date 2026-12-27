@@ -1,0 +1,13 @@
+PHPUnit 9.6.39 by Sebastian Bergmann and contributors.
+
+
+##teamcity[testCount count='3' flowId='1']
+
+##teamcity[testSuiteStarted name='ExitTest' locationHint='php_qn:///app/ExitTest.php::\ExitTest' flowId='1']
+
+##teamcity[testStarted name='testOne' locationHint='php_qn:///app/ExitTest.php::\ExitTest::testOne' flowId='1']
+
+##teamcity[testFinished name='testOne' duration='1' flowId='1']
+
+##teamcity[testStarted name='testExits' locationHint='php_qn:///app/ExitTest.php::\ExitTest::testExits' flowId='1']
+no newline

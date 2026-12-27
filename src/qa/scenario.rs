@@ -8,10 +8,21 @@ use egui::os::OperatingSystem;
 use egui::{Event, Key, Modifiers};
 use serde::Deserialize;
 
-use super::fakes::{AgentTurn, HttpReply};
+use super::fakes::{AgentTurn, CommandReply, HttpReply};
 
 /// How long an `expect` step waits for the app to reach the expected state by default.
 pub const DEFAULT_TIMEOUT_MS: u64 = 3000;
+
+/// A pretended system.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct System {
+    /// `linux`, `macos` or `windows`.
+    pub os: String,
+    /// The directory of the project there, instead of the real one.
+    #[serde(default)]
+    pub root: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +53,17 @@ pub struct Scenario {
     /// result they give for each method. Without any, language servers are off.
     #[serde(default)]
     pub language_servers: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    /// Programs that answer by their arguments, such as `docker`.
+    #[serde(default)]
+    pub commands: BTreeMap<String, Vec<CommandReply>>,
+    /// The system that plugins with run targets are told this computer has, so that a scenario is
+    /// the same on every system.
+    #[serde(default)]
+    pub system: Option<System>,
+    /// What this computer knows already about run targets of the project: the values of fields, by
+    /// the ID of the target. Headless only.
+    #[serde(default)]
+    pub computer: BTreeMap<String, BTreeMap<String, String>>,
     /// Replies of a local HTTP server, by method and path, such as `GET /users`.
     #[serde(default)]
     pub http: BTreeMap<String, HttpReply>,
@@ -219,6 +241,10 @@ pub struct Expect {
     pub visible: Option<String>,
     /// No widget with this accessible label is on screen. Headless only.
     pub hidden: Option<String>,
+    /// The values of fields, lists, switches and options by their accessible labels. Headless
+    /// only.
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
     /// The editor draws, or does not draw, this text. Unlike `text`, it leaves out the
     /// lines hidden in a fold.
     pub shown_contains: Option<String>,
@@ -266,6 +292,10 @@ impl Scenario {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let scenario: Self =
             serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !scenario.computer.is_empty() && scenario.modes.contains(&Mode::Live) {
+            let path = path.display();
+            return Err(format!("{path}: `computer` works only in headless runs"));
+        }
         for (index, step) in scenario.steps.iter().enumerate() {
             for os in [OperatingSystem::Mac, OperatingSystem::Nix] {
                 match step {

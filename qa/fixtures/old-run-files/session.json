@@ -1,0 +1,12 @@
+{
+  "tabs": [],
+  "active": null,
+  "environment": "Local",
+  "http_environments": {},
+  "run": "Make",
+  "tests": {
+    "runner": null,
+    "place": null
+  },
+  "terminal_history": []
+}

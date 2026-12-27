@@ -1,0 +1,35 @@
+{
+  "name": "Paths of a container in the output of a run open the files of the project",
+  "feature": "run.output-links",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"test.php\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"docker1\", \"name\": \"php\", \"plugin\": \"neruvik.docker\", \"kind\": \"docker\", \"kind_name\": \"Docker\", \"settings\": {\"container\": \"neruvik-php-1\"}, \"paths\": [{\"project\": \".\", \"target\": \"/home/other/shop\", \"origin\": \"from a mount\"}, {\"project\": \"docs\", \"target\": \"/app/share\"}]}]}",
+    "docs/guide.txt": "one\ntwo\nthree\nfour\n"
+  },
+  "modes": ["headless"],
+  "notes": "The pair for /app is not saved: the plugin finds it when the program runs. The one for /home/other/shop comes from another computer and does not count. Rows are looked at in their order, so the link in the last one tells that the others were looked at too.",
+  "commands": {
+    "docker": [
+      {"args": ["context", "ls"], "stdout": [{"Name": "default", "Current": true, "DockerEndpoint": "unix:///var/run/docker.sock"}]},
+      {"args": ["version"], "stdout": {"Client": {"Version": "29.0.0"}, "Server": {"Version": "29.0.0"}}},
+      {"args": ["ps"], "stdout": [{"Names": "neruvik-php-1"}]},
+      {"args": ["inspect", "neruvik-php-1"], "stdout": {"status": "running", "directory": "/app", "mounts": [{"Type": "bind", "Source": "${PROJECT}", "Destination": "/app"}]}},
+      {"args": ["exec", "neruvik-php-1", "php", "test.php"], "stdout": "PHP Warning: x in /app/src/lib.rs on line 1\n#0 /app/share/guide.txt(3): f()\n#1 /usr/share/php/src/lib.rs(4): g()\n#2 /application/src/lib.rs(5): h()\n#3 /app/../etc/src/lib.rs(6): i()\n#4 /home/other/shop/src/lib.rs(7): j()\n#5 /app/Cargo.toml(4): k()\n"},
+      {"args": ["exec", "neruvik-php-1", "sh"]}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"click": "Run"},
+    {"expect": {"visible": "Open Cargo.toml, line 4", "timeout_ms": 20000}},
+    {"expect": {"visible": "#1 /usr/share/php/src/lib.rs(4): g()", "hidden": "Open src/lib.rs, line 4"}},
+    {"expect": {"visible": "#2 /application/src/lib.rs(5): h()", "hidden": "Open src/lib.rs, line 5"}},
+    {"expect": {"visible": "#3 /app/../etc/src/lib.rs(6): i()", "hidden": "Open src/lib.rs, line 6"}},
+    {"expect": {"visible": "#4 /home/other/shop/src/lib.rs(7): j()", "hidden": "Open src/lib.rs, line 7"}},
+    {"click": "Open docs/guide.txt, line 3"},
+    {"expect": {"active": "docs/guide.txt", "cursor": [3, 1]}},
+    {"click": "Open src/lib.rs, line 1"},
+    {"expect": {"active": "src/lib.rs", "cursor": [1, 1]}}
+  ]
+}

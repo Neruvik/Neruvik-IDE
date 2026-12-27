@@ -323,6 +323,12 @@ dock.terminal.run:
 dock.terminal.clear:
   en: "Clear"
   pl: "Wyczyść"
+dock.output.open:
+  en: "Open %{file}, line %{line}"
+  pl: "Otwórz %{file}, wiersz %{line}"
+dock.output.gone:
+  en: "%{file} is not in the project any more"
+  pl: "Pliku %{file} nie ma już w projekcie"
 dock.output.empty:
   en: "The output appears after a task runs."
   pl: "Wynik pojawi się po uruchomieniu zadania."
@@ -361,7 +367,7 @@ dock.tab.usages:
   pl: "Użycia"
 tools.runs:
   en: "Run Configurations"
-  pl: "Konfiguracje Run"
+  pl: "Konfiguracje uruchamiania"
 tools.review:
   en: "Review"
   pl: "Przegląd"
@@ -401,6 +407,9 @@ shell.closing.unsaved_title:
 shell.closing.unsaved:
   en: "Open files contain unsaved changes."
   pl: "Otwarte pliki zawierają niezapisane zmiany."
+shell.closing.unsaved_runs:
+  en: "Run configurations or run targets have unsaved changes."
+  pl: "Konfiguracje lub miejsca uruchomienia mają niezapisane zmiany."
 shell.closing.running:
   en: "Background agents are still working (%{running}). Closing Neruvik stops them; whatever they have done stays in .neruvik/worktrees and returns when the project is opened again."
   pl: "Agenci w tle wciąż pracują (%{running}). Zamknięcie Neruvika przerwie ich pracę; to, co zdążyli zrobić, zostanie w .neruvik/worktrees i wróci po ponownym otwarciu projektu."
@@ -495,3 +504,72 @@ sidebar.plugins.http:
 sidebar.plugins.dockerfile:
   en: "Dockerfile editing"
   pl: "Edycja Dockerfile"
+titlebar.run.running:
+  en: "Running: %{names}"
+  pl: "Działa: %{names}"
+titlebar.run.output:
+  en: "Output of %{name}"
+  pl: "Wynik: %{name}"
+dock.run.tab:
+  en: "%{name} (%{state})"
+  pl: "%{name} (%{state})"
+dock.run.running:
+  en: "running"
+  pl: "działa"
+dock.run.stopping:
+  en: "stopping"
+  pl: "przerywanie"
+dock.run.restarting:
+  en: "restarting"
+  pl: "uruchamianie ponownie"
+dock.run.passed:
+  en: "succeeded"
+  pl: "powodzenie"
+dock.run.failed:
+  en: "failed"
+  pl: "błąd"
+dock.run.stopped:
+  en: "stopped"
+  pl: "przerwano"
+dock.run.stop:
+  en: "Stop %{name}"
+  pl: "Zatrzymaj: %{name}"
+dock.run.again:
+  en: "Run %{name} Again"
+  pl: "Uruchom ponownie: %{name}"
+dock.run.close:
+  en: "Close Output of %{name}"
+  pl: "Zamknij wynik: %{name}"
+leaving.command:
+  en: "Command: %{command}"
+  pl: "Polecenie: %{command}"
+leaving.tests:
+  en: "Tests: %{name}"
+  pl: "Testy: %{name}"
+leaving.more:
+  en: "and %{n} more"
+  pl: "i jeszcze %{n}"
+leaving.names:
+  en: "These programs are still running and will be stopped:"
+  pl: "Te programy jeszcze działają i zostaną zatrzymane:"
+leaving.nothing:
+  en: "Everything that was running has ended."
+  pl: "Wszystko, co działało, już się zakończyło."
+leaving.project_title:
+  en: "Leave This Project?"
+  pl: "Opuścić ten projekt?"
+leaving.window_title:
+  en: "Programs Are Running"
+  pl: "Programy jeszcze działają"
+leaving.stop:
+  en: "Stop and Close"
+  pl: "Zatrzymaj i zamknij"
+leaving.discard_and_stop:
+  en: "Close Without Saving and Stop"
+  pl: "Zamknij bez zapisu i zatrzymaj"
+leaving.title:
+  en: "Stopping programs…"
+  pl: "Zatrzymywanie programów…"
+leaving.may_run:
+  en: "Could not be stopped in its target and may still be running there: %{names}"
+  pl: "Nie udało się zatrzymać w miejscu uruchomienia, więc może tam nadal działać: %{names}"

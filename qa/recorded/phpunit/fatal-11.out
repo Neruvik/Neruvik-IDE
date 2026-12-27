@@ -1,0 +1,12 @@
+PHPUnit 11.5.58 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.4.29
+Configuration: /app/phpunit.xml
+
+##teamcity[testCount count='3' flowId='1']
+##teamcity[testSuiteStarted name='FatalTest' locationHint='php_qn:///app/FatalTest.php::\FatalTest' flowId='1']
+##teamcity[testStarted name='testOne' locationHint='php_qn:///app/FatalTest.php::\FatalTest::testOne' flowId='1']
+##teamcity[testFinished name='testOne' duration='1' flowId='1']
+##teamcity[testStarted name='testFatal' locationHint='php_qn:///app/FatalTest.php::\FatalTest::testFatal' flowId='1']
+
+Fatal error: Allowed memory size of 20971520 bytes exhausted (tried to allocate 100003840 bytes) in /app/FatalTest.php on line 5

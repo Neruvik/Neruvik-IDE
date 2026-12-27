@@ -1,0 +1,148 @@
+PHPUnit Started (PHPUnit 12.5.51 using PHP 8.4.29 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/app/vendor/autoload.php)
+Event Facade Sealed
+Data Provider Method Called (SetUpFailsTest::sets for test method SetUpFailsTest::testSets)
+Data Provider Method Finished for SetUpFailsTest::testSets:
+- SetUpFailsTest::sets
+Test Suite Loaded (11 tests)
+Test Runner Started
+Test Suite Sorted
+Test Runner Execution Started (11 tests)
+Test Suite Started (CLI Arguments, 11 tests)
+Test Suite Started (ClassSkipsTest, 2 tests)
+Before First Test Method Called (ClassSkipsTest::setUpBeforeClass)
+Test Suite Skipped (ClassSkipsTest, no database)
+Test Suite Started (PrepTest, 1 test)
+Test Preparation Started (PrepTest::testLast)
+Test Prepared (PrepTest::testLast)
+Test Passed (PrepTest::testLast)
+Test Finished (PrepTest::testLast)
+Test Suite Finished (PrepTest, 1 test)
+Test Suite Started (RequiresClassTest, 1 test)
+Test Preparation Started (RequiresClassTest::testNeeds)
+Test Skipped (RequiresClassTest::testNeeds)
+PHP extension nope is required.
+Test Suite Finished (RequiresClassTest, 1 test)
+Test Suite Started (RequiresTest, 2 tests)
+Test Preparation Started (RequiresTest::testNeeds)
+Test Skipped (RequiresTest::testNeeds)
+PHP extension nope is required.
+Test Preparation Started (RequiresTest::testFree)
+Test Prepared (RequiresTest::testFree)
+Test Passed (RequiresTest::testFree)
+Test Finished (RequiresTest::testFree)
+Test Suite Finished (RequiresTest, 2 tests)
+Test Suite Started (SetUpFailsTest, 3 tests)
+Test Preparation Started (SetUpFailsTest::testPlain)
+Before Test Method Called (SetUpFailsTest::setUp)
+Before Test Method Errored (SetUpFailsTest::setUp)
+no service
+Before Test Method Finished:
+- SetUpFailsTest::setUp
+Test Preparation Errored (SetUpFailsTest::testPlain)
+no service
+Test Errored (SetUpFailsTest::testPlain)
+no service
+Test Suite Started (SetUpFailsTest::testSets, 2 tests)
+Test Preparation Started (SetUpFailsTest::testSets#0)
+Before Test Method Called (SetUpFailsTest::setUp)
+Before Test Method Errored (SetUpFailsTest::setUp)
+no service
+Before Test Method Finished:
+- SetUpFailsTest::setUp
+Test Preparation Errored (SetUpFailsTest::testSets#0)
+no service
+Test Errored (SetUpFailsTest::testSets#0)
+no service
+Test Preparation Started (SetUpFailsTest::testSets#two)
+Before Test Method Called (SetUpFailsTest::setUp)
+Before Test Method Errored (SetUpFailsTest::setUp)
+no service
+Before Test Method Finished:
+- SetUpFailsTest::setUp
+Test Preparation Errored (SetUpFailsTest::testSets#two)
+no service
+Test Errored (SetUpFailsTest::testSets#two)
+no service
+Test Suite Finished (SetUpFailsTest::testSets, 2 tests)
+Test Suite Finished (SetUpFailsTest, 3 tests)
+Test Suite Started (SetUpSkipsTest, 1 test)
+Test Preparation Started (SetUpSkipsTest::testPlain)
+Before Test Method Called (SetUpSkipsTest::setUp)
+Before Test Method Finished:
+- SetUpSkipsTest::setUp
+Test Skipped (SetUpSkipsTest::testPlain)
+not here
+Test Suite Finished (SetUpSkipsTest, 1 test)
+Test Suite Started (TearDownFailsTest, 1 test)
+Test Preparation Started (TearDownFailsTest::testPlain)
+Test Prepared (TearDownFailsTest::testPlain)
+After Test Method Called (TearDownFailsTest::tearDown)
+After Test Method Errored (TearDownFailsTest::tearDown)
+cannot clean
+After Test Method Finished:
+- TearDownFailsTest::tearDown
+Test Errored (TearDownFailsTest::testPlain)
+cannot clean
+Test Finished (TearDownFailsTest::testPlain)
+Test Suite Finished (TearDownFailsTest, 1 test)
+Test Suite Finished (CLI Arguments, 11 tests)
+Test Runner Execution Finished
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="CLI Arguments" tests="11" assertions="3" errors="4" failures="0" skipped="5" time="0.001117">
+    <testsuite name="ClassSkipsTest" file="/app/prep/ClassSkipsTest.php" tests="2" assertions="0" errors="0" failures="0" skipped="2" time="0.000000"/>
+    <testsuite name="PrepTest" file="/app/prep/PrepTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.000497">
+      <testcase name="testLast" file="/app/prep/PrepTest.php" line="6" class="PrepTest" classname="PrepTest" assertions="1" time="0.000497"/>
+    </testsuite>
+    <testsuite name="RequiresClassTest" file="/app/prep/RequiresClassTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.000000">
+      <testcase name="testNeeds" file="/app/prep/RequiresClassTest.php" line="9" class="RequiresClassTest" classname="RequiresClassTest" assertions="0" time="0.000000">
+        <skipped/>
+      </testcase>
+    </testsuite>
+    <testsuite name="RequiresTest" file="/app/prep/RequiresTest.php" tests="2" assertions="1" errors="0" failures="0" skipped="1" time="0.000263">
+      <testcase name="testNeeds" file="/app/prep/RequiresTest.php" line="10" class="RequiresTest" classname="RequiresTest" assertions="0" time="0.000000">
+        <skipped/>
+      </testcase>
+      <testcase name="testFree" file="/app/prep/RequiresTest.php" line="11" class="RequiresTest" classname="RequiresTest" assertions="1" time="0.000263"/>
+    </testsuite>
+    <testsuite name="SetUpFailsTest" file="/app/prep/SetUpFailsTest.php" tests="3" assertions="0" errors="3" failures="0" skipped="0" time="0.000000">
+      <testcase name="testPlain" file="/app/prep/SetUpFailsTest.php" line="9" class="SetUpFailsTest" classname="SetUpFailsTest" assertions="0" time="0.000000">
+        <error type="RuntimeException">SetUpFailsTest::testPlain
+RuntimeException: no service
+
+/app/prep/SetUpFailsTest.php:8</error>
+      </testcase>
+      <testsuite name="SetUpFailsTest::testSets" tests="2" assertions="0" errors="2" failures="0" skipped="0" time="0.000000">
+        <testcase name="testSets with data set #0" file="/app/prep/SetUpFailsTest.php" line="12" class="SetUpFailsTest" classname="SetUpFailsTest" assertions="0" time="0.000000">
+          <error type="RuntimeException">SetUpFailsTest::testSets with data set #0
+RuntimeException: no service
+
+/app/prep/SetUpFailsTest.php:8</error>
+        </testcase>
+        <testcase name="testSets with data set &quot;two&quot;" file="/app/prep/SetUpFailsTest.php" line="12" class="SetUpFailsTest" classname="SetUpFailsTest" assertions="0" time="0.000000">
+          <error type="RuntimeException">SetUpFailsTest::testSets with data set "two"
+RuntimeException: no service
+
+/app/prep/SetUpFailsTest.php:8</error>
+        </testcase>
+      </testsuite>
+    </testsuite>
+    <testsuite name="SetUpSkipsTest" file="/app/prep/SetUpSkipsTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.000000">
+      <testcase name="testPlain" file="/app/prep/SetUpSkipsTest.php" line="9" class="SetUpSkipsTest" classname="SetUpSkipsTest" assertions="0" time="0.000000">
+        <skipped/>
+      </testcase>
+    </testsuite>
+    <testsuite name="TearDownFailsTest" file="/app/prep/TearDownFailsTest.php" tests="1" assertions="1" errors="1" failures="0" skipped="0" time="0.000357">
+      <testcase name="testPlain" file="/app/prep/TearDownFailsTest.php" line="9" class="TearDownFailsTest" classname="TearDownFailsTest" assertions="1" time="0.000357">
+        <error type="RuntimeException">TearDownFailsTest::testPlain
+RuntimeException: cannot clean
+
+/app/prep/TearDownFailsTest.php:8</error>
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+Test Runner Finished
+PHPUnit Finished (Shell Exit Code: 2)

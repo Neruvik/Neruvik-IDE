@@ -1,0 +1,36 @@
+{
+  "name": "The address of a host in the project's file is only used once the person accepts it",
+  "feature": "run.ssh",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"target\": \"server\"}], \"run_targets\": [{\"id\": \"server\", \"name\": \"server\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"build\", \"port\": \"2222\", \"directory\": \"/srv/neruvik\"}}]}"},
+  "modes": ["headless"],
+  "notes": "The stand-in has no reply for a connection to any other host, and the first one leaves a mark that only a check after the button can.",
+  "commands": {
+    "ssh": [
+      {"args": ["-V"], "stderr": "OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026\n"},
+      {"args": ["-G", "build"], "stdout": "user deploy\nhostname build.example.com\nport 2222\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["LogLevel=DEBUG1", "build", "*neruvik-ready*"], "stdout": "neruvik-ready\n", "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n"},
+      {"args": ["LogLevel=INFO", "build", "*php vendor/bin/phpunit --testdox*"], "stdout": "Tests: 3 on the host\n"}
+    ],
+    "ssh-keygen": [
+      {"args": ["-F"], "code": 1}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"expect": {"visible": "server: The project's file has values for this computer that you have not accepted: Host, Port. Open the target and use or change them; Neruvik connects nowhere before that.", "timeout_ms": 20000}},
+    {"click": "Run"},
+    {"click": "server (SSH)"},
+    {"expect": {"visible": "server: failed", "timeout_ms": 20000}},
+    {"expect": {"visible": "The project's file has values for this computer that you have not accepted: Host, Port. Open the target and use or change them; Neruvik connects nowhere before that.", "timeout_ms": 20000}},
+    {"expect": {"visible": "Values from the project's file", "timeout_ms": 20000, "values": {"Host": "", "Port": ""}}},
+    {"click": "Use These Values"},
+    {"expect": {"visible": "Unsaved changes", "timeout_ms": 20000, "values": {"Host": "build", "Port": "2222"}, "hidden": "Values from the project's file"}},
+    {"click": "Check connection"},
+    {"expect": {"visible": "server: ready", "timeout_ms": 20000}},
+    {"click": "PHPUnit (server)"},
+    {"click": "Run"},
+    {"expect": {"visible": "Tests: 3 on the host", "timeout_ms": 20000}}
+  ]
+}

@@ -1,0 +1,193 @@
+{
+  "name": "A run starts a Compose service that is not running",
+  "feature": "run.docker-compose",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"docker1\", \"name\": \"app\", \"plugin\": \"neruvik.docker-compose\", \"kind\": \"compose\", \"kind_name\": \"Docker Compose\", \"settings\": {\"service\": \"app\", \"directory\": \"/app\"}}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "commands": {
+    "docker": [
+      {
+        "args": [
+          "context",
+          "ls"
+        ],
+        "stdout": [
+          {
+            "Name": "default",
+            "Current": true,
+            "DockerEndpoint": "unix:///var/run/docker.sock"
+          }
+        ]
+      },
+      {
+        "args": [
+          "compose",
+          "version"
+        ],
+        "stdout": "Docker Compose version v5.0.0\n"
+      },
+      {
+        "args": [
+          "version"
+        ],
+        "stdout": {
+          "Client": {
+            "Version": "29.0.0"
+          },
+          "Server": {
+            "Version": "29.0.0"
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--services"
+        ],
+        "stdout": "app\ndb\n"
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--format",
+          "json"
+        ],
+        "stdout": {
+          "name": "shop",
+          "services": {
+            "app": {
+              "working_dir": "/app",
+              "volumes": [
+                {
+                  "type": "bind",
+                  "source": "${PROJECT}",
+                  "target": "/app"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--variables"
+        ],
+        "stdout": "NAME REQUIRED DEFAULT\n"
+      },
+      {
+        "args": [
+          "compose",
+          "ps",
+          "app"
+        ],
+        "stdout": {
+          "ID": "c0ffee",
+          "State": "running",
+          "Labels": "com.docker.compose.oneoff=False"
+        },
+        "after": "started"
+      },
+      {
+        "args": [
+          "compose",
+          "ps",
+          "app"
+        ],
+        "stdout": {
+          "ID": "c0ffee",
+          "State": "exited",
+          "Labels": "com.docker.compose.oneoff=False"
+        }
+      },
+      {
+        "args": [
+          "inspect",
+          "c0ffee"
+        ],
+        "stdout": {
+          "id": "feedface",
+          "name": "/shop-app-1",
+          "status": "running",
+          "directory": "/app",
+          "number": "1",
+          "mounts": [
+            {
+              "Type": "bind",
+              "Source": "${PROJECT}",
+              "Destination": "/app"
+            }
+          ]
+        },
+        "after": "started"
+      },
+      {
+        "args": [
+          "compose",
+          "up",
+          "-d",
+          "--no-recreate",
+          "--wait",
+          "app"
+        ],
+        "marks": "started"
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "app",
+          "sh",
+          "-c",
+          "sh",
+          "/app"
+        ]
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "app",
+          "php"
+        ],
+        "stdout": "OK (3 tests)\n"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "PHPUnit"
+    },
+    {
+      "click": "Edit Configurations…"
+    },
+    {
+      "click": "app (Docker Compose)"
+    },
+    {
+      "expect": {
+        "visible": "app: ready",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "PHPUnit (app)"
+    },
+    {
+      "click": "Run"
+    },
+    {
+      "expect": {
+        "visible": "OK (3 tests)",
+        "timeout_ms": 20000
+      }
+    }
+  ]
+}

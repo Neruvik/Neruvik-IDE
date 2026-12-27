@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use super::problem_rows;
 use crate::chrome::paint_icon;
+use crate::output_links::{Link, Links};
 use crate::tool_windows::{Edge, Panel};
 use crate::{
     App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
@@ -33,6 +34,12 @@ impl App {
             .inner;
         match click {
             Some(DockClick::Open(location)) => self.navigate(&location),
+            Some(DockClick::Link(link)) => {
+                let tab = self.execution.runs.shown_mut();
+                let links = tab.and_then(|tab| tab.console.linked().1);
+                let there = links.is_some_and(|links| links.leads(&link));
+                self.open_link(&link, there);
+            }
             Some(DockClick::Fix(line)) => {
                 self.fix_error(&fixes::Source::Problems(vec![line]), "", ctx);
             }
@@ -47,6 +54,21 @@ impl App {
             }
             None => {}
         }
+    }
+
+    /// Opens the file of a link at its line, if it is still there.
+    pub(super) fn open_link(&mut self, link: &Link, there: bool) {
+        if !there {
+            self.status = t!("dock.output.gone", file = link.file).into_owned();
+            return;
+        }
+        let position = language::Position {
+            line: link.line.saturating_sub(1),
+            character: link.column.saturating_sub(1),
+        };
+        // A panel over the whole window would hide the file.
+        self.panels.maximized = false;
+        self.open_at(Path::new(&link.file), position);
     }
 
     /// The title of a result panel, then its menu, maximize and hide on the right.
@@ -95,7 +117,10 @@ impl App {
                 self.failed_command_bar(ui, ctx);
                 self.terminal_input(ui, ctx);
             }
-            Dock::Process(Stream::Output) => self.fix_bar(ui, ctx),
+            Dock::Process(Stream::Output) => {
+                self.output_tabs(ui, ctx);
+                self.fix_bar(ui, ctx);
+            }
             Dock::History => {
                 self.history_view(ui, ctx);
                 return None;
@@ -124,8 +149,10 @@ impl App {
             _ => {}
         }
         let mut click = None;
+        let output = dock == Dock::Process(Stream::Output);
+        let run = self.execution.runs.shown().filter(|_| output);
         egui::ScrollArea::vertical()
-            .id_salt("dock-content")
+            .id_salt(("dock-content", run.map(|tab| tab.id)))
             .stick_to_bottom(matches!(dock, Dock::Process(_)))
             .show(ui, |ui| click = self.dock_content(ui, dock));
         click
@@ -187,25 +214,31 @@ impl App {
         }
     }
 
-    fn dock_content(&self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
+    fn dock_content(&mut self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
         match dock {
-            Dock::Process(stream) => {
-                let log = self.execution.log(stream);
-                if log.is_empty() && stream == Stream::Output {
-                    ui.label(RichText::new(t!("dock.output.empty")).color(pal().muted));
+            Dock::Process(Stream::Terminal) => {
+                let terminal = &self.execution.terminal;
+                if !terminal.log().is_empty() {
+                    text_rows(ui, "dock-terminal", terminal.log(), None);
                 }
-                if !log.is_empty() {
-                    text_rows(ui, "dock-log", log);
-                }
-                if self
-                    .execution
-                    .active
-                    .as_ref()
-                    .is_some_and(|(active, _)| *active == stream)
-                {
+                if terminal.is_active() {
                     ui.spinner();
                 }
                 None
+            }
+            Dock::Process(Stream::Output) => {
+                let Some(tab) = self.execution.runs.shown_mut() else {
+                    ui.label(RichText::new(t!("dock.output.empty")).color(pal().muted));
+                    return None;
+                };
+                let id = tab.id;
+                let (log, links) = tab.console.linked();
+                if log.is_empty() {
+                    return None;
+                }
+                // Outputs of the same length and with the same ends are not the same.
+                let link = ui.push_id(id, |ui| text_rows(ui, ("dock-log", id), log, links));
+                link.inner.map(DockClick::Link)
             }
             Dock::Usages => {
                 if self.usages.is_empty() {
@@ -220,7 +253,7 @@ impl App {
                 open
             }
             Dock::Elasticsearch => {
-                text_rows(ui, "dock-elastic", &self.elastic.result);
+                text_rows(ui, "dock-elastic", &self.elastic.result, None);
                 None
             }
             Dock::Problems => self.problem_list(ui),
@@ -317,18 +350,17 @@ impl App {
 
     /// Makefile targets with a run button and a link to their line.
     fn make_targets(&self, ui: &mut Ui) -> Option<MakeAction> {
-        let busy = self.execution.active.is_some();
         let mut action = None;
         for target in self.make.iter().flatten() {
             ui.horizontal(|ui| {
                 let (rect, run) =
                     ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
-                if run.hovered() && !busy {
+                if run.hovered() {
                     ui.painter().rect_filled(rect, 5.0, pal().hover);
                 }
-                let color = if busy { pal().muted } else { pal().green };
+                let color = pal().green;
                 paint_icon(ui, self.icon_atlas.as_ref(), 10, rect.center(), 12.0, color);
-                if run.on_hover_text(format!("make {}", target.name)).clicked() && !busy {
+                if run.on_hover_text(format!("make {}", target.name)).clicked() {
                     action = Some(MakeAction::Run(target.name.clone()));
                 }
                 ui.label(RichText::new(&target.name).monospace().color(pal().ink));
@@ -359,7 +391,7 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("›").monospace().color(pal().accent));
-                    let busy = self.execution.active.is_some();
+                    let busy = self.execution.terminal.is_active();
                     let id = egui::Id::unique("terminal-input");
                     if ui.memory(|memory| memory.has_focus(id)) {
                         let (up, down) = ui.input_mut(|input| {
@@ -400,7 +432,7 @@ impl App {
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     if busy {
                         if ui.add(crate::theme::compact(t!("common.stop"))).clicked() {
-                            self.execution.stop();
+                            self.execution.terminal.stop();
                         }
                     } else {
                         let clean = self.command_line.trim().is_empty();
@@ -413,8 +445,7 @@ impl App {
                             let line = std::mem::take(&mut self.command_line);
                             self.command_history.push(&line);
                             remember = true;
-                            self.execution.start(
-                                Stream::Terminal,
+                            self.execution.terminal.start(
                                 workspace::terminal(
                                     workspace.root(),
                                     &line,
@@ -429,7 +460,7 @@ impl App {
                                 .add(crate::theme::compact(t!("dock.terminal.clear")))
                                 .clicked()
                         {
-                            self.execution.clear(Stream::Terminal);
+                            self.execution.terminal.clear();
                         }
                     }
                 });
@@ -468,6 +499,8 @@ enum MakeAction {
 /// What a click in the dock asks for, handled once the panel is drawn.
 enum DockClick {
     Open(Location),
+    /// Open a file that the output of a run names.
+    Link(Link),
     /// Hand one problem, as `path:line: message`, to the agent.
     Fix(String),
     /// What a feature offers to do about its own problem.
@@ -514,8 +547,14 @@ fn text_key(text: &str) -> (usize, u64) {
 }
 
 /// Long output as one monospace label per line, drawing only the lines in view, with a
-/// button that copies all of it. Lines are split once per change of the text.
-fn text_rows(ui: &mut Ui, id: &str, text: &str) {
+/// button that copies all of it. Lines are split once per change of the text. Returns the link
+/// that was clicked.
+fn text_rows(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    text: &str,
+    mut links: Option<&mut Links>,
+) -> Option<Link> {
     if ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
         ui.ctx().copy_text(text.to_owned());
     }
@@ -547,13 +586,71 @@ fn text_rows(ui: &mut Ui, id: &str, text: &str) {
     let last = (crate::chrome::whole(((clip.max.y - top) / row_height).ceil()) + 1).min(total);
     ui.spacing_mut().item_spacing.y = 0.0;
     ui.add_space(row_height * first as f32);
+    let mut clicked = None;
     for line in first..last {
         let end = starts.get(line + 1).copied().unwrap_or(text.len());
         let row = text[starts[line]..end].trim_end_matches(['\n', '\r']);
         let row = if row.is_empty() { " " } else { row };
+        let found = links.as_mut().and_then(|links| links.of(row));
+        if let Some(found) = found.filter(|found| !found.is_empty()) {
+            clicked = linked_row(ui, (line, row), &found).or(clicked);
+            continue;
+        }
         ui.add(
             egui::Label::new(RichText::new(row).monospace()).wrap_mode(egui::TextWrapMode::Extend),
         );
     }
     ui.add_space(row_height * total.saturating_sub(last) as f32);
+    clicked
 }
+
+/// A row with links. It stays one label, so that its text is selected and copied as in the other
+/// rows, and the links lie over it.
+pub(super) fn linked_row(ui: &mut Ui, (line, row): (usize, &str), links: &[Link]) -> Option<Link> {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    let mut add = |text: &str, color| {
+        job.append(text, 0.0, egui::TextFormat::simple(font.clone(), color));
+    };
+    let mut end = 0;
+    for link in links {
+        add(&row[end..link.range.start], egui::Color32::PLACEHOLDER);
+        add(&row[link.range.clone()], pal().accent);
+        end = link.range.end;
+    }
+    add(&row[end..], egui::Color32::PLACEHOLDER);
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let shown = std::sync::Arc::clone(&galley);
+    let label = ui.add(egui::Label::new(galley).wrap_mode(egui::TextWrapMode::Extend));
+    let x = |at: usize| {
+        let cursor = CCursor::new(row[..at].chars().count());
+        label.rect.left() + shown.pos_from_cursor(cursor).left()
+    };
+    let mut clicked = None;
+    for (index, link) in links.iter().enumerate() {
+        let rect = egui::Rect::from_x_y_ranges(
+            x(link.range.start)..=x(link.range.end),
+            label.rect.y_range(),
+        );
+        // Only a click: a drag that starts here selects the text of the label below.
+        let id = ui.scope_id().with(("link", line, index));
+        let response = ui.interact(rect, id, egui::Sense::click());
+        let name = t!("dock.output.open", file = link.file, line = link.line);
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), &*name));
+        if response.hovered() || response.has_focus() {
+            let stroke = egui::Stroke::new(1.0_f32, pal().accent);
+            ui.painter()
+                .hline(rect.x_range(), rect.bottom() - 1.0, stroke);
+        }
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.on_hover_text(&*name).clicked() {
+            clicked = Some(link.clone());
+        }
+    }
+    clicked
+}
+
+#[cfg(test)]
+mod tests;

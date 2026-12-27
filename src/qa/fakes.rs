@@ -44,6 +44,43 @@ struct ToolCall {
     input: Value,
 }
 
+/// What a program answers to some arguments. The first reply that fits is used, and a program
+/// without one fails.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandReply {
+    /// `stdout` is written in UTF-16LE, as programs of Windows write it.
+    #[serde(default)]
+    utf16: bool,
+    /// These arguments are given, in this order, with any others between them. `*text*` is any
+    /// argument that has the text, and `*text*more*` one that has both in this order.
+    args: Vec<String>,
+    /// A text that the standard input has. The program then reads all of it before it answers.
+    #[serde(default)]
+    input: Option<String>,
+    /// These variables of its environment have these values.
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    /// A text, or a list of values that become lines of JSON. `${PROJECT}` is the project's
+    /// directory.
+    #[serde(default)]
+    stdout: Value,
+    /// `${PROJECT}` is the project's directory here too.
+    #[serde(default)]
+    stderr: String,
+    #[serde(default)]
+    code: u8,
+    /// Used only once another run has left this mark.
+    #[serde(default)]
+    after: Option<String>,
+    /// Leaves a mark for `waits_for` and `after`.
+    #[serde(default)]
+    marks: Option<String>,
+    /// After its output it goes on until another run leaves this mark.
+    #[serde(default)]
+    waits_for: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpReply {
@@ -174,6 +211,14 @@ pub fn start(file: &Path, scenario: &Scenario, root: &Path) -> Result<(Fakes, St
         let script = install(file, programs.path(), program)?;
         write_language_server(&script, replies, root).map_err(error)?;
     }
+    for (program, replies) in &scenario.commands {
+        let script = install(file, programs.path(), program)?;
+        write_command(&script, replies, root).map_err(error)?;
+    }
+    if let Some(system) = &scenario.system {
+        let text = format!("{}\n{}\n", system.os, system.root);
+        fs::write(programs.path().join(crate::run_targets::SYSTEM), text).map_err(error)?;
+    }
     let http = if scenario.http.is_empty() {
         None
     } else {
@@ -196,13 +241,17 @@ pub fn start(file: &Path, scenario: &Scenario, root: &Path) -> Result<(Fakes, St
 /// Put the program into `dir` under this name and return the folder for its script.
 fn install(scenario_file: &Path, dir: &Path, name: &str) -> Result<PathBuf, String> {
     let program = compiled(scenario_file)?;
-    let target = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    // A name such as `wsl.exe` is found under this name on every system.
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let suffix = if name.ends_with(suffix) { "" } else { suffix };
+    let target = dir.join(format!("{name}{suffix}"));
     // A link, not a copy: Linux refuses to run a file that a process forked at the wrong
     // moment still holds open for writing.
     fs::hard_link(&program, &target)
         .or_else(|_| fs::copy(&program, &target).map(drop))
         .map_err(|e| format!("{}: {e}", target.display()))?;
-    let script = dir.join(format!("{name}.d"));
+    // Where the program looks: its own name with `d` as the extension.
+    let script = target.with_extension("d");
     fs::create_dir(&script).map_err(|e| format!("{}: {e}", script.display()))?;
     Ok(script)
 }
@@ -295,6 +344,63 @@ fn write_language_server(
         )?;
     }
     Ok(())
+}
+
+fn write_command(script: &Path, replies: &[CommandReply], root: &Path) -> io::Result<()> {
+    fs::write(script.join("command"), "")?;
+    let root = root.to_string_lossy();
+    for (index, reply) in replies.iter().enumerate() {
+        let part = |name: &str| script.join(format!("{index}.{name}"));
+        fs::write(part("args"), reply.args.join("\n"))?;
+        let stdout = match &reply.stdout {
+            Value::Null => String::new(),
+            Value::String(text) => text.replace("${PROJECT}", &root),
+            Value::Array(values) => {
+                let line = |value| format!("{}\n", in_project(value, &root));
+                values.iter().map(line).collect()
+            }
+            value => in_project(value, &root).to_string(),
+        };
+        let stdout = if reply.utf16 {
+            stdout.encode_utf16().flat_map(u16::to_le_bytes).collect()
+        } else {
+            stdout.into_bytes()
+        };
+        fs::write(part("stdout"), stdout)?;
+        fs::write(part("stderr"), reply.stderr.replace("${PROJECT}", &root))?;
+        fs::write(part("code"), reply.code.to_string())?;
+        if let Some(mark) = &reply.after {
+            fs::write(part("after"), mark)?;
+        }
+        let variables = reply.env.iter();
+        let variables: Vec<_> = variables
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        fs::write(part("env"), variables.join("\n"))?;
+        if let Some(text) = &reply.input {
+            fs::write(part("input"), text)?;
+        }
+        if let Some(mark) = &reply.marks {
+            fs::write(part("marks"), mark)?;
+        }
+        if let Some(mark) = &reply.waits_for {
+            fs::write(part("waits_for"), mark)?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts the project's directory into the texts of a value, before they get escapes.
+fn in_project(value: &Value, root: &str) -> Value {
+    match value {
+        Value::String(text) => text.replace("${PROJECT}", root).into(),
+        Value::Array(values) => values.iter().map(|value| in_project(value, root)).collect(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, value)| (name.clone(), in_project(value, root)))
+            .collect(),
+        value => value.clone(),
+    }
 }
 
 fn write(path: &Path, text: &str) -> io::Result<()> {

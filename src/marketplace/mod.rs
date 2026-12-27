@@ -1,6 +1,7 @@
 mod catalog;
 mod sdk;
 mod store;
+mod targets;
 #[cfg(test)]
 pub(crate) mod tests;
 mod transfer;
@@ -79,6 +80,15 @@ impl Marketplace {
         }
         self.notice = t!("marketplace.error.busy").into_owned();
         false
+    }
+
+    /// Starts an installed plugin that the person allowed to run.
+    fn activate(&mut self, project: PathBuf, package: Box<store::Package>) {
+        self.ticket = self.ticket.wrapping_add(1);
+        let ticket = self.ticket;
+        if self.send(Task::Activate(project, package, ticket)) {
+            self.pending_activation = Some(ticket);
+        }
     }
 
     fn show(&mut self, ui: &mut Ui, current: Option<&Path>) -> Option<view::Action> {
@@ -174,6 +184,10 @@ impl App {
                     self.marketplace.snapshot = state;
                 }
                 Event::Error(error) => {
+                    if self.run_editor.is_some() {
+                        // Plugins are installed from the tab with run targets too.
+                        self.status.clone_from(&error);
+                    }
                     self.marketplace.notice = error;
                 }
                 Event::Installed => {
@@ -193,6 +207,7 @@ impl App {
             self.marketplace.vsix = None;
         }
         self.marketplace.sdk.retain(|_, active| !active.stopped());
+        self.sync_target_plugins();
     }
 
     pub(super) fn marketplace_panel(&mut self, ui: &mut Ui) {
@@ -202,14 +217,7 @@ impl App {
                 self.marketplace.send(task);
             }
             Some(view::Action::Activate(project, package)) => {
-                self.marketplace.ticket = self.marketplace.ticket.wrapping_add(1);
-                let ticket = self.marketplace.ticket;
-                if self
-                    .marketplace
-                    .send(Task::Activate(project, package, ticket))
-                {
-                    self.marketplace.pending_activation = Some(ticket);
-                }
+                self.marketplace.activate(project, package);
             }
             Some(view::Action::Stop(plugin)) => self.stop_marketplace(&plugin),
             Some(view::Action::Change(task, plugin)) => {
@@ -283,7 +291,8 @@ impl App {
                 if let Some(previous) = self.marketplace.sdk.remove(&id) {
                     previous.retire();
                 }
-                let active = ActiveSdk::start(host, package)
+                let root = self.workspace.as_ref().map(Workspace::root);
+                let active = ActiveSdk::start(host, package, root.unwrap_or(Path::new("")))
                     .map_err(|error| transfer::native_error(&error))?;
                 self.marketplace.sdk.insert(id, active);
             }

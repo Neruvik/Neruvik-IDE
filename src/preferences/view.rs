@@ -870,9 +870,13 @@ impl App {
         setting_row(ui, &t!("prefs.run_config"), None, 32.0, |ui| {
             dropdown(ui, "preferences-run", &current, 220.0, |ui| {
                 for (index, config) in workspace.runs.iter().enumerate() {
-                    actions.session |= ui
+                    if ui
                         .selectable_value(&mut self.task, index, &config.name)
-                        .changed();
+                        .changed()
+                    {
+                        self.wanted_run = None;
+                        actions.session = true;
+                    }
                 }
             });
         });

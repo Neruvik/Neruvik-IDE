@@ -1,0 +1,354 @@
+PHPUnit Started (PHPUnit 13.5.6 using PHP 8.4.29 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/app/vendor/autoload.php)
+Event Facade Sealed
+Data Provider Method Called (App\Tests\Unit\CalcTest::sets for test method App\Tests\Unit\CalcTest::testSets)
+Data Provider Method Finished for App\Tests\Unit\CalcTest::testSets:
+- App\Tests\Unit\CalcTest::sets
+Test Suite Loaded (33 tests)
+Test Runner Started
+Test Suite Sorted
+Test Runner Execution Started (33 tests)
+Test Suite Started (/app/phpunit.xml, 33 tests)
+Test Suite Started (unit, 33 tests)
+Test Suite Started (App\Tests\Other\CalcTest, 3 tests)
+Test Preparation Started (App\Tests\Other\CalcTest::testInherited)
+Before Test Method Called (App\Tests\Other\CalcTest::setUp)
+Before Test Method Finished:
+- App\Tests\Other\CalcTest::setUp
+Test Prepared (App\Tests\Other\CalcTest::testInherited)
+Test Passed (App\Tests\Other\CalcTest::testInherited)
+Test Finished (App\Tests\Other\CalcTest::testInherited)
+Test Preparation Started (App\Tests\Other\CalcTest::testAdd)
+Before Test Method Called (App\Tests\Other\CalcTest::setUp)
+Before Test Method Finished:
+- App\Tests\Other\CalcTest::setUp
+Test Prepared (App\Tests\Other\CalcTest::testAdd)
+Test Passed (App\Tests\Other\CalcTest::testAdd)
+Test Finished (App\Tests\Other\CalcTest::testAdd)
+Test Preparation Started (App\Tests\Other\CalcTest::testFromTrait)
+Before Test Method Called (App\Tests\Other\CalcTest::setUp)
+Before Test Method Finished:
+- App\Tests\Other\CalcTest::setUp
+Test Prepared (App\Tests\Other\CalcTest::testFromTrait)
+Test Failed (App\Tests\Other\CalcTest::testFromTrait)
+Failed asserting that false is true.
+Test Finished (App\Tests\Other\CalcTest::testFromTrait)
+Test Suite Finished (App\Tests\Other\CalcTest, 3 tests)
+Test Suite Started (SetupTest, 2 tests)
+Before First Test Method Called (SetupTest::setUpBeforeClass)
+Before First Test Method Errored (SetupTest::setUpBeforeClass)
+no database
+Before First Test Method Finished:
+- SetupTest::setUpBeforeClass
+Test Suite Finished (SetupTest, 2 tests)
+Test Suite Started (ShapeTest, 8 tests)
+Test Preparation Started (ShapeTest::testExpect)
+Test Prepared (ShapeTest::testExpect)
+Test Failed (ShapeTest::testExpect)
+Failed asserting that exception of type "RuntimeException" is thrown.
+Test Finished (ShapeTest::testExpect)
+Test Preparation Started (ShapeTest::testMock)
+Test Prepared (ShapeTest::testMock)
+Mock Object Created (Foo)
+Test Failed (ShapeTest::testMock)
+Foo::a() was expected to be invoked once but was never invoked.
+Test Finished (ShapeTest::testMock)
+Test Preparation Started (ShapeTest::testDiff)
+Test Prepared (ShapeTest::testDiff)
+Test Failed (ShapeTest::testDiff)
+Failed asserting that two arrays are equal.
+Test Finished (ShapeTest::testDiff)
+Test Preparation Started (ShapeTest::testBin)
+Test Prepared (ShapeTest::testBin)
+Test Failed (ShapeTest::testBin)
+bad �\u{0000}\u{001B}[31m bytes ]]> <&
+Test Finished (ShapeTest::testBin)
+Test Preparation Started (ShapeTest::testNested)
+Test Prepared (ShapeTest::testNested)
+Test Errored (ShapeTest::testNested)
+outer
+Test Finished (ShapeTest::testNested)
+Test Preparation Started (ShapeTest::testEcho)
+Test Prepared (ShapeTest::testEcho)
+Test Passed (ShapeTest::testEcho)
+Test Printed Unexpected Output
+no newline
+Test Finished (ShapeTest::testEcho)
+Test Preparation Started (ShapeTest::testStderr)
+Test Prepared (ShapeTest::testStderr)
+to stderr
+Test Passed (ShapeTest::testStderr)
+Test Finished (ShapeTest::testStderr)
+Test Skipped (ShapeTest::testDepends)
+This test depends on "ShapeTest::testExpect" to pass
+Test Suite Finished (ShapeTest, 8 tests)
+Test Suite Started (App\Tests\Unit\CalcTest, 20 tests)
+Test Preparation Started (App\Tests\Unit\CalcTest::testAdd)
+Test Prepared (App\Tests\Unit\CalcTest::testAdd)
+Test Passed (App\Tests\Unit\CalcTest::testAdd)
+Test Finished (App\Tests\Unit\CalcTest::testAdd)
+Test Preparation Started (App\Tests\Unit\CalcTest::testAddMore)
+Test Prepared (App\Tests\Unit\CalcTest::testAddMore)
+Test Failed (App\Tests\Unit\CalcTest::testAddMore)
+sums | 'differ' [x]
+Failed asserting that 4 is identical to 5.
+Test Printed Unexpected Output
+hello ##teamcity[x] <xml> 
+
+Test Finished (App\Tests\Unit\CalcTest::testAddMore)
+Test Preparation Started (App\Tests\Unit\CalcTest::testError)
+Test Prepared (App\Tests\Unit\CalcTest::testError)
+Test Errored (App\Tests\Unit\CalcTest::testError)
+Division by zero
+Test Finished (App\Tests\Unit\CalcTest::testError)
+Test Preparation Started (App\Tests\Unit\CalcTest::testSkipped)
+Test Prepared (App\Tests\Unit\CalcTest::testSkipped)
+Test Skipped (App\Tests\Unit\CalcTest::testSkipped)
+no ext
+Test Finished (App\Tests\Unit\CalcTest::testSkipped)
+Test Preparation Started (App\Tests\Unit\CalcTest::testIncomplete)
+Test Prepared (App\Tests\Unit\CalcTest::testIncomplete)
+Test Marked Incomplete (App\Tests\Unit\CalcTest::testIncomplete)
+later
+Test Finished (App\Tests\Unit\CalcTest::testIncomplete)
+Test Preparation Started (App\Tests\Unit\CalcTest::testRisky)
+Test Prepared (App\Tests\Unit\CalcTest::testRisky)
+Test Passed (App\Tests\Unit\CalcTest::testRisky)
+Test Considered Risky (App\Tests\Unit\CalcTest::testRisky)
+This test did not perform any assertions
+Test Finished (App\Tests\Unit\CalcTest::testRisky)
+Test Preparation Started (App\Tests\Unit\CalcTest::testWarning)
+Test Prepared (App\Tests\Unit\CalcTest::testWarning)
+Test Triggered PHP Warning (App\Tests\Unit\CalcTest::testWarning) in /app/tests/Unit/CalcTest.php:18
+Undefined array key "x"
+Test Passed (App\Tests\Unit\CalcTest::testWarning)
+Test Finished (App\Tests\Unit\CalcTest::testWarning)
+Test Preparation Started (App\Tests\Unit\CalcTest::testUserDeprecated)
+Test Prepared (App\Tests\Unit\CalcTest::testUserDeprecated)
+Test Triggered Deprecation (App\Tests\Unit\CalcTest::testUserDeprecated, unknown if issue was triggered in first-party code or third-party code) in /app/tests/Unit/CalcTest.php:19
+old
+Test Passed (App\Tests\Unit\CalcTest::testUserDeprecated)
+Test Finished (App\Tests\Unit\CalcTest::testUserDeprecated)
+Test Preparation Started (App\Tests\Unit\CalcTest::it_works)
+Test Prepared (App\Tests\Unit\CalcTest::it_works)
+Test Passed (App\Tests\Unit\CalcTest::it_works)
+Test Finished (App\Tests\Unit\CalcTest::it_works)
+Test Suite for Test Method with Data Provider Started (App\Tests\Unit\CalcTest::testSets, 11 data sets)
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets#0)
+Test Prepared (App\Tests\Unit\CalcTest::testSets#0)
+Test Passed (App\Tests\Unit\CalcTest::testSets#0)
+Test Finished (App\Tests\Unit\CalcTest::testSets#0)
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets#1)
+Test Prepared (App\Tests\Unit\CalcTest::testSets#1)
+Test Failed (App\Tests\Unit\CalcTest::testSets#1)
+set 2
+Failed asserting that false is true.
+Test Finished (App\Tests\Unit\CalcTest::testSets#1)
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets#named)
+Test Prepared (App\Tests\Unit\CalcTest::testSets#named)
+Test Passed (App\Tests\Unit\CalcTest::testSets#named)
+Test Finished (App\Tests\Unit\CalcTest::testSets#named)
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets#with "quote" and 'single')
+Test Prepared (App\Tests\Unit\CalcTest::testSets#with "quote" and 'single')
+Test Failed (App\Tests\Unit\CalcTest::testSets#with "quote" and 'single')
+set 4
+Failed asserting that false is true.
+Test Finished (App\Tests\Unit\CalcTest::testSets#with "quote" and 'single')
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets#zażółć #1 @x)
+Test Prepared (App\Tests\Unit\CalcTest::testSets#zażółć #1 @x)
+Test Failed (App\Tests\Unit\CalcTest::testSets#zażółć #1 @x)
+set 5
+Failed asserting that false is true.
+Test Finished (App\Tests\Unit\CalcTest::testSets#zażółć #1 @x)
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets#new
+line)
+Test Prepared (App\Tests\Unit\CalcTest::testSets#new
+line)
+Test Failed (App\Tests\Unit\CalcTest::testSets#new
+line)
+set 6
+Failed asserting that false is true.
+Test Finished (App\Tests\Unit\CalcTest::testSets#new
+line)
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets#a.*b (x) [y] | /z/)
+Test Prepared (App\Tests\Unit\CalcTest::testSets#a.*b (x) [y] | /z/)
+Test Failed (App\Tests\Unit\CalcTest::testSets#a.*b (x) [y] | /z/)
+set 7
+Failed asserting that false is true.
+Test Finished (App\Tests\Unit\CalcTest::testSets#a.*b (x) [y] | /z/)
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets#a.*b)
+Test Prepared (App\Tests\Unit\CalcTest::testSets#a.*b)
+Test Passed (App\Tests\Unit\CalcTest::testSets#a.*b)
+Test Finished (App\Tests\Unit\CalcTest::testSets#a.*b)
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets#has::colons)
+Test Prepared (App\Tests\Unit\CalcTest::testSets#has::colons)
+Test Failed (App\Tests\Unit\CalcTest::testSets#has::colons)
+set 9
+Failed asserting that false is true.
+Test Finished (App\Tests\Unit\CalcTest::testSets#has::colons)
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets# with data set "x")
+Test Prepared (App\Tests\Unit\CalcTest::testSets# with data set "x")
+Test Passed (App\Tests\Unit\CalcTest::testSets# with data set "x")
+Test Finished (App\Tests\Unit\CalcTest::testSets# with data set "x")
+Test Preparation Started (App\Tests\Unit\CalcTest::testSets#back\slash)
+Test Prepared (App\Tests\Unit\CalcTest::testSets#back\slash)
+Test Failed (App\Tests\Unit\CalcTest::testSets#back\slash)
+set 12
+Failed asserting that false is true.
+Test Finished (App\Tests\Unit\CalcTest::testSets#back\slash)
+Test Suite for Test Method with Data Provider Finished (App\Tests\Unit\CalcTest::testSets, 11 data sets)
+Test Suite Finished (App\Tests\Unit\CalcTest, 20 tests)
+Test Suite Finished (unit, 33 tests)
+Test Suite Finished (/app/phpunit.xml, 33 tests)
+Test Runner Execution Finished
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="/app/phpunit.xml" tests="31" assertions="25" errors="2" failures="13" skipped="3" time="0.008400">
+    <testsuite name="unit" tests="31" assertions="25" errors="2" failures="13" skipped="3" time="0.008400">
+      <testsuite name="App\Tests\Other\CalcTest" file="/app/tests/Other/CalcTest.php" tests="3" assertions="3" errors="0" failures="1" skipped="0" time="0.000952">
+        <testcase name="testInherited" file="/app/tests/Other/CalcTest.php" line="4" class="App\Tests\Other\CalcTest" classname="App.Tests.Other.CalcTest" assertions="1" time="0.000284"/>
+        <testcase name="testAdd" file="/app/tests/Other/CalcTest.php" line="7" class="App\Tests\Other\CalcTest" classname="App.Tests.Other.CalcTest" assertions="1" time="0.000183"/>
+        <testcase name="testFromTrait" file="/app/tests/Other/CalcTest.php" line="5" class="App\Tests\Other\CalcTest" classname="App.Tests.Other.CalcTest" assertions="1" time="0.000485">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Other\CalcTest::testFromTrait
+Failed asserting that false is true.
+
+/app/tests/Other/CalcTest.php:5</failure>
+        </testcase>
+      </testsuite>
+      <testsuite name="SetupTest" file="/app/tests/SetupTest.php" tests="0" assertions="0" errors="0" failures="0" skipped="0" time="0.000000"/>
+      <testsuite name="ShapeTest" file="/app/tests/ShapeTest.php" tests="8" assertions="6" errors="1" failures="4" skipped="1" time="0.002766">
+        <testcase name="testExpect" file="/app/tests/ShapeTest.php" line="5" class="ShapeTest" classname="ShapeTest" assertions="1" time="0.000350">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">ShapeTest::testExpect
+Failed asserting that exception of type "RuntimeException" is thrown.</failure>
+        </testcase>
+        <testcase name="testMock" file="/app/tests/ShapeTest.php" line="6" class="ShapeTest" classname="ShapeTest" assertions="1" time="0.000559">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">ShapeTest::testMock
+Foo::a() was expected to be invoked once but was never invoked.</failure>
+        </testcase>
+        <testcase name="testDiff" file="/app/tests/ShapeTest.php" line="7" class="ShapeTest" classname="ShapeTest" assertions="1" time="0.000634">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">ShapeTest::testDiff
+Failed asserting that two arrays are equal.
+--- Expected
++++ Actual
+@@ @@
+ Array (
+-    'a' =&gt; 1
++    'a' =&gt; 2
+     'b' =&gt; 'x\n
+-    y'
++    z'
+ )
+
+/app/tests/ShapeTest.php:7</failure>
+        </testcase>
+        <testcase name="testBin" file="/app/tests/ShapeTest.php" line="8" class="ShapeTest" classname="ShapeTest" assertions="1" time="0.000252">
+          <failure type="PHPUnit\Framework\AssertionFailedError">ShapeTest::testBin
+bad ?[31m bytes ]]&gt; &lt;&amp;
+
+/app/tests/ShapeTest.php:8</failure>
+        </testcase>
+        <testcase name="testNested" file="/app/tests/ShapeTest.php" line="9" class="ShapeTest" classname="ShapeTest" assertions="0" time="0.000477">
+          <error type="LogicException">ShapeTest::testNested
+LogicException: outer
+
+/app/tests/ShapeTest.php:9</error>
+        </testcase>
+        <testcase name="testEcho" file="/app/tests/ShapeTest.php" line="10" class="ShapeTest" classname="ShapeTest" assertions="1" time="0.000279">
+          <system-out>no newline</system-out>
+        </testcase>
+        <testcase name="testStderr" file="/app/tests/ShapeTest.php" line="11" class="ShapeTest" classname="ShapeTest" assertions="1" time="0.000216"/>
+        <testcase name="testDepends" file="/app/tests/ShapeTest.php" line="14" class="ShapeTest" classname="ShapeTest" assertions="0" time="0.000000">
+          <skipped/>
+        </testcase>
+      </testsuite>
+      <testsuite name="App\Tests\Unit\CalcTest" file="/app/tests/Unit/CalcTest.php" tests="20" assertions="16" errors="1" failures="8" skipped="2" time="0.004682">
+        <testcase name="testAdd" file="/app/tests/Unit/CalcTest.php" line="12" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000358"/>
+        <testcase name="testAddMore" file="/app/tests/Unit/CalcTest.php" line="13" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000429">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testAddMore
+sums | 'differ' [x]
+Failed asserting that 4 is identical to 5.
+
+/app/tests/Unit/CalcTest.php:13</failure>
+          <system-out>hello ##teamcity[x] &lt;xml&gt; 
+</system-out>
+        </testcase>
+        <testcase name="testError" file="/app/tests/Unit/CalcTest.php" line="14" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="0" time="0.000348">
+          <error type="DivisionByZeroError">App\Tests\Unit\CalcTest::testError
+DivisionByZeroError: Division by zero
+
+/app/src/Calc.php:6
+/app/tests/Unit/CalcTest.php:14</error>
+        </testcase>
+        <testcase name="testSkipped" file="/app/tests/Unit/CalcTest.php" line="15" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="0" time="0.000168">
+          <skipped/>
+        </testcase>
+        <testcase name="testIncomplete" file="/app/tests/Unit/CalcTest.php" line="16" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="0" time="0.000233">
+          <skipped/>
+        </testcase>
+        <testcase name="testRisky" file="/app/tests/Unit/CalcTest.php" line="17" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="0" time="0.000183"/>
+        <testcase name="testWarning" file="/app/tests/Unit/CalcTest.php" line="18" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000187"/>
+        <testcase name="testUserDeprecated" file="/app/tests/Unit/CalcTest.php" line="19" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000209"/>
+        <testcase name="it_works" file="/app/tests/Unit/CalcTest.php" line="22" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000137"/>
+        <testsuite name="App\Tests\Unit\CalcTest::testSets" tests="11" assertions="11" errors="0" failures="7" skipped="0" time="0.002431">
+          <testcase name="testSets with data set #0" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000165"/>
+          <testcase name="testSets with data set #1" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000258">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set #1
+set 2
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot;named&quot;" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000157"/>
+          <testcase name="testSets with data set &quot;with &quot;quote&quot; and 'single'&quot;" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000266">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "with "quote" and 'single'"
+set 4
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot;zażółć #1 @x&quot;" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000257">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "zażółć #1 @x"
+set 5
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot;new&#10;line&quot;" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000249">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "new
+line"
+set 6
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot;a.*b (x) [y] | /z/&quot;" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000260">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "a.*b (x) [y] | /z/"
+set 7
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot;a.*b&quot;" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000157"/>
+          <testcase name="testSets with data set &quot;has::colons&quot;" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000254">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "has::colons"
+set 9
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+          <testcase name="testSets with data set &quot; with data set &quot;x&quot;&quot;" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000163"/>
+          <testcase name="testSets with data set &quot;back\slash&quot;" file="/app/tests/Unit/CalcTest.php" line="26" class="App\Tests\Unit\CalcTest" classname="App.Tests.Unit.CalcTest" assertions="1" time="0.000246">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">App\Tests\Unit\CalcTest::testSets with data set "back\slash"
+set 12
+Failed asserting that false is true.
+
+/app/tests/Unit/CalcTest.php:26</failure>
+          </testcase>
+        </testsuite>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>
+Test Runner Finished
+PHPUnit Finished (Shell Exit Code: 2)

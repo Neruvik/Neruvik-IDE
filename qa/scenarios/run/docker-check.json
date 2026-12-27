@@ -1,0 +1,30 @@
+{
+  "name": "A Docker target says what is wrong with its container and its engine",
+  "feature": "run.docker",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\"}], \"run_targets\": [{\"id\": \"docker1\", \"name\": \"php-cli\", \"plugin\": \"neruvik.docker\", \"kind\": \"docker\", \"kind_name\": \"Docker\", \"settings\": {\"container\": \"neruvik-db-1\", \"directory\": \"/app\"}}]}"
+  },
+  "modes": ["headless"],
+  "commands": {
+    "docker": [
+      {"args": ["context", "ls"], "stdout": [{"Name": "default", "Current": true, "DockerEndpoint": "unix:///var/run/docker.sock"}, {"Name": "build", "Current": false, "DockerEndpoint": "tcp://build.example.com:2376"}]},
+      {"args": ["version"], "stdout": {"Client": {"Version": "29.0.0"}, "Server": {"Version": "29.0.0"}}},
+      {"args": ["ps"], "stdout": [{"Names": "neruvik-php-cli-1"}, {"Names": "neruvik-db-1"}]},
+      {"args": ["inspect", "neruvik-php-cli-1"], "stdout": {"status": "running", "directory": "/srv", "mounts": [{"Type": "bind", "Source": "${PROJECT}", "Destination": "/app"}]}},
+      {"args": ["inspect", "neruvik-db-1"], "stdout": {"status": "exited", "directory": "/srv", "mounts": [{"Type": "bind", "Source": "${PROJECT}", "Destination": "/app"}]}},
+      {"args": ["network", "ls"], "stdout": [{"Name": "bridge"}, {"Name": "neruvik_default"}]},
+      {"args": ["network", "inspect", "neruvik_default"], "stdout": "neruvik_default\n"}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"click": "php-cli (Docker)"},
+    {"expect": {"timeout_ms": 20000, "visible": "php-cli: failed"}},
+    {"expect": {"visible": "The container neruvik-db-1 is stopped.", "timeout_ms": 20000}},
+    {"click": "Docker context"},
+    {"click": "build"},
+    {"expect": {"visible": "The engine is elsewhere: files from here are not mounted.", "timeout_ms": 20000}}
+  ]
+}

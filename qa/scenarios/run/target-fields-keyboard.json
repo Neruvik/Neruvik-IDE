@@ -1,0 +1,28 @@
+{
+  "name": "The fields of a target's form are used with the keyboard alone",
+  "feature": "run.target-fields",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"--version\"}],\"run_targets\":[{\"id\":\"form1\",\"name\":\"form\",\"plugin\":\"example.run-target\",\"kind\":\"showcase\",\"kind_name\":\"Showcase\",\"settings\":{\"mode\":\"third\"}}]}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit Configurations…"},
+    {"click": "form (Showcase)"},
+    {"expect": {"values": {"Choice": "Third"}, "timeout_ms": 20000}},
+    {"click": "Image"},
+    {"keys": "Tab"},
+    {"type": "a"},
+    {"keys": "Tab"},
+    {"type": "b"},
+    {"expect": {"values": {"User": "www-dataa", "Directory": "/appb"}}},
+    {"keys": "Tab"},
+    {"keys": "ArrowRight"},
+    {"expect": {"values": {"Choice": "First", "List": "neruvik-php-cli-1"}, "timeout_ms": 20000}},
+    {"keys": "ArrowLeft"},
+    {"expect": {"values": {"Choice": "Third", "Image": "php:8.4-cli"}, "timeout_ms": 20000}},
+    {"keys": "Tab Space"},
+    {"expect": {"values": {"Switch": "false"}}}
+  ]
+}

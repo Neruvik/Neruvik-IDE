@@ -2,7 +2,7 @@
 //! quiet. Everything is read from the text alone, so it works without a language server.
 
 mod declaration;
-mod lexer;
+pub(crate) mod lexer;
 
 use crate::text_edit::LineBreak;
 use declaration::{Body, Declaration, Function, Param};

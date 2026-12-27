@@ -970,6 +970,7 @@ mod tests {
                 }],
             }],
             outputs: Vec::new(),
+            set: std::collections::BTreeMap::new(),
         };
         // Whether the worker is ready, the tab that waits, and the action that was sent.
         let state = (true, None, None::<String>);

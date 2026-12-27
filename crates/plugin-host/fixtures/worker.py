@@ -39,10 +39,14 @@ while header := stdin.readline():
             time.sleep(20)
         send(request_id, identity)
     elif method == "ui.mount":
+        controls = []
+        if mode == "fields":
+            field = {"label": "Name", "input": {"type": "text"}}
+            controls = [{"id": "name", "kind": "field", **field}]
         send(request_id, {
             "id": call["params"]["view"],
             "revision": 1,
-            "sections": [{"id": "request", "title": mode, "controls": []}],
+            "sections": [{"id": "request", "title": mode, "controls": controls}],
             "outputs": [{"id": "result", "label": mode, "source": "body"}],
         })
     elif method == "ui.event":

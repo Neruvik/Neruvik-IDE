@@ -1,0 +1,47 @@
+PHPUnit 9.6.39 by Sebastian Bergmann and contributors.
+
+<?xml version="1.0" encoding="UTF-8"?>
+<tests>
+ <testCaseClass name="App\Tests\Other\CalcTest">
+  <testCaseMethod name="testAdd" groups="default"/>
+  <testCaseMethod name="testInherited" groups="default"/>
+  <testCaseMethod name="testFromTrait" groups="default"/>
+ </testCaseClass>
+ <testCaseClass name="SetupTest">
+  <testCaseMethod name="testA" groups="default"/>
+  <testCaseMethod name="testB" groups="default"/>
+ </testCaseClass>
+ <testCaseClass name="ShapeTest">
+  <testCaseMethod name="testExpect" groups="default"/>
+  <testCaseMethod name="testMock" groups="default"/>
+  <testCaseMethod name="testDiff" groups="default"/>
+  <testCaseMethod name="testBin" groups="default"/>
+  <testCaseMethod name="testNested" groups="default"/>
+  <testCaseMethod name="testEcho" groups="default"/>
+  <testCaseMethod name="testStderr" groups="default"/>
+  <testCaseMethod name="testDepends" groups="default"/>
+ </testCaseClass>
+ <testCaseClass name="App\Tests\Unit\CalcTest">
+  <testCaseMethod name="testAdd" groups="default"/>
+  <testCaseMethod name="testAddMore" groups="default"/>
+  <testCaseMethod name="testError" groups="default"/>
+  <testCaseMethod name="testSkipped" groups="default"/>
+  <testCaseMethod name="testIncomplete" groups="default"/>
+  <testCaseMethod name="testRisky" groups="default"/>
+  <testCaseMethod name="testWarning" groups="default"/>
+  <testCaseMethod name="testUserDeprecated" groups="default"/>
+  <testCaseMethod name="it_works" groups="default"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="#0"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="#1"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="&quot;named&quot;"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="&quot;with &quot;quote&quot; and 'single'&quot;"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="&quot;zażółć #1 @x&quot;"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="&quot;new&#10;line&quot;"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="&quot;a.*b (x) [y] | /z/&quot;"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="&quot;a.*b&quot;"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="&quot;has::colons&quot;"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="&quot;&quot;x&quot;&quot;"/>
+  <testCaseMethod name="testSets" groups="default" dataSet="&quot;back\slash&quot;"/>
+ </testCaseClass>
+</tests>
+Wrote list of tests that would have been run to php://stdout

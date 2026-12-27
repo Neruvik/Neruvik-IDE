@@ -1,0 +1,29 @@
+PHPUnit 9.6.39 by Sebastian Bergmann and contributors.
+
+
+##teamcity[testCount count='2' flowId='1']
+
+##teamcity[testSuiteStarted name='BadSetTest' locationHint='php_qn:///app/BadSetTest.php::\BadSetTest' flowId='1']
+
+##teamcity[testStarted name='testGood' locationHint='php_qn:///app/BadSetTest.php::\BadSetTest::testGood' flowId='1']
+
+##teamcity[testFinished name='testGood' duration='1' flowId='1']
+
+##teamcity[testSuiteStarted name='testBad' locationHint='php_qn:///app/BadSetTest.php::\BadSetTest::testBad' flowId='1']
+
+##teamcity[testStarted name='Error' locationHint='php_qn:///app/vendor/phpunit/phpunit/src/Framework/ErrorTestCase.php::\PHPUnit\Framework\ErrorTestCase::Error' flowId='1']
+
+##teamcity[testFailed name='Error' message='The data provider specified for BadSetTest::testBad is invalid.|nRuntimeException: provider broke|n/app/BadSetTest.php:8|n' details=' ' duration='0' flowId='1']
+
+##teamcity[testFinished name='Error' duration='0' flowId='1']
+
+##teamcity[testSuiteFinished name='testBad' flowId='1']
+
+##teamcity[testSuiteFinished name='BadSetTest' flowId='1']
+
+
+Time: 00:00.003, Memory: 6.00 MB
+
+
+ERRORS!
+Tests: 2, Assertions: 1, Errors: 1.

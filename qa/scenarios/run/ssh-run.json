@@ -1,0 +1,42 @@
+{
+  "name": "A configuration runs on another computer over SSH",
+  "feature": "run.ssh",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\"}]}"},
+  "modes": ["headless"],
+  "commands": {
+    "ssh": [
+      {"args": ["-V"], "stderr": "OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026\n"},
+      {"args": ["-G", "build"], "stdout": "user deploy\nhostname build.example.com\nport 22\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["LogLevel=DEBUG1", "StrictHostKeyChecking=yes", "build", "*neruvik-ready*"], "stdout": "neruvik-ready\n", "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n"},
+      {"args": ["LogLevel=INFO", "StrictHostKeyChecking=yes", "build", "*php vendor/bin/phpunit --testdox*"], "stdout": "Tests: 3 on the host\n"}
+    ],
+    "ssh-keygen": [
+      {"args": ["-F", "build.example.com"], "stdout": "# Host build.example.com found: line 1\n"},
+      {"args": ["-F"], "code": 1}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"click": "New run target"},
+    {"click": "Add SSH"},
+    {"expect": {"visible": "Enter the host.", "timeout_ms": 20000}},
+    {"click": "Host"},
+    {"type": "build"},
+    {"click": "Project directory on the host"},
+    {"type": "/srv/neruvik"},
+    {"keys": "Tab"},
+    {"expect": {"visible": "Your known_hosts file has a key of this host.", "timeout_ms": 20000}},
+    {"expect": {"visible": "from the project directory", "timeout_ms": 20000}},
+    {"expect": {"visible": "Files are not copied: the project has to be there already.", "timeout_ms": 20000}},
+    {"click": "Check connection"},
+    {"expect": {"visible": "SSH: ready", "timeout_ms": 20000}},
+    {"click": "PHPUnit (local)"},
+    {"click": "Local"},
+    {"click": "SSH · SSH"},
+    {"expect": {"visible": "ssh build \"cd /srv/neruvik && APP_ENV=… php vendor/bin/phpunit --testdox\"", "timeout_ms": 20000}},
+    {"click": "Run"},
+    {"expect": {"visible": "Tests: 3 on the host", "timeout_ms": 20000}}
+  ]
+}

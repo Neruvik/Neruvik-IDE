@@ -3215,6 +3215,7 @@ dependencies = [
  "percent-encoding",
  "portable-pty",
  "pulldown-cmark",
+ "quick-xml 0.42.0",
  "raw-window-handle",
  "regex",
  "reqwest",
@@ -3258,6 +3259,21 @@ dependencies = [
  "tokio-postgres",
  "tokio-postgres-rustls",
  "webpki-roots",
+]
+
+[[package]]
+name = "neruvik-docker"
+version = "0.1.0"
+dependencies = [
+ "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
+ "neruvik-plugin-sdk",
+ "neruvik-posix-target",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3379,6 +3395,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "neruvik-posix-target"
+version = "0.1.0"
+dependencies = [
+ "neruvik-plugin-sdk",
+]
+
+[[package]]
+name = "neruvik-ssh"
+version = "0.1.0"
+dependencies = [
+ "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
+ "neruvik-plugin-sdk",
+ "neruvik-posix-target",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "neruvik-watch"
 version = "0.1.0"
 dependencies = [
@@ -3390,6 +3428,25 @@ dependencies = [
  "serde",
  "tempfile",
 ]
+
+[[package]]
+name = "neruvik-wsl"
+version = "0.1.0"
+dependencies = [
+ "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
+ "neruvik-plugin-sdk",
+ "neruvik-posix-target",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "neruvik-xtask"
+version = "0.1.0"
 
 [[package]]
 name = "nix"

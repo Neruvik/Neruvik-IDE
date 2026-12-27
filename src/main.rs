@@ -53,12 +53,14 @@ mod images;
 mod inline_agent;
 mod language;
 mod large_file;
+mod leaving;
 mod make;
 mod map;
 mod map_graph;
 mod merge;
 mod native_plugins;
 mod open_problem;
+mod output_links;
 mod panes;
 mod permission;
 mod phpdoc;
@@ -73,6 +75,7 @@ mod qa;
 mod query_files;
 mod recipes;
 mod review;
+mod run_targets;
 mod runs;
 mod runtime;
 mod save;
@@ -162,8 +165,10 @@ struct Workspace {
     claude_settings: bool,
     plugins: Vec<neruvik_framework::Detected>,
     framework_probe: Option<Receiver<Vec<neruvik_framework::Detected>>>,
-    restore_framework_run: Option<String>,
+    /// The configurations of the person, then the detected ones.
     runs: Vec<RunConfig>,
+    /// What the project has to run, also what is hidden or taken over by the person.
+    detected: Vec<RunConfig>,
 }
 
 struct Document {
@@ -287,7 +292,11 @@ enum Closing {
         start: usize,
         revisions: Vec<(PathBuf, u64)>,
     },
-    /// The user chose to close without saving.
+    /// The project is closed, and asks first because programs run.
+    Project(leaving::Way),
+    /// The user chose to close, and what ran is being ended.
+    Ending,
+    /// The window closes.
     Allowed,
 }
 
@@ -377,6 +386,8 @@ struct App {
     task: usize,
     environment: String,
     execution: Execution,
+    /// Programs of the closed window or project that are being ended.
+    leaving: leaving::Leaving,
     command_line: String,
     command_history: execution::History,
     make: Option<Vec<make::Target>>,
@@ -445,6 +456,16 @@ struct App {
     closing: Closing,
     search: search::Panel,
     run_editor: Option<runs::Editor>,
+    /// The configuration that is chosen but not in the list now.
+    wanted_run: Option<runs::Chosen>,
+    detection: runs::follow::Detection,
+    /// Secrets of deleted targets on their way out of the credential store.
+    old_secrets: Vec<Receiver<Result<(), String>>>,
+    /// The plugins that provide run targets.
+    target_plugins: run_targets::plugins::Registry,
+    target_storage: run_targets::Storage,
+    /// The run targets of the project, with the values of this computer.
+    run_targets: Vec<run_targets::Target>,
     shift_tap: Option<Instant>,
     shift_down: bool,
     elastic: elasticsearch::Panel,
@@ -498,6 +519,7 @@ impl App {
         preferences_path: Option<PathBuf>,
     ) -> Self {
         let recent_path = workspace::recent_path();
+        let target_storage = run_targets::Storage::beside(preferences_path.as_deref());
         let preferences = preferences::Preferences::load(preferences_path.as_deref());
         let elastic_host = native_plugins::bundled(
             neruvik_plugin_host::BundledPlugin::elastic(),
@@ -555,6 +577,7 @@ impl App {
             task: 0,
             environment: String::new(),
             execution: Execution::default(),
+            leaving: leaving::Leaving::default(),
             command_line: String::new(),
             command_history: execution::History::default(),
             make: None,
@@ -617,6 +640,12 @@ impl App {
             pane_rects: Vec::new(),
             search: search::Panel::default(),
             run_editor: None,
+            wanted_run: None,
+            detection: runs::follow::Detection::default(),
+            old_secrets: Vec::new(),
+            target_plugins: run_targets::plugins::Registry::default(),
+            target_storage,
+            run_targets: Vec::new(),
             shift_tap: None,
             shift_down: false,
             elastic: elasticsearch::Panel::default(),
@@ -654,67 +683,14 @@ impl App {
             .map_or_default(|workspace| workspace.settings.variables(&self.environment))
     }
 
-    fn run_task(&mut self, ctx: &Context) {
-        self.launch_config(RunTarget::Configured(self.task), ctx);
-    }
-
-    fn launch_config(&mut self, target: RunTarget, ctx: &Context) {
-        if self.execution.active.is_some() {
-            return;
-        }
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        let script;
-        let config = match target {
-            RunTarget::Configured(index) => {
-                let Some(config) = workspace.runs.get(index) else {
-                    return;
-                };
-                config
-            }
-            RunTarget::ActiveFile => {
-                let Some(config) = self
-                    .active
-                    .and_then(|i| self.tabs.get(i))
-                    .filter(|tab| !tab.dirty() && !tab.saving())
-                    .and_then(|tab| runs::script(&tab.relative))
-                else {
-                    return;
-                };
-                script = config;
-                &script
-            }
-        };
-        match runs::launch(workspace.root(), config, &self.variables(), ctx) {
-            Ok(job) => {
-                self.execution.start(Stream::Output, job, &config.name);
-                self.panels.show(Dock::Process(Stream::Output));
-            }
-            Err(error) => self.status = format!("{}: {error}", config.name),
-        }
-    }
-
-    fn run_make(&mut self, target: &str, ctx: &Context) {
-        if self.execution.active.is_some() {
-            return;
-        }
-        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-            return;
-        };
-        let config = RunConfig {
-            name: format!("make {target}"),
-            program: "make".into(),
-            args: runs::quote(target),
-            directory: ".".into(),
-            ..RunConfig::default()
-        };
-        match runs::launch(&root, &config, &self.variables(), ctx) {
-            Ok(job) => {
-                self.execution.start(Stream::Output, job, "");
-                self.panels.show(Dock::Process(Stream::Output));
-            }
-            Err(error) => self.status = format!("make {target}: {error}"),
+    /// What it takes to run programs of the project in its targets.
+    fn launcher(&self, workspace: &Workspace) -> run_targets::Launcher {
+        run_targets::Launcher {
+            root: workspace.root().to_path_buf(),
+            targets: self.run_targets.clone(),
+            plugins: self.target_plugins.plugins(),
+            secrets: self.target_storage.secrets.clone(),
+            typed: run_targets::Typed::new(),
         }
     }
 
@@ -775,8 +751,10 @@ impl App {
         self.poll_http(ctx);
         self.refresh_problems();
         self.poll_database();
-        self.poll_frameworks();
+        self.poll_frameworks(ctx);
+        self.poll_detection(ctx);
         self.poll_runtimes(ctx);
+        self.poll_run_editor(ctx);
         self.poll_reviews(ctx);
         self.poll_indexing(ctx);
         self.poll_tree_job(ctx);
@@ -788,22 +766,7 @@ impl App {
         #[cfg(feature = "marketplace")]
         self.poll_marketplace(ctx);
         self.complete_after_pause(ctx);
-        let running = self.execution.active.is_some();
-        self.execution.poll();
-        self.git.wanted |= running && self.execution.active.is_none();
-        if let Some((stream, result)) = self.execution.finished.take() {
-            match stream {
-                Stream::Output => self.run_finished(&result, ctx),
-                Stream::Terminal => {
-                    self.views.failed_command = self
-                        .command_history
-                        .entries()
-                        .last()
-                        .filter(|_| !result.success())
-                        .cloned();
-                }
-            }
-        }
+        self.poll_programs(ctx);
         self.poll_agent(ctx);
         self.send_queued(ctx);
         self.poll_tasks(ctx);
@@ -961,8 +924,10 @@ impl App {
 
     fn close_requires_confirmation(&self) -> bool {
         self.tabs.iter().any(Document::dirty)
+            || self.runs_dirty()
             || self.single.as_ref().is_some_and(single::File::dirty)
             || self.tasks.running() > 0
+            || !self.going().is_empty()
     }
 }
 
@@ -995,6 +960,9 @@ impl eframe::App for App {
 impl App {
     /// Stop the extension host and the language servers.
     fn shutdown(&mut self) {
+        self.leave_programs();
+        self.leaving.wait();
+        self.target_plugins.stop();
         self.elastic_host.stop();
         self.watch_host.stop();
         self.extensions.stop();
@@ -1006,16 +974,22 @@ impl App {
         self.track_window(ctx);
         if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
-            if self.saving_files() {
+            if self.closing == Closing::Ending {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if self.saving_files() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.status = t!("app.status.saving").into_owned();
                 self.closing = Closing::AfterSave;
             } else if self.close_needs_asking() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.closing = Closing::Asking;
+            } else if self.has_programs() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.end_and_close(ctx);
             }
         }
         self.poll(ctx);
+        self.poll_leaving(ctx);
         if self.closing == Closing::AfterSave && !self.saving_files() {
             if self.close_needs_asking() {
                 self.closing = Closing::Asking;
@@ -1029,6 +1003,7 @@ impl App {
     /// Draw one frame of the whole window.
     fn draw(&mut self, root: &mut Ui) {
         let ctx = &root.ctx().clone();
+        self.ending_window(ctx);
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);
         if self.workspace.is_none() && self.single.is_some() {
@@ -1057,10 +1032,10 @@ impl App {
             self.workbench(root);
         }
         self.covering_panels(ctx, center);
+        self.restart_window(ctx);
         self.dialogs(ctx);
         self.editing_dialogs(ctx);
         self.project_search(ctx);
-        self.run_editor_window(ctx);
         self.shelves_window(ctx);
         self.proposal_window(ctx);
         self.trace_window(ctx);
@@ -1073,6 +1048,7 @@ impl App {
                 tools::Tool::Elasticsearch
                     | tools::Tool::Agent
                     | tools::Tool::Settings
+                    | tools::Tool::Runs
                     | tools::Tool::Compare
                     | tools::Tool::Diff
             )

@@ -1,0 +1,17 @@
+{
+  "name": "A computer without WSL is told apart, also when wsl.exe writes UTF-16",
+  "feature": "run.wsl",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"one\"}], \"run_targets\": [{\"id\": \"one\", \"name\": \"one\", \"plugin\": \"neruvik.wsl\", \"kind\": \"wsl\", \"kind_name\": \"WSL\", \"settings\": {}}]}"},
+  "modes": ["headless"],
+  "system": {"os": "windows", "root": "C:\\Projekty\\Neruvik"},
+  "commands": {
+    "wsl.exe": [
+      {"args": ["--list"], "stdout": "The Windows Subsystem for Linux is not installed. Run wsl.exe --install.\r\n", "code": 1, "utf16": true}
+    ]
+  },
+  "steps": [
+    {"keys": "Shift+F10"},
+    {"expect": {"status_contains": "WSL does not list distributions. Install it with: wsl --install. It said: The Windows Subsystem for Linux is not installed.", "hidden": "› php", "timeout_ms": 20000}}
+  ]
+}

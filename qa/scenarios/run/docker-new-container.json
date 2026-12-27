@@ -1,0 +1,53 @@
+{
+  "name": "A Docker target runs in a new container with the project",
+  "feature": "run.docker",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\"}], \"run_targets\": [{\"id\": \"docker1\", \"name\": \"php-cli\", \"plugin\": \"neruvik.docker\", \"kind\": \"docker\", \"kind_name\": \"Docker\", \"settings\": {\"mode\": \"running\", \"container\": \"neruvik-php-cli-1\", \"directory\": \"/app\"}}]}"
+  },
+  "modes": ["headless"],
+  "commands": {
+    "docker": [
+      {"args": ["context", "ls"], "stdout": [{"Name": "default", "Current": true, "DockerEndpoint": "unix:///var/run/docker.sock"}, {"Name": "build", "Current": false, "DockerEndpoint": "tcp://build.example.com:2376"}]},
+      {"args": ["version"], "stdout": {"Client": {"Version": "29.0.0"}, "Server": {"Version": "29.0.0"}}},
+      {"args": ["ps"], "stdout": [{"Names": "neruvik-php-cli-1"}, {"Names": "neruvik-db-1"}]},
+      {"args": ["inspect", "neruvik-php-cli-1"], "stdout": {"status": "running", "directory": "/srv", "mounts": [{"Type": "bind", "Source": "${PROJECT}", "Destination": "/app"}]}},
+      {"args": ["inspect", "neruvik-db-1"], "stdout": {"status": "exited", "directory": "/srv", "mounts": [{"Type": "bind", "Source": "${PROJECT}", "Destination": "/app"}]}},
+      {"args": ["network", "ls"], "stdout": [{"Name": "bridge"}, {"Name": "neruvik_default"}]},
+      {"args": ["network", "inspect", "neruvik_default"], "stdout": "neruvik_default\n"},
+      {"args": ["exec", "neruvik-php-cli-1", "sh"]},
+      {"args": ["run", "--rm", "--init", "--network", "neruvik_default", "-u", "1000:1000", "-w", "/app", "-e", "APP_ENV", "php:8.4-cli", "php"], "stderr": "docker: no such program\n", "code": 127}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit Configurations…"},
+    {"click": "php-cli (Docker)"},
+    {"expect": {"values": {"Container": "neruvik-php-cli-1"}, "timeout_ms": 20000}},
+    {"click": "New from an image"},
+    {"expect": {"values": {"Remove when it ends": "true", "Directory": "/app", "Network": "Default"}, "hidden": "Container", "timeout_ms": 20000, "visible": "php-cli (Docker · new container)"}},
+    {"expect": {"visible": "mounted by Neruvik", "timeout_ms": 20000}},
+    {"click": "Check connection"},
+    {"expect": {"visible": "Enter an image.", "timeout_ms": 20000}},
+    {"click": "Image"},
+    {"type": "php:8.4-cli"},
+    {"click": "Network"},
+    {"click": "neruvik_default"},
+    {"click": "User"},
+    {"type": "1000:1000"},
+    {"click": "Directory"},
+    {"keys": "Mod+A"},
+    {"type": "app"},
+    {"expect": {"visible": "The directory in the container has to start with /.", "timeout_ms": 20000}},
+    {"keys": "Mod+A"},
+    {"type": "/app"},
+    {"expect": {"hidden": "The directory in the container has to start with /.", "timeout_ms": 20000}},
+    {"click": "Check connection"},
+    {"expect": {"visible": "php-cli: ready", "timeout_ms": 20000}},
+    {"click": "PHPUnit (local)"},
+    {"click": "Local"},
+    {"click": "php-cli · Docker · new container"},
+    {"click": "Run"},
+    {"expect": {"visible": "› Code 127 usually means that php is not in the container.", "timeout_ms": 20000}}
+  ]
+}

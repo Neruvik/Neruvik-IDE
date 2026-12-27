@@ -1,61 +1,94 @@
 //! The fix loop: the agent repairs a failing run configuration, which then runs again.
 
 use super::{
-    Access, App, Context, Dock, Purpose, RichText, RunConfig, Stream, Ui, fix_prompt, fixes, pal,
+    Access, App, Context, Key, Purpose, RichText, RunConfig, RunId, Ui, fix_prompt, fixes, pal,
     runs, specs,
 };
+use crate::execution::Start;
 
 pub const ATTEMPTS: usize = 3;
 
 pub struct FixLoop {
+    pub(crate) key: Key,
     pub config: RunConfig,
+    /// Its last run. The agent gets the output of this one.
+    pub(crate) run: Option<RunId>,
     pub attempt: usize,
+    /// It runs now; otherwise the agent works.
     pub running: bool,
     pub task: Option<specs::TaskRef>,
 }
 
 impl App {
-    pub(super) fn launch_for_fix(&mut self, config: &RunConfig, ctx: &Context) {
-        if self.execution.active.is_some() {
-            self.status = t!("agent.stop_run_first").into_owned();
+    /// Runs a configuration, and lets the agent repair the project while it fails.
+    pub(super) fn run_and_fix(
+        &mut self,
+        key: Key,
+        config: RunConfig,
+        task: Option<specs::TaskRef>,
+        ctx: &Context,
+    ) {
+        if self.refuses_second_fix() {
+            return;
+        }
+        let mut start = Start::new(key.clone(), config.clone());
+        start.fix = Some(FixLoop {
+            key,
+            config,
+            run: None,
+            attempt: 0,
+            running: true,
+            task,
+        });
+        self.start_run(start, ctx);
+    }
+
+    /// One loop goes at a time, as there is one agent.
+    fn refuses_second_fix(&mut self) -> bool {
+        let Some(fix) = self.fix.as_ref().or(self.execution.runs.coming_fix()) else {
+            return false;
+        };
+        self.status = t!("agent.fix.busy", name = fix.config.name).into_owned();
+        true
+    }
+
+    /// Runs again what the agent repaired, in its tab.
+    pub(super) fn run_fixed(&mut self, ctx: &Context) {
+        let (Some(fix), Some(workspace)) = (&mut self.fix, &self.workspace) else {
+            return;
+        };
+        let going = self.execution.runs.going_of(&fix.key, &workspace.runs);
+        if !going.is_empty() && !fix.config.allow_several {
+            // The person started it meanwhile, and that run is not the loop's to end.
+            self.status = t!("agent.fix.runs", name = fix.config.name).into_owned();
             self.fix = None;
             return;
         }
-        let variables = self.variables();
-        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-            return;
-        };
-        match runs::launch(&root, config, &variables, ctx) {
-            Ok(job) => {
-                self.execution.start(Stream::Output, job, &config.name);
-                self.panels.show(Dock::Process(Stream::Output));
-            }
-            Err(error) => {
-                self.status = format!("{}: {error}", config.name);
-                self.fix = None;
-            }
-        }
+        fix.running = true;
+        let mut start = Start::new(fix.key.clone(), fix.config.clone());
+        start.tab = fix.run;
+        // The person may look at another output.
+        start.fix = self.fix.take();
+        self.begin_run(start, false, ctx);
     }
 
-    pub(super) fn start_fix_loop(
-        &mut self,
-        config: &RunConfig,
-        task: Option<specs::TaskRef>,
-        run_first: bool,
-        ctx: &Context,
-    ) {
-        self.views.failed_run = None;
-        self.fix = Some(FixLoop {
-            config: config.clone(),
-            attempt: 0,
-            running: run_first,
-            task,
-        });
-        if run_first {
-            self.launch_for_fix(config, ctx);
-        } else {
-            self.request_fix(ctx);
+    /// Lets the agent repair what a run that has ended shows.
+    pub(crate) fn fix_run(&mut self, id: RunId, ctx: &Context) {
+        if self.refuses_second_fix() {
+            return;
         }
+        let Some(tab) = self.execution.runs.tab(id) else {
+            return;
+        };
+        self.fix = Some(FixLoop {
+            key: tab.what.key.clone(),
+            config: tab.what.config.clone(),
+            run: Some(id),
+            attempt: 0,
+            running: false,
+            task: None,
+        });
+        self.request_fix(ctx);
     }
 
     fn request_fix(&mut self, ctx: &Context) {
@@ -72,30 +105,54 @@ impl App {
         )
         .into_owned();
         let task = fix.task.as_ref().map(|task| task.text.clone());
-        let request = fix_prompt(
-            &fix.config,
-            self.execution.log(Stream::Output),
-            task.as_deref(),
-        );
+        let tab = fix.run.and_then(|run| self.execution.runs.tab(run));
+        let output = tab.map_or("", |tab| tab.console.log());
+        let request = fix_prompt(&fix.config, output, task.as_deref());
         if !self.start_agent(label, request, Access::Edit, Purpose::Fix, ctx) {
             self.fix = None;
         }
     }
 
-    pub(crate) fn run_finished(&mut self, result: &crate::workspace::JobResult, ctx: &Context) {
-        let success = result.success();
-        let Some(fix) = self.fix.as_ref().filter(|fix| fix.running) else {
-            let current = self
-                .workspace
-                .as_ref()
-                .and_then(|workspace| workspace.runs.get(self.task))
-                .map(|config| config.name.clone());
-            self.views.failed_run = current.filter(|_| !success);
+    /// Whether the fix loop works on this run.
+    pub(crate) fn is_being_fixed(&self, id: RunId) -> bool {
+        self.fix.as_ref().is_some_and(|fix| fix.run == Some(id))
+    }
+
+    pub(crate) fn run_finished(
+        &mut self,
+        id: RunId,
+        result: &crate::workspace::JobResult,
+        stopped: bool,
+        ctx: &Context,
+    ) {
+        use crate::workspace::JobResult;
+        let own = self.is_being_fixed(id) && self.fix.as_ref().is_some_and(|fix| fix.running);
+        if let JobResult::NotStarted(message) | JobResult::TargetFailed(message) = result {
+            self.status.clone_from(message);
+        }
+        if !own {
+            return;
+        }
+        if stopped {
+            let name = self.fix.take().map_or_default(|fix| fix.config.name);
+            self.status = t!("agent.fix.stopped", name = name).into_owned();
+            return;
+        }
+        if matches!(
+            result,
+            JobResult::NotStarted(_) | JobResult::TargetFailed(_)
+        ) {
+            // There is nothing in the project for the agent to repair, and a program that may
+            // still run in its target is not started again.
+            self.fix = None;
+            return;
+        }
+        let Some(fix) = &self.fix else {
             return;
         };
         let name = fix.config.name.clone();
         let attempts = fix.attempt;
-        if success {
+        if result.success() {
             let task = self.fix.take().and_then(|fix| fix.task);
             self.status = if attempts == 0 {
                 t!("agent.fix.passes", name = name).into_owned()
@@ -107,45 +164,50 @@ impl App {
             }
         } else if attempts >= ATTEMPTS {
             self.fix = None;
-            self.views.failed_run = Some(name.clone());
             self.status = t!("agent.fix.gave_up", name = name, max = ATTEMPTS).into_owned();
         } else {
             self.request_fix(ctx);
         }
     }
 
-    pub(crate) fn fix_current_run(&mut self, run_first: bool, ctx: &Context) {
-        let Some(config) = self
-            .workspace
-            .as_ref()
-            .and_then(|workspace| workspace.runs.get(self.task).cloned())
-        else {
+    /// Runs and repairs the chosen configuration.
+    pub(crate) fn fix_current_run(&mut self, ctx: &Context) {
+        let workspace = self.workspace.as_ref();
+        let config = workspace.and_then(|workspace| workspace.runs.get(self.task).cloned());
+        let Some(config) = config else {
             self.status = t!("agent.fix.no_config").into_owned();
             return;
         };
-        self.start_fix_loop(&config, None, run_first, ctx);
+        let key = Key::Config(runs::Chosen::of(&config));
+        self.run_and_fix(key, config, None, ctx);
     }
 
+    /// What the agent does or can do about the run whose output is shown.
     pub(crate) fn fix_bar(&mut self, ui: &mut Ui, ctx: &Context) {
+        let Some(tab) = self.execution.runs.shown() else {
+            return;
+        };
+        let (id, name) = (tab.id, tab.title());
+        let free = self.fix.is_none() && self.execution.runs.coming_fix().is_none();
         let mut stop = false;
         let mut start = false;
-        if let Some(fix) = &self.fix {
+        if let Some(fix) = self.fix.as_ref().filter(|fix| fix.run == Some(id)) {
             ui.horizontal(|ui| {
                 ui.spinner();
                 let text = if fix.running {
-                    t!("agent.fix.running", name = fix.config.name).into_owned()
+                    t!("agent.fix.running", name = name).into_owned()
                 } else {
                     t!("agent.fix.fixing", attempt = fix.attempt, max = ATTEMPTS).into_owned()
                 };
                 ui.label(RichText::new(text).color(pal().accent));
                 stop = ui.button(t!("agent.fix.stop")).clicked();
             });
-        } else if let Some(name) = &self.views.failed_run {
+        } else if tab.console.blames_project() {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(t!("agent.fix.run_failed", name = name)).color(pal().amber));
                 start = ui
                     .add_enabled(
-                        self.agent_job.is_none(),
+                        self.agent_job.is_none() && free,
                         egui::Button::new(t!("agent.fix.button")),
                     )
                     .on_hover_text(t!("agent.fix.button.tooltip"))
@@ -153,21 +215,31 @@ impl App {
             });
         }
         if stop {
-            self.fix = None;
-            self.agent_job = None;
-            if let Some(turn) = self
-                .agent_turns
-                .last_mut()
-                .filter(|turn| turn.result.is_none())
-            {
-                turn.result = Some(crate::workspace::JobResult::Failed(
-                    t!("job.stopped_sentence").into_owned(),
-                ));
-            }
-            self.execution.stop();
+            self.stop_fixing();
         }
         if start {
-            self.fix_current_run(false, ctx);
+            self.fix_run(id, ctx);
+        }
+    }
+
+    /// Ends the loop: its run, or the agent when that one works.
+    fn stop_fixing(&mut self) {
+        let Some(fix) = self.fix.take() else {
+            return;
+        };
+        if let Some(run) = fix.run.filter(|_| fix.running) {
+            self.execution.runs.stop_for_good(run);
+            return;
+        }
+        self.agent_job = None;
+        if let Some(turn) = self
+            .agent_turns
+            .last_mut()
+            .filter(|turn| turn.result.is_none())
+        {
+            turn.result = Some(crate::workspace::JobResult::Failed(
+                t!("job.stopped_sentence").into_owned(),
+            ));
         }
     }
 
@@ -225,9 +297,11 @@ mod tests {
             ..RunConfig::default()
         }];
         app.task = 0;
-        app.fix_current_run(true, &ctx);
+        app.fix_current_run(&ctx);
         let deadline = Instant::now() + Duration::from_secs(300);
-        while (app.fix.is_some() || app.agent_job.is_some() || app.execution.active.is_some())
+        while (app.fix.is_some()
+            || app.agent_job.is_some()
+            || app.execution.runs.going().next().is_some())
             && Instant::now() < deadline
         {
             app.poll(&ctx);

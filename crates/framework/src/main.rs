@@ -1,4 +1,4 @@
-use neruvik_framework::{DISCOVER, Detected, Kind, Task, identity};
+use neruvik_framework::{DISCOVER, Detected, Kind, Task, identity, package_manager};
 use neruvik_locales::_rust_i18n_try_translate;
 use neruvik_plugin_sdk::runtime::{self, Plugin, Request, error, result};
 use rust_i18n::_tr as _rust_i18n_t;
@@ -70,22 +70,7 @@ fn discover(root: &Path) -> Vec<Detected> {
 }
 
 fn vercube(directory: &Path, package: &Value) -> Vec<Task> {
-    let manager = ["pnpm", "yarn", "bun", "npm"]
-        .into_iter()
-        .find(|name| {
-            package["packageManager"].as_str().is_some_and(|value| {
-                value
-                    .split_once('@')
-                    .is_some_and(|(manager, _)| manager == *name)
-            })
-        })
-        .unwrap_or_else(|| {
-            if directory.join("pnpm-lock.yaml").is_file() {
-                "pnpm"
-            } else {
-                "npm"
-            }
-        });
+    let manager = package_manager(package["packageManager"].as_str(), directory);
     ["dev", "build", "test"]
         .into_iter()
         .filter(|script| package["scripts"][script].is_string())

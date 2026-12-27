@@ -2,8 +2,8 @@ use super::editor::{editor_selection, view_id};
 use crate::chrome::paint_icon;
 use crate::tool_windows::Panel;
 use crate::{
-    AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stream, Stroke, Ui, agent, byte_at,
-    chrome, language, name, pal, proposal, recipes, usage,
+    AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stroke, Ui, agent, byte_at, chrome,
+    language, name, pal, proposal, recipes, usage,
 };
 
 /// What the Plan mode adds to the request.
@@ -377,8 +377,12 @@ impl App {
     }
 
     fn composer_context_menu(&mut self, ui: &mut Ui, ctx: &Context) {
-        let output = !self.execution.log(Stream::Output).trim().is_empty()
-            && !self.agent_chips.contains(&agent::Chip::Output);
+        let attached = |id| self.agent_chips.iter().any(|chip| chip.is_output_of(id));
+        let tabs = self.execution.runs.tabs().iter();
+        let outputs: Vec<_> = tabs
+            .filter(|tab| !tab.console.log().trim().is_empty() && !attached(tab.id))
+            .map(|tab| (tab.id, tab.title()))
+            .collect();
         ui.add_enabled_ui(self.workspace.is_some(), |ui| {
             ui.menu_button(t!("agent_panel.context"), |ui| {
                 if ui
@@ -406,9 +410,16 @@ impl App {
                         ui.close();
                     }
                 }
-                if output && ui.button(t!("agent_panel.attach_output")).clicked() {
-                    self.agent_chips.push(agent::Chip::Output);
-                    ui.close();
+                for (run, name) in outputs {
+                    let label = t!("agent_panel.attach_output", name = name);
+                    if ui.button(label).clicked() {
+                        self.agent_chips.push(agent::Chip::Output {
+                            run,
+                            name,
+                            kept: None,
+                        });
+                        ui.close();
+                    }
                 }
             });
         });
@@ -573,7 +584,9 @@ impl App {
                 return Err(Box::new(item));
             }
         };
-        let context = agent::context(&self.agent_chips, self.execution.log(Stream::Output));
+        let context = agent::context(&self.agent_chips, |run| {
+            Some(self.execution.runs.tab(run)?.console.log())
+        });
         let engine = self
             .workspace
             .as_ref()
@@ -814,7 +827,7 @@ fn steps(ui: &mut Ui, turn: &AgentTurn) {
 fn context_chip(ui: &mut Ui, chip: &agent::Chip) -> bool {
     let label = match chip {
         agent::Chip::File(path) => name(path),
-        agent::Chip::Output => t!("agent_panel.last_output").into_owned(),
+        agent::Chip::Output { name, .. } => t!("agent_panel.output", name = name).into_owned(),
     };
     let mut remove = false;
     Frame::new()

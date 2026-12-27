@@ -1,0 +1,22 @@
+PHPUnit 11.5.58 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.4.29
+Configuration: /app/phpunit.xml
+
+##teamcity[testCount count='1' flowId='1']
+##teamcity[testSuiteStarted name='BadSetTest' locationHint='php_qn:///app/BadSetTest.php::\BadSetTest' flowId='1']
+##teamcity[testStarted name='testGood' locationHint='php_qn:///app/BadSetTest.php::\BadSetTest::testGood' flowId='1']
+##teamcity[testFinished name='testGood' duration='1' flowId='1']
+##teamcity[testSuiteFinished name='BadSetTest' flowId='1']
+Time: 00:00.003, Memory: 8.00 MB
+
+There was 1 PHPUnit error:
+
+1) BadSetTest::testBad
+The data provider specified for BadSetTest::testBad is invalid
+provider broke
+
+/app/BadSetTest.php:7
+
+ERRORS!
+Tests: 1, Assertions: 1, Errors: 1.
