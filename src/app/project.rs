@@ -137,19 +137,26 @@ fn read_recent_without(path: Option<&Path>, temp_dir: &Path) -> Vec<PathBuf> {
 /// had one.
 type Moved = Option<Result<(), String>>;
 
-/// Reads what a project keeps in its folder.
-fn read_project(path: &Path) -> io::Result<(Project, Settings, Session, Moved)> {
-    let project = Project::open(path)?;
+/// Reads what a project keeps in its folder. Nothing is written: the person may still stay in the
+/// project that is open.
+fn look_at_project(path: &Path) -> io::Result<(PathBuf, Settings, Session)> {
+    let (root, folder) = Project::look(path)?;
+    let settings = workspace::read_json(&folder.join("config.json"))?;
+    let session = workspace::read_json(&folder.join("session.json"))?;
+    Ok((root, settings, session))
+}
+
+/// Prepares the folder of a project that the person opens.
+fn enter_project(root: &Path, settings: &Settings) -> io::Result<(Project, Moved)> {
+    let project = Project::open(root)?;
     let moved = project
         .moved_legacy_folder()
         .then(|| worktree::reattach_moved(project.root()));
     let settings_path = project.root().join(".neruvik/config.json");
-    let settings: Settings = workspace::read_json(&settings_path)?;
     if !settings_path.exists() {
-        workspace::write_json(&settings_path, &settings)?;
+        workspace::write_json(&settings_path, settings)?;
     }
-    let session = workspace::read_json(&project.root().join(".neruvik/session.json"))?;
-    Ok((project, settings, session, moved))
+    Ok((project, moved))
 }
 
 impl App {
@@ -351,8 +358,8 @@ impl App {
             self.status = t!("app.status.tasks_running").into_owned();
             return;
         }
-        let (project, settings, session, moved) = match read_project(path) {
-            Ok(project) => project,
+        let (root, settings, session) = match look_at_project(path) {
+            Ok(found) => found,
             Err(error) => {
                 self.status = t!("app.status.open_failed", error = error).into_owned();
                 return;
@@ -361,6 +368,14 @@ impl App {
         if !sure && self.asks_about_programs(Way::Open(path.to_path_buf())) {
             return;
         }
+        // Before anything is closed: its folder may refuse to be written.
+        let (project, moved) = match enter_project(&root, &settings) {
+            Ok(entered) => entered,
+            Err(error) => {
+                self.status = t!("app.status.open_failed", error = error).into_owned();
+                return;
+            }
+        };
         self.make = None;
         self.http.collection = None;
         self.runtimes.clear();

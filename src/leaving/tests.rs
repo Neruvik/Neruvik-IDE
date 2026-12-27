@@ -98,6 +98,47 @@ fn the_project_is_left_after_a_question_that_names_what_runs() {
 }
 
 #[test]
+fn another_project_is_not_touched_before_the_person_agrees() {
+    use std::fs;
+    let (mut app, ctx, _project) = app(&["Server"]);
+    let names = |root: &std::path::Path| -> Vec<String> {
+        let entries = fs::read_dir(root).unwrap().map(Result::unwrap);
+        let mut names: Vec<_> = entries
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let (new, old) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let config = r#"{"run_configurations":[{"name":"Old","program":"php"}]}"#;
+    fs::create_dir(old.path().join(".kern")).unwrap();
+    fs::write(old.path().join(".kern/config.json"), config).unwrap();
+    for (root, before) in [(new.path(), vec![]), (old.path(), vec![".kern"])] {
+        app.open_project(root, &ctx);
+        assert!(app.closing == Closing::Project(Way::Open(root.into())));
+        app.closing = Closing::No;
+        assert_eq!(names(root), before, "cancelled");
+    }
+    assert_eq!(names(&old.path().join(".kern")), ["config.json"]);
+
+    // What cannot be opened says so before anything is asked, also with its old folder.
+    fs::write(old.path().join(".kern/config.json"), "{").unwrap();
+    app.open_project(old.path(), &ctx);
+    assert!(app.closing == Closing::No && !app.status.is_empty());
+    assert_eq!(
+        (names(old.path()), app.going().len()),
+        (vec![".kern".into()], 1)
+    );
+
+    fs::write(old.path().join(".kern/config.json"), config).unwrap();
+    app.go_way(Way::Open(old.path().into()), &ctx);
+    assert_eq!(names(old.path()), [".neruvik"]);
+    assert_eq!(app.workspace.as_ref().unwrap().runs[0].name, "Old");
+    assert_eq!(app.status, t!("app.status.kern_moved"));
+    app.leaving.wait();
+}
+
+#[test]
 fn unsaved_changes_are_asked_about_before_anything_ends() {
     let (mut app, ctx, project) = app(&["Server"]);
     std::fs::write(project.path().join("a.txt"), "a").unwrap();
