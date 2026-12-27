@@ -94,7 +94,7 @@ enum Click {
 
 impl App {
     pub(super) fn tests_view(&mut self, ui: &mut Ui, ctx: &Context) {
-        if !self.tests.loaded && self.workspace.is_some() {
+        if self.workspace.is_some() {
             self.open_tests(ctx);
         }
         let mut click = self.tests_toolbar(ui);
@@ -306,16 +306,18 @@ impl App {
     fn test_rows(&mut self, ui: &mut Ui) -> Option<Click> {
         let runner = self.tests.runner?;
         let busy = self.tests.busy();
-        let waits = !busy && self.test_place(runner) != Place::Local;
+        let there = self.test_place(runner) != Place::Local;
+        let waits = !busy && (there || !self.tests.entered());
         let tests = &mut self.tests;
         let list = tests.lists.get_mut(&runner);
         if list.as_ref().is_none_or(|list| list.cases.is_empty()) {
             let known = list.as_ref().is_some_and(|list| list.loaded);
             if !busy && list.is_none_or(|list| list.error.is_none()) {
-                let text = if waits && !known {
-                    t!("tests_panel.ask", button = t!("tests_panel.refresh"))
-                } else {
-                    t!("tests_panel.empty")
+                let button = t!("tests_panel.refresh");
+                let text = match (waits && !known, there) {
+                    (true, true) => t!("tests_panel.ask", button = button),
+                    (true, false) => t!("tests_panel.ask_here", button = button),
+                    (false, _) => t!("tests_panel.empty"),
                 };
                 ui.label(RichText::new(text).color(pal().muted));
             }

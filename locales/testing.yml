@@ -143,6 +143,9 @@ tests_panel.said:
 tests_panel.ask:
   en: "Neruvik does not start anything in a run target by itself. Choose “%{button}” to list the tests."
   pl: "Neruvik sam niczego nie uruchamia w miejscu uruchomienia. Wybierz „%{button}”, aby pobrać listę testów."
+tests_panel.ask_here:
+  en: "Listing tests runs code of the project. Choose “%{button}” to list them."
+  pl: "Pobranie listy testów uruchamia kod projektu. Wybierz „%{button}”, aby ją pobrać."
 tests_panel.sets.one:
   en: "%{n} data set"
   pl: "%{n} zestaw danych"

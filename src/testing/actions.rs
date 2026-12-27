@@ -42,10 +42,16 @@ impl App {
         target.map_or(Place::Local, Place::Target)
     }
 
-    /// Look at the project and list its tests, when the panel is opened. A target is not touched
-    /// for that: it could have to be started.
+    /// Look at the project when the panel is shown, and list its tests once the person has opened
+    /// the panel in this project. A target is not touched for that: it could have to be started.
     pub(crate) fn open_tests(&mut self, ctx: &Context) {
-        self.find_runners(false, ctx);
+        if !self.tests.loaded {
+            self.find_runners(false, ctx);
+        } else if std::mem::take(&mut self.tests.due)
+            && let Some(runner) = self.tests.runner
+        {
+            self.show_list(runner, ctx);
+        }
     }
 
     /// List the project's tests.
@@ -112,7 +118,7 @@ impl App {
             self.status = t!("testing.error.no_runner").into_owned();
             return;
         }
-        if asked || self.test_place(runner) == Place::Local {
+        if asked || self.tests.entered() && self.test_place(runner) == Place::Local {
             self.list_tests(runner, ctx);
         }
     }
@@ -403,6 +409,7 @@ impl App {
             text: tab.text.clone(),
         };
         self.panels.show(crate::Dock::Tests);
+        self.tests.entered = true;
         let listing = (self.tests.active.as_ref()).is_some_and(|active| {
             active.runner == runner && active.picks.is_none() && !active.stopping
         });

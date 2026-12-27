@@ -387,6 +387,11 @@ pub struct Explorer {
     pub(crate) error: Option<String>,
     /// The project was looked at.
     pub(crate) loaded: bool,
+    /// The person opened the panel in this project. Listing tests runs code of the project, so a
+    /// panel that was open before the project was does not do it by itself.
+    pub(super) entered: bool,
+    /// The person opened the panel after the project was looked at.
+    pub(super) due: bool,
     pub(super) finding: Option<Finding>,
     pub(super) active: Option<Active>,
     /// To run once their runner has a list, which also tells its version.
@@ -409,6 +414,17 @@ impl Explorer {
 
     pub fn busy(&self) -> bool {
         self.active.is_some() || self.finding.is_some()
+    }
+
+    /// The person opens the panel.
+    pub(crate) fn enter(&mut self) {
+        self.entered = true;
+        self.due = self.loaded;
+    }
+
+    /// Whether the panel may list tests on this computer without being asked to.
+    pub(crate) fn entered(&self) -> bool {
+        self.entered
     }
 
     /// The tests are being ended.
