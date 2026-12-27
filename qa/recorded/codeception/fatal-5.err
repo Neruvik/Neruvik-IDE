@@ -1,0 +1,4 @@
+
+##teamcity[testSuiteStarted name='run' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\FatalTest:testMemory' locationHint='php_qn:///app/tests/Unit/FatalTest.php::\Unit::Tests\Unit\FatalTest:testMemory' flowId='1']

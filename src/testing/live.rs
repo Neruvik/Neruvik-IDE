@@ -161,3 +161,87 @@ fn every_phpunit_runs_exactly_the_chosen_tests() {
         }
     }
 }
+
+/// `NERUVIK_TEST_CODECEPTION` has directories of projects with the tests of
+/// `qa/recorded/codeception/project`, each with another version of Codeception; `NERUVIK_TEST_PHP`
+/// is as above.
+#[test]
+#[ignore = "needs PHP and projects with Codeception, see NERUVIK_TEST_CODECEPTION"]
+fn every_codeception_runs_exactly_the_chosen_tests() {
+    let variable = |name| std::env::var_os(name).expect("the variable is set");
+    crate::workspace::set_tools_dir(Some(variable("NERUVIK_TEST_PHP").into()));
+    for root in std::env::split_paths(&variable("NERUVIK_TEST_CODECEPTION")) {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(&root, &ctx);
+        app.tests.choice = Choice {
+            runner: Some(Runner::Codeception.name().into()),
+            place: Some(Place::Local),
+        };
+        app.discover_tests(&ctx);
+        settle(&mut app, &ctx);
+        let error = |app: &App| app.tests.list().and_then(|list| list.error.clone());
+        assert_eq!(done(&app), Vec::<String>::new(), "{:?}", error(&app));
+        let version = app.tests.list().and_then(|list| list.version);
+        let old = version.is_some_and(|(major, _)| major < 5);
+        app.run_tests(Vec::new(), &ctx);
+        settle(&mut app, &ctx);
+        assert_eq!(error(&app), None, "{root:?}");
+        // Version 4 lists the test of an environment as one that needs it too.
+        assert_eq!(done(&app).len(), 25, "{root:?}");
+        assert_eq!(app.status, "Tests: 5 passed, 11 failed", "{root:?}");
+        let ran = cases(&app).to_vec();
+        let pick = |case: &Case, set: Option<&str>| Pick {
+            id: case.id.clone(),
+            set: set.map(str::to_owned),
+            file: case.file.clone(),
+            suite: false,
+        };
+        // Every test and every data set alone, and then only what failed.
+        let mut choices: Vec<Vec<Pick>> = Vec::new();
+        for case in &ran {
+            if case.sets.is_empty() {
+                choices.push(vec![pick(case, None)]);
+            }
+            choices.extend(
+                case.sets
+                    .iter()
+                    .map(|set| vec![pick(case, Some(&set.label))]),
+            );
+        }
+        choices.push(app.tests.list().expect("a list").failed());
+        for picks in choices {
+            let list = app
+                .tests
+                .lists
+                .get_mut(&Runner::Codeception)
+                .expect("a list");
+            let version = list.version;
+            *list = List::default();
+            list.version = version;
+            app.run_tests(picks.clone(), &ctx);
+            settle(&mut app, &ctx);
+            let mut expected = Vec::new();
+            for pick in &picks {
+                let case = ran.iter().find(|case| case.id == pick.id).expect("listed");
+                let class = pick.id.rsplit_once(':').map_or("", |(class, _)| class);
+                // Version 4 runs all data sets of a test in the style of PHPUnit.
+                let all = old && !class.ends_with("Cest") && !pick.id.contains(".feature:");
+                match &pick.set {
+                    Some(_) if all => {
+                        let sets = case.sets.iter();
+                        expected.extend(sets.map(|set| format!("{} {}", case.id, set.label)));
+                    }
+                    Some(set) => expected.push(format!("{} {set}", case.id)),
+                    None => expected.push(case.id.clone()),
+                }
+            }
+            let mut done = done(&app);
+            expected.sort();
+            expected.dedup();
+            done.sort();
+            assert_eq!(done, expected, "{root:?} {picks:?}: {:?}", error(&app));
+        }
+    }
+}

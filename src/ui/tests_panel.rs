@@ -53,6 +53,8 @@ struct Rows {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
+    /// The suite of this case.
+    Suite(usize),
     /// The group of this case.
     Group(usize),
     /// A case, or one of its data sets.
@@ -64,7 +66,7 @@ enum Row {
 impl Row {
     fn height(&self) -> f32 {
         match self {
-            Self::Group(_) => GROUP,
+            Self::Suite(_) | Self::Group(_) => GROUP,
             Self::Test(..) => TEST,
             Self::Line(..) => LINE,
         }
@@ -81,6 +83,7 @@ enum Click {
     Place(Place),
     Targets,
     Run(Pick),
+    RunSuite(String),
     Open(String),
     Link(Link),
     Fix(Key),
@@ -113,6 +116,13 @@ impl App {
             Click::Place(place) => self.choose_test_place(place, ctx),
             Click::Targets => self.open_run_editor(),
             Click::Run(pick) => self.run_tests(vec![pick], ctx),
+            Click::RunSuite(name) => {
+                let pick = Pick {
+                    suite: true,
+                    ..Pick::whole(name)
+                };
+                self.run_tests(vec![pick], ctx);
+            }
             Click::Open(id) => self.open_test(&id),
             Click::Link(link) => {
                 let runner = self.tests.runner;
@@ -262,21 +272,14 @@ impl App {
         let list = self.tests.list();
         let error = list.and_then(|list| list.error.as_ref());
         if let Some(error) = error.or(self.tests.error.as_ref()) {
-            egui::ScrollArea::vertical()
-                .id_salt("tests-error")
-                .max_height(140.0)
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(error)
-                                .monospace()
-                                .size(11.5)
-                                .color(pal().amber),
-                        )
-                        .selectable(true)
-                        .wrap(),
-                    );
-                });
+            warning_text(ui, "tests-error", error);
+        }
+        // What the list does not have stays said after runs too. In a low panel only its
+        // heading shows at first, so that the tests can be seen.
+        if let Some(note) = list.and_then(|list| list.note.as_ref()) {
+            egui::CollapsingHeader::new(t!("tests_panel.note"))
+                .default_open(ui.available_height() > 300.0)
+                .show(ui, |ui| warning_text(ui, "tests-note", note));
         }
         let said = list.map_or_default(|list| list.said.trim());
         let runner = self.tests.runner?;
@@ -428,8 +431,14 @@ impl Rows {
 /// The rows for the cases in the filter.
 fn rows(cases: &[Case], view: &TestsView) -> Vec<Row> {
     let mut rows = Vec::new();
+    let mut suite = None;
     let mut group = None;
     for (index, case) in visible(cases, &view.filter) {
+        if suite != case.suite() {
+            suite = case.suite();
+            group = None;
+            rows.push(Row::Suite(index));
+        }
         if group != Some(case.group()) {
             group = Some(case.group());
             rows.push(Row::Group(index));
@@ -535,6 +544,7 @@ fn draw(
     (index, busy): (usize, bool),
 ) -> Option<Click> {
     match row {
+        Row::Suite(case) => suite_row(ui, list.cases.get(*case)?.suite()?, busy),
         Row::Group(case) => {
             let text = RichText::new(list.cases.get(*case)?.group());
             ui.label(text.size(11.0).color(pal().muted));
@@ -557,6 +567,35 @@ fn draw(
             None
         }
     }
+}
+
+fn suite_row(ui: &mut Ui, name: &str, busy: bool) -> Option<Click> {
+    ui.spacing_mut().interact_size.y = 18.0;
+    ui.label(RichText::new(name).color(pal().ink).strong());
+    let run = ui.add_enabled(!busy, egui::Button::new("▶").small());
+    let label = t!("tests_panel.run_suite", name = name);
+    run.widget_info(|| WidgetInfo::labeled(Role::Button, !busy, &*label));
+    let clicked = run.on_hover_text(&*label).clicked();
+    clicked.then(|| Click::RunSuite(name.to_owned()))
+}
+
+/// Why something did not work, or is not there. It can be long.
+fn warning_text(ui: &mut Ui, id: &str, text: &str) {
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(140.0)
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(text)
+                        .monospace()
+                        .size(11.5)
+                        .color(pal().amber),
+                )
+                .selectable(true)
+                .wrap(),
+            );
+        });
 }
 
 fn test_row(
@@ -604,6 +643,7 @@ fn test_row(
             id: case.id.clone(),
             set: key.1.clone(),
             file: case.file.clone(),
+            suite: false,
         }));
     }
     if status.is_failure()
@@ -714,6 +754,32 @@ mod tests {
                 line(0..3),
                 line(4..4),
                 line(5..10)
+            ]
+        );
+    }
+
+    #[test]
+    fn suites_stand_above_their_classes() {
+        let of = |suite: &str, class: &str| Case {
+            title: Some(crate::testing::Title {
+                suite: suite.into(),
+                group: class.into(),
+                name: "test".into(),
+            }),
+            ..case(&format!("{suite}::{class}:test"), Status::Unknown)
+        };
+        let cases = [of("Unit", "A"), of("Unit", "B"), of("Web", "B")];
+        assert_eq!(
+            rows(&cases, &TestsView::default()),
+            [
+                Row::Suite(0),
+                Row::Group(0),
+                Row::Test(0, None),
+                Row::Group(1),
+                Row::Test(1, None),
+                Row::Suite(2),
+                Row::Group(2),
+                Row::Test(2, None),
             ]
         );
     }

@@ -1,7 +1,7 @@
 //! The kinds of tests that the explorer knows. Each is a [`Kit`]; adding one means writing its
 //! kit and naming it in [`Runner`].
 
-use super::{Found, cargo, go, phpunit, pytest};
+use super::{Found, cargo, codeception, go, phpunit, pytest};
 use crate::workspace::JobResult;
 use std::path::{Path, PathBuf};
 
@@ -11,10 +11,17 @@ pub enum Runner {
     Go,
     Pytest,
     Phpunit,
+    Codeception,
 }
 
 /// In the order in which one is chosen for a project that has several.
-const RUNNERS: [Runner; 4] = [Runner::Cargo, Runner::Go, Runner::Pytest, Runner::Phpunit];
+const RUNNERS: [Runner; 5] = [
+    Runner::Cargo,
+    Runner::Go,
+    Runner::Pytest,
+    Runner::Phpunit,
+    Runner::Codeception,
+];
 
 impl Runner {
     pub(crate) fn kit(self) -> &'static dyn Kit {
@@ -23,6 +30,7 @@ impl Runner {
             Self::Go => &go::Go,
             Self::Pytest => &pytest::Pytest,
             Self::Phpunit => &phpunit::Phpunit,
+            Self::Codeception => &codeception::Codeception,
         }
     }
 
@@ -38,10 +46,9 @@ impl Runner {
 
     /// The runners for the tests of a file.
     pub(crate) fn of_file(path: &Path) -> impl Iterator<Item = Self> {
-        let extension = path.extension().and_then(|extension| extension.to_str());
         RUNNERS
             .into_iter()
-            .filter(move |runner| extension == Some(runner.kit().extension()))
+            .filter(move |runner| runner.kit().owns(path))
     }
 
     pub fn name(self) -> &'static str {
@@ -88,6 +95,8 @@ pub(crate) struct Pick {
     pub set: Option<String>,
     /// Its file, as the runner sees it.
     pub file: Option<String>,
+    /// The ID is the name of a whole suite.
+    pub suite: bool,
 }
 
 impl Pick {
@@ -124,6 +133,8 @@ pub(crate) struct Ending {
     pub found: Vec<Found>,
     /// What went wrong besides failed tests, for the person.
     pub problem: Option<String>,
+    /// Told by a list: what it does not have. It holds until the next list.
+    pub note: Option<String>,
     /// The end of what it wrote, without its report.
     pub said: String,
     pub version: Option<(u32, u32)>,
@@ -144,6 +155,15 @@ pub(crate) trait Kit: Sync {
     fn detect(&self, root: &Path) -> bool;
     /// Of the files with its tests.
     fn extension(&self) -> &'static str;
+    /// Whether this file can have tests of it.
+    fn owns(&self, path: &Path) -> bool {
+        path.extension()
+            .is_some_and(|found| found == self.extension())
+    }
+    /// Whether what a target made of its command can be shown to a person.
+    fn shows_command(&self) -> bool {
+        true
+    }
     /// Whether it can run in a run target.
     fn travels(&self) -> bool {
         false

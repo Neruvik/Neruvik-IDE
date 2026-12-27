@@ -211,7 +211,9 @@ fn the_choice_is_kept_with_the_session() {
 
 mod in_the_app {
     use super::*;
+    use crate::testing::Title;
     use crate::testing::open::Sought;
+    use crate::testing::runner::Spot;
     use crate::{App, Context};
     use std::fs;
     use std::path::PathBuf;
@@ -394,5 +396,123 @@ mod in_the_app {
             None
         );
         Ok(())
+    }
+
+    /// A case of a runner with suites, told with a path in a target.
+    fn told(id: &str, group: &str, name: &str, file: &str) -> Case {
+        let suite = id.split_once("::").map_or("", |(suite, _)| suite);
+        Case {
+            file: Some(format!("/srv/app/{file}")),
+            title: Some(Title {
+                suite: suite.into(),
+                group: group.into(),
+                name: name.into(),
+            }),
+            ..case(id, Status::Unknown)
+        }
+    }
+
+    #[test]
+    fn a_project_with_two_runners_of_php_gives_each_file_to_one() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::write(temp.path().join("codeception.yml"), "")?;
+        assert_eq!(Runner::detect(temp.path()), [Runner::Codeception]);
+        // Codeception needs PHPUnit, whose program alone does not make its tests.
+        fs::create_dir_all(temp.path().join("vendor/bin"))?;
+        fs::write(temp.path().join("vendor/bin/phpunit"), "")?;
+        assert_eq!(Runner::detect(temp.path()), [Runner::Codeception]);
+        fs::write(temp.path().join("phpunit.xml"), "<phpunit/>")?;
+        let both = [Runner::Phpunit, Runner::Codeception];
+        assert_eq!(Runner::detect(temp.path()), both);
+
+        let plain =
+            "<?php class ATest extends \\PHPUnit\\Framework\\TestCase { function testA() {} }";
+        let own = "<?php class BTest extends \\Codeception\\Test\\Unit { function testB() {} }";
+        let mut explorer =
+            Explorer::with(Runner::Phpunit, vec![case("ATest::testA", Status::Passed)]);
+        explorer.runners = both.to_vec();
+        let of =
+            |explorer: &Explorer, path: &str, text: &str| explorer.runner_of(Path::new(path), text);
+        assert_eq!(
+            of(&explorer, "tests/ACest.php", ""),
+            Some(Runner::Codeception)
+        );
+        assert_eq!(
+            of(&explorer, "tests/a.feature", ""),
+            Some(Runner::Codeception)
+        );
+        assert_eq!(
+            of(&explorer, "tests/BTest.php", own),
+            Some(Runner::Codeception)
+        );
+        assert_eq!(
+            of(&explorer, "tests/ATest.php", plain),
+            Some(Runner::Phpunit)
+        );
+        // The list that has the tests decides, whichever is shown.
+        explorer.runner = Some(Runner::Codeception);
+        assert_eq!(
+            of(&explorer, "tests/ATest.php", plain),
+            Some(Runner::Phpunit)
+        );
+        explorer.runners = vec![Runner::Phpunit];
+        assert_eq!(of(&explorer, "tests/a.feature", ""), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_suite_runs_as_one_and_files_of_one_name_keep_their_marks() {
+        let cases = vec![
+            told(
+                "A::PingCept.php",
+                "Cept",
+                "PingCept",
+                "tests/A/PingCept.php",
+            ),
+            told(
+                "A::Sub/PingCept.php",
+                "Cept: Sub",
+                "PingCept",
+                "tests/A/Sub/PingCept.php",
+            ),
+            told("U::T:testOne", "T", "testOne", "tests/U/TTest.php"),
+        ];
+        let mut explorer = Explorer::with(Runner::Codeception, cases);
+        assert_eq!(
+            explorer.status_of(Path::new("tests/A/PingCept.php"), "PingCept"),
+            Some(Status::Unknown)
+        );
+        let list = explorer
+            .lists
+            .get_mut(&Runner::Codeception)
+            .expect("the list");
+        let spot = |name: &str| Spot {
+            line: 0,
+            name: name.into(),
+            id: None,
+            before: None,
+        };
+        let of = |list: &List, path: &str, name: &str| {
+            list.case_for(Path::new(path), &spot(name))
+                .map(|it| it.id.clone())
+        };
+        assert_eq!(
+            of(list, "tests/A/Sub/PingCept.php", "PingCept").as_deref(),
+            Some("A::Sub/PingCept.php")
+        );
+        assert_eq!(
+            of(list, "tests/A/PingCept.php", "PingCept").as_deref(),
+            Some("A::PingCept.php")
+        );
+        assert_eq!(of(list, "other/PingCept.php", "PingCept"), None);
+        list.start(&[Pick {
+            suite: true,
+            ..Pick::whole("A")
+        }]);
+        assert_eq!(
+            statuses(list),
+            [Status::Running, Status::Running, Status::Unknown]
+        );
+        assert_eq!(list.cases.len(), 3, "a suite is no test");
     }
 }

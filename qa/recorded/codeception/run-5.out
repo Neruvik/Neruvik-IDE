@@ -1,0 +1,147 @@
+Codeception PHP Testing Framework v5.4.0 https://stand-with-ukraine.pp.ua
+
+Tests.Functional Tests (13) --------------------------------
++ PingCept: Ping (0.00s)
+x PingCept:  (0.00s)
++ LoginCest: Try login (0.00s)
+x LoginCest: Try wrong password (0.00s)
++ LoginCest: Try users | "ann",1 (0.00s)
+x LoginCest: Try users | "bob",2 (0.00s)
++ LoginCest: Try roles | "admin" (0.00s)
+x LoginCest: Try roles | "" (0.00s)
+S LoginCest: Try skipped
++ Sums: Adding two numbers (0.00s)
+x Sums: A wrong :: sum / here (0.00s)
++ Sums: Adding more | 1, 1, 2 (0.00s)
+x Sums: Adding more | 2, 2, 5 (0.00s)
+------------------------------------------------------------
+
+Tests.Unit Tests (12) --------------------------------------
++ CalcTest: Adds (0.00s)
+x CalcTest: Broken (0.00s)
+E CalcTest: Throws (0.00s)
+S CalcTest: Skipped (0.00s)
+I CalcTest: Incomplete (0.00s)
+E CalcTest: Warns (0.00s)
++ CalcTest: Sums | #0 (0.00s)
+x CalcTest: Sums | "big "one" #2 @x/y" (0.00s)
++ CalcTest: Sums | "zażółć a^b" (0.00s)
++ PlainTest: Plain (0.00s)
++ PlainTest: Words | "first" (0.00s)
+x PlainTest: Words | "second" (0.00s)
+------------------------------------------------------------
+Time: 00:00.058, Memory: 16.00 MB
+
+There were 2 errors:
+1) CalcTest: Throws
+ Test  tests/Unit/CalcTest.php:testThrows
+                           
+  [RuntimeException] boom  
+                           
+#1  /app/tests/Unit/CalcTest.php:22
+#2  /app/vendor/bin/codecept:119
+#3  Command line code:334
+#4  Command line code:335
+2) CalcTest: Warns
+ Test  tests/Unit/CalcTest.php:testWarns
+                                                        
+  [Warning] careful at /app/tests/Unit/CalcTest.php:37  
+                                                        
+#1  Codeception\Subscriber\ErrorHandler->errorHandler
+#2  /app/tests/Unit/CalcTest.php:37
+#3  /app/vendor/bin/codecept:119
+#4  Command line code:334
+#5  Command line code:335
+
+---------
+
+There were 9 failures:
+1) PingCept: 
+ Test  tests/Functional/Sub/PingCept.php
+ Step  Assert same 1,2,"no pong"
+ Fail  no pong
+Failed asserting that 2 is identical to 1.
+
+Scenario Steps:
+
+ 1. $I->assertSame(1,2,"no pong") at tests/Functional/Sub/PingCept.php:4
+
+2) LoginCest: Try wrong password
+ Test  tests/Functional/LoginCest.php:tryWrongPassword
+ Step  Assert same "in","out"
+ Fail  Failed asserting that two strings are identical.
+- Expected | + Actual
+@@ @@
+-'in'
++'out'
+
+Scenario Steps:
+
+ 1. $I->assertSame("in","out") at tests/Functional/LoginCest.php:21
+
+3) LoginCest: Try users | "bob",2
+ Test  tests/Functional/LoginCest.php:tryUsers
+ Step  Assert same 1,2
+ Fail  Failed asserting that 2 is identical to 1.
+
+Scenario Steps:
+
+ 1. $I->assertSame(1,2) at tests/Functional/LoginCest.php:30
+
+4) LoginCest: Try roles | ""
+ Test  tests/Functional/LoginCest.php:tryRoles
+ Step  Assert not empty ""
+ Fail  Failed asserting that a string is not empty.
+
+Scenario Steps:
+
+ 1. $I->assertNotEmpty("") at tests/Functional/LoginCest.php:36
+
+5) Sums: A wrong :: sum / here
+ Test  tests/Functional/sum.feature:A wrong :: sum / here
+ Step  I have 4 
+ Fail  Failed asserting that 3 matches expected 4.
+
+Scenario Steps:
+
+ 5. $I->assertEquals(4,3) at tests/Support/FunctionalTester.php:34
+
+6) Sums: Adding more | 2, 2, 5
+ Test  tests/Functional/sum.feature:Adding more | 2, 2, 5
+ Step  I have 5 
+ Fail  Failed asserting that 4 matches expected 5.
+
+Scenario Steps:
+
+ 5. $I->assertEquals(5,4) at tests/Support/FunctionalTester.php:34
+
+7) CalcTest: Broken
+ Test  tests/Unit/CalcTest.php:testBroken
+sum is wrong
+Failed asserting that 4 is identical to 5.
+#1  /app/tests/Unit/CalcTest.php:17
+#2  /app/vendor/bin/codecept:119
+#3  Command line code:334
+#4  Command line code:335
+8) CalcTest: Sums | "big "one" #2 @x/y"
+ Test  tests/Unit/CalcTest.php:testSums
+Failed asserting that 9 is identical to 1.
+#1  /app/tests/Unit/CalcTest.php:44
+#2  /app/vendor/bin/codecept:119
+#3  Command line code:334
+#4  Command line code:335
+9) PlainTest: Words | "second"
+ Test  tests/Unit/PlainTest.php:testWords
+Failed asserting that two strings are identical.
+- Expected | + Actual
+@@ @@
+-'a'
++'b'
+#1  /app/tests/Unit/PlainTest.php:17
+#2  /app/vendor/bin/codecept:119
+#3  Command line code:334
+#4  Command line code:335
+
+ERRORS!
+Tests: 25, Assertions: 17, Errors: 2, Failures: 9, Skipped: 2, Incomplete: 1.
+run with `-v` to get more info about skipped or incomplete tests

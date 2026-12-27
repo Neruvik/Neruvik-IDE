@@ -1,7 +1,7 @@
 _version: 2
 testing.error.no_runner:
-  en: "Neruvik detects tests in Rust (Cargo.toml), Python (pytest), Go (go.mod) and PHP (phpunit.xml or vendor/bin/phpunit) projects; it found none here."
-  pl: "Neruvik rozpoznaje testy projektów Rust (Cargo.toml), Python (pytest), Go (go.mod) i PHP (phpunit.xml lub vendor/bin/phpunit); tu żadnego nie znalazł."
+  en: "Neruvik detects tests in Rust (Cargo.toml), Python (pytest), Go (go.mod) and PHP (phpunit.xml, vendor/bin/phpunit or codeception.yml) projects; it found none here."
+  pl: "Neruvik rozpoznaje testy projektów Rust (Cargo.toml), Python (pytest), Go (go.mod) i PHP (phpunit.xml, vendor/bin/phpunit lub codeception.yml); tu żadnego nie znalazł."
 testing.already_running:
   en: "Tests are already running."
   pl: "Testy już działają."
@@ -50,6 +50,45 @@ testing.phpunit.short:
 testing.phpunit.other:
   en: "No test failed, but PHPUnit reported a problem (%{status}):\n%{output}"
   pl: "Żaden test nie zawiódł, ale PHPUnit zgłosił problem (%{status}):\n%{output}"
+testing.codeception.missing:
+  en: "%{program} does not exist where the tests run. Install the packages of the project there with `composer install`. If the project does not have Codeception yet, add it with `composer require --dev codeception/codeception`."
+  pl: "Tam, gdzie działają testy, nie ma pliku %{program}. Zainstaluj tam pakiety projektu poleceniem `composer install`. Jeśli projekt nie ma jeszcze Codeception, dodaj go poleceniem `composer require --dev codeception/codeception`."
+testing.codeception.no_list:
+  en: "Codeception could not list the tests:\n%{output}"
+  pl: "Codeception nie mógł podać testów:\n%{output}"
+testing.codeception.broken:
+  en: "These files could not be loaded, so their tests are not listed:\n%{files}"
+  pl: "Tych plików nie udało się wczytać, więc ich testów nie ma na liście:\n%{files}"
+testing.codeception.unloaded:
+  en: "Codeception does not load these files, so their tests do not run:\n%{files}"
+  pl: "Codeception nie wczytuje tych plików, więc ich testy się nie uruchamiają:\n%{files}"
+testing.codeception.environments:
+  en: "These tests run only in an environment (--env), which the test panel does not choose. Run them with a run configuration:\n%{tests}"
+  pl: "Te testy działają tylko w środowisku (--env), którego panel testów nie wybiera. Uruchom je konfiguracją uruchamiania:\n%{tests}"
+testing.codeception.suites:
+  en: "These suites cannot be run here, because of a comma, colon or asterisk in their names:\n%{suites}"
+  pl: "Tych zestawów nie można tu uruchomić z powodu przecinka, dwukropka lub gwiazdki w nazwie:\n%{suites}"
+testing.codeception.includes:
+  en: "Tests of included configurations are not listed or run here:\n%{directories}"
+  pl: "Testów z dołączonych konfiguracji nie ma na liście i nie są tu uruchamiane:\n%{directories}"
+testing.codeception.old_sets:
+  en: "Codeception 4 cannot run one data set of a PHPUnit-style test alone: all sets of its method run."
+  pl: "Codeception 4 nie potrafi uruchomić jednego zestawu danych testu w stylu PHPUnit: uruchamiają się wszystkie zestawy tej metody."
+testing.codeception.died:
+  en: "PHP ended before all tests had run: %{ran} finished (%{status}). The others have no result.\n%{output}"
+  pl: "PHP zakończył działanie, zanim wykonały się wszystkie testy: ukończono %{ran} (%{status}). Pozostałe nie mają wyniku.\n%{output}"
+testing.codeception.unbuilt:
+  en: "Codeception has not generated the actions of the testers and could not do it, perhaps because the project cannot be written to. Run `%{program} build` there.\n%{output}"
+  pl: "Codeception nie wygenerował akcji testerów i nie mógł tego zrobić, być może dlatego, że nie można zapisywać w projekcie. Uruchom tam `%{program} build`.\n%{output}"
+testing.codeception.other:
+  en: "No test failed, but Codeception reported a problem (%{status}):\n%{output}"
+  pl: "Żaden test nie zawiódł, ale Codeception zgłosił problem (%{status}):\n%{output}"
+tests_panel.note:
+  en: "Not listed or not run"
+  pl: "Poza listą lub nieuruchamiane"
+tests_panel.run_suite:
+  en: "Run suite %{name}"
+  pl: "Uruchom zestaw %{name}"
 tests_panel.run_all:
   en: "Run All"
   pl: "Uruchom wszystkie"

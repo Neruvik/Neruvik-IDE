@@ -1,0 +1,1 @@
+{"require-dev":{"codeception/codeception":"^4.2","codeception/module-asserts":"^1.3","behat/gherkin":"~4.9.0"},"config":{"allow-plugins":true},"autoload-dev":{}}

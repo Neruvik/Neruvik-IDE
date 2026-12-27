@@ -43,6 +43,8 @@ pub(crate) struct Method {
     /// The line of its name, from 0.
     pub line: usize,
     pub test: Test,
+    /// It can be called on an object from outside.
+    pub public: bool,
 }
 
 /// What makes a method a test.
@@ -399,6 +401,7 @@ impl<'t, 's> Reader<'t, 's> {
                         name: name.to_owned(),
                         line: self.lines.of(&self.tokens[at]),
                         test: before.test(name),
+                        public: !before.hidden,
                     });
                 }
                 self.skip_function();

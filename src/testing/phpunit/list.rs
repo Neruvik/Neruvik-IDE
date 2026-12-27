@@ -61,6 +61,7 @@ impl Reader for List {
             .then(|| t!("testing.phpunit.incomplete_list", output = said).into_owned());
         let problem = problem.or_else(|| missing(&self.program, &said, result));
         Ending {
+            note: None,
             version: version(&self.output),
             found,
             problem,

@@ -90,7 +90,8 @@ impl App {
         let tests = &mut self.tests;
         let wanted = tests.wanted.as_ref();
         let of_file = wanted.and_then(|wanted| {
-            let runner = tests.runner_of(&wanted.path)?;
+            let text = wanted.text.as_str();
+            let runner = tests.runner_of(&wanted.path, text)?;
             tests.runners.contains(&runner).then_some(runner)
         });
         let kept = tests.choice.runner.as_deref().and_then(Runner::named);
@@ -266,7 +267,11 @@ impl App {
             let listing = active.picks.is_none();
             let list = self.tests.lists.entry(active.runner).or_default();
             match update {
-                Update::Command(command) => list.command = command,
+                Update::Command(command) => {
+                    if active.runner.kit().shows_command() {
+                        list.command = command;
+                    }
+                }
                 Update::Started => {
                     if let Some(links) = list.links() {
                         links.started();
@@ -322,6 +327,9 @@ impl App {
         };
         let told = elsewhere.is_some();
         list.error = elsewhere.or(ending.problem);
+        if active.picks.is_none() {
+            list.note = ending.note;
+        }
         if let Some(picks) = &active.picks {
             let some = !ending.found.is_empty();
             list.take(ending.found);
@@ -380,7 +388,7 @@ impl App {
         let Some(tab) = self.active.map(|index| &self.tabs[index]) else {
             return;
         };
-        let Some(runner) = self.tests.runner_of(&tab.relative) else {
+        let Some(runner) = self.tests.runner_of(&tab.relative, &tab.text) else {
             return;
         };
         let spots = self.tests.spots(runner, &tab.relative, &tab.text);
@@ -390,6 +398,7 @@ impl App {
         let wanted = Wanted {
             path: tab.relative.clone(),
             spot: spot.clone(),
+            text: tab.text.clone(),
         };
         self.panels.show(crate::Dock::Tests);
         let listing = (self.tests.active.as_ref()).is_some_and(|active| {

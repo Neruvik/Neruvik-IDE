@@ -27,6 +27,7 @@ pub(crate) fn template_name(name: &str) -> String {
 
 pub const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     ("PHPUnit", "php", "vendor/bin/phpunit", "."),
+    ("Codeception", "php", "vendor/bin/codecept run", "."),
     ("Symfony Console", "php", "bin/console", "."),
     ("Cargo", "cargo", "test", "."),
     ("Pytest", "python", "-m pytest", "."),

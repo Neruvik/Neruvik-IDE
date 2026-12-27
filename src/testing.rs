@@ -2,18 +2,21 @@
 //! results in the list and as marks in the editor's gutter.
 //!
 //! [`runner`] has the kinds of tests. Each says how to list and run them and reads the output:
-//! Rust (`cargo test`), Go (`go test`), Python (`pytest`) and PHP (`PHPUnit`). [`session`] runs
+//! Rust (`cargo test`), Go (`go test`), Python (`pytest`) and PHP (`PHPUnit` and Codeception). [`session`] runs
 //! the programs away from the thread that draws, on this computer or in a run target, and
 //! [`explorer`] keeps the lists and [`actions`] does what the person asks for.
 
 mod actions;
 mod cargo;
+mod codeception;
+mod composer;
 mod explorer;
 mod go;
 mod junit;
 #[cfg(test)]
 mod live;
 mod open;
+mod pcre;
 mod php;
 mod phpunit;
 mod pytest;
@@ -101,6 +104,17 @@ pub(crate) struct Found {
     pub output: String,
     /// The file of the test, as the runner sees it.
     pub file: Option<String>,
+    /// How to show it, when its ID does not tell.
+    pub title: Option<Title>,
+}
+
+/// The names under which a test is shown.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Title {
+    pub suite: String,
+    /// The class, or the file of the tests.
+    pub group: String,
+    pub name: String,
 }
 
 impl Found {
@@ -133,17 +147,30 @@ pub struct Case {
     pub sets: Vec<Set>,
     /// Its file, as the runner sees it, when the runner told it.
     pub file: Option<String>,
+    /// Set by a runner that has suites.
+    pub title: Option<Title>,
 }
 
 impl Case {
+    /// The suite that it is in, for a runner that has suites.
+    pub(crate) fn suite(&self) -> Option<&str> {
+        self.title.as_ref().map(|title| title.suite.as_str())
+    }
+
     /// The function's name, the last part of the id.
     pub fn name(&self) -> &str {
-        self.id.rsplit("::").next().unwrap_or(&self.id)
+        match &self.title {
+            Some(title) => &title.name,
+            None => self.id.rsplit("::").next().unwrap_or(&self.id),
+        }
     }
 
     /// The module, file, package or class, the rest of the id.
     pub fn group(&self) -> &str {
-        self.id.rsplit_once("::").map_or("", |(group, _)| group)
+        match &self.title {
+            Some(title) => &title.group,
+            None => self.id.rsplit_once("::").map_or("", |(group, _)| group),
+        }
     }
 }
 

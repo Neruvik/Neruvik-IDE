@@ -121,6 +121,8 @@ pub(crate) struct Reader {
     printed: String,
     /// How many tests the program wanted to run.
     pub count: usize,
+    /// How many suites have ended.
+    pub closed: usize,
     pub finished: usize,
 }
 
@@ -218,6 +220,7 @@ impl Reader {
                 // PHPUnit 11 ends a suite twice when its `setUpBeforeClass` failed.
                 if self.suites.last().is_some_and(|(open, _)| open == name) {
                     self.suites.pop();
+                    self.closed += 1;
                 }
             }
             "testStarted" => {
@@ -229,7 +232,10 @@ impl Reader {
                     text: String::new(),
                 });
             }
-            "testFailed" => self.outcome(name, Status::Failed, &details(message), events),
+            "testFailed" => {
+                let status = told(message).unwrap_or(Status::Failed);
+                self.outcome(name, status, &details(message), events);
+            }
             "testIgnored" => {
                 // PHPUnit 9 has a place for skipped tests too, and does not tell them apart.
                 let status = match message.get("details") {
@@ -238,7 +244,16 @@ impl Reader {
                     }
                     _ => Status::Skipped,
                 };
+                let status = told(message).unwrap_or(status);
                 self.outcome(name, status, &details(message), events);
+            }
+            // What a test left behind, such as a file with a page it saw.
+            "testStdOut" => {
+                if let Some(test) = &mut self.current {
+                    let said = message.get("out").unwrap_or_default();
+                    test.text.push_str("\n\n");
+                    test.text.push_str(said);
+                }
             }
             "testFinished" => {
                 let Some(mut test) = self.current.take() else {
@@ -273,7 +288,7 @@ impl Reader {
     fn outcome(&mut self, name: &str, status: Status, text: &str, events: &mut Vec<Event>) {
         if let Some(test) = &mut self.current {
             // A test can fail and then be risky too.
-            if test.status != Status::Failed {
+            if !test.status.is_failure() {
                 test.status = status;
             }
             if !test.text.is_empty() {
@@ -290,6 +305,19 @@ impl Reader {
             }));
         }
     }
+}
+
+/// What became of a test, when the message says so exactly. `PHPUnit` does not.
+fn told(message: &Message<'_>) -> Option<Status> {
+    Some(match message.get("kind")? {
+        "failure" => Status::Failed,
+        "error" => Status::Errored,
+        "warning" => Status::Warned,
+        "risky" => Status::Risky,
+        "skipped" => Status::Skipped,
+        "incomplete" => Status::Incomplete,
+        _ => return None,
+    })
 }
 
 /// The message with the values that differ and the places.

@@ -1,0 +1,11 @@
+Codeception PHP Testing Framework v5.4.0 https://stand-with-ukraine.pp.ua
+
+Tests.Unit Tests (1) ---------------------------------------
+
+Fatal error: Allowed memory size of 33554432 bytes exhausted (tried to allocate 67112960 bytes) in /app/tests/Unit/FatalTest.php on line 10
+
+
+
+FATAL ERROR. TESTS NOT FINISHED.
+Allowed memory size of 33554432 bytes exhausted (tried to allocate 67112960 bytes) 
+in /app/tests/Unit/FatalTest.php:10

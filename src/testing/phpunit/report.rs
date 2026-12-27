@@ -78,6 +78,7 @@ impl Run {
             status,
             output: text,
             file: Some(place.file).filter(|file| !file.is_empty()),
+            title: None,
         };
         if method.is_empty() {
             // It failed or was skipped before its first test.
@@ -128,6 +129,7 @@ impl Run {
                 status,
                 output,
                 file: Some(entry.file).filter(|file| !file.is_empty()),
+                title: None,
             };
             // A repeated test has several entries.
             let failed = self
@@ -357,6 +359,7 @@ impl Reader for Run {
             None
         };
         Ending {
+            note: None,
             found,
             problem,
             version: self.version,

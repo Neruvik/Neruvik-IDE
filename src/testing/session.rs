@@ -148,6 +148,7 @@ impl Order {
             all.whole &= ending.whole && !cancel.is_set();
             all.found.extend(ending.found);
             problems.extend(ending.problem);
+            all.note = ending.note.or(all.note);
             all.said.push_str(&ending.said);
             all.version = ending.version.or(all.version);
             // Failed tests of one part do not keep the others from running.

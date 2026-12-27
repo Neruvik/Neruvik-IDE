@@ -1,0 +1,132 @@
+
+##teamcity[testSuiteStarted name='run' flowId='1']
+
+##teamcity[testStarted name='PingCept.php' locationHint='php_qn:///app/tests/Functional/PingCept.php::\Functional::PingCept.php' flowId='1']
+
+##teamcity[testFinished name='PingCept.php' flowId='1']
+
+##teamcity[testStarted name='Sub/PingCept.php' locationHint='php_qn:///app/tests/Functional/Sub/PingCept.php::\Functional::Sub/PingCept.php' flowId='1']
+
+##teamcity[testFailed name='Sub/PingCept.php' kind='failure' message='no pong|nFailed asserting that 2 is identical to 1.|n|n/app/tests/Functional/Sub/PingCept.php:4' flowId='1']
+
+##teamcity[testFinished name='Sub/PingCept.php' flowId='1']
+
+##teamcity[testStarted name='Tests\Functional\LoginCest:tryLogin' locationHint='php_qn:///app/tests/Functional/LoginCest.php::\Functional::Tests\Functional\LoginCest:tryLogin' flowId='1']
+
+##teamcity[testFinished name='Tests\Functional\LoginCest:tryLogin' flowId='1']
+
+##teamcity[testStarted name='Tests\Functional\LoginCest:tryWrongPassword' locationHint='php_qn:///app/tests/Functional/LoginCest.php::\Functional::Tests\Functional\LoginCest:tryWrongPassword' flowId='1']
+
+##teamcity[testFailed name='Tests\Functional\LoginCest:tryWrongPassword' kind='failure' message='Failed asserting that two strings are identical.|n--- Expected|n+++ Actual|n@@ @@|n-|'in|'|n+|'out|'|n|n/app/tests/Functional/LoginCest.php:21' flowId='1']
+
+##teamcity[testFinished name='Tests\Functional\LoginCest:tryWrongPassword' flowId='1']
+
+##teamcity[testStarted name='Tests\Functional\LoginCest:tryUsers	#0' locationHint='php_qn:///app/tests/Functional/LoginCest.php::\Functional::Tests\Functional\LoginCest:tryUsers	#0' flowId='1']
+
+##teamcity[testFinished name='Tests\Functional\LoginCest:tryUsers	#0' flowId='1']
+
+##teamcity[testStarted name='Tests\Functional\LoginCest:tryUsers	#1' locationHint='php_qn:///app/tests/Functional/LoginCest.php::\Functional::Tests\Functional\LoginCest:tryUsers	#1' flowId='1']
+
+##teamcity[testFailed name='Tests\Functional\LoginCest:tryUsers	#1' kind='failure' message='Failed asserting that 2 is identical to 1.|n|n/app/tests/Functional/LoginCest.php:30' flowId='1']
+
+##teamcity[testFinished name='Tests\Functional\LoginCest:tryUsers	#1' flowId='1']
+
+##teamcity[testStarted name='Tests\Functional\LoginCest:tryRoles	#0' locationHint='php_qn:///app/tests/Functional/LoginCest.php::\Functional::Tests\Functional\LoginCest:tryRoles	#0' flowId='1']
+
+##teamcity[testFinished name='Tests\Functional\LoginCest:tryRoles	#0' flowId='1']
+
+##teamcity[testStarted name='Tests\Functional\LoginCest:tryRoles	#1' locationHint='php_qn:///app/tests/Functional/LoginCest.php::\Functional::Tests\Functional\LoginCest:tryRoles	#1' flowId='1']
+
+##teamcity[testFailed name='Tests\Functional\LoginCest:tryRoles	#1' kind='failure' message='Failed asserting that a string is not empty.|n|n/app/tests/Functional/LoginCest.php:36' flowId='1']
+
+##teamcity[testFinished name='Tests\Functional\LoginCest:tryRoles	#1' flowId='1']
+
+##teamcity[testStarted name='Tests\Functional\LoginCest:trySkipped' locationHint='php_qn:///app/tests/Functional/LoginCest.php::\Functional::Tests\Functional\LoginCest:trySkipped' flowId='1']
+
+##teamcity[testIgnored name='Tests\Functional\LoginCest:trySkipped' kind='skipped' message='' flowId='1']
+
+##teamcity[testFinished name='Tests\Functional\LoginCest:trySkipped' flowId='1']
+
+##teamcity[testStarted name='sum.feature:Adding two numbers' locationHint='php_qn:///app/tests/Functional/sum.feature::\Functional::sum.feature:Adding two numbers' flowId='1']
+
+##teamcity[testFinished name='sum.feature:Adding two numbers' flowId='1']
+
+##teamcity[testStarted name='sum.feature:A wrong :: sum / here' locationHint='php_qn:///app/tests/Functional/sum.feature::\Functional::sum.feature:A wrong :: sum / here' flowId='1']
+
+##teamcity[testFailed name='sum.feature:A wrong :: sum / here' kind='failure' message='Failed asserting that 3 matches expected 4.|n|n|n/app/tests/Support/FunctionalTester.php:34' flowId='1']
+
+##teamcity[testFinished name='sum.feature:A wrong :: sum / here' flowId='1']
+
+##teamcity[testStarted name='sum.feature:Adding more	|| 1, 1, 2' locationHint='php_qn:///app/tests/Functional/sum.feature::\Functional::sum.feature:Adding more	|| 1, 1, 2' flowId='1']
+
+##teamcity[testFinished name='sum.feature:Adding more	|| 1, 1, 2' flowId='1']
+
+##teamcity[testStarted name='sum.feature:Adding more	|| 2, 2, 5' locationHint='php_qn:///app/tests/Functional/sum.feature::\Functional::sum.feature:Adding more	|| 2, 2, 5' flowId='1']
+
+##teamcity[testFailed name='sum.feature:Adding more	|| 2, 2, 5' kind='failure' message='Failed asserting that 4 matches expected 5.|n|n|n/app/tests/Support/FunctionalTester.php:34' flowId='1']
+
+##teamcity[testFinished name='sum.feature:Adding more	|| 2, 2, 5' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\CalcTest:testAdds' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\Unit::Tests\Unit\CalcTest:testAdds' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\CalcTest:testAdds' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\CalcTest:testBroken' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\Unit::Tests\Unit\CalcTest:testBroken' flowId='1']
+
+##teamcity[testFailed name='Tests\Unit\CalcTest:testBroken' kind='failure' message='sum is wrong|nFailed asserting that 4 is identical to 5.|n|n/app/tests/Unit/CalcTest.php:17' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\CalcTest:testBroken' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\CalcTest:testThrows' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\Unit::Tests\Unit\CalcTest:testThrows' flowId='1']
+
+##teamcity[testFailed name='Tests\Unit\CalcTest:testThrows' kind='error' message='RuntimeException: boom|n|n/app/tests/Unit/CalcTest.php:22' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\CalcTest:testThrows' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\CalcTest:testSkipped' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\Unit::Tests\Unit\CalcTest:testSkipped' flowId='1']
+
+##teamcity[testIgnored name='Tests\Unit\CalcTest:testSkipped' kind='skipped' message='not now' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\CalcTest:testSkipped' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\CalcTest:testIncomplete' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\Unit::Tests\Unit\CalcTest:testIncomplete' flowId='1']
+
+##teamcity[testIgnored name='Tests\Unit\CalcTest:testIncomplete' kind='incomplete' message='later' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\CalcTest:testIncomplete' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\CalcTest:testWarns' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\Unit::Tests\Unit\CalcTest:testWarns' flowId='1']
+
+##teamcity[testFailed name='Tests\Unit\CalcTest:testWarns' kind='error' message='PHPUnit\Framework\Error\Warning: careful|n|n/app/tests/Unit/CalcTest.php:37' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\CalcTest:testWarns' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\CalcTest:testSums	#0' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\Unit::Tests\Unit\CalcTest:testSums	#0' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\CalcTest:testSums	#0' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\CalcTest:testSums	"big "one" #2 @x/y"' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\Unit::Tests\Unit\CalcTest:testSums	"big "one" #2 @x/y"' flowId='1']
+
+##teamcity[testFailed name='Tests\Unit\CalcTest:testSums	"big "one" #2 @x/y"' kind='failure' message='Failed asserting that 9 is identical to 1.|n|n/app/tests/Unit/CalcTest.php:44' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\CalcTest:testSums	"big "one" #2 @x/y"' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\CalcTest:testSums	"zażółć a^b"' locationHint='php_qn:///app/tests/Unit/CalcTest.php::\Unit::Tests\Unit\CalcTest:testSums	"zażółć a^b"' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\CalcTest:testSums	"zażółć a^b"' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\PlainTest:testPlain' locationHint='php_qn:///app/tests/Unit/PlainTest.php::\Unit::Tests\Unit\PlainTest:testPlain' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\PlainTest:testPlain' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\PlainTest:testWords	"first"' locationHint='php_qn:///app/tests/Unit/PlainTest.php::\Unit::Tests\Unit\PlainTest:testWords	"first"' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\PlainTest:testWords	"first"' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\PlainTest:testWords	"second"' locationHint='php_qn:///app/tests/Unit/PlainTest.php::\Unit::Tests\Unit\PlainTest:testWords	"second"' flowId='1']
+
+##teamcity[testFailed name='Tests\Unit\PlainTest:testWords	"second"' kind='failure' message='Failed asserting that two strings are identical.|n--- Expected|n+++ Actual|n@@ @@|n-|'a|'|n+|'b|'|n|n/app/tests/Unit/PlainTest.php:17' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\PlainTest:testWords	"second"' flowId='1']
+
+##teamcity[testSuiteFinished name='run' flowId='1']

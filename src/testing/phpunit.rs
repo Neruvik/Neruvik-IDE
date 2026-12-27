@@ -12,10 +12,10 @@ mod filter;
 mod list;
 mod report;
 
-use super::php;
 use super::runner::{Call, Kit, Pick, Project, Reader, Spot};
+use super::{codeception, composer, php};
 use crate::workspace::JobResult;
-use std::path::{Component, Path};
+use std::path::Path;
 
 pub(crate) struct Phpunit;
 
@@ -39,29 +39,8 @@ const EVENTS: [&str; 2] = ["--log-events-text", "php://stderr"];
 /// The last version that lets a doc comment make a test.
 const LAST_ANNOTATED: u32 = 11;
 
-/// Where Composer puts the programs of packages, relative to the project.
-fn programs(root: &Path) -> String {
-    let settings: serde_json::Value =
-        crate::workspace::read_json(&root.join("composer.json")).unwrap_or_default();
-    let setting = |name: &str| settings["config"][name].as_str().map(str::to_owned);
-    let directory = setting("bin-dir").map_or_else(
-        || setting("vendor-dir").map(|vendor| format!("{}/bin", vendor.trim_end_matches('/'))),
-        |bin| {
-            let vendor = setting("vendor-dir").unwrap_or_else(|| "vendor".into());
-            Some(bin.replace("{$vendor-dir}", &vendor))
-        },
-    );
-    // The project is not trusted: nothing here may look like an option or lead out.
-    directory
-        .filter(|directory| {
-            let mut parts = Path::new(directory).components();
-            !directory.starts_with('-') && parts.all(|part| matches!(part, Component::Normal(_)))
-        })
-        .unwrap_or_else(|| "vendor/bin".into())
-}
-
 pub(super) fn program(root: &Path) -> String {
-    format!("{}/phpunit", programs(root).trim_end_matches('/'))
+    format!("{}/phpunit", composer::bin(root))
 }
 
 /// The program with what it needs to find the tests.
@@ -156,7 +135,8 @@ impl Kit for Phpunit {
 
     fn detect(&self, root: &Path) -> bool {
         let settings = SETTINGS.iter().any(|file| root.join(file).is_file());
-        settings || root.join(program(root)).is_file()
+        // Codeception needs PHPUnit, so its program alone says nothing there.
+        settings || root.join(program(root)).is_file() && !codeception::configured(root)
     }
 
     fn extension(&self) -> &'static str {

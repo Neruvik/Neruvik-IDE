@@ -1,10 +1,7 @@
 //! The regular expressions for `--filter` that choose exactly these tests.
 
+use crate::testing::pcre::{LONGEST, escape};
 use crate::testing::runner::Pick;
-
-/// How long one filter may be. Windows takes about 32 KB for a whole command line and Linux 128 KB
-/// for one argument, a program in a target adds to it, and PCRE compiles 64 KB at most.
-const LONGEST: usize = 12_000;
 
 /// One or more filters that together choose these tests.
 ///
@@ -55,25 +52,6 @@ fn name(method: &str, set: Option<&str>) -> String {
         // A method runs with all its data sets.
         _ => format!("{method}(?: .*)?"),
     }
-}
-
-/// The text as an expression that finds only itself.
-fn escape(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len() * 2);
-    for c in text.chars() {
-        match c {
-            // Not left to the quoting of command lines.
-            '"' | '\0'..='\x1f' | '\x7f' => escaped.push_str(&format!("\\x{:02x}", c as u32)),
-            c if c.is_ascii_alphanumeric() || !c.is_ascii() || matches!(c, '_' | ' ' | ':') => {
-                escaped.push(c);
-            }
-            c => {
-                escaped.push('\\');
-                escaped.push(c);
-            }
-        }
-    }
-    escaped
 }
 
 #[cfg(test)]

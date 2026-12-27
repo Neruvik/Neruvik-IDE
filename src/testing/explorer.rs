@@ -12,6 +12,20 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
+/// What tells one group of tests from the others.
+fn key(case: &Case) -> (Option<String>, String) {
+    (case.suite().map(str::to_owned), case.group().to_owned())
+}
+
+/// Whether a file that a runner told, perhaps in a target, is this file of the project.
+fn is_file_of(told: &str, path: &Path) -> bool {
+    let told = Path::new(told);
+    let mut told = told.components().rev().map(std::path::Component::as_os_str);
+    path.components()
+        .rev()
+        .all(|part| told.next() == Some(part.as_os_str()))
+}
+
 /// Files whose tests are remembered for the gutter.
 const MOST_FILES: usize = 8;
 
@@ -39,6 +53,8 @@ pub(crate) struct List {
     pub cases: Vec<Case>,
     index: HashMap<String, usize>,
     pub error: Option<String>,
+    /// What the last list does not have, such as tests that need an environment.
+    pub note: Option<String>,
     /// What the runner wrote besides its report.
     pub said: String,
     /// It was asked for.
@@ -89,9 +105,17 @@ impl List {
             .map(|case| (case.id.clone(), case))
             .collect();
         self.index.clear();
-        for Found { id, set, file, .. } in found {
+        for Found {
+            id,
+            set,
+            file,
+            title,
+            ..
+        } in found
+        {
             let index = self.place(&id);
             let case = &mut self.cases[index];
+            case.title = title;
             let known = before.get_mut(&id);
             if case.file.is_none() {
                 case.file = file;
@@ -112,14 +136,21 @@ impl List {
                 case.output = std::mem::take(&mut known.output);
             }
         }
-        // Tests of one class stay together, in the order of the runner.
+        // Tests of one suite, and of one class in it, stay together in the order of the runner.
+        let mut suites = HashMap::new();
         let mut groups = HashMap::new();
         for case in &self.cases {
+            let next = suites.len();
+            suites
+                .entry(case.suite().map(str::to_owned))
+                .or_insert(next);
             let next = groups.len();
-            groups.entry(case.group().to_owned()).or_insert(next);
+            groups.entry(key(case)).or_insert(next);
         }
-        self.cases
-            .sort_by_key(|case| groups.get(case.group()).copied());
+        self.cases.sort_by_cached_key(|case| {
+            let suite = suites.get(&case.suite().map(str::to_owned)).copied();
+            (suite, groups.get(&key(case)).copied())
+        });
         self.number();
     }
 
@@ -146,6 +177,14 @@ impl List {
             }
         }
         for pick in picks {
+            if pick.suite {
+                let of_suite = |case: &&mut Case| case.suite() == Some(&pick.id);
+                self.cases
+                    .iter_mut()
+                    .filter(of_suite)
+                    .for_each(|case| case.start(None));
+                continue;
+            }
             let index = self.place(&pick.id);
             self.cases[index].start(pick.set.as_deref());
         }
@@ -161,6 +200,7 @@ impl List {
             let index = self.place(&found.id);
             let case = &mut self.cases[index];
             case.file = found.file.or_else(|| case.file.take());
+            case.title = found.title.or_else(|| case.title.take());
             let Some(label) = found.set else {
                 case.status = found.status;
                 case.output = found.output;
@@ -230,6 +270,13 @@ impl List {
         if let Some(id) = &spot.id {
             return self.case(id);
         }
+        // A runner with suites is asked about a file it told: names repeat among its files.
+        if self.cases.iter().any(|case| case.title.is_some()) {
+            return self.cases.iter().find(|case| {
+                let file = case.file.as_deref();
+                case.name() == spot.name && file.is_some_and(|file| is_file_of(file, path))
+            });
+        }
         let stem = path
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -251,6 +298,7 @@ impl List {
                     id: case.id.clone(),
                     set: set.map(|set| set.label.clone()),
                     file: case.file.clone(),
+                    suite: false,
                 };
                 let sets = case.sets.iter().filter(|set| set.status.is_failure());
                 let sets: Vec<_> = sets.map(|set| pick(Some(set))).collect();
@@ -295,6 +343,8 @@ impl Case {
 pub(super) struct Wanted {
     pub(super) path: PathBuf,
     pub(super) spot: Spot,
+    /// Its text, which can say whose test it is.
+    pub(super) text: String,
 }
 
 /// What is being listed or run. It keeps its runner when the person chooses another one.
@@ -319,6 +369,8 @@ struct Marked {
     path: PathBuf,
     text: String,
     spots: Arc<[Spot]>,
+    /// The text alone says that Codeception runs it.
+    own: bool,
 }
 
 /// The explorer's state.
@@ -373,35 +425,58 @@ impl Explorer {
         self.lists.get(&self.runner?)
     }
 
-    /// The runner for a file: the one that is shown, if it can be.
-    pub(super) fn runner_of(&self, path: &Path) -> Option<Runner> {
-        let fits: Vec<_> = Runner::of_file(path).collect();
+    /// The runner for a file. When `PHPUnit` and Codeception both can have it, the file says
+    /// whose it is, and otherwise the list that has its tests; else the one that is shown.
+    pub(super) fn runner_of(&self, path: &Path, text: &str) -> Option<Runner> {
+        let fits: Vec<_> = Runner::of_file(path)
+            .filter(|runner| self.runners.is_empty() || self.runners.contains(runner))
+            .collect();
         let shown = self.runner.filter(|runner| fits.contains(runner));
-        shown.or_else(|| {
-            let mut here = fits.iter().filter(|runner| self.runners.contains(runner));
-            here.next().or(fits.first()).copied()
-        })
+        if fits.contains(&Runner::Phpunit) && fits.contains(&Runner::Codeception) {
+            if self.marked(Runner::Codeception, path, text).1 {
+                return Some(Runner::Codeception);
+            }
+            let has = |runner: &Runner| {
+                let list = self.lists.get(runner);
+                let spots = self.spots(*runner, path, text);
+                list.is_some_and(|list| {
+                    spots.iter().any(|spot| list.case_for(path, spot).is_some())
+                })
+            };
+            let both = [shown, Some(Runner::Codeception), Some(Runner::Phpunit)];
+            if let Some(runner) = both.into_iter().flatten().find(|runner| has(runner)) {
+                return Some(runner);
+            }
+        }
+        shown.or_else(|| fits.first().copied())
     }
 
     /// The tests in the text of a file.
     pub(super) fn spots(&self, runner: Runner, path: &Path, text: &str) -> Arc<[Spot]> {
+        self.marked(runner, path, text).0
+    }
+
+    /// What is known about a file, read again only when its text changes.
+    fn marked(&self, runner: Runner, path: &Path, text: &str) -> (Arc<[Spot]>, bool) {
         let mut marked = self.marked.borrow_mut();
         let known = marked
             .iter()
             .position(|known| known.runner == runner && known.path == path && known.text == text);
         if let Some(known) = known {
-            return Arc::clone(&marked[known].spots);
+            return (Arc::clone(&marked[known].spots), marked[known].own);
         }
-        marked.retain(|known| known.path != path);
+        marked.retain(|known| known.path != path || known.runner != runner);
         marked.truncate(MOST_FILES - 1);
         let spots: Arc<[Spot]> = runner.kit().spots(path, text).into();
+        let own = runner == Runner::Codeception && super::codeception::owns_text(path, text);
         marked.push_front(Marked {
             runner,
             path: path.to_path_buf(),
             text: text.to_owned(),
             spots: Arc::clone(&spots),
+            own,
         });
-        spots
+        (spots, own)
     }
 
     /// Ends the tests before the window closes.
@@ -418,7 +493,7 @@ impl Explorer {
 
 /// The play, pass and fail marks of a file's test functions.
 pub fn gutter_marks(app: &App, tab: &crate::Document) -> Vec<Mark> {
-    let Some(runner) = app.tests.runner_of(&tab.relative) else {
+    let Some(runner) = app.tests.runner_of(&tab.relative, &tab.text) else {
         return Vec::new();
     };
     let list = app.tests.lists.get(&runner);
@@ -494,7 +569,7 @@ impl Explorer {
             id: None,
             before: None,
         };
-        let list = self.lists.get(&self.runner_of(path)?)?;
+        let list = self.lists.get(&self.runner_of(path, "")?)?;
         list.case_for(path, &spot).map(|case| case.status)
     }
 
