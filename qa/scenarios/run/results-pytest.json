@@ -1,0 +1,54 @@
+{
+  "name": "A pytest configuration has the cases of a parametrized test below it",
+  "feature": "run.test-results",
+  "fixture": "unicode",
+  "files": {
+    "tests/test_calc.py": "import pytest\n\ndef test_add():\n    pass\n\n\n@pytest.mark.parametrize(\"x\", [\"a\", \"b\"])\ndef test_sum(x):\n    assert x == \"a\"\n",
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"Python tests\", \"program\": \"pytest\", \"args\": \"tests\"}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "commands": {
+    "pytest": [
+      {
+        "args": [
+          "tests"
+        ],
+        "stdout": "============================= test session starts ==============================\ncollecting ... collected 3 items\n\ntests/test_calc.py::test_add PASSED                                      [ 33%]\ntests/test_calc.py::test_sum[a] PASSED                                   [ 66%]\ntests/test_calc.py::test_sum[b] FAILED                                   [100%]\n\n=================================== FAILURES ===================================\n__________________________________ test_sum[b] __________________________________\n\n    def test_sum(x):\n>       assert x == \"a\"\nE       AssertionError: assert 'b' == 'a'\n\ntests/test_calc.py:9: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_calc.py::test_sum[b] - AssertionError: assert 'b' == 'a'\n========================= 1 failed, 2 passed in 0.02s ==========================\n",
+        "code": 1
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "Python tests"
+    },
+    {
+      "click": "Run Python tests once"
+    },
+    {
+      "expect": {
+        "visible": "b: failed",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "test_add: passed"
+      }
+    },
+    {
+      "click": "Open tests/test_calc.py, line 9"
+    },
+    {
+      "expect": {
+        "active": "tests/test_calc.py",
+        "cursor": [
+          9,
+          1
+        ]
+      }
+    }
+  ]
+}

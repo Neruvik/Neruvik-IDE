@@ -222,6 +222,39 @@ impl App {
         }
     }
 
+    /// Says why a run of tests has no results, with the button for the agent.
+    pub(crate) fn no_results_bar(&mut self, ui: &mut Ui, text: &str, ctx: &Context) {
+        let Some(id) = self.execution.runs.shown().map(|tab| tab.id) else {
+            return;
+        };
+        // The loop has a bar of its own.
+        if self.is_being_fixed(id) {
+            self.fix_bar(ui, ctx);
+            return;
+        }
+        let free = self.agent_job.is_none()
+            && self.fix.is_none()
+            && self.execution.runs.coming_fix().is_none();
+        let mut start = false;
+        let size = egui::vec2(ui.available_width(), 32.0);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(size, layout, |ui| {
+            let button = crate::ui::agent_button(ui, &t!("agent.fix.button"), free);
+            start = button
+                .on_hover_text(t!("agent.fix.button.tooltip"))
+                .clicked();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let label = egui::Label::new(RichText::new(text).color(pal().ink));
+                crate::ui::error_mark(ui);
+                ui.add(label.truncate()).on_hover_text(text);
+            });
+        });
+        ui.add_space(4.0);
+        if start {
+            self.fix_run(id, ctx);
+        }
+    }
+
     /// Ends the loop: its run, or the agent when that one works.
     fn stop_fixing(&mut self) {
         let Some(fix) = self.fix.take() else {

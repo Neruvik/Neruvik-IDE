@@ -1,0 +1,53 @@
+{
+  "name": "A go test configuration has subtests below their test and the usual text in the console",
+  "feature": "run.test-results",
+  "fixture": "unicode",
+  "files": {
+    "go.mod": "module example.com/calc\n",
+    "calc_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tt.Run(\"big\", func(t *testing.T) {\n\t\tt.Error(\"got 9\")\n\t})\n}\n\nfunc TestSub(t *testing.T) {}\n",
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"Go tests\", \"program\": \"go\", \"args\": \"test ./...\"}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "commands": {
+    "go": [
+      {
+        "args": [
+          "test",
+          "-json",
+          "./..."
+        ],
+        "stdout": "{\"Action\": \"start\", \"Package\": \"example.com/calc\"}\n{\"Action\": \"run\", \"Package\": \"example.com/calc\", \"Test\": \"TestAdd\"}\n{\"Action\": \"output\", \"Package\": \"example.com/calc\", \"Test\": \"TestAdd\", \"Output\": \"=== RUN   TestAdd\\n\"}\n{\"Action\": \"run\", \"Package\": \"example.com/calc\", \"Test\": \"TestAdd/big\"}\n{\"Action\": \"output\", \"Package\": \"example.com/calc\", \"Test\": \"TestAdd/big\", \"Output\": \"=== RUN   TestAdd/big\\n\"}\n{\"Action\": \"output\", \"Package\": \"example.com/calc\", \"Test\": \"TestAdd/big\", \"Output\": \"    calc_test.go:7: got 9\\n\"}\n{\"Action\": \"output\", \"Package\": \"example.com/calc\", \"Test\": \"TestAdd\", \"Output\": \"--- FAIL: TestAdd (0.02s)\\n\"}\n{\"Action\": \"output\", \"Package\": \"example.com/calc\", \"Test\": \"TestAdd/big\", \"Output\": \"    --- FAIL: TestAdd/big (0.02s)\\n\"}\n{\"Action\": \"fail\", \"Package\": \"example.com/calc\", \"Test\": \"TestAdd/big\", \"Elapsed\": 0.02}\n{\"Action\": \"fail\", \"Package\": \"example.com/calc\", \"Test\": \"TestAdd\", \"Elapsed\": 0.02}\n{\"Action\": \"run\", \"Package\": \"example.com/calc\", \"Test\": \"TestSub\"}\n{\"Action\": \"output\", \"Package\": \"example.com/calc\", \"Test\": \"TestSub\", \"Output\": \"=== RUN   TestSub\\n\"}\n{\"Action\": \"output\", \"Package\": \"example.com/calc\", \"Test\": \"TestSub\", \"Output\": \"--- PASS: TestSub (0.00s)\\n\"}\n{\"Action\": \"pass\", \"Package\": \"example.com/calc\", \"Test\": \"TestSub\", \"Elapsed\": 0}\n{\"Action\": \"output\", \"Package\": \"example.com/calc\", \"Output\": \"FAIL\\n\"}\n{\"Action\": \"output\", \"Package\": \"example.com/calc\", \"Output\": \"FAIL\\texample.com/calc\\t0.021s\\n\"}\n{\"Action\": \"fail\", \"Package\": \"example.com/calc\", \"Elapsed\": 0.021}\n",
+        "code": 1
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "Go tests"
+    },
+    {
+      "click": "Run Go tests once"
+    },
+    {
+      "expect": {
+        "visible": "big: failed",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "TestSub: passed"
+      }
+    },
+    {
+      "click": "Console page"
+    },
+    {
+      "expect": {
+        "visible": "--- FAIL: TestAdd (0.02s)"
+      }
+    }
+  ]
+}

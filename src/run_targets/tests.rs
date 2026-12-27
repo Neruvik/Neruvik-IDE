@@ -58,7 +58,7 @@ impl Project {
 
     fn launch(&self, config: &RunConfig) -> Result<Job, String> {
         let ctx = egui::Context::default();
-        runs::launch(&self.launcher, config, &BTreeMap::new(), &ctx).map(|run| run.job)
+        runs::launch(&self.launcher, config, &BTreeMap::new(), &[], &ctx).map(|run| run.job)
     }
 }
 

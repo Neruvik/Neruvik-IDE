@@ -1,7 +1,7 @@
 //! The kinds of tests that the explorer knows. Each is a [`Kit`]; adding one means writing its
 //! kit and naming it in [`Runner`].
 
-use super::{Found, cargo, codeception, go, phpunit, pytest};
+use super::{Case, Found, cargo, codeception, go, phpunit, pytest};
 use crate::workspace::JobResult;
 use std::path::{Path, PathBuf};
 
@@ -38,6 +38,10 @@ impl Runner {
     pub fn detect(root: &Path) -> Vec<Self> {
         let found = RUNNERS.iter().copied();
         found.filter(|runner| runner.kit().detect(root)).collect()
+    }
+
+    pub(super) fn all() -> impl Iterator<Item = Self> {
+        RUNNERS.into_iter()
     }
 
     pub(crate) fn named(name: &str) -> Option<Self> {
@@ -106,6 +110,13 @@ impl Pick {
             ..Self::default()
         }
     }
+
+    pub(crate) fn suite(name: impl Into<String>) -> Self {
+        Self {
+            suite: true,
+            ..Self::whole(name)
+        }
+    }
 }
 
 /// A test in the text of a file.
@@ -147,6 +158,28 @@ pub(crate) trait Reader: Send {
     /// Takes the next piece of output and gives the results in it.
     fn read(&mut self, stream: Stream, text: &str) -> Vec<Found>;
     fn end(self: Box<Self>, result: &JobResult) -> Ending;
+    /// How many tests, with their data sets, the program said that it will run.
+    fn count(&self) -> Option<usize> {
+        None
+    }
+}
+
+/// What the console shows of the output of a run configuration, whose report is not for a person.
+pub(crate) trait Screen: Send {
+    fn show(&mut self, stream: Stream, text: &str) -> String;
+    /// What it still held back.
+    fn end(&mut self) -> String {
+        String::new()
+    }
+}
+
+/// For runners whose report is what a person reads too.
+pub(crate) struct Plain;
+
+impl Screen for Plain {
+    fn show(&mut self, _: Stream, text: &str) -> String {
+        text.to_owned()
+    }
 }
 
 /// What the explorer needs to know about a kind of tests.
@@ -188,41 +221,118 @@ pub(crate) trait Kit: Sync {
     fn is_exact(&self) -> bool {
         false
     }
-}
-
-/// More output than this is not kept for a runner that is read at its end.
-const MOST: usize = 64 * 1024 * 1024;
-
-/// For runners whose whole output is read when they have ended.
-pub(crate) struct Whole {
-    text: String,
-    parse: fn(&str) -> Vec<Found>,
-}
-
-impl Whole {
-    pub(crate) fn boxed(parse: fn(&str) -> Vec<Found>) -> Box<dyn Reader> {
-        Box::new(Self {
-            text: String::new(),
-            parse,
-        })
+    /// Whether a list has the data sets too. Otherwise those of the last run stay.
+    fn lists_sets(&self) -> bool {
+        true
+    }
+    /// The parts of the tree above a test: the suite or namespace, then the class or module.
+    fn levels<'c>(&self, case: &'c Case) -> Vec<&'c str> {
+        vec![case.suite().unwrap_or_default(), case.group()]
+    }
+    /// How to show the name of a suite.
+    fn suite_label(&self, suite: &str) -> String {
+        suite.to_owned()
+    }
+    /// The file of a test, or the directory of its package, when only its names tell it.
+    fn place<'c>(&self, _: &'c Case) -> Option<&'c str> {
+        None
+    }
+    /// The commands that do what the command of a run configuration does, and tell the results
+    /// too. Only what the report needs is added. With `picks` they run only these tests. `None`
+    /// when the command does not run tests of this kind, or when its results cannot be read.
+    fn follow(&self, project: &Project, command: &Call, picks: &[Pick]) -> Option<Vec<Call>>;
+    /// What the console shows of the output of such a command, as the person wrote it.
+    fn screen(&self, _: &Call) -> Box<dyn Screen> {
+        Box::new(Plain)
     }
 }
 
-impl Reader for Whole {
-    fn read(&mut self, _: Stream, text: &str) -> Vec<Found> {
-        if self.text.len() < MOST {
-            self.text.push_str(text);
+/// More text than any line has. The rest is left out.
+const LONGEST: usize = 1024 * 1024;
+
+/// Makes lines of text that comes in pieces.
+#[derive(Default)]
+pub(crate) struct Lines(String);
+
+impl Lines {
+    /// The lines that have ended, without their ends.
+    pub(crate) fn take(&mut self, text: &str) -> Vec<String> {
+        let mut lines = Vec::new();
+        for piece in text.split_inclusive('\n') {
+            let room = LONGEST.saturating_sub(self.0.len());
+            self.0.push_str(&piece[..piece.floor_char_boundary(room)]);
+            if piece.ends_with('\n') {
+                lines.push(self.rest());
+            }
         }
-        Vec::new()
+        lines
     }
 
-    fn end(self: Box<Self>, _: &JobResult) -> Ending {
-        Ending {
-            found: (self.parse)(&self.text),
-            said: super::tail(&self.text, 3000).to_owned(),
-            ..Ending::default()
+    /// The line that has not ended yet.
+    pub(crate) fn open(&self) -> &str {
+        &self.0
+    }
+
+    /// Takes the line that has not ended.
+    pub(crate) fn rest(&mut self) -> String {
+        let mut line = std::mem::take(&mut self.0);
+        line.truncate(line.trim_end_matches(['\n', '\r']).len());
+        line
+    }
+}
+
+/// The end of what a program wrote, for a person who asks what went wrong.
+#[derive(Default)]
+pub(crate) struct Said(String);
+
+impl Said {
+    const KEPT: usize = 16 * 1024;
+
+    pub(crate) fn line(&mut self, line: &str) {
+        self.0.push_str(super::tail(line, Self::KEPT));
+        self.0.push('\n');
+        if self.0.len() > 2 * Self::KEPT {
+            self.0 = super::tail(&self.0, Self::KEPT).to_owned();
         }
     }
+
+    pub(crate) fn text(&self) -> String {
+        super::tail(self.0.trim(), Self::KEPT).to_owned()
+    }
+}
+
+/// The name of a program without its directories and what Windows adds.
+pub(crate) fn program_name(program: &str) -> &str {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    [".exe", ".cmd", ".bat"]
+        .iter()
+        .find_map(|end| name.strip_suffix(end))
+        .unwrap_or(name)
+}
+
+/// Leaves out an option with its value, written `--name value` or `--name=value`.
+pub(crate) fn without_option(args: &[String], names: &[&str]) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if names.contains(&arg.as_str()) {
+            args.next();
+            continue;
+        }
+        let name = arg.split_once('=').map(|(name, _)| name);
+        if name.is_none_or(|name| !names.contains(&name)) {
+            kept.push(arg.clone());
+        }
+    }
+    kept
+}
+
+/// Whether one of these options is given, alone or with a value after `=`.
+pub(crate) fn has_option(args: &[String], names: &[&str]) -> bool {
+    args.iter().any(|arg| {
+        let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+        names.contains(&name)
+    })
 }
 
 /// The names of functions that `declares` finds in the lines of a file.

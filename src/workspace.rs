@@ -628,6 +628,32 @@ impl Played {
     }
 }
 
+/// Follows a job of its own on another thread. `work` writes the events, looks whether it was
+/// asked to end, and returns how it ended.
+pub(crate) fn relay(
+    elsewhere: bool,
+    ctx: &egui::Context,
+    work: impl FnOnce(&mpsc::SyncSender<JobEvent>, &Cancel) -> JobResult + Send + 'static,
+) -> Job {
+    let (sender, events) = mpsc::sync_channel(64);
+    let (cancel, _) = mpsc::channel();
+    let cancelled = Cancel::default();
+    let (asked, ctx, tools) = (cancelled.clone(), ctx.clone(), tools_dir());
+    std::thread::spawn(move || {
+        set_tools_dir(tools);
+        let result = work(&sender, &asked);
+        let _ = sender.send(JobEvent::Done(result));
+        ctx.request_repaint();
+    });
+    Job {
+        events,
+        cancel,
+        cancelled,
+        elsewhere,
+        input: None,
+    }
+}
+
 impl Drop for Job {
     fn drop(&mut self) {
         self.stop();
@@ -1384,6 +1410,7 @@ mod tests {
                 &crate::run_targets::Launcher::local(&path),
                 &crate::runs::from_task(&path, task),
                 &BTreeMap::new(),
+                &[],
                 &egui::Context::default(),
             )
             .unwrap()

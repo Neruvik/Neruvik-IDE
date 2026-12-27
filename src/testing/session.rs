@@ -14,7 +14,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::Duration;
 
 /// How often a stop is looked for.
-const PAUSE: Duration = Duration::from_millis(40);
+pub(super) const PAUSE: Duration = Duration::from_millis(40);
 
 /// What to do.
 pub(super) enum Work {
@@ -38,6 +38,8 @@ pub(super) enum Update {
     /// The program runs, so what its target needed was started.
     Started,
     Found(Vec<Found>),
+    /// How many tests the program will run.
+    Count(usize),
     Ended(JobResult, Box<Ending>),
 }
 
@@ -117,12 +119,7 @@ impl Order {
             Work::List => vec![kit.list(&project)],
             Work::Run(picks) => kit.run(&project, picks),
         };
-        let mut result = JobResult::NoResult;
-        let mut all = Ending {
-            whole: true,
-            ..Ending::default()
-        };
-        let mut problems = Vec::new();
+        let mut whole = Whole::default();
         for call in calls {
             let reader = match self.work {
                 Work::List => kit.list_reader(&project),
@@ -130,24 +127,11 @@ impl Order {
             };
             let job = workspace::run_apart(vec![self.step(call)], ctx);
             let (one, ending) = watch(&job, reader, cancel, updates);
-            all.whole &= ending.whole && !cancel.is_set();
-            all.found.extend(ending.found);
-            problems.extend(ending.problem);
-            all.note = ending.note.or(all.note);
-            all.said.push_str(&ending.said);
-            all.version = ending.version.or(all.version);
-            // Failed tests of one part do not keep the others from running.
-            let go_on = matches!(one, JobResult::Exited(_));
-            if !go_on || !matches!(result, JobResult::Exited(status) if !status.success()) {
-                result = one;
-            }
-            if !go_on || cancel.is_set() {
+            if !whole.add(one, ending) || cancel.is_set() {
                 break;
             }
         }
-        problems.dedup();
-        all.problem = (!problems.is_empty()).then(|| tail(&problems.join("\n\n"), 12_000).into());
-        (result, all)
+        whole.end(cancel)
     }
 
     fn step(&self, call: Call) -> Step {
@@ -173,13 +157,96 @@ impl Order {
     }
 }
 
+/// The ends of several programs, put together.
+pub(super) struct Whole {
+    result: JobResult,
+    ending: Ending,
+    problems: Vec<String>,
+}
+
+impl Default for Whole {
+    fn default() -> Self {
+        Self {
+            result: JobResult::NoResult,
+            ending: Ending {
+                whole: true,
+                ..Ending::default()
+            },
+            problems: Vec::new(),
+        }
+    }
+}
+
+impl Whole {
+    /// Adds the end of a program. Returns whether the next one may start: failed tests of one
+    /// part do not keep the others from running.
+    pub(super) fn add(&mut self, result: JobResult, ending: Ending) -> bool {
+        let all = &mut self.ending;
+        all.whole &= ending.whole;
+        all.found.extend(ending.found);
+        self.problems.extend(ending.problem);
+        all.note = ending.note.or(all.note.take());
+        all.said.push_str(&ending.said);
+        all.version = ending.version.or(all.version);
+        let go_on = matches!(result, JobResult::Exited(_));
+        if !go_on || !matches!(self.result, JobResult::Exited(status) if !status.success()) {
+            self.result = result;
+        }
+        go_on
+    }
+
+    pub(super) fn end(mut self, cancel: &Cancel) -> (JobResult, Ending) {
+        self.ending.whole &= !cancel.is_set();
+        self.problems.dedup();
+        let problem = tail(&self.problems.join("\n\n"), 12_000).to_owned();
+        self.ending.problem = Some(problem).filter(|problem| !problem.is_empty());
+        (self.result, self.ending)
+    }
+}
+
+/// Reads the output of one program, and tells what is in it.
+pub(super) struct Telling<'s> {
+    reader: Box<dyn Reader>,
+    count: Option<usize>,
+    updates: &'s Sender<Update>,
+}
+
+impl<'s> Telling<'s> {
+    pub(super) fn new(reader: Box<dyn Reader>, updates: &'s Sender<Update>) -> Self {
+        Self {
+            reader,
+            count: None,
+            updates,
+        }
+    }
+
+    pub(super) fn read(&mut self, stream: Stream, text: &str) {
+        let found = self.reader.read(stream, text);
+        if !found.is_empty() {
+            let _ = self.updates.send(Update::Found(found));
+        }
+        let count = self.reader.count();
+        if count != self.count
+            && let Some(count) = count
+        {
+            let _ = self.updates.send(Update::Count(count));
+        }
+        self.count = count;
+    }
+
+    pub(super) fn end(self, result: &JobResult) -> Ending {
+        self.reader.end(result)
+    }
+}
+
 /// Follows one program to its end.
 fn watch(
     job: &Job,
-    mut reader: Box<dyn Reader>,
+    reader: Box<dyn Reader>,
     cancel: &Cancel,
     updates: &Sender<Update>,
 ) -> (JobResult, Ending) {
+    let mut telling = Telling::new(reader, updates);
     let mut stopping = false;
     let mut started = false;
     let mut notice = String::new();
@@ -211,12 +278,9 @@ fn watch(
             started = true;
             let _ = updates.send(Update::Started);
         }
-        let found = reader.read(stream, &text);
-        if !found.is_empty() {
-            let _ = updates.send(Update::Found(found));
-        }
+        telling.read(stream, &text);
     };
-    let mut ending = reader.end(&result);
+    let mut ending = telling.end(&result);
     if !notice.is_empty() {
         ending.problem = Some(notice.trim().trim_start_matches("› ").to_owned());
     }

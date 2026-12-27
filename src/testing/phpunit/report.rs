@@ -4,7 +4,7 @@ use super::{label, missing, split};
 use crate::testing::junit::{self, Entry, Kind};
 use crate::testing::runner::{Ending, Reader, Stream};
 use crate::testing::teamcity::{self, Event, Outcome};
-use crate::testing::{Found, Status, tail};
+use crate::testing::{Found, Scope, Status, tail};
 use crate::workspace::JobResult;
 use std::collections::{HashMap, HashSet};
 
@@ -64,23 +64,34 @@ impl Run {
             place,
             status,
             text,
+            time,
         } = outcome;
         // Version 9 puts a test of its own in place of one that cannot run.
         if place.class.is_empty() || place.class.starts_with("PHPUnit\\Framework\\") {
-            self.problems.push(text);
+            if status != Status::Running {
+                self.problems.push(text);
+            }
             return None;
         }
         let (method, set) = split(&place.test);
         let mut found = Found {
             id: place.class.clone(),
-            group: method.is_empty(),
+            scope: if method.is_empty() {
+                Scope::Group
+            } else {
+                Scope::Test
+            },
             set,
             status,
             output: text,
             file: Some(place.file).filter(|file| !file.is_empty()),
             title: None,
+            time,
         };
         if method.is_empty() {
+            if status == Status::Running {
+                return None;
+            }
             // It failed or was skipped before its first test.
             if found.status == Status::Failed {
                 found.status = Status::Errored;
@@ -90,7 +101,10 @@ impl Run {
             return Some(found);
         }
         found.id = format!("{}::{method}", place.class);
-        self.keep(found.clone());
+        // That it runs is no result.
+        if status != Status::Running {
+            self.keep(found.clone());
+        }
         Some(found)
     }
 
@@ -124,12 +138,13 @@ impl Run {
             }
             let found = Found {
                 id: key.0.clone(),
-                group: false,
                 set: key.1.clone(),
                 status,
                 output,
                 file: Some(entry.file).filter(|file| !file.is_empty()),
-                title: None,
+                // It is more exact than the milliseconds of the messages.
+                time: entry.time.filter(|_| status != Status::Skipped),
+                ..Found::default()
             };
             // A repeated test has several entries.
             let failed = self
@@ -143,6 +158,23 @@ impl Run {
         }
         // What only a test printed is not a result.
         self.told.retain(|key, _| reported.contains(key));
+    }
+
+    /// Without the report from the end, such as when the project writes it into a file of its own,
+    /// only the text tells a risky test from a failed one.
+    fn judge_alone(&mut self) {
+        const RISKS: [&str; 4] = [
+            "This test did not perform any assertions",
+            "This test printed output",
+            "This test executed code that is not listed",
+            "Test code or tested code ",
+        ];
+        for found in self.told.values_mut() {
+            let risky = RISKS.iter().any(|risk| found.output.starts_with(risk));
+            if found.status == Status::Failed && risky {
+                found.status = Status::Risky;
+            }
+        }
     }
 
     /// Reads which tests had warnings, and which could not be made, from the report of events.
@@ -287,6 +319,10 @@ impl Reader for Run {
         found
     }
 
+    fn count(&self) -> Option<usize> {
+        Some(self.output.count + self.errors.count).filter(|count| *count > 0)
+    }
+
     fn end(mut self: Box<Self>, result: &JobResult) -> Ending {
         let mut events = Vec::new();
         self.output.end(&mut events);
@@ -306,8 +342,9 @@ impl Reader for Run {
             .or_else(|| self.errors.unfinished());
         let count = self.output.count + self.errors.count;
         let ended = self.output.is_whole() && self.errors.is_whole() && unfinished.is_none();
-        if let Some(whole) = whole.filter(|report| ended && report.whole) {
-            self.correct(whole.entries);
+        match whole.filter(|report| ended && report.whole) {
+            Some(whole) => self.correct(whole.entries),
+            None => self.judge_alone(),
         }
         self.events(&report);
         let errors = beside(&report);

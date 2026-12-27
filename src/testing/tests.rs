@@ -75,13 +75,16 @@ fn set(id: &str, label: &str, status: Status) -> Found {
 /// A list with a method with three data sets, another method and another class.
 fn list() -> List {
     let mut list = List::default();
-    list.relist(vec![
-        Found::new("A::one", Status::Unknown),
-        set("A::two", "#0", Status::Unknown),
-        set("A::two", "#1", Status::Unknown),
-        set("A::two", "\"x\"", Status::Unknown),
-        Found::new("B::one", Status::Unknown),
-    ]);
+    list.relist(
+        vec![
+            Found::new("A::one", Status::Unknown),
+            set("A::two", "#0", Status::Unknown),
+            set("A::two", "#1", Status::Unknown),
+            set("A::two", "\"x\"", Status::Unknown),
+            Found::new("B::one", Status::Unknown),
+        ],
+        false,
+    );
     list
 }
 
@@ -132,7 +135,7 @@ fn data_sets_belong_to_their_method() {
 #[test]
 fn a_test_outside_of_any_module_has_its_result() {
     let mut list = List::default();
-    list.relist(vec![Found::new("it_works", Status::Unknown)]);
+    list.relist(vec![Found::new("it_works", Status::Unknown)], false);
     list.start(&[]);
     list.take(vec![Found::new("it_works", Status::Passed)]);
     assert_eq!(list.finish(true), 0);
@@ -164,7 +167,7 @@ fn a_class_that_cannot_be_prepared_fails_all_its_tests() {
     let mut list = list();
     list.start(&[]);
     list.take(vec![Found {
-        group: true,
+        scope: Scope::Group,
         output: "no database".into(),
         ..Found::new("A", Status::Errored)
     }]);
@@ -183,11 +186,14 @@ fn a_new_list_keeps_results_and_the_order_of_the_runner() {
         Found::new("B::one", Status::Passed),
         set("A::two", "#1", Status::Failed),
     ]);
-    list.relist(vec![
-        Found::new("B::one", Status::Unknown),
-        set("A::two", "#1", Status::Unknown),
-        Found::new("B::two", Status::Unknown),
-    ]);
+    list.relist(
+        vec![
+            Found::new("B::one", Status::Unknown),
+            set("A::two", "#1", Status::Unknown),
+            Found::new("B::two", Status::Unknown),
+        ],
+        false,
+    );
     let ids: Vec<_> = list.cases.iter().map(|case| case.id.as_str()).collect();
     assert_eq!(ids, ["B::one", "B::two", "A::two"]);
     assert_eq!(
@@ -294,6 +300,7 @@ mod in_the_app {
                 label: label.into(),
                 status,
                 output: format!("output of {label}\n/srv/app/src/Calc.php:7"),
+                time: None,
             });
         }
         app.tests = Explorer::with(Runner::Phpunit, vec![case]);
@@ -303,7 +310,7 @@ mod in_the_app {
             &ctx,
         );
         let (_, request) = app
-            .fix_request("App\\CalcTest::testSums", None)
+            .fix_request(Source::Explorer, "App\\CalcTest::testSums", None)
             .expect("a request");
         for text in [
             "run target `app`, not on this computer",
@@ -315,7 +322,7 @@ mod in_the_app {
         assert!(!request.contains("output of #1"), "{request}");
         app.tests.choice.place = Some(Place::Local);
         let (_, request) = app
-            .fix_request("App\\CalcTest::testSums", Some("#0"))
+            .fix_request(Source::Explorer, "App\\CalcTest::testSums", Some("#0"))
             .expect("a request");
         assert!(request.contains("with data set #0` fails"), "{request}");
         assert!(!request.contains("run target"), "{request}");
@@ -357,8 +364,7 @@ mod in_the_app {
                 root: temp.path().into(),
                 files: files.iter().map(|(file, _)| PathBuf::from(file)).collect(),
                 runner: Runner::Phpunit,
-                group: class.into(),
-                name: name.into(),
+                case: case(&format!("{class}::{name}"), Status::Failed),
                 file: file.map(str::to_owned),
             };
             let (path, line) = sought.find()?;
@@ -493,7 +499,7 @@ mod in_the_app {
             before: None,
         };
         let of = |list: &List, path: &str, name: &str| {
-            list.case_for(Path::new(path), &spot(name))
+            list.case_for(Runner::Codeception, Path::new(path), &spot(name))
                 .map(|it| it.id.clone())
         };
         assert_eq!(

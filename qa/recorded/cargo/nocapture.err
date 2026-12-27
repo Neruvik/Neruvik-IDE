@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running unittests src/lib.rs (target/debug/build/my-probe/8f4b3f18b5ce5da1/out/my_probe-8f4b3f18b5ce5da1)
+
+thread 'tests::adds' (3869) panicked at src/lib.rs:13:25:
+assertion `left == right` failed: sum
+  left: 4
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'tests::panics' (3870) panicked at src/lib.rs:14:43:
+x
+error: test failed, to rerun pass `--lib`

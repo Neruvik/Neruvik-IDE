@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::testing::runner::{Ending, Stream};
-use crate::testing::{Found, Status};
+use crate::testing::{Found, Scope, Status};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -49,7 +49,10 @@ fn read(mut reader: Box<dyn Reader>, streams: (&str, &str), result: &JobResult) 
     for index in 0..output.len().max(errors.len()) {
         for (stream, pieces) in [(Stream::Output, &output), (Stream::Errors, &errors)] {
             if let Some(piece) = pieces.get(index) {
-                live += reader.read(stream, piece).len();
+                let found = reader.read(stream, piece).into_iter();
+                live += found
+                    .filter(|found| found.status != Status::Running)
+                    .count();
             }
         }
     }
@@ -269,13 +272,13 @@ fn tests_that_end_before_they_run_have_the_right_state() {
         let known = by_name(&ending.found);
         let mut listed: Vec<_> = known
             .values()
-            .filter(|found| !found.group)
+            .filter(|found| found.scope != Scope::Group)
             .map(|found| (*found).clone())
             .collect();
         for name in ["ClassSkipsTest::testOne", "ClassSkipsTest::testTwo"] {
             listed.push(Found::new(name, Status::Unknown));
         }
-        list.relist(listed);
+        list.relist(listed, false);
         list.start(&[]);
         list.take(ending.found);
         assert_eq!(list.finish(true), 0, "{version}: tests without a result");

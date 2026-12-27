@@ -21,6 +21,10 @@ pub(super) enum Click {
 }
 
 /// A run as its tab shows it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent way a tab is drawn"
+)]
 struct Entry {
     id: RunId,
     title: String,
@@ -30,6 +34,8 @@ struct Entry {
     /// The agent repairs what it shows.
     fixed: bool,
     shown: bool,
+    /// It has results of tests.
+    tests: bool,
 }
 
 impl Entry {
@@ -142,7 +148,8 @@ fn strip(ui: &mut Ui, entries: &[Entry]) -> Option<Click> {
     let layout = Layout::right_to_left(Align::Center);
     ui.allocate_ui_with_layout(size, layout, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        if let Some(entry) = shown {
+        // A run with tests has its buttons in the bar of the results.
+        if let Some(entry) = shown.filter(|entry| !entry.tests) {
             click = shown_buttons(ui, entry, roomy);
         }
         ui.add_space(6.0);
@@ -209,6 +216,7 @@ impl App {
                 restarts: runs.waits_to_restart(tab.id),
                 fixed: self.is_being_fixed(tab.id),
                 shown: shown == Some(tab.id),
+                tests: tab.tests.is_some(),
             })
             .collect();
         if entries.is_empty() {
@@ -221,7 +229,6 @@ impl App {
             Some(Click::Stop(id)) => self.execution.runs.stop_for_good(id),
             None => {}
         }
-        ui.add_space(4.0);
     }
 }
 
@@ -239,6 +246,7 @@ mod tests {
             restarts: false,
             fixed: index == 2,
             shown: index == 9,
+            tests: false,
         }
     }
 

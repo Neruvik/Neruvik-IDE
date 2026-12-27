@@ -25,7 +25,7 @@ fn output(text: &str) -> Harness<'static, Output> {
     let mut harness = Harness::new_ui_state(
         |ui, state: &mut Output| {
             state.links.poll();
-            let opened = text_rows(ui, "output", &state.text, Some(&mut state.links));
+            let opened = text_rows(ui, "output", &state.text, Some(&mut state.links), |_| None);
             state.opened.extend(opened);
         },
         state,
@@ -121,4 +121,40 @@ fn text_is_selected_and_copied_across_links() {
         assert_eq!(copied, Some(text));
         assert!(harness.state().opened.is_empty(), "a drag opens nothing");
     }
+}
+
+/// Draws an output as the panel does.
+fn scrolled(text: &str) -> Harness<'static, App> {
+    let mut app = App::new(&Context::default(), None);
+    text.clone_into(&mut app.elastic.result);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(400.0, 200.0))
+        .build_ui_state(
+            |ui, app: &mut App| {
+                app.dock_text(ui, Dock::Elasticsearch, true);
+            },
+            app,
+        );
+    harness.run_steps(3);
+    harness
+}
+
+#[test]
+fn a_long_output_scrolls_both_ways_and_the_copy_button_stays() {
+    let long = "x".repeat(300);
+    let mut harness = scrolled(&format!("{long}\n").repeat(60));
+    let copy = |harness: &Harness<'_, App>| harness.get_by_label("Copy").rect();
+    let place = copy(&harness);
+    harness.hover_at(pos2(200.0, 120.0));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(-150.0, -300.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run_steps(30);
+    assert_eq!(copy(&harness), place);
+    let row = harness.query_all_by_label(&long).next().unwrap().rect();
+    assert!(row.left() < -50.0, "{row:?}");
 }

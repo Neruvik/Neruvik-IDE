@@ -14,11 +14,11 @@
       {
         "args": [
           "test",
-          "--quiet",
           "--",
           "--list"
         ],
-        "stdout": "calc::adds: test\n"
+        "stdout": "calc::adds: test\n\n1 test, 0 benchmarks\n",
+        "stderr": "     Running unittests src/lib.rs (target/debug/deps/qa_fixture-1)\n"
       }
     ],
     "php": [

@@ -1,5 +1,7 @@
 //! Finds the file and line of a test. It reads files, so it is for a thread of its own.
 
+use super::Case;
+use super::explorer::near;
 use super::php::{self, Class};
 use super::runner::Runner;
 use crate::run_targets::paths::existing;
@@ -15,9 +17,7 @@ pub(super) struct Sought {
     /// The files of the project.
     pub files: Vec<PathBuf>,
     pub runner: Runner,
-    /// The module, file, package or class.
-    pub group: String,
-    pub name: String,
+    pub case: Case,
     /// The path in the project of the file that the runner told.
     pub file: Option<String>,
 }
@@ -46,7 +46,7 @@ impl Sought {
         }
         let text = std::fs::read_to_string(existing(&self.root, file)?).ok()?;
         let spots = self.runner.kit().spots(path, &text).into_iter();
-        let line = { spots }.find(|spot| spot.name == self.name);
+        let line = { spots }.find(|spot| spot.name == self.case.name());
         Some((path.to_path_buf(), line.map_or(0, |spot| spot.line)))
     }
 
@@ -59,18 +59,21 @@ impl Sought {
 
     /// A function with this name, in files whose path matches the module or file first.
     fn by_name(&self) -> Option<(PathBuf, usize)> {
-        let group = self.group.replace("::", "/");
         let mut files: Vec<_> = self.of_runner().collect();
-        files.sort_by_key(|path| {
-            let text = path.to_string_lossy().replace('\\', "/");
-            !(group
-                .split('/')
-                .any(|part| !part.is_empty() && text.contains(part)))
-        });
+        files.sort_by_cached_key(|path| std::cmp::Reverse(near(self.runner, &self.case, path)));
+        // An example in the documentation has no function, but tells its line.
+        let line = self.case.name().rsplit_once("(line ");
+        let line = line.and_then(|(_, line)| line.strip_suffix(')')?.parse::<usize>().ok());
+        if let Some(line) = line {
+            let file = files.first()?;
+            return Some(((*file).clone(), line.saturating_sub(1)));
+        }
         files.into_iter().find_map(|path| {
             let text = std::fs::read_to_string(self.root.join(path)).ok()?;
             let spots = self.runner.kit().spots(path, &text);
-            let spot = spots.into_iter().find(|spot| spot.name == self.name)?;
+            let spot = spots
+                .into_iter()
+                .find(|spot| spot.name == self.case.name())?;
             Some((path.clone(), spot.line))
         })
     }
@@ -80,14 +83,14 @@ impl Sought {
     fn php(&self) -> Option<(PathBuf, usize)> {
         let told = self.file.as_ref().and_then(|file| {
             existing(&self.root, file)?;
-            self.class_in(Path::new(file), &self.group)
+            self.class_in(Path::new(file), self.case.group())
         });
-        let (file, class) = told.or_else(|| self.class(&self.group))?;
+        let (file, class) = told.or_else(|| self.class(self.case.group()))?;
         let start = (file.clone(), class.line);
         let mut seen = HashSet::new();
         let mut left = vec![(file, class)];
         while let Some((file, class)) = left.pop() {
-            if let Some(method) = class.methods.iter().find(|it| it.name == self.name) {
+            if let Some(method) = class.methods.iter().find(|it| it.name == self.case.name()) {
                 return Some((file, method.line));
             }
             for name in class.parent.iter().chain(class.traits.iter().rev()) {

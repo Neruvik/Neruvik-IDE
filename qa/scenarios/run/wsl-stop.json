@@ -18,6 +18,7 @@
   },
   "steps": [
     {"keys": "Shift+F10"},
+    {"click": "Console page"},
     {"expect": {"visible": "Waiting in Ubuntu", "timeout_ms": 20000}},
     {"click": "Stop"},
     {"expect": {"visible": "Stopped.", "timeout_ms": 20000, "hidden": "› The program could not be stopped in its target. It may still be running there."}}
