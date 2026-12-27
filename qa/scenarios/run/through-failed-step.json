@@ -3,8 +3,9 @@
   "feature": "run.through",
   "fixture": "rust-basic",
   "files": {
-    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"build1\", \"name\": \"build\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"build\", \"directory\": \"/srv/shop\"}}, {\"id\": \"docker1\", \"name\": \"php\", \"plugin\": \"neruvik.docker\", \"kind\": \"docker\", \"kind_name\": \"Docker\", \"settings\": {\"through\": \"build1\", \"container\": \"neruvik-php-1\", \"directory\": \"/app\"}, \"paths\": [{\"project\": \".\", \"target\": \"/app\", \"origin\": \"from a mount\"}]}]}"
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"build1\", \"name\": \"build\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"directory\": \"/srv/shop\"}}, {\"id\": \"docker1\", \"name\": \"php\", \"plugin\": \"neruvik.docker\", \"kind\": \"docker\", \"kind_name\": \"Docker\", \"settings\": {\"through\": \"build1\", \"container\": \"neruvik-php-1\", \"directory\": \"/app\"}, \"paths\": [{\"project\": \".\", \"target\": \"/app\", \"origin\": \"from a mount\"}]}]}"
   },
+  "computer": {"build1": {"host": "build"}},
   "modes": ["headless"],
   "commands": {
     "ssh": [

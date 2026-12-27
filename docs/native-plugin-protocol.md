@@ -416,7 +416,9 @@ allow it.
 `stores` says which fields are not kept in the project: `computer` values stay
 in Neruvik's settings folder, and a `secret` in the credential store of the
 system. A `secret` input is always kept there and need not be listed, and no
-other input of a settings form can be. A plugin never gets a secret, only its name in `secrets`. It refers to
+other input of a settings form can be. When only the project's file has a value for a `computer`
+field, someone else can have written it: Neruvik shows it to the person as a proposal and leaves it out of
+`settings` until it is accepted. No check, command or place is asked for before that. A plugin never gets a secret, only its name in `secrets`. It refers to
 it as `{"secret": "field"}`, and Neruvik puts it into the environment of the
 process on this computer. An older text control of a secret field is drawn as a
 password field, and its initial value is ignored.

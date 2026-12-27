@@ -12,7 +12,7 @@ use crate::run_targets::engine::{Failure, MAX_DEPTH, StepState};
 use crate::run_targets::paths::{is_absolute, same_directory};
 use crate::run_targets::plugins::Absence;
 use crate::run_targets::session::{Look, Trigger};
-use crate::run_targets::{Secret, Target};
+use crate::run_targets::{Proposed, Secret, Target};
 use crate::{Color32, FontId, RichText, Stroke, Ui, pal};
 use egui::{Align, Layout, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 use neruvik_plugin_api::targets::{PathPair, Store, valid_project_path};
@@ -127,6 +127,7 @@ impl Editor {
         if kept {
             self.kept_values(ui, id);
         } else {
+            action = self.proposed_card(ui, id).or(action);
             action = self.settings_card(ui, id, &shared.launcher.root).or(action);
         }
         self.paths_card(ui, id, shared, kept);
@@ -380,6 +381,35 @@ impl Editor {
         });
     }
 
+    /// The values that the project's file has for fields of this computer. They count once the
+    /// person uses them.
+    fn proposed_card(&mut self, ui: &mut Ui, id: &str) -> Option<Action> {
+        let (_, proposed) = self.values(id);
+        if proposed.is_empty() {
+            return None;
+        }
+        let mut accepted = None;
+        let note = t!("targets.proposed.note");
+        card(ui, &t!("targets.proposed"), &note, |ui| {
+            for Proposed { label, value, .. } in &proposed {
+                row(ui, label, None, 16.0, |ui| {
+                    let text = RichText::new(value).monospace().size(13.0);
+                    ui.add(egui::Label::new(text.color(pal().ink)).truncate());
+                });
+            }
+            bare_row(ui, 48.0, |ui| {
+                if button(ui, &t!("targets.proposed.use")).clicked() {
+                    accepted = Some(true);
+                }
+                if link(ui, &t!("targets.proposed.leave")).clicked() {
+                    accepted = Some(false);
+                }
+            });
+        });
+        let triggers = self.answer_proposed(id, accepted?);
+        Some(Action::Ask(id.to_owned(), triggers))
+    }
+
     /// The controls that the plugin describes, a row for each section.
     fn settings_card(&mut self, ui: &mut Ui, id: &str, root: &Path) -> Option<Action> {
         let target = self.target(id)?;
@@ -400,7 +430,7 @@ impl Editor {
         let targets = view.map_or_else(Vec::new, |view| self.offered(id, view));
         let rows = Rows {
             id: egui::Id::unique(("target-form", id)),
-            values: &target.settings(),
+            values: &self.values(id).0,
             labels: &look.map_or_else(Labels::default, |look| look.labels.clone()),
             secrets: self.secret_states(id),
             targets: &targets,
@@ -575,7 +605,7 @@ impl Editor {
     }
 
     fn value(&self, id: &str, view: &View, field: &str) -> String {
-        let mut settings = self.target(id).map_or_else(BTreeMap::new, Target::settings);
+        let (mut settings, _) = self.values(id);
         let initial = || {
             view.controls()
                 .find(|control| control.id == field)?

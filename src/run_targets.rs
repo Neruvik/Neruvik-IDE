@@ -16,7 +16,7 @@ pub(crate) use storage::{Secrets, Storage};
 
 use crate::workspace::{self, Prepared, Step, Work};
 use engine::{Engine, Failure, Host, Invocation};
-use neruvik_plugin_api::targets::{Os, PathPair};
+use neruvik_plugin_api::targets::{Form, Os, PathPair, Store};
 use plugins::Plugins;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,6 +107,54 @@ impl Target {
         settings.retain(|field, _| !self.local.secrets.contains(field));
         settings
     }
+
+    /// The fields that this computer keeps, but whose value only the project's file has, with
+    /// their labels. Someone else can have written it, so it only counts once the person has
+    /// accepted it: a plugin could connect to an address in it. `form` says where fields are kept.
+    pub(crate) fn proposed(&self, form: &Form) -> Vec<Proposed> {
+        let settings = self.saved.settings.iter();
+        let proposed = settings.filter(|(field, value)| {
+            !value.is_empty()
+                && form.store(field) == Store::Computer
+                && !self.local.values.contains_key(*field)
+        });
+        proposed
+            .map(|(field, value)| Proposed {
+                field: field.clone(),
+                label: label(form, field),
+                value: value.clone(),
+            })
+            .collect()
+    }
+}
+
+/// A value that the project's file has for a field of this computer.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Proposed {
+    pub field: String,
+    pub label: String,
+    pub value: String,
+}
+
+/// What the person sees beside a field of a form.
+fn label(form: &Form, field: &str) -> String {
+    let sections = form.view.iter().flat_map(|view| &view.sections);
+    let label = sections
+        .flat_map(|section| {
+            section
+                .controls
+                .iter()
+                .map(move |control| (section, control))
+        })
+        .find(|(_, control)| control.id == field)
+        .and_then(|(section, control)| {
+            let own = control.field().map(|field| field.label.as_str());
+            // The title of a section with several of them names none.
+            let title = (section.controls.len() == 1).then_some(section.title.as_str());
+            own.filter(|label| !label.is_empty()).or(title)
+        });
+    let label = label.filter(|label| !label.is_empty());
+    label.unwrap_or(field).to_owned()
 }
 
 /// All that a program in a target depends on, as a text to compare: the target itself, if `own`,

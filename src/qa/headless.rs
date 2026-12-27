@@ -1,5 +1,6 @@
 //! Runs scenarios inside `cargo test`: the real app, drawn frame by frame by `egui_kittest`
 //! without a window, so widgets can be found and clicked by their accessible labels.
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -345,8 +346,30 @@ fn isolated_app(
     // The person's own credential store is never touched.
     app.target_storage =
         crate::run_targets::Storage::in_memory(root.join(".neruvik").join("qa-run-targets.json"));
+    if !scenario.computer.is_empty() {
+        know_targets(&app.target_storage, root, &scenario.computer);
+    }
     app.open_project(root, ctx);
     app
+}
+
+/// Keeps the values that the scenario's person entered for run targets before.
+fn know_targets(
+    storage: &crate::run_targets::Storage,
+    root: &Path,
+    known: &BTreeMap<String, BTreeMap<String, String>>,
+) {
+    let settings = crate::workspace::read_json(&root.join(".neruvik/config.json"));
+    let settings: crate::Settings = settings.expect("the project's settings");
+    let mut targets = storage.load(root, &settings.run_targets);
+    for (id, values) in known {
+        let target = targets.iter_mut().find(|target| target.saved.id == *id);
+        let target = target.expect("a target with this ID");
+        target.local.values.clone_from(values);
+    }
+    storage
+        .save(root, &[], &targets)
+        .expect("a file to keep them");
 }
 
 fn rejected_plugin_installation() -> std::io::Result<tempfile::TempDir> {

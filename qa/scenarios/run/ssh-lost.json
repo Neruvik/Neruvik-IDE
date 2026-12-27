@@ -2,7 +2,8 @@
   "name": "A run whose connection is lost ends with an error and does not start again",
   "feature": "run.ssh",
   "fixture": "rust-basic",
-  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"server\"}], \"run_targets\": [{\"id\": \"server\", \"name\": \"server\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"build\", \"directory\": \"/srv/neruvik\"}}]}"},
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\", \"target\": \"server\"}], \"run_targets\": [{\"id\": \"server\", \"name\": \"server\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"directory\": \"/srv/neruvik\"}}]}"},
+  "computer": {"server": {"host": "build"}},
   "modes": ["headless"],
   "commands": {
     "ssh": [

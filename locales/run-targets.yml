@@ -21,6 +21,21 @@ targets.error.effect:
 targets.error.secret:
   en: "The secret %{field} cannot be read: %{error}"
   pl: "Nie można odczytać sekretu %{field}: %{error}"
+targets.error.not_accepted:
+  en: "The project's file has values for this computer that you have not accepted: %{fields}. Open the target and use or change them; Neruvik connects nowhere before that."
+  pl: "Plik projektu ma wartości dla tego komputera, których jeszcze nie przyjęto: %{fields}. Otwórz to miejsce uruchomienia i użyj ich albo je zmień; wcześniej Neruvik nigdzie się nie połączy."
+targets.proposed:
+  en: "Values from the project's file"
+  pl: "Wartości z pliku projektu"
+targets.proposed.note:
+  en: "Nothing connects with them until you use them"
+  pl: "Nic się z nimi nie połączy, dopóki ich nie użyjesz"
+targets.proposed.use:
+  en: "Use These Values"
+  pl: "Użyj tych wartości"
+targets.proposed.leave:
+  en: "Do not use them"
+  pl: "Nie używaj ich"
 targets.error.secret_through:
   en: "It needs a secret, which cannot be passed safely through %{through}"
   pl: "Wymaga sekretu, którego nie da się bezpiecznie przekazać przez %{through}"

@@ -661,17 +661,18 @@ fn containers_run_and_stop_through_ssh() {
         target.saved.plugin = plugin.into();
         target
     };
-    let server = [("host", host), ("directory", directory)];
+    let server = [("directory", directory)];
     let new = [
         ("through", "host"),
         ("mode", "new"),
         ("image", "alpine:latest"),
         ("directory", "/app"),
     ];
-    let project = Project::new(vec![
-        named("host", "neruvik.ssh", "ssh", &server),
-        named("new", "neruvik.docker", "docker", &new),
-    ]);
+    let mut server = named("host", "neruvik.ssh", "ssh", &server);
+    // As the person entered it on this computer.
+    server.local.values = BTreeMap::from([("host".into(), host.into())]);
+    let new = named("new", "neruvik.docker", "docker", &new);
+    let project = Project::new(vec![server, new]);
     let project = project.expect("NERUVIK_QA_TARGETS_PLUGIN_DIR has the plugins");
     let wait = |job: &Job, until: Option<&str>| {
         let (mut output, end) = (String::new(), Instant::now() + Duration::from_mins(1));

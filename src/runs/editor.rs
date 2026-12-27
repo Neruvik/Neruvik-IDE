@@ -4,7 +4,7 @@ use super::{Chosen, TEMPLATES, compose, make_targets, template_name, unique_name
 use crate::preferences::Page as Preferences;
 use crate::run_targets::paths::same_directory;
 use crate::run_targets::session::{Answer, Look, Session, Trigger};
-use crate::run_targets::{Launcher, Saved, Secret, Secrets, Target, Typed};
+use crate::run_targets::{Launcher, Proposed, Saved, Secret, Secrets, Target, Typed};
 use crate::workspace::{self, RunConfig};
 use crate::{App, Context, RunTarget, Workspace, tools};
 use egui::Ui;
@@ -187,8 +187,9 @@ fn put(target: &mut Target, field: &str, value: String, store: Store) {
     }
 }
 
-/// Moves values that the project's file should not have to where their fields are kept. What the
-/// plugin does not know stays as it is.
+/// Takes values out of the project's file that it should not have, when this computer has its own.
+/// What the plugin does not know stays as it is, and so do values that the person has not accepted:
+/// saving something else is no answer to them.
 fn settle(target: &mut Target, form: &Form) {
     let values = target.saved.settings.iter();
     let values: Vec<_> = values
@@ -196,9 +197,10 @@ fn settle(target: &mut Target, form: &Form) {
         .collect();
     for (field, value) in values {
         let known = target.local.values.get(&field).cloned();
-        match form.store(&field) {
-            Store::Project => {}
-            store => put(target, &field, known.unwrap_or(value), store),
+        match (form.store(&field), known) {
+            (Store::Project, _) => {}
+            (Store::Computer, None) if !value.is_empty() => {}
+            (store, known) => put(target, &field, known.unwrap_or(value), store),
         }
     }
 }
@@ -442,6 +444,33 @@ impl Editor {
             next = self.through(target);
         }
         way
+    }
+
+    /// The values of a target that its form shows, and those that wait for the person.
+    pub(super) fn values(&self, id: &str) -> (BTreeMap<String, String>, Vec<Proposed>) {
+        let Some(target) = self.target(id) else {
+            return (BTreeMap::new(), Vec::new());
+        };
+        let form = self.session.look(id).and_then(|look| look.form.as_ref());
+        let proposed = form.map_or_default(|form| target.proposed(form));
+        let mut values = target.settings();
+        values.retain(|field, _| !proposed.iter().any(|it| it.field == *field));
+        (values, proposed)
+    }
+
+    /// Takes over the values that wait, or leaves their fields empty.
+    pub(super) fn answer_proposed(&mut self, id: &str, accepted: bool) -> Vec<Trigger> {
+        let (_, proposed) = self.values(id);
+        let answer = |proposed: Proposed| {
+            let value = if accepted {
+                proposed.value
+            } else {
+                String::new()
+            };
+            self.set(id, &proposed.field, value);
+            Trigger::Changed(proposed.field)
+        };
+        proposed.into_iter().map(answer).collect()
     }
 
     /// Sets the value of a field of a target's form.

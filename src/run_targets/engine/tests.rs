@@ -1,5 +1,5 @@
 use super::*;
-use neruvik_plugin_api::targets::PathPair;
+use neruvik_plugin_api::targets::{PathPair, Store};
 use std::cell::Cell;
 
 /// Plugins in this test wrap a command as `<plugin> run <token> <program> <args>`, stop it with
@@ -24,6 +24,8 @@ struct Fake {
     previews: RefCell<Vec<(String, String, bool)>>,
     /// The same with whether the person asked for what they are for.
     askers: RefCell<Vec<(String, bool)>>,
+    /// The value of `host` in the questions that can lead to something.
+    hosts: RefCell<Vec<(String, String)>>,
     directories: RefCell<Vec<(String, Directory)>>,
     ran: RefCell<Vec<String>>,
     asked: Cell<usize>,
@@ -43,6 +45,10 @@ fn line(command: &std::process::Command) -> String {
 
 impl Fake {
     fn missing(&self, plugin: &str, target: &Request) -> Vec<Probe> {
+        if target.place != Place::default() {
+            let host = target.setting("host").to_owned();
+            self.hosts.borrow_mut().push((plugin.to_owned(), host));
+        }
         if self.endless.as_deref() == Some(plugin) {
             self.asked.set(self.asked.get() + 1);
             let command = Command::new("ask").arg(self.asked.get().to_string());
@@ -72,8 +78,12 @@ impl Host for Fake {
     }
 
     fn form(&self, plugin: &str, request: &FormRequest) -> Result<Form, PluginError> {
-        self.asked.set(self.asked.get() + 1);
+        // Without a place it is only asked where its fields are kept.
+        if request.target.place != Place::default() {
+            self.asked.set(self.asked.get() + 1);
+        }
         Ok(Form {
+            stores: BTreeMap::from([("host".into(), Store::Computer)]),
             probes: self.missing(plugin, &request.target),
             paths: self.found.clone(),
             ..Form::default()
@@ -513,7 +523,7 @@ fn a_plugin_can_read_again_after_it_changed_something() {
             Fake::default().kinds(plugin)
         }
         fn form(&self, _: &str, _: &FormRequest) -> Result<Form, PluginError> {
-            Err(PluginError::Crashed)
+            Ok(Form::default())
         }
         fn check(&self, _: &str, _: &CheckRequest) -> Result<Check, PluginError> {
             Err(PluginError::Crashed)
@@ -622,6 +632,43 @@ fn every_target_on_the_way_hears_whether_the_person_asked() {
     }
     // A run, also for what it shows of its command.
     assert!(askers(true, &prepare).iter().all(|(_, asked)| *asked));
+}
+
+#[test]
+fn a_value_of_this_computer_from_the_projects_file_waits_for_the_person() {
+    let mut targets = two();
+    let settings = &mut targets[1].saved.settings;
+    settings.insert("host".into(), "chosen.example".into());
+    let not_accepted = t!("targets.error.not_accepted", fields = "host");
+    for effects in [false, true] {
+        let fake = looking();
+        let engine = Engine::new(root(), &targets, &fake, effects);
+        for id in ["app", "build"] {
+            let failed = message(engine.prepare(id, &program()));
+            assert_eq!(failed, format!("BUILD: {not_accepted}"));
+        }
+        assert!(
+            matches!(&states(&engine, effects)[1], StepState::Failed(failure)
+            if failure.to_string().contains(&*not_accepted))
+        );
+        // The settings are still described, without the value and without a look at the place.
+        let (_, broken) = engine.form("app", None, None, &mut |_| {}).unwrap();
+        assert!(broken.is_some());
+        engine.form("build", None, None, &mut |_| {}).unwrap();
+        assert_eq!(*fake.ran.borrow(), Vec::<String>::new());
+        let hosts = fake.hosts.borrow();
+        assert_eq!(*hosts, [("outer".to_owned(), String::new())], "{effects}");
+    }
+
+    // What the person has on this computer counts, whatever the project says.
+    let own = BTreeMap::from([("host".into(), "own.example".into())]);
+    targets[1].local.values = own;
+    let fake = looking();
+    let engine = Engine::new(root(), &targets, &fake, true);
+    engine.prepare("app", &program()).unwrap();
+    let hosts = fake.hosts.borrow();
+    let mut outer = hosts.iter().filter(|(plugin, _)| plugin == "outer");
+    assert!(outer.clone().count() > 0 && outer.all(|(_, host)| host == "own.example"));
 }
 
 #[test]

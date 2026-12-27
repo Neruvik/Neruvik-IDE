@@ -2,7 +2,8 @@
   "name": "The key of an unknown host is trusted only after its fingerprint was shown",
   "feature": "run.ssh",
   "fixture": "rust-basic",
-  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\"}], \"run_targets\": [{\"id\": \"server\", \"name\": \"server\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"host\": \"new\", \"directory\": \"/srv/neruvik\"}}]}"},
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"variables\": \"APP_ENV=test\"}], \"run_targets\": [{\"id\": \"server\", \"name\": \"server\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"directory\": \"/srv/neruvik\"}}]}"},
+  "computer": {"server": {"host": "new"}},
   "modes": ["headless"],
   "commands": {
     "ssh": [

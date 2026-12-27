@@ -236,11 +236,31 @@ fn each_value_is_kept_where_its_field_says() -> io::Result<()> {
 fn a_value_that_should_not_be_in_the_project_leaves_it() -> io::Result<()> {
     let mut harness = Harness::new(&ONE.replace("future", "host"))?;
     harness.describe("t1", form());
+    // Saving something else is no answer to it.
     harness.editor().set("t1", "image", "php:9".into());
     harness.save().unwrap();
-    let settings = harness.config()["run_targets"][0]["settings"].clone();
-    assert_eq!(settings, serde_json::json!({"image": "php:9"}));
-    assert_eq!(harness.app.run_targets[0].settings()["host"], "kept");
+    let settings = |harness: &Harness| harness.config()["run_targets"][0]["settings"].clone();
+    let both = serde_json::json!({"image": "php:9", "host": "kept"});
+    assert_eq!(settings(&harness), both);
+    assert_eq!(harness.app.run_targets[0].local, Local::default());
+    let (shown, proposed) = harness.editor().values("t1");
+    assert!(!shown.contains_key("host"));
+    let [proposed] = &proposed[..] else {
+        panic!("{proposed:?}")
+    };
+    assert_eq!((&*proposed.label, &*proposed.value), ("host", "kept"));
+
+    let targets = harness.editor().targets.clone();
+    for (accepted, value) in [(false, ""), (true, "kept")] {
+        harness.editor().targets.clone_from(&targets);
+        let heard = harness.editor().answer_proposed("t1", accepted);
+        assert_eq!(heard, [Trigger::Changed("host".into())]);
+        let (shown, proposed) = harness.editor().values("t1");
+        assert_eq!((&*shown["host"], proposed.len()), (value, 0));
+    }
+    harness.save().unwrap();
+    assert_eq!(settings(&harness), serde_json::json!({"image": "php:9"}));
+    assert_eq!(harness.app.run_targets[0].local.values["host"], "kept");
     Ok(())
 }
 

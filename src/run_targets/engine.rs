@@ -5,7 +5,7 @@
 //! plugin asks to run first, and the commands that stop a program, go the same way.
 
 use super::process::{Program, Runnable, Stop, Stops, stop_limit};
-use super::{Known, Saved, Target, paths, plugins::Error as PluginError};
+use super::{Known, Proposed, Saved, Target, paths, plugins::Error as PluginError};
 use crate::workspace;
 use neruvik_plugin_api::targets::{
     Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Exit, Form, FormRequest,
@@ -168,6 +168,8 @@ pub(crate) struct Engine<'a> {
     kinds: RefCell<BTreeMap<String, Vec<Kind>>>,
     /// What targets are for those that run through them, by ID.
     places: RefCell<BTreeMap<String, Place>>,
+    /// The values that the person has not accepted, by the ID of the target.
+    proposed: RefCell<BTreeMap<String, Vec<Proposed>>>,
     started: Instant,
 }
 
@@ -198,6 +200,7 @@ impl<'a> Engine<'a> {
             cache: Cache::default(),
             kinds: RefCell::default(),
             places: RefCell::default(),
+            proposed: RefCell::default(),
             started: Instant::now(),
         }
     }
@@ -345,7 +348,10 @@ impl<'a> Engine<'a> {
     ) -> Result<T, Failure> {
         let target = chain[0];
         let name = &target.saved.name;
-        let mut request = Self::request(target, self.place(chain)?);
+        if !rules.lenient {
+            self.accepted(target)?;
+        }
+        let mut request = self.request(target, self.place(chain)?)?;
         let mut answered: Vec<Probe> = Vec::new();
         for _ in 0..=MAX_ROUNDS {
             if self.host.cancelled() {
@@ -684,7 +690,7 @@ impl<'a> Engine<'a> {
         let target = self.targets.iter().find(|target| target.saved.id == id)?;
         self.kind(target).ok()?;
         let request = FormRequest {
-            target: Self::request(target, Place::default()),
+            target: self.request(target, Place::default()).ok()?,
             changed: None,
             action: None,
         };
@@ -763,14 +769,24 @@ impl<'a> Engine<'a> {
         target: &Target,
         request: impl FnOnce(Request) -> FormRequest,
     ) -> Result<Form, Failure> {
-        let asked = request(Self::request(target, Place::default()));
+        let asked = request(self.request(target, Place::default())?);
         let form = self.host.form(&target.saved.plugin, &asked);
         let mut form = form.map_err(|error| self.plugin_failure(target, &error))?;
         form.probes.clear();
         Ok(form)
     }
 
-    fn request(target: &Target, place: Place) -> Request {
+    /// What a plugin hears about a target, without values that the person has not accepted.
+    fn request(&self, target: &Target, place: Place) -> Result<Request, Failure> {
+        let mut request = Self::whole(target, place);
+        for proposed in self.proposed(target)? {
+            request.settings.remove(&proposed.field);
+        }
+        Ok(request)
+    }
+
+    /// The same with every value, for a question that runs nothing.
+    fn whole(target: &Target, place: Place) -> Request {
         Request {
             kind: target.saved.kind.clone(),
             settings: target.settings(),
@@ -779,6 +795,41 @@ impl<'a> Engine<'a> {
             results: Vec::new(),
             locale: rust_i18n::locale().to_string(),
         }
+    }
+
+    /// The values of a target that the person has not accepted. Only its form tells which fields
+    /// this computer keeps.
+    fn proposed(&self, target: &Target) -> Result<Vec<Proposed>, Failure> {
+        let id = &target.saved.id;
+        if let Some(known) = self.proposed.borrow().get(id) {
+            return Ok(known.clone());
+        }
+        let mut settings = target.saved.settings.keys();
+        let proposed = if settings.all(|field| target.local.values.contains_key(field)) {
+            Vec::new()
+        } else {
+            let request = FormRequest {
+                target: Self::whole(target, Place::default()),
+                changed: None,
+                action: None,
+            };
+            let form = self.host.form(&target.saved.plugin, &request);
+            target.proposed(&form.map_err(|error| self.plugin_failure(target, &error))?)
+        };
+        let mut known = self.proposed.borrow_mut();
+        known.insert(id.clone(), proposed.clone());
+        Ok(proposed)
+    }
+
+    /// Nothing is started, checked or connected while a value waits for the person.
+    fn accepted(&self, target: &Target) -> Result<(), Failure> {
+        let proposed = self.proposed(target)?;
+        if proposed.is_empty() {
+            return Ok(());
+        }
+        let labels: Vec<_> = proposed.iter().map(|it| it.label.as_str()).collect();
+        let message = t!("targets.error.not_accepted", fields = labels.join(", "));
+        Err(failed(&target.saved.name, message))
     }
 }
 

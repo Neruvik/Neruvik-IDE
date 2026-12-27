@@ -60,6 +60,10 @@ pub struct Scenario {
     /// the same on every system.
     #[serde(default)]
     pub system: Option<System>,
+    /// What this computer knows already about run targets of the project: the values of fields, by
+    /// the ID of the target. Headless only.
+    #[serde(default)]
+    pub computer: BTreeMap<String, BTreeMap<String, String>>,
     /// Replies of a local HTTP server, by method and path, such as `GET /users`.
     #[serde(default)]
     pub http: BTreeMap<String, HttpReply>,
@@ -288,6 +292,10 @@ impl Scenario {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let scenario: Self =
             serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !scenario.computer.is_empty() && scenario.modes.contains(&Mode::Live) {
+            let path = path.display();
+            return Err(format!("{path}: `computer` works only in headless runs"));
+        }
         for (index, step) in scenario.steps.iter().enumerate() {
             for os in [OperatingSystem::Mac, OperatingSystem::Nix] {
                 match step {
