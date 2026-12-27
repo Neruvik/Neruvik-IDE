@@ -1,0 +1,85 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.1.1, pluggy-1.6.0 -- /usr/local/bin/python3
+rootdir: /app
+plugins: anyio-4.15.1
+collecting ... collected 9 items
+
+tests/test_calc.py::test_add hi
+PASSED
+tests/test_calc.py::test_sub printed
+FAILED
+tests/test_calc.py::TestC::test_sub FAILED
+tests/test_calc.py::test_p[x y] FAILED
+tests/test_calc.py::test_p[b] PASSED
+tests/test_calc.py::test_s SKIPPED (later on)
+tests/test_calc.py::test_x XFAIL
+tests/test_calc.py::test_f ERROR
+tests/test_calc.py::test_t PASSED
+tests/test_calc.py::test_t ERROR
+
+==================================== ERRORS ====================================
+___________________________ ERROR at setup of test_f ___________________________
+
+    @pytest.fixture
+>   def bad(): raise ValueError("no")
+               ^^^^^^^^^^^^^^^^^^^^^^
+E   ValueError: no
+
+tests/test_calc.py:15: ValueError
+_________________________ ERROR at teardown of test_t __________________________
+
+    @pytest.fixture
+    def late():
+        yield 1
+>       raise ValueError("late")
+E       ValueError: late
+
+tests/test_calc.py:20: ValueError
+=================================== FAILURES ===================================
+___________________________________ test_sub ___________________________________
+
+    def test_sub():
+        print("printed")
+>       assert {"a": 1} == {"a": 2}
+E       AssertionError: assert {'a': 1} == {'a': 2}
+E         
+E         Differing items:
+E         {'a': 1} != {'a': 2}
+E         
+E         Full diff:
+E           {
+E         -     'a': 2,...
+E         
+E         ...Full output truncated (4 lines hidden), use '-vv' to show
+
+tests/test_calc.py:5: AssertionError
+________________________________ TestC.test_sub ________________________________
+
+self = <test_calc.TestC object at 0x7f270a330050>
+
+>   def test_sub(self): assert 4 == 2, "why"
+                        ^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: why
+E   assert 4 == 2
+
+tests/test_calc.py:7: AssertionError
+_________________________________ test_p[x y] __________________________________
+
+a = 'x y'
+
+    @pytest.mark.parametrize("a", ["x y", "b"])
+>   def test_p(a): assert a == "b"
+                   ^^^^^^^^^^^^^^^
+E   AssertionError: assert 'x y' == 'b'
+E     
+E     - b
+E     + x y
+
+tests/test_calc.py:9: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_calc.py::test_sub - AssertionError: assert {'a': 1} == {'a'...
+FAILED tests/test_calc.py::TestC::test_sub - AssertionError: why
+FAILED tests/test_calc.py::test_p[x y] - AssertionError: assert 'x y' == 'b'
+ERROR tests/test_calc.py::test_f - ValueError: no
+ERROR tests/test_calc.py::test_t - ValueError: late
+========= 3 failed, 3 passed, 1 skipped, 1 xfailed, 2 errors in 0.06s ==========

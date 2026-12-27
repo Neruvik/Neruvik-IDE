@@ -10,7 +10,7 @@
       {"args": ["-V"], "stderr": "OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026\n"},
       {"args": ["-G", "build"], "stdout": "user deploy\nhostname build.example.com\nport 2222\nuserknownhostsfile /qa/known_hosts\n"},
       {"args": ["LogLevel=DEBUG1", "build", "*neruvik-ready*"], "stdout": "neruvik-ready\n", "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n"},
-      {"args": ["LogLevel=INFO", "build", "*php vendor/bin/phpunit --testdox*"], "stdout": "Tests: 3 on the host\n"}
+      {"args": ["LogLevel=INFO", "build", "*php vendor/bin/phpunit*--testdox*"], "stdout": "Tests: 3 on the host\n"}
     ],
     "ssh-keygen": [
       {"args": ["-F"], "code": 1}

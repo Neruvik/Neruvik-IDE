@@ -26,6 +26,20 @@ pub(super) fn vendor(root: &Path) -> String {
         .unwrap_or_else(|| "vendor".into())
 }
 
+/// The version of an installed package, such as `(5, 4)`.
+pub(super) fn installed(root: &Path, package: &str) -> Option<(u32, u32)> {
+    let file = root.join(vendor(root)).join("composer/installed.json");
+    let installed: serde_json::Value = crate::workspace::read_json(&file).ok()?;
+    // Composer 1 wrote the list alone.
+    let packages = installed["packages"].as_array().or(installed.as_array())?;
+    let mut packages = packages.iter();
+    let found = packages.find(|found| found["name"].as_str() == Some(package))?;
+    let version = found["version"].as_str()?.trim_start_matches('v');
+    let mut numbers = version.split(['.', '-']);
+    let major = numbers.next()?.parse().ok()?;
+    Some((major, numbers.next()?.parse().ok()?))
+}
+
 /// The directory of the programs of packages, relative to the project.
 pub(super) fn bin(root: &Path) -> String {
     let settings = settings(root);

@@ -36,12 +36,12 @@ pub(super) struct Taken {
 
 impl Console {
     /// A console for a program of the project, whose output has links.
-    pub(crate) fn of_run(run: crate::runs::Run, label: &str) -> Self {
+    pub(crate) fn of_run(job: Job, links: Links, label: &str) -> Self {
         let mut console = Self {
-            links: Some(run.links),
+            links: Some(links),
             ..Self::default()
         };
-        console.start(run.job, label);
+        console.start(job, label);
         console
     }
 

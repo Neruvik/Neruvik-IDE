@@ -199,6 +199,7 @@ fn found(outcome: Outcome) -> Found {
         place,
         status,
         text,
+        time,
     } = outcome;
     // The suite stands where a class stands in the messages of `PHPUnit`.
     let (test, set) = match place.test.split_once('\t') {
@@ -212,6 +213,7 @@ fn found(outcome: Outcome) -> Found {
         output: text,
         file: Some(place.file).filter(|file| !file.is_empty()),
         title: Some(title),
+        time,
         ..Found::new(id, status)
     }
 }
@@ -246,6 +248,10 @@ impl Run {
             match event {
                 Event::Test(outcome) => {
                     let found = found(outcome);
+                    if found.status == Status::Running {
+                        results.push(found);
+                        continue;
+                    }
                     let key = (found.id.clone(), found.set.clone());
                     // One that runs again has failed when it failed once.
                     let failed = |known: &Found| known.status.is_failure();

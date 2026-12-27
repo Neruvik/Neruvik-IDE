@@ -7,13 +7,19 @@
 //! file: nothing is left in the project, two runs never meet, a target needs no path that both
 //! sides see, and its user need not be able to write anywhere. `JUnit` XML cannot go to the
 //! standard output, because `PHPUnit` 10 and 11 then close that stream too early and fail.
+//!
+//! A run configuration keeps its usual output. `--log-teamcity php://stderr` writes the messages
+//! beside it in all versions, and nothing else of the output changes.
 
 mod filter;
 mod list;
 mod report;
 
-use super::runner::{Call, Kit, Pick, Project, Reader, Spot};
-use super::{codeception, composer, php};
+use super::php_command::{Script, WithoutReports};
+use super::runner::{
+    Call, Kit, Pick, Project, Reader, Screen, Spot, has_option, program_name, without_option,
+};
+use super::{Case, codeception, composer, php};
 use crate::workspace::JobResult;
 use std::path::Path;
 
@@ -99,6 +105,47 @@ fn without_cache(project: &Project) -> Vec<&str> {
             options.push("--do-not-cache-result");
             options
         }
+    }
+}
+
+/// The reports that a run writes already. An option on the command line would replace them.
+#[derive(Debug, Default, PartialEq)]
+struct OwnReports {
+    teamcity: bool,
+    junit: bool,
+}
+
+/// Looks for reports in the arguments and in the settings of the project.
+fn own_reports(root: &Path, args: &[String]) -> OwnReports {
+    let named = args.iter().enumerate().find_map(|(at, arg)| {
+        if arg == "-c" || arg == "--configuration" {
+            return args.get(at + 1).cloned();
+        }
+        arg.strip_prefix("--configuration=").map(str::to_owned)
+    });
+    let ignored = has_option(args, &["--no-configuration", "--no-logging"]);
+    let files: Vec<_> = match &named {
+        Some(path) => {
+            let path = root.join(path);
+            let inside = SETTINGS.iter().map(|file| path.join(file));
+            std::iter::once(path.clone()).chain(inside).collect()
+        }
+        None => SETTINGS.iter().map(|file| root.join(file)).collect(),
+    };
+    let text = files
+        .iter()
+        .filter(|_| !ignored)
+        .find_map(|file| std::fs::read_to_string(file).ok())
+        .unwrap_or_default();
+    let has = |kind: &str| {
+        // Version 9 has `<log type="junit" …/>` too.
+        [format!("<{kind} "), format!("type=\"{kind}\"")]
+            .iter()
+            .any(|sign| text.contains(sign))
+    };
+    OwnReports {
+        teamcity: has_option(args, &["--log-teamcity"]) || has("teamcity"),
+        junit: has_option(args, &["--log-junit"]) || has("junit"),
     }
 }
 
@@ -193,6 +240,71 @@ impl Kit for Phpunit {
             crate::runs::command_line(&words)
         });
         lines.collect::<Vec<_>>().join("\n")
+    }
+
+    fn levels<'c>(&self, case: &'c Case) -> Vec<&'c str> {
+        php::levels(case.group())
+    }
+
+    fn follow(&self, project: &Project, command: &Call, picks: &[Pick]) -> Option<Vec<Call>> {
+        let script = Script::of(command)?;
+        let name = program_name(script.path);
+        if !matches!(name, "phpunit" | "phpunit.phar" | "simple-phpunit") {
+            return None;
+        }
+        // These run no tests, or write the messages in place of the usual output already.
+        let other = [
+            "--help",
+            "-h",
+            "--version",
+            "--check-version",
+            "--atleast-version",
+            "--generate-configuration",
+            "--migrate-configuration",
+            "--list-suites",
+            "--list-groups",
+            "--list-tests",
+            "--list-tests-xml",
+            "--list-test-files",
+            "--warm-coverage-cache",
+            "--teamcity",
+        ];
+        let own = own_reports(&project.root, script.args);
+        if has_option(script.args, &other) || own.teamcity {
+            return None;
+        }
+        let mut start = script.php.to_vec();
+        if script.by_php {
+            start.push(script.path.to_owned());
+        }
+        start.extend(["--log-teamcity", "php://stderr"].map(str::to_owned));
+        if !own.junit {
+            start.extend(["--log-junit", "php://stderr"].map(str::to_owned));
+        }
+        let call = |filter: Option<String>| {
+            let args = start.iter().cloned();
+            let args = match filter {
+                // The option can stand there only once.
+                Some(filter) => args
+                    .chain(["--filter".to_owned(), filter])
+                    .chain(without_option(script.args, &["--filter"]))
+                    .collect(),
+                None => args.chain(script.args.iter().cloned()).collect(),
+            };
+            Call {
+                program: command.program.clone(),
+                args,
+            }
+        };
+        if picks.is_empty() {
+            return Some(vec![call(None)]);
+        }
+        let filters = filter::filters(picks).into_iter();
+        Some(filters.map(|filter| call(Some(filter))).collect())
+    }
+
+    fn screen(&self, _: &Call) -> Box<dyn Screen> {
+        Box::new(WithoutReports::default())
     }
 
     fn spots(&self, path: &Path, text: &str) -> Vec<Spot> {

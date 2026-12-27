@@ -4,6 +4,7 @@ use super::{Console, State};
 use crate::agent::FixLoop;
 use crate::run_targets::Target;
 use crate::runs::{Chosen, successor};
+use crate::testing::{Pick, RunTests};
 use crate::workspace::{Job, JobResult, RunConfig};
 use std::collections::BTreeMap;
 
@@ -72,6 +73,8 @@ pub(crate) struct Start {
     /// The variables and the targets of a run whose configuration is gone. Others get those that
     /// the project has now.
     pub kept: Option<(BTreeMap<String, String>, Vec<Target>)>,
+    /// Only these of its tests; all without any.
+    pub picks: Vec<Pick>,
     /// The run whose tab asks for it. If it still goes, it makes room for this one.
     pub tab: Option<RunId>,
     /// The fix loop that begins with this run.
@@ -92,6 +95,8 @@ pub(crate) struct Tab {
     /// Tells runs with the same name apart.
     number: usize,
     pub console: Console,
+    /// The results, when the configuration runs tests.
+    pub tests: Option<RunTests>,
 }
 
 impl Tab {
@@ -124,14 +129,33 @@ impl Runs {
         self.tabs.iter().find(|tab| tab.id == id)
     }
 
+    pub(crate) fn tab_mut(&mut self, id: RunId) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|tab| tab.id == id)
+    }
+
+    /// Takes the results that came since the last frame. Returns whether more wait.
+    pub(crate) fn poll_tests(&mut self, most: std::time::Duration) -> bool {
+        let mut going: Vec<_> = self
+            .tabs
+            .iter_mut()
+            .filter_map(|tab| tab.tests.as_mut())
+            .filter(|tests| tests.is_active())
+            .collect();
+        let share = most / u32::try_from(going.len().max(1)).unwrap_or(1);
+        let mut waits = false;
+        for tests in &mut going {
+            waits |= tests.poll(share);
+        }
+        waits
+    }
+
     /// The tab whose output is on screen.
     pub(crate) fn shown(&self) -> Option<&Tab> {
         self.tab(self.shown?)
     }
 
     pub(crate) fn shown_mut(&mut self) -> Option<&mut Tab> {
-        let id = self.shown?;
-        self.tabs.iter_mut().find(|tab| tab.id == id)
+        self.tab_mut(self.shown?)
     }
 
     pub(crate) fn show(&mut self, id: RunId) {
@@ -196,7 +220,7 @@ impl Runs {
     }
 
     fn stop(&mut self, id: RunId) {
-        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+        if let Some(tab) = self.tab_mut(id) {
             tab.console.stop();
         }
     }
@@ -233,7 +257,8 @@ impl Runs {
     }
 
     /// Opens a tab for a program that was just started, or takes the one of an ended run of the
-    /// same thing: `tab` before others, and never `held`. Returns the runs whose output is gone.
+    /// same thing: `tab` before others, and never `held`. The new tab has the results of the old
+    /// one until it gets its own. Returns the runs whose output is gone.
     pub(crate) fn open(
         &mut self,
         what: Started,
@@ -253,9 +278,11 @@ impl Runs {
         let at = own.or_else(|| self.tabs.iter().position(free));
         let mut gone = Vec::new();
         let mut number = None;
+        let mut tests = None;
         let place = at.unwrap_or(self.tabs.len());
         if at.is_some() {
-            let old = self.tabs.remove(place);
+            let mut old = self.tabs.remove(place);
+            tests = old.tests.take();
             number = (old.what.config.name == what.config.name).then_some(old.number);
             if self.shown == Some(old.id) {
                 self.shown = Some(id);
@@ -268,6 +295,7 @@ impl Runs {
             what,
             number,
             console,
+            tests,
         };
         self.tabs.insert(place, tab);
         if self.shown().is_none() {

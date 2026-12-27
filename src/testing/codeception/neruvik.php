@@ -1,7 +1,8 @@
 <?php
 // Neruvik gives this to `php -r`, so nothing has to exist where the tests run.
-// Arguments: the autoload file of Composer, then `list`, or `run`, the program of Codeception,
-// what to run (empty for all suites) and, when only one file is meant, `file:filter`.
+// Arguments: the autoload file of Composer, a mode and the program of Codeception. The mode
+// `list` lists the tests. `run` takes what to run (empty for all suites) and, when only one file
+// is meant, `file:filter`. `follow` takes the arguments of a run configuration as they are.
 // Names from the project come only as arguments.
 
 // What tells a test: where it is (a class and method, or a file), its data set and its file.
@@ -181,6 +182,11 @@ function neruvik_reporter()
                 return;
             }
             $made = true;
+            if (defined('NERUVIK_FOLLOWS')) {
+                // The reports of a run configuration go where the project wants them.
+                neruvik_say('testSuiteStarted', ['name' => 'run']);
+                return;
+            }
             // A run that was killed left its directory. Only empty ones that are a day old go.
             foreach (glob(sys_get_temp_dir() . '/neruvik-codeception-*', GLOB_ONLYDIR) ?: [] as $old) {
                 filemtime($old) < time() - 86400 && @rmdir($old);
@@ -279,7 +285,8 @@ function neruvik_reporter()
                     neruvik_say('testStdOut', ['name' => $this->current, 'out' => "$type: $report"]);
                 }
             }
-            neruvik_say('testFinished', ['name' => $this->current]);
+            // In milliseconds, as others tell it.
+            neruvik_say('testFinished', ['name' => $this->current, 'duration' => round($event->getTime() * 1000, 3)]);
             $this->current = null;
         }
 
@@ -320,6 +327,15 @@ function neruvik_reporter()
     spl_autoload_register(function ($class) {
         $class === 'Codeception\\Extension\\NeruvikReport' && neruvik_reporter();
     });
+    if ($mode === 'follow') {
+        define('NERUVIK_FOLLOWS', true);
+        $run = array_search('run', $args, true);
+        array_splice($args, $run === false ? 0 : $run + 1, 0, ['--ext', 'NeruvikReport']);
+        $_SERVER['argv'] = $GLOBALS['argv'] = array_merge([$program], $args);
+        $_SERVER['argc'] = $GLOBALS['argc'] = count($GLOBALS['argv']);
+        require $program;
+        return;
+    }
     [$what, $file] = [(string) ($args[0] ?? ''), (string) ($args[1] ?? '')];
     if ($what === '') {
         require_once $autoload;

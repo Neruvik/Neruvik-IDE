@@ -16,6 +16,7 @@ use super::{BTreeMap, Context, Job, Path, workspace};
 use crate::output_links::Links;
 use crate::run_targets::Launcher;
 use crate::run_targets::engine::Invocation;
+use crate::testing::{self, Pick, RunTests};
 use neruvik_plugin_api::targets::Directory;
 use workspace::{RunConfig, Step};
 
@@ -394,13 +395,17 @@ pub(crate) fn command_line(words: &[String]) -> String {
 pub(crate) struct Run {
     pub job: Job,
     pub links: Links,
+    /// Its results, when it runs tests that can be followed.
+    pub tests: Option<RunTests>,
 }
 
-/// Starts a configuration, in its target if it has one. Nothing falls back to this computer.
+/// Starts a configuration, in its target if it has one. Nothing falls back to this computer. With
+/// `picks` only these of its tests run.
 pub(crate) fn launch(
     launcher: &Launcher,
     config: &RunConfig,
     environment: &BTreeMap<String, String>,
+    picks: &[Pick],
     ctx: &Context,
 ) -> Result<Run, String> {
     let steps = steps(launcher, config, environment)?;
@@ -409,9 +414,23 @@ pub(crate) fn launch(
         Some(target) => Links::there(launcher, target, directory_in_target(directory)?, ctx),
         None => Links::here(&launcher.root, directory, ctx),
     };
+    let Some(plan) = testing::plan(&launcher.root, config, picks) else {
+        return Ok(Run {
+            job: workspace::run_prepared(steps, ctx),
+            links,
+            tests: None,
+        });
+    };
+    let programs = plan
+        .configs(config)
+        .iter()
+        .map(|config| self::steps(launcher, config, environment))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (job, tests) = plan.start(programs, config.target.is_some(), ctx);
     Ok(Run {
-        job: workspace::run_prepared(steps, ctx),
+        job,
         links,
+        tests: Some(tests),
     })
 }
 
@@ -525,13 +544,13 @@ mod tests {
             let mut run = config("x", "true", "");
             run.directory = directory.into();
             assert!(
-                launch(&Launcher::local(&root), &run, &BTreeMap::new(), &ctx).is_err(),
+                launch(&Launcher::local(&root), &run, &BTreeMap::new(), &[], &ctx).is_err(),
                 "{directory}"
             );
         }
         let mut run = config("x", "true", "");
         run.before = "-f/etc/passwd".into();
-        assert!(launch(&Launcher::local(&root), &run, &BTreeMap::new(), &ctx).is_err());
+        assert!(launch(&Launcher::local(&root), &run, &BTreeMap::new(), &[], &ctx).is_err());
     }
 
     #[test]
@@ -681,6 +700,7 @@ mod tests {
             &Launcher::local(root),
             &run,
             &environment,
+            &[],
             &Context::default(),
         )
         .unwrap()
@@ -705,6 +725,7 @@ mod tests {
             &Launcher::local(root),
             &run,
             &environment,
+            &[],
             &Context::default(),
         )
         .unwrap()
