@@ -7,7 +7,9 @@ Reads the artifacts of qa-nightly.yml from a folder, one subfolder per platform:
     qa-<os>/live.json             the live run (--qa-report)
     mutants/outcomes.json         cargo-mutants, on Sundays
 
-Platforms named in QA_PLATFORMS without a folder count as failed.
+Platforms named in QA_PLATFORMS without a folder count as failed. Those also named in
+QA_NOT_STARTED (their job never got a runner) are listed as not tested instead, unless
+there are no results from any platform.
 
 A scenario gives the right result when it passes without a known issue, or fails with
 one. One that gives the right result in some headless runs and not in others is
@@ -110,7 +112,14 @@ def main():
     commit = os.environ.get("COMMIT", "")[:7]
     sections, all_failed, all_unstable = [], 0, 0
     expected = os.environ.get("QA_PLATFORMS", "").split()
+    not_started = os.environ.get("QA_NOT_STARTED", "").split()
+    tested = any((root / f"qa-{name}").is_dir() for name in expected)
+    skipped = []
     for missing in [name for name in expected if not (root / f"qa-{name}").is_dir()]:
+        if tested and missing in not_started:
+            skipped.append(missing)
+            sections.append((f"⏭️ **{missing}**: not tested (the job never got a runner)", []))
+            continue
         all_failed += 1
         sections.append((f"❌ **{missing}**: no results (the job did not run, was cancelled or failed early)", []))
     for folder in sorted(root.glob("qa-*")):
@@ -129,6 +138,8 @@ def main():
         title = f"⚠️ **Neruvik QA nightly** `{commit}`: {all_unstable} unstable"
     else:
         title = f"✅ **Neruvik QA nightly** `{commit}`: all scenarios gave the expected result"
+    if skipped:
+        title += f" (not tested: {', '.join(skipped)})"
 
     markdown = [title, ""]
     for header, lines in sections:
