@@ -1,24 +1,39 @@
 {
-  "name": "The project Dockerfile plugin can disable and restore the comment shortcut",
+  "name": "The Dockerfile plugin can disable and restore the comment shortcut",
   "feature": "editing.comments",
   "fixture": "rust-basic",
-  "modes": ["headless"],
+  "modes": [
+    "headless"
+  ],
   "files": {
-    "dev.Dockerfile": "FROM alpine:3.22\n",
-    ".neruvik/config.json": "{\"disabled_plugins\":[\"neruvik.dockerfile\"]}"
+    "dev.Dockerfile": "FROM alpine:3.22\n"
+  },
+  "preferences": {
+    "disabled_plugins": [
+      "neruvik.dockerfile"
+    ]
   },
   "steps": [
     {"open": "dev.Dockerfile"},
     {"keys": "Mod+Slash"},
     {"expect": {"text": "FROM alpine:3.22\n", "status_contains": "this file type has no line comment"}},
     {"keys": "Mod+P"},
-    {"type": "Project Plugins"},
-    {"click": "Project Plugins"},
-    {"click": "Dockerfile editing"},
+    {"keys": "Mod+A"},
+    {"type": "Manage Plugins"},
+    {"click": "Manage Plugins"},
+    {"expect": {"values": {"Enable Dockerfile editing": "false"}}},
+    {"click": "Enable Dockerfile editing"},
+    {"expect": {"values": {"Enable Dockerfile editing": "true"}}},
+    {"open": "dev.Dockerfile"},
     {"click_text": {"at": [1, 1]}},
     {"keys": "Mod+Slash"},
     {"expect": {"text": "# FROM alpine:3.22\n"}},
-    {"click": "Dockerfile editing"},
+    {"keys": "Mod+P"},
+    {"keys": "Mod+A"},
+    {"type": "Manage Plugins"},
+    {"click": "Manage Plugins"},
+    {"click": "Enable Dockerfile editing"},
+    {"open": "dev.Dockerfile"},
     {"click_text": {"at": [1, 1]}},
     {"keys": "Mod+Slash"},
     {"expect": {"text": "# FROM alpine:3.22\n", "status_contains": "this file type has no line comment"}}

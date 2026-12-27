@@ -95,9 +95,9 @@ pub fn from_task(root: &Path, task: &workspace::Task) -> RunConfig {
 pub(crate) fn detected(
     root: &Path,
     plugins: &[neruvik_framework::Detected],
-    settings: &workspace::Settings,
+    disabled: &[String],
 ) -> Vec<RunConfig> {
-    workspace::tasks(root, plugins, settings)
+    workspace::tasks(root, plugins, disabled)
         .iter()
         .map(|task| from_task(root, task))
         .collect()
@@ -618,7 +618,7 @@ mod tests {
         let manifest = serde_json::json!({ "scripts": { name: "x" } });
         fs::write(temp.path().join("composer.json"), manifest.to_string())
             .map_err(|error| error.to_string())?;
-        let listed = detected(temp.path(), &[], &workspace::Settings::default());
+        let listed = detected(temp.path(), &[], &[]);
         // Windows leaves the name out: `cmd.exe` would read it again.
         if cfg!(windows) {
             assert_eq!(listed, []);

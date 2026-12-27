@@ -295,12 +295,13 @@ impl Editor {
             let plugin = target.saved.plugin.clone();
             let offered = shared.offers.iter().any(|offer| offer.id == plugin);
             let link = match absence {
+                Absence::Stopped => Some((t!("targets.start"), Action::EnablePlugin(plugin))),
                 Absence::Disabled => Some((t!("targets.enable"), Action::EnablePlugin(plugin))),
                 Absence::Waiting => Some((t!("targets.allow_run"), Action::AllowPlugin(plugin))),
                 Absence::Missing if offered => {
                     Some((t!("targets.install"), Action::InstallPlugin(plugin)))
                 }
-                Absence::Missing => None,
+                Absence::Missing | Absence::Starting => None,
             };
             let problem = plugins.problem(&target.saved)?;
             return Some(Problem {

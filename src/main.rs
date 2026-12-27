@@ -66,6 +66,7 @@ mod permission;
 mod phpdoc;
 mod picture;
 mod plugin_ui;
+mod plugins;
 mod preferences;
 mod preview;
 mod problems;
@@ -213,7 +214,6 @@ enum Sidebar {
     Project,
     Git,
     Specs,
-    Plugins,
     Scratches,
     Reviews,
     Databases,
@@ -445,6 +445,7 @@ struct App {
     references: Option<ui::references::Peek>,
     diagnostics: diagnostics::LanguageServers,
     extensions: extension_host::Extensions,
+    plugins_page: plugins::Page,
     markdown: egui_commonmark::CommonMarkCache,
     focus_editor: bool,
     /// The egui pass in which the editor that commands act on was last prepared: another
@@ -628,6 +629,7 @@ impl App {
             references: None,
             diagnostics: diagnostics::LanguageServers::default(),
             extensions: extension_host::Extensions::default(),
+            plugins_page: plugins::Page::default(),
             markdown: egui_commonmark::CommonMarkCache::default(),
             focus_editor: false,
             front_pass: None,

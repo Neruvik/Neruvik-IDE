@@ -22,7 +22,6 @@ use std::{
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
-    pub disabled_plugins: Vec<String>,
     pub language_servers: BTreeMap<String, Vec<String>>,
     pub environments: BTreeMap<String, BTreeMap<String, String>>,
     pub run_configurations: Vec<RunConfig>,
@@ -378,7 +377,7 @@ fn plugins(root: &Path) -> Vec<Detected> {
     discover_frameworks(&framework_host().client(), root)
 }
 
-pub fn tasks(root: &Path, frameworks: &[Detected], settings: &Settings) -> Vec<Task> {
+pub fn tasks(root: &Path, frameworks: &[Detected], disabled: &[String]) -> Vec<Task> {
     let mut tasks = Vec::new();
     if root.join("Cargo.toml").is_file() {
         tasks.push(Task::new(
@@ -413,11 +412,7 @@ pub fn tasks(root: &Path, frameworks: &[Detected], settings: &Settings) -> Vec<T
         ));
     }
     for plugin in frameworks {
-        if !settings
-            .disabled_plugins
-            .iter()
-            .any(|id| id == plugin.kind.id())
-        {
+        if !disabled.iter().any(|id| id == plugin.kind.id()) {
             let directory = root.join(&plugin.directory);
             tasks.extend(plugin.tasks.iter().map(|task| Task {
                 id: framework_task_id(plugin, &task.args),
@@ -1308,7 +1303,7 @@ mod tests {
         )?;
         let loaded = plugins(root);
         assert_eq!(loaded.len(), 2);
-        let discovered = tasks(root, &loaded, &Settings::default());
+        let discovered = tasks(root, &loaded, &[]);
         assert_eq!(discovered.len(), 3);
         // The script that the framework offers is not listed a second time as a script.
         assert_eq!(discovered[2].id, "package.json:apps/api:build");
@@ -1317,7 +1312,7 @@ mod tests {
             r#"{"devDependencies":{"@vercube/core":"^1"},"scripts":{"build":"x","lint":"x"}}"#,
         )?;
         fs::write(root.join("yarn.lock"), "")?;
-        let at_root = tasks(root, &plugins(root), &Settings::default());
+        let at_root = tasks(root, &plugins(root), &[]);
         let labels: Vec<_> = at_root.iter().skip(2).map(|task| &task.label).collect();
         assert_eq!(labels, ["Vercube · build", "yarn run lint"]);
         assert_eq!(
@@ -1334,11 +1329,7 @@ mod tests {
             discovered[2].args,
             ["pnpm", "run", "build"].map(OsString::from)
         );
-        let settings = Settings {
-            disabled_plugins: vec!["symfony".into()],
-            ..Default::default()
-        };
-        assert_eq!(tasks(root, &loaded, &settings).len(), 1);
+        assert_eq!(tasks(root, &loaded, &["symfony".to_owned()]).len(), 1);
         Ok(())
     }
     #[test]
@@ -1404,7 +1395,7 @@ mod tests {
         ];
         for (variable, name, expected) in cases {
             let path = PathBuf::from(std::env::var_os(variable).expect(variable));
-            let tasks = tasks(&path, &plugins(&path), &Settings::default());
+            let tasks = tasks(&path, &plugins(&path), &[]);
             let task = tasks.iter().find(|task| task.label == name).expect(name);
             let job = crate::runs::launch(
                 &crate::run_targets::Launcher::local(&path),

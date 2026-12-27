@@ -37,12 +37,12 @@ impl App {
         }
         let root = workspace.root().to_path_buf();
         let plugins = workspace.plugins.clone();
-        let settings = workspace.settings.clone();
+        let disabled = self.preferences.disabled_plugins.clone();
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let found = Found {
-                detected: detected(&root, &plugins, &settings),
+                detected: detected(&root, &plugins, &disabled),
                 make: make_targets(&root),
             };
             let _ = sender.send(found);

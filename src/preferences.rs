@@ -56,6 +56,10 @@ pub struct Preferences {
     pub(crate) wide_bottom_panel: bool,
     pub language: crate::i18n::Language,
     pub elasticsearch_enabled: bool,
+    /// The bundled plugins that are off, by ID. Elasticsearch has a switch of its own.
+    pub disabled_plugins: Vec<String>,
+    /// The VS Code extension from a file that is on, by ID. One runs at a time.
+    pub extension: Option<String>,
     /// The proxy and the history of the HTTP client.
     pub http: crate::http::Settings,
 }
@@ -142,6 +146,8 @@ impl Default for Preferences {
             wide_bottom_panel: false,
             language: crate::i18n::Language::System,
             elasticsearch_enabled: true,
+            disabled_plugins: Vec::new(),
+            extension: None,
             http: crate::http::Settings::default(),
         }
     }

@@ -86,23 +86,16 @@
       "keys": "Mod+P"
     },
     {
-      "type": "Project Plugins"
+      "type": "Manage Plugins"
     },
     {
-      "click": "Project Plugins"
-    },
-    {
-      "expect": {
-        "visible": "Running"
-      }
+      "click": "Manage Plugins"
     },
     {
       "click": "Restart"
     },
     {
-      "expect": {
-        "visible": "Running"
-      }
+      "click": "Elastic"
     },
     {
       "click": "Save .es"

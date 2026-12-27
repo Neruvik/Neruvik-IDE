@@ -103,6 +103,11 @@ impl BundledPlugin {
         self
     }
 
+    /// The access that the trusted registration allows the worker to declare.
+    pub fn permissions(&self) -> &'static [Permission] {
+        self.permissions
+    }
+
     /// Returns the ID in the trusted registration.
     pub fn id(&self) -> &str {
         &self.identity.id

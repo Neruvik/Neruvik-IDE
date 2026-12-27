@@ -115,14 +115,13 @@ const EDITOR: f32 = 320.0;
 
 /// Every panel with its name in the preferences and the place it has at first, in the order of
 /// their icons.
-const PANELS: [(Panel, &str, Slot); 21] = [
+const PANELS: [(Panel, &str, Slot); 20] = [
     (Panel::Side(Sidebar::Project), "project", Slot::LeftTop),
     (Panel::Side(Sidebar::Git), "git", Slot::LeftTop),
     (Panel::Side(Sidebar::Reviews), "reviews", Slot::LeftTop),
     (Panel::Side(Sidebar::Specs), "tasks", Slot::LeftTop),
     (Panel::Side(Sidebar::Databases), "databases", Slot::LeftTop),
     (Panel::Side(Sidebar::Scratches), "scratches", Slot::LeftTop),
-    (Panel::Side(Sidebar::Plugins), "plugins", Slot::LeftTop),
     (
         Panel::Dock(Dock::Process(Stream::Terminal)),
         "terminal",

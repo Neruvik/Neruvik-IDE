@@ -71,6 +71,50 @@ pub(crate) fn paint_semibold(
         .text(pos + vec2(0.5, 0.0), anchor, text, font, color);
 }
 
+/// The second line of a row.
+#[derive(Clone, Copy)]
+pub(crate) struct Hint<'a> {
+    text: &'a str,
+    /// The dot of a state in front of the text.
+    dot: Option<Color32>,
+    /// It stays on one line. The whole text shows under the pointer.
+    single: bool,
+}
+
+impl<'a> Hint<'a> {
+    pub(crate) fn quiet(text: &'a str) -> Self {
+        Self {
+            text,
+            dot: None,
+            single: true,
+        }
+    }
+
+    pub(crate) fn state(text: &'a str, color: Color32) -> Self {
+        Self {
+            dot: Some(color),
+            ..Self::quiet(text)
+        }
+    }
+
+    fn show(self, ui: &mut Ui) {
+        let ink = pal().muted;
+        let label = egui::Label::new(RichText::new(self.text).size(12.0).color(ink));
+        let label = if self.single { label.truncate() } else { label };
+        let Some(color) = self.dot else {
+            ui.add(label);
+            return;
+        };
+        ui.spacing_mut().interact_size.y = 15.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+            ui.painter().circle_filled(rect.center(), 4.0, color);
+            ui.add(label);
+        });
+    }
+}
+
 /// A row: the label (and a quieter hint under it) on the left, the controls on the right and a
 /// line below.
 ///
@@ -80,6 +124,21 @@ pub(crate) fn setting_row(
     ui: &mut Ui,
     label: &str,
     hint: Option<&str>,
+    control_height: f32,
+    controls: impl FnOnce(&mut Ui),
+) {
+    let hint = hint.map(|text| Hint {
+        single: false,
+        ..Hint::quiet(text)
+    });
+    hint_row(ui, label, hint, control_height, controls);
+}
+
+/// A [`setting_row`] with a second line that says more than plain text.
+pub(crate) fn hint_row(
+    ui: &mut Ui,
+    label: &str,
+    hint: Option<Hint<'_>>,
     control_height: f32,
     controls: impl FnOnce(&mut Ui),
 ) {
@@ -116,7 +175,7 @@ pub(crate) fn setting_row(
     left.add_space((inner - text_height) / 2.0);
     left.label(RichText::new(label).size(13.0).color(pal().ink));
     if let Some(hint) = hint {
-        left.label(RichText::new(hint).size(12.0).color(pal().muted));
+        hint.show(&mut left);
     }
     ui.painter().hline(
         rect.x_range(),
@@ -132,7 +191,7 @@ pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         *on = !*on;
         response.mark_changed();
     }
-    response.widget_info(|| WidgetInfo::selected(Role::Switch, true, *on, label));
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), *on, label));
     let (track, knob, x) = if *on {
         (pal().accent, pal().on_accent, rect.right() - 11.0)
     } else {

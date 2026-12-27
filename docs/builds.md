@@ -61,7 +61,7 @@ cargo start
 
 On Windows, run the staging script from Git Bash. Substitute your target directory if you set `CARGO_TARGET_DIR` or build for a specific target. The `NERUVIK_ELASTIC_WORKER` development flag has been retired. The IDE starts the installed worker on the first Elasticsearch operation.
 
-1. Open **Project Plugins** from the command palette or **Plugins** in Preferences.
+1. Open **Manage Plugins** from the command palette or **Plugins** in Settings.
 2. Select **Stop** and wait for **Stopped** before rebuilding. This releases the executable on Windows.
 3. Edit `crates/elastic` and run `cargo build --locked -p neruvik-elastic`. If the manifest version or protocol changed, run the staging script again.
 4. Select **Restart** and execute an Elasticsearch request. The worker starts with a new PID. The IDE keeps running.

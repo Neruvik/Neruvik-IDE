@@ -4,7 +4,7 @@ use crate::chrome::{TreeStyle, paint_clipped, paint_icon, search_field};
 use crate::ui::tree_menu;
 use crate::{
     App, BTreeMap, Context, FontId, Key, Path, PathBuf, RichText, Sidebar, TreeAction,
-    TreeSelection, Ui, caption, chrome, fs, name, pal, preferences, search, workspace,
+    TreeSelection, Ui, caption, chrome, fs, name, pal, preferences, search,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -97,11 +97,6 @@ impl App {
             Sidebar::Project => self.project_tree(ui, ctx),
             Sidebar::Git => self.git_panel(ui, ctx),
             Sidebar::Specs => self.specs_panel(ui, ctx),
-            Sidebar::Plugins => {
-                egui::ScrollArea::vertical()
-                    .id_salt("project-plugins")
-                    .show(ui, |ui| self.plugin_panel(ui));
-            }
             Sidebar::Scratches => self.scratch_panel(ui),
             Sidebar::Reviews => self.reviews_panel(ui, ctx),
             Sidebar::Databases => self.database_panel(ui, ctx),
@@ -472,13 +467,8 @@ impl App {
             SearchItem::File(path) => self.open_to_read(&path),
             SearchItem::OpenProject => self.pick_project(ctx),
             SearchItem::NewScratch => self.scratch.open = true,
-            SearchItem::Scratches | SearchItem::Plugins => {
-                self.panels.show(if matches!(item, SearchItem::Plugins) {
-                    Sidebar::Plugins
-                } else {
-                    Sidebar::Scratches
-                });
-            }
+            SearchItem::Scratches => self.panels.show(Sidebar::Scratches),
+            SearchItem::Plugins => self.open_preferences(preferences::Page::Plugins),
             SearchItem::Refresh => {
                 if let Some(workspace) = &mut self.workspace {
                     workspace.refresh_forced(ctx, None);
@@ -500,119 +490,6 @@ impl App {
             SearchItem::SearchCode(query) => self.open_project_search(ctx, Some(query)),
         }
     }
-
-    fn plugin_panel(&mut self, ui: &mut Ui) {
-        self.sidebar_header(ui, Sidebar::Plugins, &t!("sidebar.plugins.title"));
-        let enabled = self.preferences.elasticsearch_enabled;
-        self.elastic_plugin_ui(ui);
-        if enabled != self.preferences.elasticsearch_enabled {
-            self.save_preferences();
-        }
-        #[cfg(feature = "marketplace")]
-        self.marketplace_panel(ui);
-        ui.separator();
-        self.watch_status(ui);
-        self.target_plugins_ui(ui);
-        let Some(workspace) = &mut self.workspace else {
-            ui.label(t!("sidebar.plugins.open_folder"));
-            return;
-        };
-        let servers_changed = !workspace.settings.language_servers.is_empty()
-            && ui
-                .checkbox(&mut self.custom_lsp, t!("sidebar.plugins.allow_lsp"))
-                .changed();
-        let disabled = &mut workspace.settings.disabled_plugins;
-        let languages_changed = language_plugins(ui, disabled);
-        let http = neruvik_http::transport::PLUGIN_ID;
-        let mut http_enabled = !disabled.iter().any(|id| id == http);
-        let mut changed = ui
-            .checkbox(&mut http_enabled, t!("sidebar.plugins.http"))
-            .changed();
-        if changed {
-            if http_enabled {
-                disabled.retain(|id| id != http);
-            } else {
-                disabled.push(http.into());
-            }
-            self.http_host.set_enabled(http_enabled);
-        }
-
-        for plugin in &workspace.plugins {
-            let mut enabled = !workspace
-                .settings
-                .disabled_plugins
-                .iter()
-                .any(|id| id == plugin.kind.id());
-            if ui.checkbox(&mut enabled, plugin.kind.name()).changed() {
-                if enabled {
-                    workspace
-                        .settings
-                        .disabled_plugins
-                        .retain(|id| id != plugin.kind.id());
-                } else {
-                    workspace
-                        .settings
-                        .disabled_plugins
-                        .push(plugin.kind.id().into());
-                }
-                changed = true;
-            }
-        }
-        if workspace.framework_probe.is_some() {
-            ui.spinner();
-        } else if workspace.plugins.is_empty() {
-            ui.label(t!("sidebar.plugins.none_detected"));
-        }
-        if (changed || languages_changed)
-            && let Err(error) = workspace::write_json(
-                &workspace.root().join(".neruvik/config.json"),
-                &workspace.settings,
-            )
-        {
-            self.status = error.to_string();
-        }
-        if changed {
-            self.request_detection(&ui.ctx().clone());
-        }
-        if servers_changed {
-            self.servers_changed();
-        }
-        self.extension_panel(ui);
-    }
-}
-
-impl App {
-    /// The bundled plugins with run targets, each with a switch for this project.
-    fn target_plugins_ui(&mut self, ui: &mut Ui) {
-        if self.workspace.is_none() {
-            return;
-        }
-        let mut switched = None;
-        for (id, name, mut enabled) in self.target_plugins.bundled() {
-            if ui.checkbox(&mut enabled, name).changed() {
-                switched = Some((id.to_owned(), enabled));
-            }
-        }
-        if let Some((id, enabled)) = switched {
-            self.set_target_plugin(&id, enabled);
-        }
-    }
-}
-
-fn language_plugins(ui: &mut Ui, disabled: &mut Vec<String>) -> bool {
-    let mut changed = false;
-    for plugin in crate::native_plugins::languages::bundled() {
-        let mut enabled = !disabled.contains(&plugin.id);
-        if ui.checkbox(&mut enabled, t!(&plugin.name_key)).changed() {
-            if enabled {
-                disabled.retain(|id| id != &plugin.id);
-            } else {
-                disabled.push(plugin.id.clone());
-            }
-            changed = true;
-        }
-    }
-    changed
 }
 
 /// The files whose path contains `query` (already lowercase), at most 100: names that

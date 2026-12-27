@@ -8,25 +8,24 @@ mod transfer;
 mod view;
 mod worker;
 
-use self::catalog::NativeKind;
+use self::catalog::{Format, NativeKind};
 use self::sdk::ActiveSdk;
-use self::store::Snapshot;
+use self::store::{Installation, Package, Permit, Snapshot};
 use self::transfer::{Prepared, Runtime};
 use self::worker::{Event, Task};
 use crate::{App, Workspace};
-use egui::{Context, Ui};
+use egui::Context;
 use neruvik_plugin_host::Host;
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::mpsc::{Receiver, SyncSender};
 
 pub(super) struct Marketplace {
     submit: Option<SyncSender<Task>>,
     events: Option<Receiver<Event>>,
-    project: Option<PathBuf>,
-    displayed_project: Option<PathBuf>,
     snapshot: Snapshot,
     ready: bool,
+    /// What went wrong last, for the page with plugins.
     notice: String,
     updates: BTreeMap<String, semver::Version>,
     view: view::View,
@@ -35,13 +34,33 @@ pub(super) struct Marketplace {
     databases: BTreeMap<String, Prepared>,
     sdk: BTreeMap<String, ActiveSdk>,
     ticket: u64,
-    pending_activation: Option<u64>,
+    /// The plugins that are being prepared to run, with the ticket of the attempt.
+    pending: BTreeMap<String, u64>,
+    /// Why plugins that are on do not run. They wait until the person tries again.
+    failed: BTreeMap<String, String>,
+    /// The plugins that the person stopped until they start them, or open a project.
+    stopped: BTreeSet<String>,
+}
+
+/// Work for the catalogs and packages, which other modules only pass on.
+pub(crate) struct Request(Task);
+
+/// What an installed plugin does now.
+enum Activity<'a> {
+    /// No project is open, so nothing runs.
+    NoProject,
+    Off,
+    Waiting,
+    Starting,
+    Running,
+    Stopped,
+    Failed(&'a str),
 }
 
 impl Marketplace {
     pub(super) fn report_vsix_failure(&mut self, message: &str) {
-        if self.vsix.take().is_some() {
-            self.notice = message.to_owned();
+        if let Some(release) = self.vsix.take() {
+            self.failed.insert(release.id, message.to_owned());
         }
     }
 
@@ -54,8 +73,6 @@ impl Marketplace {
         Self {
             submit,
             events,
-            project: None,
-            displayed_project: None,
             snapshot: Snapshot::default(),
             ready: false,
             notice: String::new(),
@@ -66,70 +83,129 @@ impl Marketplace {
             databases: BTreeMap::new(),
             sdk: BTreeMap::new(),
             ticket: 0,
-            pending_activation: None,
+            pending: BTreeMap::new(),
+            failed: BTreeMap::new(),
+            stopped: BTreeSet::new(),
         }
     }
 
-    fn send(&mut self, task: Task) -> bool {
-        if self
-            .submit
+    fn try_send(&self, task: Task) -> bool {
+        self.submit
             .as_ref()
             .is_some_and(|submit| submit.try_send(task).is_ok())
-        {
-            return true;
-        }
-        self.notice = t!("marketplace.error.busy").into_owned();
-        false
     }
 
-    /// Starts an installed plugin that the person allowed to run.
-    fn activate(&mut self, project: PathBuf, package: Box<store::Package>) {
-        self.ticket = self.ticket.wrapping_add(1);
-        let ticket = self.ticket;
-        if self.send(Task::Activate(project, package, ticket)) {
-            self.pending_activation = Some(ticket);
-        }
-    }
-
-    fn show(&mut self, ui: &mut Ui, current: Option<&Path>) -> Option<view::Action> {
-        ui.separator();
-        ui.strong(t!("marketplace.title"));
-        if self.submit.is_none() {
-            ui.label(t!("marketplace.unavailable"));
-            return None;
-        }
-        if !self.notice.is_empty() {
-            ui.label(&self.notice);
-        }
-        if current == self.displayed_project.as_deref() && !self.updates.is_empty() {
-            ui.label(t!("marketplace.update_notice", count = self.updates.len()));
-        }
-        if !self.ready {
-            ui.spinner();
-            return None;
-        }
-        let installed = if current == self.displayed_project.as_deref() {
-            self.snapshot.installed.as_slice()
+    fn send(&mut self, task: Task) {
+        self.notice = if self.try_send(task) {
+            String::new()
         } else {
-            &[]
+            t!("marketplace.error.busy").into_owned()
         };
-        let bundled = self
-            .native
+    }
+
+    fn installed(&self, id: &str) -> Option<&Installation> {
+        self.snapshot
+            .installed
             .iter()
-            .chain(self.databases.values())
-            .map(|active| (active.release.id.as_str(), active.release.sha256.as_str()))
+            .find(|entry| entry.package.release.id == id)
+    }
+
+    /// Whether a plugin of this ID comes from a catalog.
+    pub(crate) fn has_installed(&self, id: &str) -> bool {
+        self.installed(id).is_some()
+    }
+
+    /// The SHA-256 of the package that runs under this ID.
+    fn running(&self, id: &str) -> Option<&str> {
+        let vsix = self.vsix.iter();
+        let native = self.native.iter().map(|active| &active.release);
+        let databases = self.databases.values().map(|active| &active.release);
+        let sdk = self.sdk.values().map(|active| &active.package.release);
+        vsix.chain(native)
+            .chain(databases)
+            .chain(sdk)
+            .find(|release| release.id == id)
+            .map(|release| release.sha256.as_str())
+    }
+
+    fn activity(&self, entry: &Installation, project: Option<&Path>) -> Activity<'_> {
+        let release = &entry.package.release;
+        match entry.permit() {
+            Permit::Waiting => Activity::Waiting,
+            Permit::Off => Activity::Off,
+            Permit::On if project.is_none() => Activity::NoProject,
+            Permit::On => {
+                if let Some(error) = self.failed.get(&release.id) {
+                    Activity::Failed(error)
+                } else if self.stopped.contains(&release.id) {
+                    Activity::Stopped
+                } else if self.running(&release.id) == Some(&release.sha256) {
+                    Activity::Running
+                } else {
+                    Activity::Starting
+                }
+            }
+        }
+    }
+
+    /// What went wrong last.
+    pub(crate) fn notice(&self) -> Option<&str> {
+        Some(self.notice.as_str()).filter(|notice| !notice.is_empty())
+    }
+
+    /// Whether the person was not asked yet if this version may run.
+    pub(crate) fn waits(&self, id: &str) -> bool {
+        self.installed(id)
+            .is_some_and(|entry| entry.permit() == Permit::Waiting)
+    }
+
+    pub(crate) fn disable(&mut self, id: &str) {
+        self.forgive(id);
+        self.send(Task::Disable(id.to_owned()));
+    }
+
+    pub(crate) fn remove(&mut self, id: &str) {
+        self.forgive(id);
+        self.send(Task::Remove(id.to_owned()));
+    }
+
+    /// Passes on what the person asked for in a view of this module.
+    pub(crate) fn request(&mut self, request: Request) {
+        self.send(request.0);
+    }
+
+    /// Lets a plugin run again after it failed or the person stopped it.
+    pub(crate) fn forgive(&mut self, id: &str) {
+        self.failed.remove(id);
+        self.stopped.remove(id);
+    }
+
+    /// Turns a plugin on. The person allowed the version that is installed now to run.
+    pub(crate) fn allow(&mut self, id: &str) {
+        self.forgive(id);
+        if let Some(entry) = self.installed(id) {
+            let sha256 = entry.package.release.sha256.clone();
+            self.send(Task::Allow {
+                plugin: id.to_owned(),
+                sha256,
+            });
+        }
+    }
+
+    /// Turns every VS Code extension off: another one is about to run.
+    pub(crate) fn disable_vsix(&mut self) {
+        let on: Vec<String> = self
+            .snapshot
+            .installed
+            .iter()
+            .filter(|entry| entry.permit() == Permit::On)
+            .map(|entry| &entry.package.release)
+            .filter(|release| release.format == Format::Vsix)
+            .map(|release| release.id.clone())
             .collect();
-        self.view.show(
-            ui,
-            &self.snapshot,
-            installed,
-            current,
-            &mut view::ActivePlugins {
-                vsix: self.vsix.as_ref().map(|release| release.sha256.as_str()),
-                bundled,
-                sdk: &mut self.sdk,
-            },
-        )
+        for id in on {
+            self.send(Task::Disable(id));
+        }
     }
 }
 
@@ -138,107 +214,150 @@ impl App {
         if self.marketplace.submit.is_none() {
             return;
         }
-        let project = self
-            .workspace
-            .as_ref()
-            .map(|workspace| workspace.root().to_owned());
-        if self.marketplace.project != project
-            && self.marketplace.send(Task::Project(project.clone()))
-        {
-            self.marketplace.project.clone_from(&project);
-        }
         while let Some(event) = self
             .marketplace
             .events
             .as_ref()
             .and_then(|inbox| inbox.try_recv().ok())
         {
-            match event {
-                Event::Snapshot(root, state) => {
-                    if root == project {
-                        let updates: BTreeMap<_, _> = state
-                            .updates()
-                            .into_iter()
-                            .map(|(id, version)| (id.to_owned(), version.clone()))
-                            .collect();
-                        if !updates.is_empty() && updates != self.marketplace.updates {
-                            self.status =
-                                t!("marketplace.update_notice", count = updates.len()).into_owned();
-                        }
-                        self.marketplace.updates = updates;
-                        for kind in neruvik_database::Kind::ENGINES {
-                            let id = kind.plugin_id();
-                            let disabled = state
-                                .installed
-                                .iter()
-                                .any(|entry| entry.package.release.id == id && entry.disabled);
-                            let disabled_in_project = self.plugin_disabled_in_project(id);
-                            let enabled = crate::database::plugin::enabled(kind)
-                                || self.marketplace.databases.contains_key(id);
-                            self.db
-                                .enable_engine(kind, enabled && !disabled && !disabled_in_project);
-                        }
-                    }
-                    self.marketplace.ready = true;
-                    self.marketplace.displayed_project = root;
-                    self.marketplace.snapshot = state;
-                }
-                Event::Error(error) => {
-                    if self.run_editor.is_some() {
-                        // Plugins are installed from the tab with run targets too.
-                        self.status.clone_from(&error);
-                    }
-                    self.marketplace.notice = error;
-                }
-                Event::Installed => {
-                    self.marketplace.notice = t!("marketplace.installed_notice").into_owned();
-                }
-                Event::Prepared(root, package, ticket)
-                    if project.as_ref() == Some(&root)
-                        && self.marketplace.pending_activation == Some(ticket) =>
-                {
-                    self.marketplace.pending_activation = None;
-                    self.activate_marketplace(&root, *package, ctx);
-                }
-                Event::Prepared(..) => {}
-            }
+            self.marketplace_event(event, ctx);
         }
         if self.marketplace.vsix.is_some() && !self.extensions.active() {
             self.marketplace.vsix = None;
         }
         self.marketplace.sdk.retain(|_, active| !active.stopped());
+        self.run_marketplace_plugins();
         self.sync_target_plugins();
     }
 
-    pub(super) fn marketplace_panel(&mut self, ui: &mut Ui) {
-        let root = self.workspace.as_ref().map(Workspace::root);
-        match self.marketplace.show(ui, root) {
-            Some(view::Action::Task(task)) => {
-                self.marketplace.send(task);
+    fn marketplace_event(&mut self, event: Event, ctx: &Context) {
+        match event {
+            Event::Snapshot(state) => {
+                let updates: BTreeMap<_, _> = state
+                    .updates()
+                    .into_iter()
+                    .map(|(id, version)| (id.to_owned(), version.clone()))
+                    .collect();
+                if !updates.is_empty() && updates != self.marketplace.updates {
+                    self.status =
+                        t!("marketplace.update_notice", count = updates.len()).into_owned();
+                }
+                self.marketplace.updates = updates;
+                self.marketplace.ready = true;
+                self.marketplace.snapshot = state;
+                self.enable_engines();
             }
-            Some(view::Action::Activate(project, package)) => {
-                self.marketplace.activate(project, package);
+            Event::Error(error) => {
+                if self.run_editor.is_some() {
+                    // Plugins are installed from the tab with run targets too.
+                    self.status.clone_from(&error);
+                }
+                self.marketplace.notice = error;
             }
-            Some(view::Action::Stop(plugin)) => self.stop_marketplace(&plugin),
-            Some(view::Action::Change(task, plugin)) => {
-                self.stop_marketplace(&plugin);
-                self.marketplace.send(task);
+            // The page goes on to the plugin, which waits for the consent.
+            Event::Installed(id) => self.plugins_page.show_installed(id),
+            Event::Prepared {
+                plugin,
+                ticket,
+                result,
+            } => {
+                if self.marketplace.pending.get(&plugin) != Some(&ticket) {
+                    return;
+                }
+                self.marketplace.pending.remove(&plugin);
+                let started = result.and_then(|package| {
+                    let root = self.workspace.as_ref().map(|open| open.root().to_owned());
+                    // Without a project this attempt would not be pending any more.
+                    root.map_or(Ok(()), |root| {
+                        self.activate_marketplace(&root, *package, ctx)
+                    })
+                });
+                if let Err(message) = started {
+                    self.status.clone_from(&message);
+                    self.marketplace.failed.insert(plugin, message);
+                }
             }
-            None => {}
         }
     }
 
-    fn activate_marketplace(&mut self, root: &Path, package: Prepared, ctx: &Context) {
-        let result = match &package.runtime {
+    /// The database engines that can be used. One from a catalog that is turned off takes the
+    /// bundled one with it.
+    pub(super) fn enable_engines(&mut self) {
+        for kind in neruvik_database::Kind::ENGINES {
+            let id = kind.plugin_id();
+            let market = &self.marketplace;
+            let off = market
+                .installed(id)
+                .is_some_and(|entry| entry.permit() == Permit::Off);
+            let there = crate::database::plugin::enabled(kind) || market.databases.contains_key(id);
+            self.db.enable_engine(kind, there && !off);
+        }
+    }
+
+    /// Stops what should not run any more and starts what should.
+    fn run_marketplace_plugins(&mut self) {
+        let market = &self.marketplace;
+        let vsix = market.vsix.iter();
+        let native = market.native.iter().map(|active| &active.release);
+        let databases = market.databases.values().map(|active| &active.release);
+        let sdk = market.sdk.values().map(|active| &active.package.release);
+        let stale: Vec<String> = vsix
+            .chain(native)
+            .chain(databases)
+            .chain(sdk)
+            .filter(|release| {
+                !market.installed(&release.id).is_some_and(|entry| {
+                    entry.permit() == Permit::On && entry.package.release.sha256 == release.sha256
+                })
+            })
+            .map(|release| release.id.clone())
+            .collect();
+        if !stale.is_empty() {
+            for id in &stale {
+                self.stop_marketplace(id);
+            }
+            // The bundled engine is back in the place of the one from a catalog.
+            self.enable_engines();
+        }
+        if self.workspace.is_none() {
+            return;
+        }
+        let market = &mut self.marketplace;
+        let wanted: Vec<Box<Package>> = market
+            .snapshot
+            .installed
+            .iter()
+            .filter(|entry| {
+                let id = &entry.package.release.id;
+                entry.permit() == Permit::On
+                    && market.running(id).is_none()
+                    && !market.pending.contains_key(id)
+                    && !market.failed.contains_key(id)
+                    && !market.stopped.contains(id)
+            })
+            .map(|entry| Box::new(entry.package.clone()))
+            .collect();
+        for package in wanted {
+            market.ticket = market.ticket.wrapping_add(1);
+            let (id, ticket) = (package.release.id.clone(), market.ticket);
+            // With a full queue the next frame tries again.
+            if market.try_send(Task::Prepare(package, ticket)) {
+                market.pending.insert(id, ticket);
+            }
+        }
+    }
+
+    fn activate_marketplace(
+        &mut self,
+        root: &Path,
+        package: Prepared,
+        ctx: &Context,
+    ) -> Result<(), String> {
+        match &package.runtime {
             Runtime::Vsix(extension) => {
                 self.stop_marketplace_vsix();
-                if let Err(message) =
-                    self.extensions
-                        .activate(root, extension, Some(package.directory), ctx)
-                {
-                    self.marketplace.notice = message;
-                    return;
-                }
+                self.extensions
+                    .activate(root, extension, Some(package.directory), ctx)?;
                 self.marketplace.vsix = Some(package.release);
                 Ok(())
             }
@@ -249,8 +368,7 @@ impl App {
                 );
                 self.activate_marketplace_native(*kind, host, package)
             }
-        };
-        self.marketplace.notice = result.err().unwrap_or_default();
+        }
     }
 
     fn activate_marketplace_native(
@@ -273,11 +391,6 @@ impl App {
             }
             NativeKind::Database(kind) => {
                 let id = kind.plugin_id().to_owned();
-                if self.plugin_disabled_in_project(&id) {
-                    return Err(
-                        t!("database.error.engine_disabled", driver = kind.title()).into_owned()
-                    );
-                }
                 let mut previous = self.db.replace_engine(kind, host);
                 previous.stop();
                 let old = self.marketplace.databases.insert(id, package);
@@ -300,18 +413,37 @@ impl App {
         Ok(())
     }
 
-    fn plugin_disabled_in_project(&self, id: &str) -> bool {
-        self.workspace.as_ref().is_some_and(|workspace| {
-            workspace
-                .settings
-                .disabled_plugins
-                .iter()
-                .any(|entry| entry == id)
-        })
+    /// Turns a plugin from a catalog on, with what else that takes.
+    pub(super) fn allow_catalog_plugin(&mut self, id: &str) {
+        let entry = self.marketplace.installed(id);
+        if entry.is_some_and(|entry| entry.package.release.format == Format::Vsix) {
+            // One VS Code extension runs at a time.
+            self.extension_off();
+        }
+        if id == neruvik_plugin_api::ELASTIC_ID && !self.preferences.elasticsearch_enabled {
+            // The package takes the place of the bundled one, which is off.
+            self.enable_elastic(true);
+        }
+        self.marketplace.allow(id);
+    }
+
+    /// Stops a plugin until the person starts it, or opens a project.
+    pub(super) fn pause_marketplace(&mut self, id: &str) {
+        self.marketplace.stopped.insert(id.to_owned());
+        self.stop_marketplace(id);
+    }
+
+    /// Starts a plugin that was stopped or failed.
+    pub(super) fn restart_marketplace(&mut self, id: &str) {
+        self.stop_marketplace(id);
+        if let Some(active) = self.marketplace.sdk.remove(id) {
+            active.retire();
+        }
+        self.marketplace.forgive(id);
     }
 
     fn stop_marketplace(&mut self, plugin: &str) {
-        self.marketplace.pending_activation = None;
+        self.marketplace.pending.remove(plugin);
         if let Some(kind) = neruvik_database::Kind::from_plugin(plugin) {
             self.restore_database(kind);
         }
@@ -324,8 +456,7 @@ impl App {
             .as_ref()
             .is_some_and(|release| release.id == plugin)
         {
-            self.extensions.stop();
-            self.marketplace.vsix = None;
+            self.stop_marketplace_vsix();
         }
         if self
             .marketplace
@@ -352,7 +483,9 @@ impl App {
     }
 
     pub(super) fn reset_marketplace_project(&mut self) {
-        self.marketplace.updates.clear();
+        self.marketplace.pending.clear();
+        self.marketplace.failed.clear();
+        self.marketplace.stopped.clear();
         for (_, active) in std::mem::take(&mut self.marketplace.sdk) {
             active.retire();
         }
@@ -363,11 +496,9 @@ impl App {
         self.restore_bundled_elastic();
     }
 
-    pub(super) fn stop_marketplace_vsix(&mut self) {
-        self.marketplace.pending_activation = None;
-        if self.marketplace.vsix.is_some() {
+    fn stop_marketplace_vsix(&mut self) {
+        if self.marketplace.vsix.take().is_some() {
             self.extensions.stop();
-            self.marketplace.vsix = None;
         }
     }
 

@@ -16,6 +16,12 @@ use crate::{
 use egui::{Align, Layout, Rect, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 use std::borrow::Cow;
 
+/// The width of the page with plugins, which has a list beside the details.
+const PLUGINS_COLUMN: f32 = 892.0;
+/// What the page with plugins has over its lists, with the margins of the page.
+const PLUGINS_HEADER: f32 = 160.0;
+const LEAST_ROOM: f32 = 420.0;
+
 /// A page of the settings.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Page {
@@ -169,7 +175,7 @@ impl Page {
             Self::Saving => t!("prefs.sub.saving"),
             Self::Run => t!("prefs.sub.run"),
             Self::Terminal => t!("prefs.sub.terminal"),
-            Self::Plugins => t!("elastic_plugin.preferences"),
+            Self::Plugins => t!("plugins.subtitle"),
             Self::Proxy => t!("prefs.sub.proxy"),
             Self::History => t!("prefs.sub.history"),
             Self::Shortcuts => t!("prefs.sub.shortcuts"),
@@ -228,6 +234,7 @@ impl Page {
                 "prefs.run_config",
                 "prefs.edit_runs",
                 "prefs.open_config",
+                "sidebar.plugins.allow_lsp",
                 "prefs.http.help",
                 "prefs.page.project",
             ],
@@ -244,7 +251,13 @@ impl Page {
                 "prefs.agent_budget",
                 "prefs.page.project",
             ],
-            Self::Plugins => &["sidebar.plugins.title", "elastic_plugin.enable"],
+            Self::Plugins => &[
+                "sidebar.plugins.title",
+                "plugins.subtitle",
+                "plugins.tab.catalog",
+                "plugins.tab.sources",
+                "extension.heading",
+            ],
             Self::Proxy => &[
                 "prefs.nav.proxy",
                 "prefs.http.title",
@@ -306,6 +319,13 @@ impl App {
         if changed {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
+        // The lists of the page with plugins scroll on their own, under its header.
+        let room = (ui.available_height() - PLUGINS_HEADER).max(LEAST_ROOM);
+        let column = if self.preferences_page == Page::Plugins {
+            PLUGINS_COLUMN
+        } else {
+            COLUMN
+        };
         scroll.show(ui, |ui| {
             Frame::new()
                 .inner_margin(egui::Margin {
@@ -317,10 +337,10 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_max_width(
                         ui.available_width()
-                            .clamp(super::widgets::NARROWEST, COLUMN),
+                            .clamp(super::widgets::NARROWEST, column),
                     );
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    actions = self.settings_page(ui, ctx);
+                    actions = self.settings_page(ui, ctx, room);
                 });
         });
         self.after_settings(ctx, &before, &actions);
@@ -495,7 +515,7 @@ impl App {
     }
 
     /// The page, or every page the search finds.
-    fn settings_page(&mut self, ui: &mut Ui, ctx: &Context) -> Actions {
+    fn settings_page(&mut self, ui: &mut Ui, ctx: &Context, room: f32) -> Actions {
         let query = self.preferences_search.trim().to_lowercase();
         if query.is_empty() {
             let page = self.preferences_page;
@@ -510,7 +530,7 @@ impl App {
             }
             page_header(ui, &crumbs, &page.title(), &page.subtitle());
             ui.add_space(24.0);
-            return self.page_body(ui, ctx, page, "");
+            return self.page_body(ui, ctx, page, "", room);
         }
         let mut found = false;
         let mut actions = Actions::default();
@@ -529,7 +549,7 @@ impl App {
             };
             caption(ui, &title.to_uppercase());
             ui.add_space(10.0);
-            let page_actions = self.page_body(ui, ctx, page, &query);
+            let page_actions = self.page_body(ui, ctx, page, &query, room);
             actions.edit_runs |= page_actions.edit_runs;
             actions.open_config |= page_actions.open_config;
             actions.session |= page_actions.session;
@@ -540,7 +560,14 @@ impl App {
         actions
     }
 
-    fn page_body(&mut self, ui: &mut Ui, ctx: &Context, page: Page, query: &str) -> Actions {
+    fn page_body(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &Context,
+        page: Page,
+        query: &str,
+        room: f32,
+    ) -> Actions {
         match page {
             Page::Language => self.language_page(ui),
             Page::Interface => self.interface_page(ui),
@@ -551,11 +578,7 @@ impl App {
             Page::Terminal => self.terminal_page(ui),
             Page::Exclusions => self.exclusions_page(ui, ctx),
             Page::Agent => self.agent_page(ui),
-            Page::Plugins => {
-                self.elastic_plugin_ui(ui);
-                #[cfg(feature = "marketplace")]
-                self.marketplace_panel(ui);
-            }
+            Page::Plugins => self.plugins_view(ui, ctx, room),
             Page::Proxy => self.proxy_page(ui),
             Page::History => self.history_page(ui),
             Page::Shortcuts => shortcuts_table(ui, query),
@@ -839,6 +862,7 @@ impl App {
             ui.label(t!("prefs.project.none"));
             return actions;
         };
+        let has_servers = !workspace.settings.language_servers.is_empty();
         inset_block(ui, |ui| {
             ui.label(
                 RichText::new(welcome::display_path(workspace.root()))
@@ -880,6 +904,17 @@ impl App {
                 }
             });
         });
+        if has_servers {
+            let label = t!("sidebar.plugins.allow_lsp");
+            let hint = t!("prefs.allow_lsp.hint");
+            let mut changed = false;
+            setting_row(ui, &label, Some(&hint), 22.0, |ui| {
+                changed = toggle(ui, &mut self.custom_lsp, &label).changed();
+            });
+            if changed {
+                self.servers_changed();
+            }
+        }
         ui.add_space(24.0);
         note(ui, &t!("prefs.http.help"));
         ui.add_space(24.0);
