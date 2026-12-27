@@ -744,7 +744,8 @@ fn settings_changed_before_the_first_answer_bring_their_pairs() -> io::Result<()
     editor.session.look_mut("t1").about = "second".into();
     editor.note_first_settings();
     editor.adopt_paths("t1", "second".into(), Some(vec![pair.clone()]));
-    assert_eq!(editor.target("t1").unwrap().saved.paths, [pair.clone()]);
+    let paths = &editor.target("t1").unwrap().saved.paths;
+    assert_eq!(paths, std::slice::from_ref(&pair));
 
     // An answer about the settings that were saved changes nothing.
     let mut harness = Harness::new(ONE)?;
