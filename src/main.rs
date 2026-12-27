@@ -164,8 +164,10 @@ struct Workspace {
     claude_settings: bool,
     plugins: Vec<neruvik_framework::Detected>,
     framework_probe: Option<Receiver<Vec<neruvik_framework::Detected>>>,
-    restore_framework_run: Option<String>,
+    /// The configurations of the person, then the detected ones.
     runs: Vec<RunConfig>,
+    /// What the project has to run, also what is hidden or taken over by the person.
+    detected: Vec<RunConfig>,
 }
 
 struct Document {
@@ -447,6 +449,9 @@ struct App {
     closing: Closing,
     search: search::Panel,
     run_editor: Option<runs::Editor>,
+    /// The configuration that is chosen but not in the list now.
+    wanted_run: Option<runs::Chosen>,
+    detection: runs::follow::Detection,
     /// Secrets of deleted targets on their way out of the credential store.
     old_secrets: Vec<Receiver<Result<(), String>>>,
     /// The plugins that provide run targets.
@@ -627,6 +632,8 @@ impl App {
             pane_rects: Vec::new(),
             search: search::Panel::default(),
             run_editor: None,
+            wanted_run: None,
+            detection: runs::follow::Detection::default(),
             old_secrets: Vec::new(),
             target_plugins: run_targets::plugins::Registry::default(),
             target_storage,
@@ -805,7 +812,8 @@ impl App {
         self.poll_http(ctx);
         self.refresh_problems();
         self.poll_database();
-        self.poll_frameworks();
+        self.poll_frameworks(ctx);
+        self.poll_detection(ctx);
         self.poll_runtimes(ctx);
         self.poll_run_editor(ctx);
         self.poll_reviews(ctx);
@@ -821,7 +829,11 @@ impl App {
         self.complete_after_pause(ctx);
         let running = self.execution.active.is_some();
         self.execution.poll();
-        self.git.wanted |= running && self.execution.active.is_none();
+        if running && self.execution.active.is_none() {
+            self.git.wanted = true;
+            // It may have installed what the project runs, where nothing is watched.
+            self.request_detection(ctx);
+        }
         if let Some((stream, result)) = self.execution.finished.take() {
             match stream {
                 Stream::Output => self.run_finished(&result, ctx),

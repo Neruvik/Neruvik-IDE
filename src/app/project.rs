@@ -1,6 +1,7 @@
 //! Opening, indexing, closing and restoring a project, and the list of recent ones.
 
 use crate::exclusions::{Form, Found};
+use crate::workspace::RunConfig;
 use crate::{
     App, Closing, Dock, Document, Execution, Project, Session, Settings, Stream, Tree, Workspace,
     agent, database, elastic_workspace, elasticsearch, execution, extension_host, git, http,
@@ -12,7 +13,7 @@ use std::{
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::mpsc::{self, Receiver},
 };
 
 /// What reading the project gives. The branch comes with the Git status, so the tree never
@@ -141,33 +142,6 @@ impl App {
         }
     }
 
-    pub(crate) fn poll_frameworks(&mut self) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        let Some(probe) = &workspace.framework_probe else {
-            return;
-        };
-        let found = match probe.try_recv() {
-            Ok(found) => found,
-            Err(TryRecvError::Disconnected) => Vec::new(),
-            Err(TryRecvError::Empty) => return,
-        };
-        workspace.framework_probe = None;
-        let selected = workspace.restore_framework_run.take().or_else(|| {
-            workspace
-                .runs
-                .get(self.task)
-                .map(|config| config.name.clone())
-        });
-        workspace.plugins = found;
-        workspace.runs =
-            runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
-        self.task = selected
-            .and_then(|name| workspace.runs.iter().position(|config| config.name == name))
-            .unwrap_or(0);
-    }
-
     fn reset_project(&mut self) {
         self.exclusion_form = Form::default();
         if matches!(self.closing, Closing::Files { .. }) {
@@ -207,6 +181,8 @@ impl App {
         self.task = 0;
         self.search = search::Panel::default();
         self.run_editor = None;
+        self.wanted_run = None;
+        self.detection = runs::follow::Detection::default();
         self.elastic_host.close_project();
         self.elastic = elasticsearch::Panel::default();
         self.elastic_workspace = elastic_workspace::Panel::default();
@@ -290,7 +266,7 @@ impl App {
         }
     }
 
-    fn start_framework_discovery(
+    pub(crate) fn start_framework_discovery(
         &self,
         root: &Path,
         ctx: &Context,
@@ -354,7 +330,14 @@ impl App {
         self.tasks = tasks::Board::load(&root);
         let framework_probe = self.start_framework_discovery(&root, ctx);
         self.extensions = extension_host::Extensions::load(&root);
-        let runs = runs::configurations(&root, &[], &settings);
+        // Once on this thread, so that the project opens with its configurations. Later the
+        // files are read on another one.
+        let detected = runs::detected(&root, &[], &settings);
+        let listed = runs::compose(
+            &settings.run_configurations,
+            &detected,
+            &settings.hidden_runs,
+        );
         self.run_targets = self.target_storage.load(&root, &settings.run_targets);
         let trust = trust::load(trust::path().as_deref(), &root);
         let mut opened = Workspace {
@@ -364,8 +347,8 @@ impl App {
             claude_settings: trust::has_claude_settings(&root),
             plugins: Vec::new(),
             framework_probe: Some(framework_probe),
-            restore_framework_run: session.run.clone(),
-            runs,
+            runs: listed,
+            detected,
             files: Vec::new(),
             tree: Tree::default(),
             indexing: None,
@@ -387,11 +370,7 @@ impl App {
             .unwrap_or_else(|| environments[0].clone());
         self.http.choices.clone_from(&session.http_environments);
         self.tests = testing::Explorer::new(session.tests.clone());
-        self.task = session
-            .run
-            .as_ref()
-            .and_then(|name| opened.runs.iter().position(|config| &config.name == name))
-            .unwrap_or(0);
+        self.restore_choice(&session, &opened.runs);
         self.workspace = Some(opened);
         self.start_watch(ctx);
         self.load_map();
@@ -426,6 +405,18 @@ impl App {
         self.remember_recent(root);
     }
 
+    /// Chooses the configuration that was chosen when the project was closed.
+    fn restore_choice(&mut self, session: &Session, list: &[RunConfig]) {
+        let chosen = session.run.clone().map(|name| runs::Chosen {
+            name,
+            detected: session.run_detected.clone(),
+        });
+        let found = chosen.as_ref().and_then(|chosen| chosen.position(list));
+        self.task = found.unwrap_or(0);
+        // A framework or a script may turn up later.
+        self.wanted_run = chosen.filter(|_| found.is_none());
+    }
+
     /// Puts the project first in the list of recent ones.
     fn remember_recent(&mut self, root: PathBuf) {
         // A project in a temporary folder is not worth coming back to: one already in the
@@ -440,6 +431,10 @@ impl App {
 
     pub(crate) fn persist_session(&mut self) {
         if let Some(workspace) = &self.workspace {
+            let chosen = self.wanted_run.clone().or_else(|| {
+                let config = workspace.runs.get(self.task)?;
+                Some(runs::Chosen::of(config))
+            });
             let session = Session {
                 tabs: self
                     .tabs
@@ -459,10 +454,8 @@ impl App {
                 }),
                 environment: Some(self.environment.clone()),
                 http_environments: self.http.choices.clone(),
-                run: workspace
-                    .runs
-                    .get(self.task)
-                    .map(|config| config.name.clone()),
+                run: chosen.as_ref().map(|chosen| chosen.name.clone()),
+                run_detected: chosen.and_then(|chosen| chosen.detected),
                 tests: self.tests.choice.clone(),
                 terminal_history: self.command_history.entries().to_vec(),
             };
@@ -502,6 +495,7 @@ impl App {
                 self.git.wanted = true;
                 self.make = None;
                 self.http.collection = None;
+                self.request_detection(ctx);
                 if self.search.open {
                     self.restart_search(ctx);
                 }

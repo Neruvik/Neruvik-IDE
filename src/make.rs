@@ -1,4 +1,4 @@
-use super::{Path, fs};
+use super::Path;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
@@ -8,7 +8,7 @@ pub struct Target {
 }
 
 pub fn targets(root: &Path) -> Vec<Target> {
-    fs::read_to_string(root.join("Makefile")).map_or_default(|text| parse(&text))
+    crate::runs::detect::read(&root.join("Makefile")).map_or_default(|text| parse(&text))
 }
 
 pub fn parse(text: &str) -> Vec<Target> {

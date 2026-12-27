@@ -4,7 +4,7 @@ use crate::chrome::{TreeStyle, paint_clipped, paint_icon, search_field};
 use crate::ui::tree_menu;
 use crate::{
     App, BTreeMap, Context, FontId, Key, Path, PathBuf, RichText, Sidebar, TreeAction,
-    TreeSelection, Ui, caption, chrome, fs, name, pal, preferences, runs, search, workspace,
+    TreeSelection, Ui, caption, chrome, fs, name, pal, preferences, search, workspace,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -572,9 +572,7 @@ impl App {
             self.status = error.to_string();
         }
         if changed {
-            workspace.runs =
-                runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
-            self.task = 0;
+            self.request_detection(&ui.ctx().clone());
         }
         if servers_changed {
             self.servers_changed();

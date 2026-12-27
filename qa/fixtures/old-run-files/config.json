@@ -1,0 +1,51 @@
+{
+  "disabled_plugins": [],
+  "language_servers": {},
+  "environments": {},
+  "run_configurations": [
+    {
+      "name": "Cargo · Testy",
+      "program": "cargo",
+      "args": "test",
+      "directory": ".",
+      "variables": "",
+      "before": ""
+    },
+    {
+      "name": "Make · Domyślny cel",
+      "program": "make",
+      "args": "",
+      "directory": ".",
+      "variables": "",
+      "before": ""
+    },
+    {
+      "name": "Make",
+      "program": "make",
+      "args": "test",
+      "directory": ".",
+      "variables": "STAGE=old",
+      "before": "",
+      "target": "b14d6c76000c"
+    }
+  ],
+  "run_targets": [
+    {
+      "id": "b14d6c76000c",
+      "name": "SSH",
+      "plugin": "neruvik.ssh",
+      "kind": "ssh",
+      "kind_name": "SSH",
+      "settings": {}
+    }
+  ],
+  "elasticsearch": {},
+  "databases": {},
+  "agent": "",
+  "agent_budget": 0.0,
+  "tasks_parallel": 0,
+  "debug_adapter": [],
+  "excluded_dirs": [],
+  "excluded_patterns": [],
+  "diff": null
+}

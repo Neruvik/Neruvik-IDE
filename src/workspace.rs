@@ -26,6 +26,9 @@ pub struct Settings {
     pub language_servers: BTreeMap<String, Vec<String>>,
     pub environments: BTreeMap<String, BTreeMap<String, String>>,
     pub run_configurations: Vec<RunConfig>,
+    /// Detected configurations that the person does not want to see, by [`RunConfig::detected`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_runs: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub run_targets: Vec<crate::run_targets::Saved>,
     pub elasticsearch: BTreeMap<String, crate::elasticsearch::Config>,
@@ -59,6 +62,10 @@ pub struct RunConfig {
     /// The ID of the run target; without one it runs on this computer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// What the project has that this one was detected from, such as `package.json:.:build`. A
+    /// configuration that the person changed keeps it, so that it takes the place of that one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detected: Option<String>,
 }
 
 impl Settings {
@@ -98,6 +105,9 @@ pub struct Session {
     /// The environment picked above each `.http` file.
     pub http_environments: BTreeMap<PathBuf, crate::http::Choice>,
     pub run: Option<String>,
+    /// What the chosen configuration was detected from, if it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_detected: Option<String>,
     /// The runner of the test explorer and where its tests run.
     pub(crate) tests: crate::testing::Choice,
     /// Commands typed in the Polecenia mode of the terminal, oldest first.
@@ -211,18 +221,23 @@ fn search_dirs() -> Vec<PathBuf> {
 
 /// Whether a program can be found on the search path.
 pub fn find_tool(name: &str) -> bool {
-    find_in(&search_dirs(), name).is_some()
+    find_in(&search_dirs(), name, extensions()).is_some()
 }
 
-fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
+/// The endings of programs. npm, pnpm, yarn and Composer are scripts on Windows, and npm puts
+/// one without an ending, for Unix shells, beside `npm.cmd`: that one is tried last.
+fn extensions() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &[".exe", ".cmd", ".bat", ""]
+    } else {
+        &[""]
+    }
+}
+
+fn find_in(dirs: &[PathBuf], name: &str, extensions: &[&str]) -> Option<PathBuf> {
     if Path::new(name).components().count() != 1 {
         return None;
     }
-    let extensions: &[&str] = if cfg!(windows) {
-        &["", ".exe", ".cmd"]
-    } else {
-        &[""]
-    };
     dirs.iter()
         .flat_map(|dir| {
             extensions
@@ -262,7 +277,7 @@ fn resolve(name: &str) -> Option<PathBuf> {
         let agent = crate::agent::ENGINES
             .iter()
             .any(|engine| engine.program() == name);
-        let found = find_in(std::slice::from_ref(&dir), name);
+        let found = find_in(std::slice::from_ref(&dir), name, extensions());
         if found.is_some() || agent {
             return found;
         }
@@ -271,7 +286,7 @@ fn resolve(name: &str) -> Option<PathBuf> {
     if let Some(path) = found.lock().ok()?.get(name) {
         return Some(path.clone());
     }
-    let path = find_in(cached_dirs(), name)?;
+    let path = find_in(cached_dirs(), name, extensions())?;
     if let Ok(mut found) = found.lock() {
         found.insert(name.to_owned(), path.clone());
     }
@@ -306,14 +321,17 @@ fn hide_console(command: &mut Command) {
 }
 
 pub struct Task {
+    /// Stays the same while the project changes, whatever the label says.
+    pub id: String,
     pub label: String,
     pub directory: PathBuf,
     pub args: Vec<OsString>,
 }
 
 impl Task {
-    fn new(label: impl Into<String>, root: &Path, args: &[&str]) -> Self {
+    fn new(id: &str, label: impl Into<String>, root: &Path, args: &[&str]) -> Self {
         Self {
+            id: id.into(),
             label: label.into(),
             directory: root.into(),
             args: args.iter().map(OsString::from).collect(),
@@ -361,6 +379,7 @@ pub fn tasks(root: &Path, frameworks: &[Detected], settings: &Settings) -> Vec<T
     let mut tasks = Vec::new();
     if root.join("Cargo.toml").is_file() {
         tasks.push(Task::new(
+            "cargo:test",
             t!("workspace.cargo_tests"),
             root,
             &["cargo", "test"],
@@ -368,16 +387,27 @@ pub fn tasks(root: &Path, frameworks: &[Detected], settings: &Settings) -> Vec<T
     }
     if root.join("go.mod").is_file() {
         tasks.push(Task::new(
+            "go:test",
             t!("workspace.go_tests"),
             root,
             &["go", "test", "./..."],
         ));
     }
     if root.join("vendor/bin/phpunit").is_file() {
-        tasks.push(Task::new("PHPUnit", root, &["php", "vendor/bin/phpunit"]));
+        tasks.push(Task::new(
+            "phpunit",
+            "PHPUnit",
+            root,
+            &["php", "vendor/bin/phpunit"],
+        ));
     }
     if root.join("Makefile").is_file() {
-        tasks.push(Task::new(t!("workspace.make_default"), root, &["make"]));
+        tasks.push(Task::new(
+            "make",
+            t!("workspace.make_default"),
+            root,
+            &["make"],
+        ));
     }
     for plugin in frameworks {
         if !settings
@@ -387,13 +417,46 @@ pub fn tasks(root: &Path, frameworks: &[Detected], settings: &Settings) -> Vec<T
         {
             let directory = root.join(&plugin.directory);
             tasks.extend(plugin.tasks.iter().map(|task| Task {
+                id: framework_task_id(plugin, &task.args),
                 label: task.label.clone(),
                 directory: directory.clone(),
                 args: task.args.iter().map(OsString::from).collect(),
             }));
         }
     }
+    // A framework may already offer a script, under a name that says more.
+    for script in crate::runs::detect::scripts(root) {
+        if !tasks.iter().any(|task| task.id == script.id) {
+            tasks.push(script);
+        }
+    }
     tasks
+}
+
+/// A script of `package.json` is the same one whichever of the two found it.
+fn framework_task_id(plugin: &Detected, args: &[String]) -> String {
+    let directory: Vec<_> = plugin
+        .directory
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    let directory = if directory.is_empty() {
+        ".".into()
+    } else {
+        directory.join("/")
+    };
+    match args {
+        [manager, run, script]
+            if run == "run" && neruvik_framework::PACKAGE_MANAGERS.contains(&manager.as_str()) =>
+        {
+            format!("package.json:{directory}:{script}")
+        }
+        _ => format!(
+            "{}:{directory}:{}",
+            plugin.kind.id(),
+            args.get(1..).unwrap_or_default().join(" ")
+        ),
+    }
 }
 
 pub fn git_branch(root: &Path) -> Option<String> {
@@ -1159,6 +1222,21 @@ mod tests {
         assert_eq!(loaded.len(), 2);
         let discovered = tasks(root, &loaded, &Settings::default());
         assert_eq!(discovered.len(), 3);
+        // The script that the framework offers is not listed a second time as a script.
+        assert_eq!(discovered[2].id, "package.json:apps/api:build");
+        fs::write(
+            root.join("package.json"),
+            r#"{"devDependencies":{"@vercube/core":"^1"},"scripts":{"build":"x","lint":"x"}}"#,
+        )?;
+        fs::write(root.join("yarn.lock"), "")?;
+        let at_root = tasks(root, &plugins(root), &Settings::default());
+        let labels: Vec<_> = at_root.iter().skip(2).map(|task| &task.label).collect();
+        assert_eq!(labels, ["Vercube · build", "yarn run lint"]);
+        assert_eq!(
+            at_root[2].args,
+            ["yarn", "run", "build"].map(OsString::from)
+        );
+        fs::remove_file(root.join("package.json"))?;
         assert_eq!(
             discovered[0].args,
             ["php", "bin/console", "debug:router", "--no-ansi"].map(OsString::from)
@@ -1175,6 +1253,20 @@ mod tests {
         assert_eq!(tasks(root, &loaded, &settings).len(), 1);
         Ok(())
     }
+    #[test]
+    fn a_batch_file_is_taken_before_the_script_for_unix_shells_beside_it() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dirs = [temp.path().to_path_buf()];
+        let windows = [".exe", ".cmd", ".bat", ""];
+        for file in ["npm", "npm.cmd", "composer", "composer.bat"] {
+            fs::write(temp.path().join(file), "")?;
+        }
+        for (name, file) in [("npm", "npm.cmd"), ("composer", "composer.bat")] {
+            assert_eq!(find_in(&dirs, name, &windows), Some(temp.path().join(file)));
+        }
+        Ok(())
+    }
+
     #[test]
     fn environments_default_and_pass_variables_to_commands() {
         let mut settings = Settings::default();

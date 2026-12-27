@@ -1,7 +1,9 @@
 //! Run configurations: the programs of a project, and how they start.
 
 pub(crate) mod card;
+pub(crate) mod detect;
 mod editor;
+pub(crate) mod follow;
 mod target_view;
 mod view;
 
@@ -30,9 +32,14 @@ pub const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     ("Codeception", "php", "vendor/bin/codecept run", "."),
     ("Symfony Console", "php", "bin/console", "."),
     ("Cargo", "cargo", "test", "."),
+    ("Cargo build", "cargo", "build", "."),
+    ("Cargo check", "cargo", "check", "."),
+    ("Cargo run", "cargo", "run", "."),
     ("Pytest", "python", "-m pytest", "."),
     ("npm", "npm", "run test", "."),
     ("Go", "go", "test ./...", "."),
+    ("Go build", "go", "build ./...", "."),
+    ("Composer", "composer", "run-script test", "."),
     ("Make", "make", "test", "."),
     ("Custom", "", "", "."),
 ];
@@ -77,27 +84,116 @@ pub fn from_task(root: &Path, task: &workspace::Task) -> RunConfig {
         program: parts.next().unwrap_or_default(),
         args: parts.collect::<Vec<_>>().join(" "),
         directory,
+        detected: Some(task.id.clone()),
         ..RunConfig::default()
     }
 }
 
-pub fn configurations(
+/// What the project has to run, as it is on disk now.
+pub(crate) fn detected(
     root: &Path,
     plugins: &[neruvik_framework::Detected],
     settings: &workspace::Settings,
 ) -> Vec<RunConfig> {
-    if settings.run_configurations.is_empty() {
-        workspace::tasks(root, plugins, settings)
+    workspace::tasks(root, plugins, settings)
+        .iter()
+        .map(|task| from_task(root, task))
+        .collect()
+}
+
+/// Whether two configurations start the same thing in the same way, whatever they are called.
+fn same_run(one: &RunConfig, other: &RunConfig) -> bool {
+    let directory = |config: &RunConfig| {
+        let parts = config.directory.trim().split(['/', '\\']);
+        let parts: Vec<_> = parts.filter(|part| !matches!(*part, "" | ".")).collect();
+        parts.join("/")
+    };
+    one.program.trim() == other.program.trim()
+        && split_args(&one.args) == split_args(&other.args)
+        && directory(one) == directory(other)
+        && one.variables.trim() == other.variables.trim()
+        && one.before.trim() == other.before.trim()
+        && one.target == other.target
+}
+
+/// The list of configurations: those of the person first, as they are, then the detected ones
+/// that none of those takes the place of and that are not hidden.
+pub(crate) fn compose(
+    own: &[RunConfig],
+    detected: &[RunConfig],
+    hidden: &[String],
+) -> Vec<RunConfig> {
+    let mut list = own.to_vec();
+    for config in detected {
+        let id = config.detected.as_ref();
+        let replaced = own
             .iter()
-            .map(|task| from_task(root, task))
-            .collect()
+            .any(|mine| (id.is_some() && mine.detected.as_ref() == id) || same_run(mine, config));
+        if replaced || id.is_some_and(|id| hidden.contains(id)) {
+            continue;
+        }
+        let names = list.iter().map(|other| other.name.as_str());
+        let name = unique_name(&names, &config.name);
+        list.push(RunConfig {
+            name,
+            ..config.clone()
+        });
+    }
+    list
+}
+
+/// `base`, or `base` with the first number that makes it free.
+pub(crate) fn unique_name<'a>(
+    taken: &(impl Iterator<Item = &'a str> + Clone),
+    base: &str,
+) -> String {
+    let fallback = t!("runs.new_name");
+    let base = if base.trim().is_empty() {
+        &*fallback
     } else {
-        settings.run_configurations.clone()
+        base.trim()
+    };
+    // Among one more candidates than there are names, at least one is free.
+    (1..=taken.clone().count() + 1)
+        .map(|n| {
+            if n == 1 {
+                base.to_owned()
+            } else {
+                format!("{base} {n}")
+            }
+        })
+        .find(|name| taken.clone().all(|other| other != name))
+        .unwrap_or_default()
+}
+
+/// Which configuration is meant, so that it is found again after the list changed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Chosen {
+    pub name: String,
+    pub detected: Option<String>,
+}
+
+impl Chosen {
+    pub(crate) fn of(config: &RunConfig) -> Self {
+        Self {
+            name: config.name.clone(),
+            detected: config.detected.clone(),
+        }
+    }
+
+    pub(crate) fn position(&self, list: &[RunConfig]) -> Option<usize> {
+        let by_id = self.detected.as_ref().and_then(|id| {
+            list.iter()
+                .position(|config| config.detected.as_ref() == Some(id))
+        });
+        by_id.or_else(|| list.iter().position(|config| config.name == self.name))
     }
 }
 
 pub fn quote(arg: &str) -> String {
-    if !arg.is_empty() && !arg.contains([' ', '\t', '"', '\'', '\\']) {
+    // Everything that `split_args` splits at or reads as a quote.
+    let plain = |c: char| !c.is_whitespace() && !matches!(c, '"' | '\'' | '\\');
+    if !arg.is_empty() && arg.chars().all(plain) {
         return arg.into();
     }
     format!("\"{}\"", arg.replace('\\', "\\\\").replace('"', "\\\""))
@@ -439,15 +535,90 @@ mod tests {
     }
 
     #[test]
-    fn detected_tasks_become_starting_configurations() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
-        let mut settings = workspace::Settings::default();
-        let configs = configurations(root, &[], &settings);
-        assert_eq!(configs, [config("Cargo · Tests", "cargo", "test")]);
-        settings.run_configurations = vec![config("Own", "make", "build")];
-        assert_eq!(configurations(root, &[], &settings)[0].name, "Own");
+    fn quoted_arguments_stay_one_argument() {
+        let words = [
+            "plain",
+            "",
+            "a b",
+            "new\nline",
+            "tab\there",
+            "no\u{a0}break",
+            "it's \"x\"",
+            r"back\slash",
+            "$(c);|&",
+            "-x",
+        ];
+        for word in words {
+            assert_eq!(split_args(&quote(word)).unwrap(), [word], "{word:?}");
+        }
+    }
+
+    #[test]
+    fn a_script_name_is_one_argument_here_and_in_a_target() -> Result<(), String> {
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let name = r#"a b "c" 'd' ; $(e) && f\g"#;
+        let manifest = serde_json::json!({ "scripts": { name: "x" } });
+        fs::write(temp.path().join("composer.json"), manifest.to_string())
+            .map_err(|error| error.to_string())?;
+        let listed = detected(temp.path(), &[], &workspace::Settings::default());
+        // Windows leaves the name out: `cmd.exe` would read it again.
+        if cfg!(windows) {
+            assert_eq!(listed, []);
+            return Ok(());
+        }
+        let run = invocation(&listed[0], &BTreeMap::new())?;
+        assert_eq!(run.program, "composer");
+        assert_eq!(run.args, ["run-script", name]);
+        Ok(())
+    }
+
+    fn found(id: &str, name: &str, args: &str) -> RunConfig {
+        RunConfig {
+            detected: Some(id.into()),
+            ..config(name, "npm", args)
+        }
+    }
+
+    #[test]
+    fn detected_configurations_follow_the_saved_ones_and_none_appears_twice() {
+        let detected = [
+            found("a", "a", "run a"),
+            found("b", "b", "run b"),
+            found("c", "c", "run c"),
+            found("d", "d", "run d"),
+        ];
+        // Saved by an older version, changed by this one, and one that only shares a name.
+        let own = [
+            config("Old copy", "npm", "run  a"),
+            RunConfig {
+                variables: "X=1".into(),
+                ..found("b", "mine", "run b")
+            },
+            config("c", "make", "build"),
+        ];
+        let list = compose(&own, &detected, &["d".into()]);
+        assert_eq!(list[..3], own);
+        let rest: Vec<_> = list[3..].iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(rest, ["c 2"]);
+        // The same program with other variables, or in a target, is not the same run.
+        let other = RunConfig {
+            target: Some("t1".into()),
+            ..config("In a target", "npm", "run a")
+        };
+        assert_eq!(compose(&[other], &detected[..1], &[]).len(), 2);
+    }
+
+    #[test]
+    fn the_chosen_one_is_found_by_what_it_was_detected_from_then_by_name() {
+        let list = [config("build", "make", ""), found("x", "build 2", "run x")];
+        let chosen = |name: &str, detected: Option<&str>| Chosen {
+            name: name.into(),
+            detected: detected.map(str::to_owned),
+        };
+        assert_eq!(chosen("build", Some("x")).position(&list), Some(1));
+        assert_eq!(chosen("build", Some("gone")).position(&list), Some(0));
+        assert_eq!(chosen("build 2", None).position(&list), Some(1));
+        assert_eq!(chosen("gone", Some("gone")).position(&list), None);
     }
 
     #[test]

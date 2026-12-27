@@ -1,0 +1,18 @@
+{
+  "name": "PHPUnit installed where nothing is watched is found when the configurations are looked at",
+  "feature": "run.tasks",
+  "fixture": "rust-basic",
+  "files": {
+    "composer.json": "{}",
+    "composer.lock": "{}",
+    "vendor/autoload.php": "<?php"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"frames": 60},
+    {"write_file": {"path": "vendor/bin/phpunit", "text": "<?php"}},
+    {"frames": 60},
+    {"click": "Cargo · Tests"},
+    {"expect": {"visible": "PHPUnit", "timeout_ms": 8000}}
+  ]
+}

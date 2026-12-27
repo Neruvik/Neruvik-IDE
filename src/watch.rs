@@ -205,6 +205,8 @@ impl App {
         let focused = ctx.input(|input| input.focused);
         if focused && !std::mem::replace(&mut self.watch.focused, focused) {
             self.check_all_tabs(ctx);
+            // `vendor` is not watched, and `composer install` may have filled it.
+            self.request_detection(ctx);
         }
         self.watch.focused = focused;
         let waiting = std::mem::take(&mut self.watch.waiting);
@@ -247,6 +249,7 @@ impl App {
     fn take_changes(&mut self, changes: Changes, ctx: &Context) {
         self.note_limit(changes.limited);
         self.follow_moves(&changes.moved);
+        self.follow_manifests(&changes, ctx);
         if changes.rescan {
             self.watch.refresh = Some(Refresh::Tree);
             self.check_all_tabs(ctx);

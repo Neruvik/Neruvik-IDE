@@ -117,11 +117,12 @@ impl App {
         match action {
             TopAction::Run(target) => self.launch_config(target, ctx),
             TopAction::Stop => self.execution.stop(),
-            TopAction::Select(index) => {
-                self.task = index;
-                self.persist_session();
-            }
+            TopAction::Select(index) => self.choose_run(index),
             TopAction::EditRuns => self.open_run_editor(),
+            TopAction::Detect => {
+                self.detect_soon();
+                ctx.request_repaint();
+            }
             TopAction::Shelves => self.open_shelves(),
             TopAction::RunAndFix => self.fix_current_run(true, ctx),
         }
@@ -177,6 +178,8 @@ enum TopAction {
     Stop,
     Select(usize),
     EditRuns,
+    /// The list of configurations was opened.
+    Detect,
 }
 
 /// Empty title bar space that moves the window, and maximizes it on a double click.
@@ -254,7 +257,7 @@ fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
         .runs
         .get(task)
         .map_or(&*none, |config| config.name.as_str());
-    chrome::picker(ui, "run-configuration", 160.0, selected, None, |ui| {
+    let picker = chrome::picker(ui, "run-configuration", 160.0, selected, None, |ui| {
         let idle = app.execution.active.is_none();
         if let Some(tab) = app.active.and_then(|i| app.tabs.get(i))
             && let Some(config) = runs::script(&tab.relative)
@@ -270,7 +273,12 @@ fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
             }
             ui.separator();
         }
+        let own = workspace.settings.run_configurations.len();
         for (index, config) in workspace.runs.iter().enumerate() {
+            // What the person saved, then what the project has.
+            if index == own && own > 0 {
+                ui.separator();
+            }
             ui.horizontal(|ui| {
                 let label = t!("titlebar.run.once", name = config.name);
                 if chrome::run_button(ui, &label, idle).clicked() {
@@ -303,6 +311,9 @@ fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
         }
     })
     .on_hover_text(t!("titlebar.run.config_tooltip"));
+    if picker.clicked() {
+        action = action.or(Some(TopAction::Detect));
+    }
     action
 }
 

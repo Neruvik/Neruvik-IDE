@@ -380,6 +380,18 @@ runs.editor.empty:
 runs.editor.duplicate:
   en: "Duplicate"
   pl: "Duplikuj"
+runs.editor.detected:
+  en: "DETECTED"
+  pl: "WYKRYTE"
+runs.editor.hide:
+  en: "Hide"
+  pl: "Ukryj"
+runs.editor.hidden:
+  en: "Hidden: %{n}"
+  pl: "Ukryte: %{n}"
+runs.editor.restore:
+  en: "Show %{name}"
+  pl: "Przywróć %{name}"
 runs.editor.delete:
   en: "Delete"
   pl: "Usuń"

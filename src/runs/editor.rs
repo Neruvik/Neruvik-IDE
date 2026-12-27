@@ -1,6 +1,6 @@
 //! What the tab with run configurations and run targets edits, and how it is saved.
 
-use super::{TEMPLATES, make_targets, template_name, validate};
+use super::{Chosen, TEMPLATES, compose, make_targets, template_name, unique_name, validate};
 use crate::preferences::Page as Preferences;
 use crate::run_targets::paths::same_directory;
 use crate::run_targets::session::{Answer, Look, Session, Trigger};
@@ -47,9 +47,26 @@ struct Found {
     due: bool,
 }
 
+/// Which configuration a page shows, so that it stays shown after the list changed.
+enum Shown {
+    Own(usize),
+    Detected(String),
+}
+
 pub(crate) struct Editor {
+    /// The configurations of the person, then the detected ones.
     pub drafts: Vec<RunConfig>,
+    /// How many of them are the person's.
+    own: usize,
+    /// The person's configurations as the project's file has them.
     pub saved: Vec<RunConfig>,
+    /// The detected drafts as they were detected: one that differs was changed, and saving
+    /// makes it the person's.
+    pristine: Vec<RunConfig>,
+    /// All that the project has to run, also the hidden ones.
+    detected: Vec<RunConfig>,
+    hidden: Vec<String>,
+    saved_hidden: Vec<String>,
     pub targets: Vec<Target>,
     pub saved_targets: Vec<Target>,
     pub page: Page,
@@ -74,7 +91,11 @@ pub(crate) struct Editor {
 
 /// What is being saved. The person can go on editing meanwhile.
 pub(super) struct Saving {
-    drafts: Vec<RunConfig>,
+    /// The configurations that become the person's: theirs, then the detected ones they changed.
+    configs: Vec<RunConfig>,
+    /// How many of them were theirs.
+    own: usize,
+    hidden: Vec<String>,
     /// The targets as they were typed.
     typed_targets: Vec<Target>,
     /// The same with each value where it is kept.
@@ -85,11 +106,11 @@ pub(super) struct Saving {
 }
 
 /// What happens once the drafts are saved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Then {
     Stay,
     /// Run this configuration.
-    Run(usize),
+    Run(Chosen),
     /// Close the tab.
     Close,
 }
@@ -101,6 +122,10 @@ pub(crate) enum Action {
     Template(usize),
     Duplicate(usize),
     DeleteConfig(usize),
+    /// Stops showing a detected configuration.
+    Hide(usize),
+    /// Shows a hidden one again, by what it was detected from.
+    Restore(String),
     Discard,
     Save,
     /// Saves and runs the configuration.
@@ -125,26 +150,6 @@ pub(crate) enum Action {
         save: bool,
     },
     KeepOpen,
-}
-
-fn unique_name<'a>(taken: &(impl Iterator<Item = &'a str> + Clone), base: &str) -> String {
-    let fallback = t!("runs.new_name");
-    let base = if base.trim().is_empty() {
-        &*fallback
-    } else {
-        base.trim()
-    };
-    // Among one more candidates than there are names, at least one is free.
-    (1..=taken.clone().count() + 1)
-        .map(|n| {
-            if n == 1 {
-                base.to_owned()
-            } else {
-                format!("{base} {n}")
-            }
-        })
-        .find(|name| taken.clone().all(|other| other != name))
-        .unwrap_or_default()
 }
 
 fn validate_targets(targets: &[Target]) -> Result<(), (String, String)> {
@@ -228,9 +233,16 @@ impl Editor {
         } else {
             Page::Config(selected.min(workspace.runs.len() - 1))
         };
+        let own = workspace.settings.run_configurations.len();
+        let own = own.min(workspace.runs.len());
         Self {
             drafts: workspace.runs.clone(),
-            saved: workspace.runs.clone(),
+            own,
+            saved: workspace.runs[..own].to_vec(),
+            pristine: workspace.runs[own..].to_vec(),
+            detected: workspace.detected.clone(),
+            hidden: workspace.settings.hidden_runs.clone(),
+            saved_hidden: workspace.settings.hidden_runs.clone(),
             targets: targets.to_vec(),
             saved_targets: targets.to_vec(),
             page,
@@ -248,10 +260,116 @@ impl Editor {
     }
 
     pub(crate) fn dirty(&self) -> bool {
-        self.drafts != self.saved
+        self.drafts[..self.own] != self.saved
+            || self.hidden != self.saved_hidden
+            || self.changed().next().is_some()
             || self.targets != self.saved_targets
             || !self.typed.is_empty()
             || self.saving.is_some()
+    }
+
+    /// How many of the drafts are the person's.
+    pub(super) fn own(&self) -> usize {
+        self.own
+    }
+
+    /// The hidden configurations that the project still has, to bring back.
+    pub(super) fn hidden(&self) -> impl Iterator<Item = &RunConfig> {
+        self.detected.iter().filter(|config| {
+            let id = config.detected.as_ref();
+            id.is_some_and(|id| self.hidden.contains(id))
+        })
+    }
+
+    /// The detected drafts that the person changed.
+    fn changed(&self) -> impl Iterator<Item = &RunConfig> {
+        let detected = self.drafts[self.own..].iter();
+        detected.filter(|config| !self.pristine.contains(config))
+    }
+
+    /// What saving makes the person's configurations.
+    fn kept(&self) -> Vec<RunConfig> {
+        let own = self.drafts[..self.own].iter();
+        own.chain(self.changed()).cloned().collect()
+    }
+
+    /// Takes what the project has to run now.
+    pub(super) fn follow(&mut self, detected: &[RunConfig], make: Vec<String>) {
+        self.make = make;
+        self.detected = detected.to_vec();
+        // While saving, the drafts follow once the files are written.
+        if self.saving.is_none() {
+            let shown = self.shown();
+            self.rebuild(shown);
+        }
+    }
+
+    fn shown(&self) -> Option<Shown> {
+        let Page::Config(index) = self.page else {
+            return None;
+        };
+        let detected = self.drafts.get(index)?.detected.clone();
+        match detected {
+            Some(id) if index >= self.own => Some(Shown::Detected(id)),
+            _ => Some(Shown::Own(index)),
+        }
+    }
+
+    /// Makes the detected drafts again. Those that the person changed stay as they are, also
+    /// when what they were detected from is gone.
+    fn rebuild(&mut self, shown: Option<Shown>) {
+        let changed: Vec<_> = self.changed().cloned().collect();
+        let mut drafts = compose(&self.drafts[..self.own], &self.detected, &self.hidden);
+        self.pristine = drafts[self.own..].to_vec();
+        for config in changed {
+            let mut listed = drafts[self.own..].iter_mut();
+            match listed.find(|other| other.detected == config.detected) {
+                Some(slot) => *slot = config,
+                None => drafts.push(config),
+            }
+        }
+        self.drafts = drafts;
+        match shown {
+            Some(Shown::Own(index)) => self.show_config(index),
+            Some(Shown::Detected(id)) => {
+                let at = self.drafts.iter();
+                let at = at
+                    .map(|config| config.detected.as_ref())
+                    .position(|other| other == Some(&id));
+                let Page::Config(before) = self.page else {
+                    return;
+                };
+                self.show_config(at.unwrap_or(before));
+            }
+            None => {}
+        }
+    }
+
+    /// Shows the configuration at `index`, or the one nearest to it.
+    fn show_config(&mut self, index: usize) {
+        self.page = match self.drafts.len() {
+            0 => Page::Local,
+            left => Page::Config(index.min(left - 1)),
+        };
+    }
+
+    /// What was written is saved now. Changed detected ones are the person's from here on;
+    /// what was typed since stays in the drafts.
+    fn take_over(&mut self, configs: Vec<RunConfig>, own: usize, hidden: Vec<String>) {
+        let shown = self.shown();
+        for config in &configs[own..] {
+            let mut listed = self.drafts[self.own..].iter();
+            if let Some(at) = listed.position(|other| other.detected == config.detected) {
+                let draft = self.drafts.remove(self.own + at);
+                self.drafts.insert(self.own, draft);
+                self.own += 1;
+                self.pristine
+                    .retain(|other| other.detected != config.detected);
+            }
+        }
+        self.saved = configs;
+        self.saved_hidden = hidden;
+        self.rebuild(shown);
     }
 
     pub(super) fn target(&self, id: &str) -> Option<&Target> {
@@ -490,7 +608,9 @@ impl Editor {
         }
     }
 
+    /// Adds a configuration of the person, which all come before the detected ones.
     fn add_config(&mut self, config: RunConfig, at: usize) {
+        self.own += 1;
         self.drafts.insert(at, config);
         self.page = Page::Config(at);
     }
@@ -528,7 +648,7 @@ impl Editor {
     }
 
     /// What only changes the drafts. Returns the actions that need the app.
-    fn act(&mut self, action: Action) -> Option<Action> {
+    pub(super) fn act(&mut self, action: Action) -> Option<Action> {
         match action {
             Action::Open(page) => {
                 self.page = page;
@@ -544,26 +664,47 @@ impl Editor {
                     directory: (*directory).into(),
                     ..RunConfig::default()
                 };
-                self.add_config(config, self.drafts.len());
+                self.add_config(config, self.own);
             }
             Action::Duplicate(index) => {
                 let mut copy = self.drafts.get(index)?.clone();
+                copy.detected = None;
                 let names = self.drafts.iter().map(|config| config.name.as_str());
                 copy.name = unique_name(&names, &copy.name);
-                self.add_config(copy, index + 1);
+                self.add_config(copy, (index + 1).min(self.own));
             }
             Action::DeleteConfig(index) => {
-                if index < self.drafts.len() {
+                if index < self.own {
                     self.drafts.remove(index);
+                    self.own -= 1;
+                    // What it was detected from is offered again.
+                    self.rebuild(None);
+                    self.show_config(index);
                 }
-                self.page = match self.drafts.len() {
-                    0 => Page::Local,
-                    left => Page::Config(index.min(left - 1)),
-                };
+            }
+            Action::Hide(index) => {
+                let id = self.drafts.get(index).filter(|_| index >= self.own)?;
+                let id = id.detected.clone()?;
+                self.drafts.remove(index);
+                self.pristine
+                    .retain(|config| config.detected.as_ref() != Some(&id));
+                self.hidden.push(id);
+                self.show_config(index);
+            }
+            Action::Restore(id) => {
+                self.hidden.retain(|hidden| *hidden != id);
+                self.rebuild(None);
+                let mut list = self.drafts.iter();
+                if let Some(at) = list.position(|config| config.detected.as_ref() == Some(&id)) {
+                    self.page = Page::Config(at);
+                }
             }
             Action::Discard if self.saving.is_some() => {}
             Action::Discard => {
-                self.drafts.clone_from(&self.saved);
+                self.hidden.clone_from(&self.saved_hidden);
+                self.drafts = compose(&self.saved, &self.detected, &self.hidden);
+                self.own = self.saved.len();
+                self.pristine = self.drafts[self.own..].to_vec();
                 self.targets.clone_from(&self.saved_targets);
                 self.typed.clear();
                 self.found.clear();
@@ -610,6 +751,7 @@ impl App {
             self.run_editor = Some(Editor::new(workspace, &self.run_targets, self.task));
         }
         self.show_tool(tools::Tool::Runs);
+        self.detect_soon();
     }
 
     /// Whether the tab has changes that are not saved.
@@ -650,8 +792,14 @@ impl App {
             }
             return Ok(());
         }
-        if let Err((index, message)) = validate(&editor.drafts) {
-            editor.page = Page::Config(index);
+        let kept = editor.kept();
+        if let Err((index, message)) = validate(&kept) {
+            // The person's own come first, in the drafts too.
+            let at = (index >= editor.own).then(|| {
+                let mut drafts = editor.drafts.iter();
+                drafts.position(|draft| *draft == kept[index])
+            });
+            editor.page = Page::Config(at.flatten().unwrap_or(index));
             return Err(message);
         }
         if let Err((id, message)) = validate_targets(&editor.targets) {
@@ -678,7 +826,9 @@ impl App {
         let secrets = self.target_storage.secrets.clone();
         let result = write_secrets(secrets, workspace.root(), changes, ctx);
         editor.saving = Some(Saving {
-            drafts: editor.drafts.clone(),
+            configs: kept,
+            own: editor.own,
+            hidden: editor.hidden.clone(),
             typed_targets: editor.targets.clone(),
             targets,
             typed: editor.typed.clone(),
@@ -708,15 +858,11 @@ impl App {
             return Ok(());
         };
         result?;
-        let then = saving.then;
+        let then = saving.then.clone();
         self.write_drafts(saving, ctx)?;
         match then {
             Then::Stay => {}
-            Then::Run(index) => {
-                self.task = index;
-                self.persist_session();
-                self.launch_config(RunTarget::Configured(index), ctx);
-            }
+            Then::Run(chosen) => self.run_chosen(&chosen, ctx),
             // What was typed meanwhile is not lost.
             Then::Close => self.close_run_editor(),
         }
@@ -729,7 +875,9 @@ impl App {
             return Ok(());
         };
         let Saving {
-            drafts,
+            configs,
+            own,
+            hidden,
             typed_targets,
             targets,
             typed,
@@ -737,21 +885,17 @@ impl App {
         } = saving;
         let root = workspace.root().to_path_buf();
         self.target_storage.save(&root, &targets)?;
-        let current = workspace
-            .runs
-            .get(self.task)
-            .map(|config| config.name.clone());
         let mut settings = workspace.settings.clone();
-        if drafts != editor.saved {
-            // Saving a target alone does not fix the configurations found in the project.
-            settings.run_configurations.clone_from(&drafts);
+        // Saving a target alone does not touch what is said about configurations.
+        if configs != editor.saved || hidden != editor.saved_hidden {
+            settings.run_configurations.clone_from(&configs);
+            settings.hidden_runs.clone_from(&hidden);
         }
         settings.run_targets = targets.iter().map(|target| target.saved.clone()).collect();
         workspace::write_json(&root.join(".neruvik/config.json"), &settings)
             .map_err(|error| error.to_string())?;
         workspace.settings = settings;
-        workspace.runs.clone_from(&drafts);
-        editor.saved = drafts;
+        editor.take_over(configs, own, hidden);
         for target in &mut editor.targets {
             let find = |other: &&Target| other.saved.id == target.saved.id;
             if let Some(saved) = targets.iter().find(find) {
@@ -784,9 +928,13 @@ impl App {
             Page::Config(index) => index,
             _ => self.task,
         };
-        self.task = current
-            .and_then(|name| workspace.runs.iter().position(|config| config.name == name))
-            .unwrap_or(selected.min(workspace.runs.len().saturating_sub(1)));
+        let waiting = self.wanted_run.is_some();
+        self.recompose_runs();
+        // A configuration that was renamed is not found by its name.
+        if !waiting && self.wanted_run.take().is_some() {
+            let last = self.workspace.as_ref().map_or(0, |w| w.runs.len());
+            self.task = selected.min(last.saturating_sub(1));
+        }
         self.persist_session();
         self.status = t!("runs.status.saved").into_owned();
         Ok(())
@@ -853,16 +1001,16 @@ impl App {
         match action {
             Action::Save => self.save_runs(Then::Stay, ctx),
             Action::Run(index) => {
-                let clean = self
-                    .run_editor
-                    .as_ref()
-                    .is_some_and(|editor| !editor.dirty());
-                if clean {
-                    self.task = index;
-                    self.persist_session();
-                    self.launch_config(RunTarget::Configured(index), ctx);
+                let Some(editor) = &self.run_editor else {
+                    return;
+                };
+                let Some(chosen) = editor.drafts.get(index).map(Chosen::of) else {
+                    return;
+                };
+                if editor.dirty() {
+                    self.save_runs(Then::Run(chosen), ctx);
                 } else {
-                    self.save_runs(Then::Run(index), ctx);
+                    self.run_chosen(&chosen, ctx);
                 }
             }
             Action::Close { save: true } => {
@@ -889,6 +1037,14 @@ impl App {
             #[cfg(feature = "marketplace")]
             Action::InstallPlugin(id) => self.install_target_plugin(&id),
             _ => {}
+        }
+    }
+
+    fn run_chosen(&mut self, chosen: &Chosen, ctx: &Context) {
+        let list = self.workspace.as_ref().map(|workspace| &workspace.runs);
+        if let Some(index) = list.and_then(|list| chosen.position(list)) {
+            self.choose_run(index);
+            self.launch_config(RunTarget::Configured(index), ctx);
         }
     }
 

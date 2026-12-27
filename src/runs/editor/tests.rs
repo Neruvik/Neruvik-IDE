@@ -128,24 +128,33 @@ fn valid_configurations_are_saved_to_the_project() -> io::Result<()> {
     let mut harness = Harness::new("")?;
     let editor = harness.editor();
     assert_eq!(editor.drafts.len(), 1);
-    editor.act(Action::Template(7));
-    editor.drafts[1].name = String::new();
-    editor.drafts[1].program = "make".into();
+    editor.act(Action::Template(
+        TEMPLATES.iter().position(|t| t.0 == "Make").unwrap(),
+    ));
+    // A new one comes before the detected ones.
+    editor.drafts[0].name = String::new();
+    editor.drafts[0].program = "make".into();
     editor.page = Page::Local;
     assert!(harness.save().is_err());
-    assert_eq!(harness.editor().page, Page::Config(1));
+    assert_eq!(harness.editor().page, Page::Config(0));
     assert_eq!(
         harness.config()["run_configurations"],
         serde_json::json!([])
     );
-    harness.editor().drafts[1].name = "Make test".into();
+    harness.editor().drafts[0].name = "Make test".into();
     harness.save().unwrap();
     let config = harness.config();
-    let names = [0, 1].map(|index| config["run_configurations"][index]["name"].clone());
-    assert_eq!(names, ["Cargo · Tests", "Make test"]);
+    // The detected one was not changed, so it stays detected.
+    assert_eq!(
+        config["run_configurations"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(config["run_configurations"][0]["name"], "Make test");
     assert!(config["run_configurations"][0].get("target").is_none());
     assert!(config.get("run_targets").is_none());
-    assert_eq!(harness.app.workspace.as_ref().unwrap().runs.len(), 2);
+    let runs = &harness.app.workspace.as_ref().unwrap().runs;
+    let names: Vec<_> = runs.iter().map(|run| run.name.as_str()).collect();
+    assert_eq!(names, ["Make test", "Cargo · Tests"]);
     Ok(())
 }
 
@@ -480,11 +489,16 @@ fn what_is_typed_while_a_secret_is_saved_stays() -> io::Result<()> {
         .unwrap();
     assert!(harness.editor().saving.is_some());
     // The drafts can be others by now than what is saved, so none of them runs.
+    let chosen = harness.editor().drafts[0].clone();
     harness
         .app
-        .save_run_configurations(Then::Run(0), &ctx)
+        .save_run_configurations(Then::Run(crate::runs::Chosen::of(&chosen)), &ctx)
         .unwrap();
-    let then = harness.editor().saving.as_ref().map(|saving| saving.then);
+    let then = harness
+        .editor()
+        .saving
+        .as_ref()
+        .map(|saving| saving.then.clone());
     assert_eq!(then, Some(Then::Close));
     // Nothing may take the project away meanwhile.
     harness.app.close_project();

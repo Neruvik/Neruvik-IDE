@@ -249,7 +249,8 @@ impl Editor {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let done = match self.page.clone() {
                         Page::Config(index) if index < self.drafts.len() => {
-                            ui.push_id(("config", index), |ui| self.config_page(ui, index, shared))
+                            let key = ("config", self.config_key(index));
+                            ui.push_id(key, |ui| self.config_page(ui, index, shared))
                                 .inner
                         }
                         Page::Target(id) if self.target(&id).is_some() => {
@@ -344,26 +345,61 @@ impl Editor {
                 }
             }
         });
-        for (index, config) in self.drafts.iter().enumerate() {
-            let unnamed = t!("runs.editor.unnamed");
-            let name = config.name.trim();
-            let entry = Entry {
-                name: if name.is_empty() { &unnamed } else { name },
-                detail: &self.where_short(config),
-                letters: None,
-                chosen: self.page == Page::Config(index),
-            };
-            let response = ui.push_id(("config", index), |ui| entry.show(ui)).inner;
-            if response.clicked() {
-                action = Some(Action::Open(Page::Config(index)));
-            }
-            response.context_menu(|ui| action = config_menu(ui, index).or(action.take()));
+        for index in 0..self.own() {
+            action = self.config_entry(ui, index).or(action);
         }
+        let hidden: Vec<_> = self.hidden().collect();
         if self.drafts.is_empty() {
             ui.label(RichText::new(t!("runs.editor.empty")).color(pal().muted))
                 .on_hover_text(t!("runs.editor.add_hint"));
         }
+        if self.drafts.len() > self.own() || !hidden.is_empty() {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                group_caption(ui, &t!("runs.editor.detected"));
+            });
+            ui.add_space(4.0);
+        }
+        for index in self.own()..self.drafts.len() {
+            action = self.config_entry(ui, index).or(action);
+        }
+        if !hidden.is_empty() {
+            action = hidden_menu(ui, &hidden).or(action);
+        }
         action
+    }
+
+    fn config_entry(&self, ui: &mut Ui, index: usize) -> Option<Action> {
+        let mut action = None;
+        let config = &self.drafts[index];
+        let unnamed = t!("runs.editor.unnamed");
+        let name = config.name.trim();
+        let entry = Entry {
+            name: if name.is_empty() { &unnamed } else { name },
+            detail: &self.where_short(config),
+            letters: None,
+            chosen: self.page == Page::Config(index),
+        };
+        let response = ui.push_id(self.config_key(index), |ui| entry.show(ui));
+        let response = response.inner;
+        if response.clicked() {
+            action = Some(Action::Open(Page::Config(index)));
+        }
+        let detected = index >= self.own();
+        response.context_menu(|ui| {
+            action = config_menu(ui, index, detected).or(action.take());
+        });
+        action
+    }
+
+    /// Stays the same while detected configurations come and go, so that the field being typed
+    /// in keeps the focus.
+    fn config_key(&self, index: usize) -> (Option<String>, usize) {
+        match &self.drafts[index].detected {
+            Some(id) if index >= self.own() => (Some(id.clone()), 0),
+            _ => (None, index),
+        }
     }
 
     /// Where a configuration runs, for the list.
@@ -491,7 +527,9 @@ impl Editor {
             name
         };
         let place = config.target.as_ref().map(|_| self.where_short(config));
+        let detected = index >= self.own();
         let subtitle = match place {
+            None if detected => t!("runs.subtitle.detected"),
             None => t!("runs.subtitle.local"),
             Some(place) => t!("runs.subtitle.target", name = place),
         };
@@ -514,7 +552,9 @@ impl Editor {
             }
             let save = self.save_buttons(ui, false);
             let more = glyph(ui, "⋯", &t!("runs.more"), false);
-            Popup::menu(&more).show(|ui| action = config_menu(ui, index).or(action.take()));
+            Popup::menu(&more).show(|ui| {
+                action = config_menu(ui, index, detected).or(action.take());
+            });
             let discard = self.unsaved(ui);
             action = action.take().or(save).or(discard);
         });
@@ -727,14 +767,39 @@ impl Editor {
     }
 }
 
-fn config_menu(ui: &mut Ui, index: usize) -> Option<Action> {
+/// A detected configuration is hidden instead of deleted: it would be found again.
+fn config_menu(ui: &mut Ui, index: usize, detected: bool) -> Option<Action> {
     let duplicate = ui.button(t!("runs.editor.duplicate")).clicked();
-    let delete = ui.button(t!("runs.editor.delete")).clicked();
-    if delete {
-        Some(Action::DeleteConfig(index))
+    let (label, remove) = if detected {
+        (t!("runs.editor.hide"), Action::Hide(index))
+    } else {
+        (t!("runs.editor.delete"), Action::DeleteConfig(index))
+    };
+    if ui.button(label).clicked() {
+        Some(remove)
     } else {
         duplicate.then_some(Action::Duplicate(index))
     }
+}
+
+/// The way back for hidden configurations.
+fn hidden_menu(ui: &mut Ui, hidden: &[&RunConfig]) -> Option<Action> {
+    let mut action = None;
+    ui.add_space(4.0);
+    let response = ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        link(ui, &t!("runs.editor.hidden", n = hidden.len()))
+    });
+    Popup::menu(&response.inner).show(|ui| {
+        for config in hidden {
+            let id = config.detected.clone().unwrap_or_default();
+            let label = t!("runs.editor.restore", name = config.name);
+            if ui.button(label).clicked() {
+                action = Some(Action::Restore(id));
+            }
+        }
+    });
+    action
 }
 
 /// A text of any length in a card.

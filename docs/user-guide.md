@@ -63,7 +63,20 @@ Limitations of Phpactor's documentation:
 
 ## Projects, tasks, terminal, and Git
 
-Project configuration lives in `.neruvik/config.json`, and tab state in `.neruvik/session.json`. Environments are defined by the `environments` object; their variables are passed to tasks and terminal commands. Values are stored in plain text and must not contain secrets. Run configurations can specify a program, arguments, working directory, variables, and an optional Make target to run first. Templates include Cargo, Go, npm, Pytest, PHPUnit, Codeception, Symfony Console, and Make.
+Project configuration lives in `.neruvik/config.json`, and tab state in `.neruvik/session.json`. Environments are defined by the `environments` object; their variables are passed to tasks and terminal commands. Values are stored in plain text and must not contain secrets. Run configurations can specify a program, arguments, working directory, variables, and an optional Make target to run first. Templates include Cargo (tests, `build`, `check`, `run`), Go (tests and `build`), npm, Composer scripts, Pytest, PHPUnit, Codeception, Symfony Console, and Make.
+
+### Detected configurations
+
+Neruvik lists what it finds in the project after your own configurations, under **Detected**: `cargo test`, `go test ./...`, PHPUnit, `make`, the tasks of Symfony and Vercube, and the scripts of `package.json` and `composer.json`. The list follows the project: it is read again when these files or lock files change, when the window gets the focus back, when a run ends, and when you open the list of configurations or their tab (`vendor` is not watched). Nothing is run to detect something, and nothing starts by itself. Detected configurations run on this computer unless you choose a run target.
+
+- Changing a detected configuration and saving it makes it yours. It takes the place of the detected one, and stays when its script leaves the project. Delete it to get the detected one back.
+- **Hide** (in **⋯** or the right-click menu) removes a detected one from the list after you save. **Hidden: n** under the list brings it back.
+- A saved configuration with the same command, directory, variables, Make target and run target as a detected one stands for it, so nothing is listed twice.
+- A configuration is detected from a file and a script name, so it stays hidden or chosen when its label or the package manager changes. A renamed script is another one.
+- The package manager of `package.json` scripts is the one in `packageManager`, else the one of the lock file (`pnpm-lock.yaml`, `yarn.lock`, `bun.lock` or `bun.lockb`, `package-lock.json`, in this order), else npm.
+- Lifecycle scripts are left out (`preinstall`, `install`, `prepare`, `publish`, `version` and the like, and `preX`/`postX` of a script `X`), as are the events of Composer such as `post-install-cmd`. Composer scripts run with `composer run-script`, so a script may be named like a Composer command.
+- Script names are passed as one argument. Names that start with `-` or contain control characters are not offered, nor on Windows those with `" % ! ^ & | < >`.
+- Only the files at the root of the project are read, up to 4 MB each and 100 scripts per file.
 
 **Edit Configurations…** in the run menu opens a tab with two lists: configurations and run targets. `+` beside the first adds a configuration from a template; the **⋯** button and the right-click menu duplicate or delete one. Changes are kept in the tab until you press **Save**, and **Run** saves them first. Closing the tab or the window asks about unsaved changes, and another project opens only after you save or discard them. A configuration runs on this computer unless you choose a run target for it.
 

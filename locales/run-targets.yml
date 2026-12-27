@@ -249,6 +249,9 @@ runs.what:
 runs.subtitle.local:
   en: "Runs on this computer"
   pl: "Uruchamia się na tym komputerze"
+runs.subtitle.detected:
+  en: "Detected in the project"
+  pl: "Wykryta w projekcie"
 runs.subtitle.target:
   en: "Runs in %{name}"
   pl: "Uruchamia się w miejscu %{name}"
