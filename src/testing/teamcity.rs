@@ -208,11 +208,11 @@ impl Reader {
                     .get("count")
                     .and_then(|count| count.parse::<usize>().ok())
                     .unwrap_or_default();
-                if self.flow.is_none() {
-                    self.flow = message.get("flowId").map(str::to_owned);
-                }
+                self.learn_flow(message);
             }
             "testSuiteStarted" => {
+                // Codeception's script does not count its tests.
+                self.learn_flow(message);
                 let place = message.get("locationHint").and_then(place);
                 self.suites.push((name.to_owned(), place));
             }
@@ -267,6 +267,13 @@ impl Reader {
                 events.push(Event::Test(test));
             }
             _ => {}
+        }
+    }
+
+    /// The program itself is the first to tell of a count or a suite: tests run after it.
+    fn learn_flow(&mut self, message: &Message<'_>) {
+        if self.flow.is_none() {
+            self.flow = message.get("flowId").map(str::to_owned);
         }
     }
 
@@ -399,6 +406,29 @@ mod tests {
         assert_eq!(tests, [("N\\ATest", "testA")]);
         assert!(events.contains(&Event::Printed("no end##teamcity[x name='a']".into())));
         assert_eq!((reader.count, reader.finished), (2, 1));
+    }
+
+    #[test]
+    fn the_first_suite_tells_whose_messages_count() {
+        // As the script of Codeception, which sends no count, with a test that prints a message.
+        let start = "##teamcity[testStarted name='A:x' locationHint='php_qn:///t/ACest.php::\\Unit::A:x' flowId='7']\n";
+        let (reader, events) = read_all(&format!(
+            "##teamcity[testStdOut name='early' out='x' flowId='7']\n\
+             ##teamcity[testSuiteStarted name='run' flowId='7']\n{start}\
+             ##teamcity[testFinished name='A:x']\n##teamcity[testFinished name='A:x' flowId='1']\n\
+             ##teamcity[testFailed name='A:x' kind='failure' message='no' flowId='7']\n\
+             ##teamcity[testFinished name='A:x' flowId='7']\n\
+             ##teamcity[testSuiteFinished name='run' flowId='7']\n",
+        ));
+        let tests: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Test(test) => Some((test.place.test.as_str(), test.status)),
+                Event::Printed(_) => None,
+            })
+            .collect();
+        assert_eq!(tests, [("A:x", Status::Failed)]);
+        assert!(reader.is_whole());
     }
 
     #[test]
