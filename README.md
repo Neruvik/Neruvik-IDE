@@ -83,7 +83,7 @@ To run a release build locally:
 cargo run --release --locked
 ```
 
-On Windows, `cargo build --release --locked` builds the IDE executable. See [local builds](docs/builds.md) to build and stage the Elasticsearch worker beside it. On macOS, `sh scripts/package-macos.sh` builds `target/Neruvik.app` with an ad-hoc signature; pass `--universal` for Apple Silicon and Intel. On Linux, `sh scripts/install-linux.sh` builds and installs the binary and desktop entry under your user account, and `sh scripts/package-linux.sh` builds an AppImage.
+This builds only the IDE. `cargo all --release` builds it with all bundled plugins and prints where the program is; see [local builds](docs/builds.md). On macOS, `sh scripts/package-macos.sh` builds `target/Neruvik.app` with an ad-hoc signature; pass `--universal` for Apple Silicon and Intel. On Linux, `sh scripts/install-linux.sh` builds and installs the binary and desktop entry under your user account, and `sh scripts/package-linux.sh` builds an AppImage.
 
 ## Language tools and integrations
 

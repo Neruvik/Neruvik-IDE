@@ -3445,6 +3445,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "neruvik-xtask"
+version = "0.1.0"
+
+[[package]]
 name = "nix"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

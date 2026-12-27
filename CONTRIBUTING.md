@@ -10,7 +10,7 @@ Thank you for helping improve Neruvik. Contributions can include bug reports, do
 
 ## Development setup
 
-Install Git and stable Rust with rustfmt and Clippy. See the [build instructions in the README](README.md#building-from-source) for platform prerequisites. Clone the repository and create a branch from `main`. Run `cargo build --locked` to compile the application or `cargo run --locked` to build and launch it.
+Install Git and stable Rust with rustfmt and Clippy. See the [build instructions in the README](README.md#building-from-source) for platform prerequisites. Clone the repository and create a branch from `main`. Run `cargo build --locked` to compile the application or `cargo run --locked` to build and launch it. `cargo all` builds it with every bundled plugin beside it.
 
 ## Submitting a change
 
