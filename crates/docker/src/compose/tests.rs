@@ -131,6 +131,7 @@ fn request(settings: &[(&str, &str)]) -> CommandRequest {
         variables: BTreeMap::from([("APP_KEY".into(), "secret value".into())]),
         paths: Vec::new(),
         preview: false,
+        asked: true,
     }
 }
 
@@ -667,4 +668,167 @@ fn a_form_of_broken_files_keeps_the_name_and_says_why() {
         text.contains("yaml: line 4: x") && text.contains("app"),
         "{text}"
     );
+}
+
+/// Every command that is asked for, until the plugin needs nothing more.
+fn asked_for<T>(
+    mut target: Target,
+    engine: impl Fn(&str) -> Outcome,
+    mut ask: impl FnMut(&Target) -> Result<T, Vec<Probe>>,
+) -> (T, Vec<Command>) {
+    let mut ran = Vec::new();
+    loop {
+        match ask(&target) {
+            Ok(done) => return (done, ran),
+            Err(probes) => {
+                for probe in probes {
+                    target.results.push(ProbeResult {
+                        outcome: engine(&line(&probe.command)),
+                        id: probe.id,
+                    });
+                    ran.push(probe.command);
+                }
+            }
+        }
+        assert!(ran.len() < 50, "it keeps asking");
+    }
+}
+
+fn answer(reply: CommandReply) -> Result<Result<Launch, String>, Vec<Probe>> {
+    match reply {
+        CommandReply::Probes { probes } => Err(probes),
+        CommandReply::Launch(launch) => Ok(Ok(launch)),
+        CommandReply::Failed { message } => Ok(Err(message)),
+    }
+}
+
+/// The commands of a form, a check, a preview and a command, all asked for by the person or not.
+fn everything(asked: bool, settings: &[(&str, &str)]) -> Vec<Command> {
+    let mut all = Vec::new();
+    let action = asked.then(|| START_ACTION.to_owned());
+    let engine = |command: &str| {
+        if command.contains(" up ") {
+            return exited(0, "", "");
+        }
+        engine(command)
+    };
+    let ((), ran) = asked_for(target(settings), engine, |target| {
+        let form = Compose.form(&FormRequest {
+            target: target.clone(),
+            changed: None,
+            action: action.clone(),
+        });
+        let form = form.expect("a form");
+        if form.probes.is_empty() {
+            Ok(())
+        } else {
+            Err(form.probes)
+        }
+    });
+    all.extend(ran);
+    let ((), ran) = asked_for(target(settings), engine, |target| {
+        let target = target.clone();
+        match Compose.check(&CheckRequest { target, asked }) {
+            Check::Probes { probes } => Err(probes),
+            Check::Ok { .. } => Ok(()),
+            Check::Failed { message, .. } => panic!("{message}"),
+        }
+    });
+    all.extend(ran);
+    for preview in [true, false] {
+        let mut request = CommandRequest {
+            preview,
+            asked,
+            ..request(settings)
+        };
+        // One of the same name does not turn them on again.
+        request
+            .variables
+            .insert(REMOTE_FILES[0].into(), "true".into());
+        let (launch, ran) = asked_for(target(settings), engine, |target| {
+            request.target = target.clone();
+            answer(Compose.command(&request))
+        });
+        all.extend(ran);
+        all.push(launch.expect("a command").command);
+    }
+    all
+}
+
+#[test]
+fn only_what_the_person_asked_for_reads_remote_files() {
+    let reads_files = |command: &Command| {
+        let line = line(command);
+        line.contains(" compose ") && !line.ends_with(" version") && !line.ends_with(" --help")
+    };
+    let refuses = |command: &Command| {
+        REMOTE_FILES.map(|switch| command.variables.get(switch).cloned())
+            == [(); 2].map(|()| Some(Value::Text("false".into())))
+    };
+    let looked = everything(false, APP);
+    let commands: Vec<_> = looked
+        .iter()
+        .filter(|command| reads_files(command))
+        .collect();
+    for word in ["--services", "--format", "--variables", "ps", "exec"] {
+        let has = |command: &&&Command| command.args.iter().any(|arg| arg == word);
+        assert!(commands.iter().any(|command| has(&command)), "{word}");
+    }
+    for command in commands {
+        assert!(refuses(command), "{command:?}");
+    }
+    for settings in [APP, NEW_APP] {
+        for command in everything(true, settings) {
+            let switched = REMOTE_FILES.map(|switch| command.variables.contains_key(switch));
+            assert_eq!(switched, [false; 2], "{command:?}");
+        }
+    }
+}
+
+#[test]
+fn remote_files_are_told_and_wait_for_a_check_or_a_run() {
+    let refusing = |command: &str| {
+        let reads = [" config ", " ps ", " exec "];
+        if command.contains(" compose ") && reads.iter().any(|word| command.contains(word)) {
+            let text = r#"git remote resource is disabled by "COMPOSE_EXPERIMENTAL_GIT_REMOTE""#;
+            return exited(1, "", text);
+        }
+        engine(command)
+    };
+    let says = |key: &str| t!(key, locale = "en").into_owned();
+    let remote = says("compose.error.remote");
+    let (shown, _) = form(target(APP), None, None, refusing);
+    let select = serde_json::to_string(field(&shown, SERVICE)).unwrap();
+    assert!(
+        select.contains(&remote) && select.contains("app"),
+        "{select}"
+    );
+    let (checked, _) = check_with(target(APP), refusing);
+    assert_eq!(checked, Err((remote, None)));
+    // The command can still be shown, and is not run for it.
+    let mut shown = request(APP);
+    (shown.preview, shown.asked) = (true, false);
+    let (launch, _) = command_with(shown, refusing);
+    let display = launch.expect("a command").display.join(" ");
+    assert!(display.starts_with("docker compose exec -T"), "{display}");
+    // A person who turned them off reads why from Compose.
+    let (launch, _) = command_with(request(APP), refusing);
+    let message = launch.expect_err("a refusal");
+    assert!(message.contains(REMOTE_FILES[0]), "{message}");
+}
+
+#[test]
+fn a_new_container_waits_for_a_run_or_a_check() {
+    let mut looked = request(NEW_APP);
+    looked.asked = false;
+    let (probes, _) = asked_for(target(NEW_APP), engine, |target| {
+        looked.target = target.clone();
+        match Compose.command(&looked) {
+            CommandReply::Probes { probes } if probes.iter().any(|probe| probe.effect) => {
+                Ok(probes)
+            }
+            reply => Err(answer(reply).expect_err("no command for nobody")),
+        }
+    });
+    assert_eq!(probes.len(), 1);
 }

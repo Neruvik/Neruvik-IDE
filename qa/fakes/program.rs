@@ -51,6 +51,13 @@ fn command(dir: &Path) -> io::Result<ExitCode> {
         if early || !wanted.lines().all(|word| rest.any(|arg| fits(arg, word))) {
             continue;
         }
+        let set = |pair: &str| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            std::env::var(name).is_ok_and(|given| given == value)
+        };
+        if !fs::read_to_string(part("env"))?.lines().all(set) {
+            continue;
+        }
         if let Ok(text) = fs::read_to_string(part("input")) {
             let input = match read.take() {
                 Some(input) => input,

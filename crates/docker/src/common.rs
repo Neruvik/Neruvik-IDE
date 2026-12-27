@@ -4,7 +4,8 @@
 use crate::client;
 use crate::process::{self, Lack};
 use neruvik_plugin_sdk::targets::{
-    CommandRequest, Exit, Os, Outcome, Place, PlaceReply, PlaceRequest, Target,
+    CommandReply, CommandRequest, Exit, Launch, Os, Outcome, Place, PlaceReply, PlaceRequest,
+    Probe, Target,
 };
 use neruvik_posix_target::paths;
 use rust_i18n::t;
@@ -90,6 +91,21 @@ pub(crate) fn unready(
             .into_owned()
         }
     })
+}
+
+/// The answer with a command, which makes a container when it is `new`. Nobody asked for one when
+/// the choices of a target that runs through this one are only shown: its image could have to be
+/// downloaded, and starts a program. So that command is a probe with an effect, which waits for a
+/// run or a check.
+pub(crate) fn launched(request: &CommandRequest, new: bool, launch: Launch) -> CommandReply {
+    if !new || request.asked || request.preview {
+        return CommandReply::Launch(launch);
+    }
+    let mut probe = Probe::new("new_container", launch.command);
+    probe.effect = true;
+    CommandReply::Probes {
+        probes: vec![probe],
+    }
 }
 
 /// What the exit codes mean that `exec` shares with programs.

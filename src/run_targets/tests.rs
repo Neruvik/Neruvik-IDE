@@ -557,14 +557,24 @@ fn a_target_whose_plugin_dies_is_only_shown_until_it_answers_again() {
     session.poll(&launcher.plugins, &ctx);
     session.open("place", launcher.clone(), &ctx);
     wait(&mut session, session::Look::unknown);
+    // Its check waits for the settings, and stays the one that the person asked for.
     std::fs::remove_file(&worker).unwrap();
     std::fs::copy(workers.join(name), &worker).unwrap();
     session
         .look_mut("place")
-        .check("place", launcher.clone(), true, &ctx);
-    wait(&mut session, |look| {
-        look.form.is_some() && !look.unknown() && !look.loading()
-    });
+        .check_again("place", launcher.clone(), &ctx);
+    let limit = Instant::now() + LIMIT;
+    let asker = loop {
+        assert!(Instant::now() < limit);
+        let news = session.poll(&launcher.plugins, &ctx).pop();
+        if let Some(asker) = news.and_then(|(_, news)| news.check) {
+            break asker;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(asker, session::Asker::Person);
+    let look = session.look("place").unwrap();
+    assert!(look.form.is_some() && !look.unknown());
 }
 
 /// What the plugin answered until it is done, as the trigger and whether it set the directory.

@@ -459,9 +459,9 @@ impl Editor {
                 let launcher = self.launcher(base);
                 self.session.look_mut(&id).go_on(&id, launcher, ctx);
             }
-            if news.check {
+            if let Some(asker) = news.check {
                 let launcher = self.launcher(base);
-                self.session.look_mut(&id).check(&id, launcher, false, ctx);
+                self.session.look_mut(&id).check(&id, launcher, asker, ctx);
             }
         }
         if !self.session.described() {
@@ -1026,7 +1026,7 @@ impl App {
             }
             Action::Close { save: false } => self.run_editor = None,
             Action::Check(id) => self.ask_target(&id, launcher, |look, launcher| {
-                look.check(&id, launcher, true, ctx);
+                look.check_again(&id, launcher, ctx);
             }),
             Action::Ask(id, triggers) => {
                 for trigger in triggers {

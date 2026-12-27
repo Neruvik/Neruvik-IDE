@@ -23,6 +23,8 @@ struct Fake {
     ends: Vec<(&'static str, Outcome)>,
     /// The commands that were asked for, with whether they were only to be shown.
     previews: RefCell<Vec<(String, String, bool)>>,
+    /// The same with whether the person asked for what they are for.
+    askers: RefCell<Vec<(String, bool)>>,
     directories: RefCell<Vec<(String, Directory)>>,
     ran: RefCell<Vec<String>>,
     asked: Cell<usize>,
@@ -109,6 +111,9 @@ impl Host for Fake {
     fn command(&self, plugin: &str, request: &CommandRequest) -> Result<CommandReply, PluginError> {
         let asked = (plugin.to_owned(), request.program.clone(), request.preview);
         self.previews.borrow_mut().push(asked);
+        self.askers
+            .borrow_mut()
+            .push((plugin.to_owned(), request.asked));
         let started = (request.program.clone(), request.directory.clone());
         self.directories.borrow_mut().push(started);
         if self.unreachable.as_deref() == Some(plugin) && !request.preview {
@@ -592,6 +597,31 @@ fn a_target_says_itself_where_it_has_the_project() {
     let engine = Engine::new(root(), &targets, &fake, true);
     let chain = engine.chain("app").unwrap();
     assert_eq!(engine.place(&chain).unwrap().root, None);
+}
+
+#[test]
+fn every_target_on_the_way_hears_whether_the_person_asked() {
+    // The commands that run for a look too: those for what the farther target reads.
+    let askers = |effects: bool, ask: &dyn Fn(&Engine<'_>)| {
+        let (fake, targets) = (looking(), two());
+        ask(&Engine::new(root(), &targets, &fake, effects));
+        let askers = fake.askers.take();
+        assert!(askers.iter().any(|(plugin, _)| plugin == "outer"));
+        askers
+    };
+    let form = |engine: &Engine<'_>| {
+        engine.form("app", None, None, &mut |_| {}).unwrap();
+    };
+    let prepare = |engine: &Engine<'_>| {
+        engine.prepare("app", &program()).unwrap();
+    };
+    for ask in [&form as &dyn Fn(&Engine<'_>), &prepare, &|engine| {
+        states(engine, false);
+    }] {
+        assert!(askers(false, ask).iter().all(|(_, asked)| !asked));
+    }
+    // A run, also for what it shows of its command.
+    assert!(askers(true, &prepare).iter().all(|(_, asked)| *asked));
 }
 
 #[test]

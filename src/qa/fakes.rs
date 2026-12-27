@@ -58,6 +58,9 @@ pub struct CommandReply {
     /// A text that the standard input has. The program then reads all of it before it answers.
     #[serde(default)]
     input: Option<String>,
+    /// These variables of its environment have these values.
+    #[serde(default)]
+    env: BTreeMap<String, String>,
     /// A text, or a list of values that become lines of JSON. `${PROJECT}` is the project's
     /// directory.
     #[serde(default)]
@@ -369,6 +372,11 @@ fn write_command(script: &Path, replies: &[CommandReply], root: &Path) -> io::Re
         if let Some(mark) = &reply.after {
             fs::write(part("after"), mark)?;
         }
+        let variables = reply.env.iter();
+        let variables: Vec<_> = variables
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        fs::write(part("env"), variables.join("\n"))?;
         if let Some(text) = &reply.input {
             fs::write(part("input"), text)?;
         }

@@ -451,7 +451,7 @@ pub enum Directory {
     Any,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CommandRequest {
     #[serde(flatten)]
     pub target: Target,
@@ -466,6 +466,12 @@ pub struct CommandRequest {
     /// answer with what a run would start, as if it were there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preview: bool,
+    /// The person asked for what the command is for: a run, a check or a button. Without it the
+    /// command, also one that runs, only helps to show something, such as the choices of a target
+    /// that runs through this one. Then it must start nothing and contact no address that the
+    /// project's files name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

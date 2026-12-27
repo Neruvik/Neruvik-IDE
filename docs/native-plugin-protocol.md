@@ -353,7 +353,7 @@ once. A plugin must answer without waiting: a call has ten seconds.
 | `targets/form` | optional `changed` (field) and `action` (button) | `view` (a [declarative view](#declarative-ui-v1)), `stores`, `summary` (`title`, `variant`, `step`), `paths`, `probes` |
 | `targets/check` | optional `asked` | `status`: `probes`, `ok` with `detail`, or `failed` with `message` and an optional `offer` (`action`, `label`) |
 | `targets/place` | `paths`, optional `asked` | `status`: `probes`, `known` with `root`, `os`, `home` and `at`, each optional, or `failed` with `message` |
-| `targets/command` | `run`, `program`, `args`, `directory`, `variables`, `paths`, optional `preview` | `status`: `probes`, `launch` with `command`, `display`, `stop` and optional `cleanup` and `exits`, or `failed` with `message` |
+| `targets/command` | `run`, `program`, `args`, `directory`, `variables`, `paths`, optional `preview` and `asked` | `status`: `probes`, `launch` with `command`, `display`, `stop` and optional `cleanup` and `exits`, or `failed` with `message` |
 
 Each call about a target carries `kind`, `settings` (texts by field),
 `secrets` (the names of secret fields that have a value), `place`, `results` and
@@ -367,6 +367,13 @@ it is as the end of a phrase, such as "on another computer". A message of a fail
 `targets/check` is true when the person asked for the check, and absent when the
 editor checks by itself, such as when it first shows a target: a plugin then
 starts and changes nothing, and can say what it did not check.
+
+`asked` of `targets/command` is true when the command is for a run, a check or a button of the
+person, and absent when it only helps to show something. That includes commands that
+are run: the lists of a target that goes through this one are read with them, so
+`preview` can be absent too. Without `asked` a plugin starts nothing and contacts no address that
+the files of the project name, because the project can come from someone else. A form is
+asked for by a person when it has an `action`.
 
 ```json
 {"kind":"container","settings":{"container":"app"},"secrets":[],"place":{"root":"/home/ada/shop","os":"linux","home":"/home/ada"},"results":[],"locale":"en","run":"5f0c21","program":"php","args":["bin/phpunit"],"directory":{"project":"."},"variables":{"APP_ENV":"test"},"paths":[{"project":".","target":"/app"}]}
@@ -524,7 +531,8 @@ is chosen.
   mounted with `--mount`, which fails when there is no such directory, where `-v`
   would make an empty one. Through another target it is the directory there. With an engine on
   another computer than the `docker` command, which its context tells, nothing is mounted.
-  The entry point of the image stays in effect.
+  The entry point of the image stays in effect. For a target through this one, a container is made only
+  for a run or a check that the person asked for, because its image could have to be downloaded.
 - Values of variables stay in the environment of the client. The exceptions are
   variables that the client itself reads, such as `DOCKER_HOST`, `HOME`, `PATH` and
   those of proxies: they are arguments.
@@ -545,6 +553,11 @@ and the user are those of the Docker plugin.
   `--project-directory`, so the files, `.env` and the project name are the ones
   that `docker compose` finds in a terminal. Where the place has no known directory,
   only absolute files work.
+- Files that `include`, `extends` or `-f` take from Git or a registry are read only by a
+  run, a check that the person asked for and the button that starts the service. Every other command has
+  `COMPOSE_EXPERIMENTAL_GIT_REMOTE=false` and `COMPOSE_EXPERIMENTAL_OCI_REMOTE=false` in its
+  environment, which count more than an `.env` file. The form then says why it has no
+  services, and finds no pairs of paths; the command of the editor is shown unchecked.
 - Services are those of `config --services` with every profile.
 - A **running service** gets `exec -T --index <n>`, with the lowest number of a
   running container, which `ps` and `docker inspect` tell. Containers of

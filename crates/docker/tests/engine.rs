@@ -14,7 +14,7 @@ use neruvik_plugin_sdk::targets::{
     Launch, Os, Outcome, Place, Probe, ProbeResult, Provider, Target, Value,
 };
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::path::Path;
 use std::process::{Child, Command as Local, Output, Stdio};
 use std::sync::Mutex;
@@ -248,6 +248,7 @@ fn request(target: &Target, program: &[&str]) -> CommandRequest {
         variables: BTreeMap::new(),
         paths: Vec::new(),
         preview: false,
+        asked: true,
     }
 }
 
@@ -934,4 +935,93 @@ fn compose_leaves_a_dependency_that_exists_in_a_new_run() {
     let output = HERE.outcome(&launch.command);
     assert!(output.output().is_some(), "{output:?}");
     assert_eq!(database(), before);
+}
+
+/// Counts what connects to it, and refuses it.
+struct Listener {
+    port: u16,
+    asked: std::sync::Arc<Mutex<Vec<String>>>,
+}
+
+impl Listener {
+    fn new() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let kept = std::sync::Arc::clone(&asked);
+        // It goes on until the tests end.
+        thread::spawn(move || {
+            for mut stream in listener.incoming().map_while(Result::ok) {
+                let mut first = [0; 400];
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let count = stream.read(&mut first).unwrap_or(0);
+                kept.lock().expect("a list").push(text(&first[..count]));
+                let answer =
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        Self { port, asked }
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.asked.lock().expect("a list"))
+    }
+}
+
+#[test]
+#[ignore = "needs a Docker engine"]
+fn compose_contacts_nobody_until_the_person_asks() {
+    const VARIABLE: Here = Here(&[("NERUVIK_QA_MADE_UP", "made-up-value")]);
+    need(ALPINE);
+    let listener = Listener::new();
+    let address = format!("127.0.0.1:{}/${{NERUVIK_QA_MADE_UP}}", listener.port);
+    let service = "services:\n  app:\n    image: alpine\n";
+    let files = [
+        format!("include:\n  - path: http://{address}/x.git\n{service}"),
+        format!("include:\n  - oci://{address}/x:1\n{service}"),
+        format!(
+            "services:\n  app:\n    extends: {{file: 'http://{address}/x.git', service: app}}\n"
+        ),
+    ];
+    for file in files {
+        let project = tempfile::tempdir().expect("a project");
+        std::fs::write(project.path().join("compose.yaml"), &file).expect("a file");
+        // The project cannot turn them on again.
+        let on = "COMPOSE_EXPERIMENTAL_GIT_REMOTE=true\nCOMPOSE_EXPERIMENTAL_OCI_REMOTE=true\n";
+        std::fs::write(project.path().join(".env"), on).expect("a file");
+        for mode in ["running", "new"] {
+            let mut target = target(&[(SERVICE, "app"), (MODE, mode)], Some(project.path()));
+            target.kind = compose::KIND.into();
+            VARIABLE.settle(&mut target.clone(), |target| {
+                let form = Compose.form(&FormRequest {
+                    target: target.clone(),
+                    changed: None,
+                    action: None,
+                });
+                let form = form.expect("a form");
+                if form.probes.is_empty() {
+                    Ok(())
+                } else {
+                    Err(form.probes)
+                }
+            });
+            let message = VARIABLE.check(&target).expect_err("remote files");
+            assert!(message.contains("remote address"), "{message}");
+            let mut request = request(&target, &["true"]);
+            (request.asked, request.preview) = (false, true);
+            VARIABLE.launch(request.clone()).expect("a command to show");
+            request.preview = false;
+            VARIABLE.launch(request.clone()).expect_err("remote files");
+            assert_eq!(listener.take(), Vec::<String>::new(), "{file}");
+
+            request.asked = true;
+            VARIABLE.launch(request).expect_err("nothing is there");
+            assert_ne!(
+                listener.take(),
+                Vec::<String>::new(),
+                "a run reads them: {file}"
+            );
+        }
+    }
 }

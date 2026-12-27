@@ -535,6 +535,7 @@ impl<'a> Engine<'a> {
                 variables: invocation.variables.clone(),
                 paths: chain[0].saved.paths.clone(),
                 preview,
+                asked: self.effects,
             };
             Ok(match self.host.command(plugin, &request)? {
                 CommandReply::Probes { probes } => Answer::Probes(probes),

@@ -537,7 +537,10 @@ impl Provider for Docker {
             Err(message) => return CommandReply::Failed { message },
         };
         match verify(&request.target, &directory) {
-            Ok(_) => CommandReply::Launch(launch(request, &directory)),
+            Ok(_) => {
+                let new = mode(&request.target) == Mode::New;
+                common::launched(request, new, launch(request, &directory))
+            }
             Err(Unready::Probes(probes)) => CommandReply::Probes { probes },
             Err(Unready::Failed(message)) => CommandReply::Failed { message },
         }

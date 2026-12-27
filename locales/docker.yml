@@ -220,6 +220,9 @@ compose.error.no_files:
 compose.error.invalid:
   en: "Compose cannot read the files: %{reason}"
   pl: "Compose nie może odczytać plików: %{reason}"
+compose.error.remote:
+  en: "The Compose files use files from a remote address. Neruvik reads those only when you check the connection or start a run."
+  pl: "Pliki Compose korzystają z plików pod zdalnym adresem. Neruvik czyta je dopiero, gdy sprawdzisz połączenie albo coś uruchomisz."
 compose.error.no_root:
   en: "The project's directory is not known in this place. Add a pair of paths for the project, or enter absolute paths of the Compose files."
   pl: "W tym miejscu nie wiadomo, gdzie jest katalog projektu. Dodaj parę ścieżek dla projektu albo wpisz pełne ścieżki plików Compose."

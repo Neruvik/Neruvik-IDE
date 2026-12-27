@@ -100,12 +100,22 @@ pub(crate) struct Answer {
     pub done: bool,
 }
 
+/// Who wants a check.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Asker {
+    /// The editor does it by itself. Then nothing is started, and plugins contact nobody that the
+    /// project names.
+    #[default]
+    Editor,
+    Person,
+}
+
 /// What came for one target.
 #[derive(Default)]
 pub(crate) struct News {
     pub answer: Option<Answer>,
     /// The target should be checked now: after the first form, and after an action.
-    pub check: bool,
+    pub check: Option<Asker>,
 }
 
 /// What is known about one target.
@@ -124,8 +134,11 @@ pub(crate) struct Look {
     /// The choices could not be read because something has to be started first.
     unread: bool,
     asked: bool,
-    /// Check once the form is there: it is the first one, or an action changed something.
-    recheck: bool,
+    /// Check once the form is there: it is the first one, an action changed something, or the
+    /// person asked for a check that needs the form.
+    recheck: Option<Asker>,
+    /// Who wanted the last check.
+    checked: Asker,
     form_work: Option<Work<FormEvent>>,
     question: Option<Question>,
     /// Questions for after the one that is being answered.
@@ -176,7 +189,12 @@ impl Look {
     /// Asks for the form. A change that is not answered yet is asked again first, with the newer
     /// values, because its answer may set other fields. An action goes on to its end.
     pub(crate) fn ask(&mut self, id: &str, launcher: Launcher, trigger: Trigger, ctx: &Context) {
-        self.recheck |= matches!(trigger, Trigger::Action(_)) || !self.asked;
+        if matches!(trigger, Trigger::Action(_)) {
+            // The offer of a check belongs to it, so what follows is the same check again.
+            self.recheck = Some(self.checked);
+        } else if !self.asked {
+            self.recheck.get_or_insert_default();
+        }
         self.asked = true;
         self.outdate();
         let running = self.question.as_ref().map(|question| &question.trigger);
@@ -234,25 +252,30 @@ impl Look {
         }));
     }
 
-    /// Checks every step on the way to the target. `again` forgets the results of probes.
-    pub(crate) fn check(&mut self, id: &str, launcher: Launcher, again: bool, ctx: &Context) {
-        if again {
-            self.cache = Cache::default();
-            if self.problem.is_some() || self.form.is_none() {
-                // The settings did not come either: ask for them, and check after that.
-                self.recheck = true;
-                self.ask(id, launcher, Trigger::Shown, ctx);
-                return;
-            }
+    /// The person asks for a check. It forgets what was read before.
+    pub(crate) fn check_again(&mut self, id: &str, launcher: Launcher, ctx: &Context) {
+        self.cache = Cache::default();
+        if self.problem.is_some() || self.form.is_none() {
+            // The settings did not come either: ask for them, and check after that.
+            self.ask(id, launcher, Trigger::Shown, ctx);
+            self.recheck = Some(Asker::Person);
+        } else {
+            self.check(id, launcher, Asker::Person, ctx);
         }
+    }
+
+    /// Checks every step on the way to the target.
+    pub(crate) fn check(&mut self, id: &str, launcher: Launcher, asker: Asker, ctx: &Context) {
         self.steps.clear();
+        self.checked = asker;
+        let asked = asker == Asker::Person;
         let (id, cache) = (id.to_owned(), Cache::clone(&self.cache));
         self.check_work = Some(Work::start(ctx, move |cancel, send| {
             let host = launcher.host(cancel.clone());
             // What the person asked for may start what a run would start, on the whole way.
-            let mut engine = launcher.engine(&host, again);
+            let mut engine = launcher.engine(&host, asked);
             engine.cache = cache;
-            engine.check(&id, again, &mut |step, state| send((step, state)));
+            engine.check(&id, asked, &mut |step, state| send((step, state)));
         }));
     }
 
@@ -301,7 +324,12 @@ impl Look {
                 forms,
                 done,
             });
-        let check = done && self.waiting.is_empty() && std::mem::take(&mut self.recheck);
+        if ended && !done && self.recheck.is_some() {
+            // Without settings there was nothing to check. A later form is not what was asked for.
+            self.recheck = Some(Asker::Editor);
+        }
+        let ready = done && self.waiting.is_empty();
+        let check = self.recheck.take_if(|_| ready);
         let steps = &mut self.steps;
         let checked = take(&mut self.check_work, |(step, state)| {
             if steps.len() <= step {
@@ -422,7 +450,7 @@ impl Session {
         let look = self.look_mut(id);
         let through = depends(&launcher.targets, id, false);
         if !look.asked || !look.loading() && look.through != through {
-            look.recheck = true;
+            look.recheck.get_or_insert_default();
             look.ask(id, launcher, Trigger::Shown, ctx);
         }
     }

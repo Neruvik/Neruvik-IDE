@@ -110,6 +110,7 @@ fn request(settings: &[(&str, &str)]) -> CommandRequest {
         variables: BTreeMap::from([("APP_ENV".into(), "secret value".into())]),
         paths: Vec::new(),
         preview: false,
+        asked: true,
     }
 }
 
@@ -658,4 +659,33 @@ fn a_container_is_a_place_for_other_targets_too() {
     );
     let refused = place(&[(DIRECTORY, "app")]);
     assert!(matches!(refused, PlaceReply::Failed { .. }), "{refused:?}");
+}
+
+#[test]
+fn a_new_container_waits_for_a_run_or_a_check() {
+    for (preview, asked, starts) in [
+        (false, false, false),
+        (true, false, true),
+        (false, true, true),
+    ] {
+        let mut request = request(RUNS_NEW);
+        (request.preview, request.asked) = (preview, asked);
+        let mut target = target(RUNS_NEW);
+        let reply = loop {
+            request.target = target.clone();
+            match Docker.command(&request) {
+                CommandReply::Probes { probes } if !probes.iter().any(|probe| probe.effect) => {
+                    target
+                        .results
+                        .extend(probes.into_iter().map(|probe| ProbeResult {
+                            outcome: engine(&line(&probe.command)),
+                            id: probe.id,
+                        }));
+                }
+                reply => break reply,
+            }
+        };
+        let launched = matches!(reply, CommandReply::Launch(_));
+        assert_eq!(launched, starts, "{preview} {asked}: {reply:?}");
+    }
 }

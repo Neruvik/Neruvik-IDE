@@ -124,6 +124,7 @@ fn launch_in(
         variables: variables.iter().map(owned).collect(),
         paths: Vec::new(),
         preview: false,
+        asked: true,
     };
     settle(&mut target, password, |target| {
         match plugin().command(&request(target)) {

@@ -279,8 +279,9 @@ impl Provider for Example {
     }
 
     fn command(&self, request: &CommandRequest) -> CommandReply {
+        // What only helps to show another target is no reason to do more than look.
         let check = CheckRequest {
-            asked: false,
+            asked: request.asked,
             target: request.target.clone(),
         };
         if request.target.kind == WRAPPER {

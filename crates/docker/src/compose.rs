@@ -228,9 +228,38 @@ fn marked(field: Field, target: &Target) -> Field {
     }
 }
 
+/// The switches of Compose for files that `include`, `extends` or `-f` take from Git or a
+/// registry. Compose puts variables of its environment into their addresses.
+const REMOTE_FILES: [&str; 2] = [
+    "COMPOSE_EXPERIMENTAL_GIT_REMOTE",
+    "COMPOSE_EXPERIMENTAL_OCI_REMOTE",
+];
+
+/// Which files Compose may read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    /// Those of this place. Looking at the settings of a project that someone else made contacts
+    /// no address that it names.
+    Local,
+    /// Also remote ones: the person asked for a run, a check or the start of the service.
+    Remote,
+}
+
+impl Reach {
+    fn asked(asked: bool) -> Self {
+        if asked { Self::Remote } else { Self::Local }
+    }
+}
+
 /// `docker compose` with the context, the files and the name of the project, in its directory.
-fn compose(target: &Target) -> Command {
+fn compose(target: &Target, reach: Reach) -> Command {
     let mut command = docker(target).arg("compose");
+    if reach == Reach::Local {
+        // They count more than an `.env` of the project.
+        for switch in REMOTE_FILES {
+            command = command.variable(switch, "false");
+        }
+    }
     for file in files(target) {
         command = command.args(["-f", file]);
     }
@@ -244,15 +273,15 @@ fn compose(target: &Target) -> Command {
 
 /// The words that the editor shows for [`compose`].
 fn shown(target: &Target) -> Vec<String> {
-    let command = compose(target);
+    let command = compose(target, Reach::Local);
     std::iter::once(command.program)
         .chain(command.args)
         .collect()
 }
 
 /// With the services of every profile: one that has a profile can be chosen too.
-fn every_profile(target: &Target) -> Command {
-    compose(target).args(["--profile", "*", "config"])
+fn every_profile(target: &Target, reach: Reach) -> Command {
+    compose(target, reach).args(["--profile", "*", "config"])
 }
 
 fn version_probe(target: &Target) -> Probe {
@@ -260,18 +289,18 @@ fn version_probe(target: &Target) -> Probe {
     Probe::new(VERSION, command)
 }
 
-fn services_probe(target: &Target) -> Probe {
-    Probe::new(SERVICES, every_profile(target).arg("--services"))
+fn services_probe(target: &Target, reach: Reach) -> Probe {
+    Probe::new(SERVICES, every_profile(target, reach).arg("--services"))
 }
 
-fn config_probe(target: &Target) -> Probe {
-    let command = every_profile(target).args(["--format", "json", target.setting(SERVICE)]);
+fn config_probe(target: &Target, reach: Reach) -> Probe {
+    let command = every_profile(target, reach).args(["--format", "json", target.setting(SERVICE)]);
     Probe::new(CONFIG, command)
 }
 
-fn containers_probe(target: &Target) -> Probe {
+fn containers_probe(target: &Target, reach: Reach) -> Probe {
     let list = ["ps", "-a", "--format", "json", target.setting(SERVICE)];
-    Probe::new(CONTAINERS, compose(target).args(list))
+    Probe::new(CONTAINERS, compose(target, reach).args(list))
 }
 
 /// Why the `docker` command has no `compose`. None when it has it.
@@ -294,10 +323,20 @@ fn no_compose(outcome: &Outcome, locale: &str) -> Option<String> {
     }
 }
 
+/// Whether Compose refused the files because [`compose`] kept it from reading remote ones.
+fn needs_remote(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Exited { code: Some(code), stderr, .. }
+        if *code != 0 && REMOTE_FILES.iter().any(|switch| stderr.contains(switch)))
+}
+
 /// Why Compose cannot use the files.
-fn unusable_files(outcome: &Outcome, locale: &str) -> Option<String> {
+fn unusable_files(outcome: &Outcome, reach: Reach, locale: &str) -> Option<String> {
     match outcome {
         Outcome::Exited { code: Some(0), .. } => None,
+        // Otherwise the person turned them off, and the message of Compose says it.
+        outcome if reach == Reach::Local && needs_remote(outcome) => {
+            Some(t!("compose.error.remote", locale = locale).into_owned())
+        }
         Outcome::Exited { stderr, .. } if stderr.contains("no configuration file provided") => {
             Some(t!("compose.error.no_files", locale = locale).into_owned())
         }
@@ -314,9 +353,9 @@ fn unusable_files(outcome: &Outcome, locale: &str) -> Option<String> {
 }
 
 /// The names of the services, once they are known.
-fn services(target: &Target) -> Option<Result<Vec<String>, String>> {
+fn services(target: &Target, reach: Reach) -> Option<Result<Vec<String>, String>> {
     let outcome = target.result(SERVICES)?;
-    if let Some(reason) = unusable_files(outcome, &target.locale) {
+    if let Some(reason) = unusable_files(outcome, reach, &target.locale) {
         return Some(Err(reason));
     }
     let lines = outcome.output().unwrap_or_default().lines().map(str::trim);
@@ -333,9 +372,9 @@ fn listed(output: &str) -> Vec<Listed> {
 }
 
 /// What the service does, or the probes that are still needed for it.
-fn state(target: &Target) -> Result<Result<State, String>, Box<Probe>> {
+fn state(target: &Target, reach: Reach) -> Result<Result<State, String>, Box<Probe>> {
     let Some(outcome) = target.result(CONTAINERS) else {
-        return Err(Box::new(containers_probe(target)));
+        return Err(Box::new(containers_probe(target, reach)));
     };
     let Some(output) = outcome.output() else {
         let reason = client::refusal(outcome, &target.locale);
@@ -403,7 +442,7 @@ enum Start {
 /// `docker compose up` for the service, which leaves containers that exist as they are.
 fn start(target: &Target) -> Start {
     let probe = |id: &str, wait: &[&str]| {
-        let command = compose(target)
+        let command = compose(target, Reach::Remote)
             .args(["up", "-d", "--no-recreate", "--quiet-pull"])
             .args(wait.iter().copied())
             .arg(target.setting(SERVICE));
@@ -458,7 +497,7 @@ fn found_paths(target: &Target) -> Vec<PathPair> {
     else {
         return Vec::new();
     };
-    let running = match state(target) {
+    let running = match state(target, Reach::Local) {
         Ok(Ok(State::Running(container))) if mode(target) == Mode::Running => {
             Some(container.mounts)
         }
@@ -481,7 +520,7 @@ fn found_paths(target: &Target) -> Vec<PathPair> {
 
 /// The directory that the image or the files give a program.
 fn own_directory(target: &Target) -> Option<String> {
-    let running = match state(target) {
+    let running = match state(target, Reach::Local) {
         Ok(Ok(State::Running(container))) if mode(target) == Mode::Running => {
             Some(container.directory)
         }
@@ -500,6 +539,8 @@ fn own_directory(target: &Target) -> Option<String> {
 fn service_field(request: &FormRequest, probes: &mut Vec<Probe>) -> Field {
     let target = &request.target;
     let locale = &target.locale;
+    // A click on the offer to start the service.
+    let reach = Reach::asked(request.action.is_some());
     let service = target.setting(SERVICE);
     let field = fields::select(SERVICE, text("compose.service", target))
         .description(text("compose.service.note", target))
@@ -515,8 +556,8 @@ fn service_field(request: &FormRequest, probes: &mut Vec<Probe>) -> Field {
     if target.result(VERSION).is_none() {
         probes.push(version_probe(target));
     }
-    let Some(listed) = services(target) else {
-        probes.push(services_probe(target));
+    let Some(listed) = services(target, reach) else {
+        probes.push(services_probe(target, reach));
         return field.options(chosen()).loading();
     };
     let version = target.result(VERSION);
@@ -541,16 +582,16 @@ fn service_field(request: &FormRequest, probes: &mut Vec<Probe>) -> Field {
         return field.error(message.into_owned());
     }
     if target.result(CONFIG).is_none() {
-        probes.push(config_probe(target));
+        probes.push(config_probe(target, reach));
     }
-    if let Err(probe) = state(target) {
+    if let Err(probe) = state(target, reach) {
         probes.push(*probe);
     }
     if mode(target) == Mode::Running && request.action.as_deref() == Some(START_ACTION) {
         match start(target) {
             Start::Ask(probe) => probes.push(probe),
             // A dependency that ran to its end makes `--wait` fail, and the service still runs.
-            Start::Failed(message) if matches!(state(target), Ok(Ok(State::Stopped))) => {
+            Start::Failed(message) if matches!(state(target, reach), Ok(Ok(State::Stopped))) => {
                 return field.error(message);
             }
             Start::Failed(_) | Start::Done => {}
@@ -633,7 +674,7 @@ fn summary(target: &Target) -> Summary {
 /// What the plugin is asked about.
 #[derive(Clone, Copy)]
 enum Purpose<'a> {
-    Check,
+    Check { asked: bool },
     Command(&'a CommandRequest),
 }
 
@@ -665,10 +706,11 @@ fn verify(target: &Target, directory: &str, purpose: Purpose<'_>) -> Result<Read
     }
     let running = mode(target) == Mode::Running;
     let service = target.setting(SERVICE);
-    let request = match purpose {
-        Purpose::Command(request) => Some(request),
-        Purpose::Check => None,
+    let (request, asked) = match purpose {
+        Purpose::Command(request) => (Some(request), request.asked),
+        Purpose::Check { asked } => (None, asked),
     };
+    let reach = Reach::asked(asked);
     let reads = request.is_some_and(|request| !request.variables.is_empty());
     let mut probes = Vec::new();
     let mut ask = |probe: Probe| {
@@ -679,9 +721,9 @@ fn verify(target: &Target, directory: &str, purpose: Purpose<'_>) -> Result<Read
     ask(client::contexts_probe());
     ask(client::engine_probe(target));
     ask(version_probe(target));
-    ask(services_probe(target));
+    ask(services_probe(target, reach));
     if running {
-        ask(containers_probe(target));
+        ask(containers_probe(target, reach));
     }
     if !running && request.is_some() {
         let help = docker(target).args(["compose", "run", "--help"]);
@@ -690,7 +732,7 @@ fn verify(target: &Target, directory: &str, purpose: Purpose<'_>) -> Result<Read
     if reads {
         ask(Probe::new(
             VARIABLES,
-            every_profile(target).arg("--variables"),
+            every_profile(target, reach).arg("--variables"),
         ));
     }
     // Without `docker` or Compose the others say nothing that helps.
@@ -702,11 +744,6 @@ fn verify(target: &Target, directory: &str, purpose: Purpose<'_>) -> Result<Read
         return Err(Unready::Probes(probes));
     };
     let version = engine.map_err(failed)?;
-    let names = services(target).unwrap_or_else(|| Ok(Vec::new()));
-    if !names.map_err(failed)?.iter().any(|name| name == service) {
-        let message = t!("compose.error.unknown", locale = locale, name = service);
-        return Err(failed(message));
-    }
     let mut ready = Ready {
         detail: t!("docker.ready", locale = locale, version = version).into_owned(),
         container: None,
@@ -716,11 +753,21 @@ fn verify(target: &Target, directory: &str, purpose: Purpose<'_>) -> Result<Read
             .and_then(Outcome::output)
             .is_some_and(|help| help.contains("--no-recreate")),
     };
+    let unread = target.result(SERVICES).is_some_and(needs_remote) && reach == Reach::Local;
+    if unread && request.is_some_and(|request| request.preview) {
+        // What a run starts can be shown also when only the run reads the files.
+        return Ok(ready);
+    }
+    let names = services(target, reach).unwrap_or_else(|| Ok(Vec::new()));
+    if !names.map_err(failed)?.iter().any(|name| name == service) {
+        let message = t!("compose.error.unknown", locale = locale, name = service);
+        return Err(failed(message));
+    }
     if !running {
         return Ok(ready);
     }
     let named = |key: &str| failed(t!(key, locale = locale, name = service));
-    let container = match state(target) {
+    let container = match state(target, reach) {
         Err(probe) => return Err(Unready::Probes(vec![*probe])),
         Ok(Err(reason)) => return Err(failed(reason)),
         Ok(Ok(State::Running(container))) => container,
@@ -752,7 +799,7 @@ fn verify(target: &Target, directory: &str, purpose: Purpose<'_>) -> Result<Read
         }
     };
     let Some(outcome) = target.result(READY) else {
-        let exec = exec(target, container.number);
+        let exec = exec(target, reach, container.number);
         let command = process::ready(exec, directory);
         return Err(Unready::Probes(vec![Probe::new(READY, command)]));
     };
@@ -765,8 +812,8 @@ fn verify(target: &Target, directory: &str, purpose: Purpose<'_>) -> Result<Read
 
 /// `docker compose exec` in one container of the service, as the user of the target, up to the
 /// name of the service.
-fn exec(target: &Target, number: u32) -> Command {
-    let command = compose(target).args(["exec", "-T", "--index", &number.to_string()]);
+fn exec(target: &Target, reach: Reach, number: u32) -> Command {
+    let command = compose(target, reach).args(["exec", "-T", "--index", &number.to_string()]);
     match target.setting(USER) {
         "" => command,
         user => command.args(["-u", user]),
@@ -808,7 +855,7 @@ fn launch(request: &CommandRequest, directory: &str, ready: &Ready) -> Launch {
         option("-w", directory);
     }
     let end = [target.setting(SERVICE), &request.program];
-    let command = compose(target).args(start.iter().copied());
+    let command = compose(target, Reach::asked(request.asked)).args(start.iter().copied());
     let command = if new {
         command.args(["--name", &name])
     } else {
@@ -885,7 +932,13 @@ impl Provider for Compose {
 
     fn check(&self, request: &CheckRequest) -> Check {
         let target = &request.target;
-        match verify(target, target.setting(DIRECTORY), Purpose::Check) {
+        match verify(
+            target,
+            target.setting(DIRECTORY),
+            Purpose::Check {
+                asked: request.asked,
+            },
+        ) {
             Ok(ready) => Check::Ok {
                 detail: ready.detail,
             },
@@ -904,7 +957,10 @@ impl Provider for Compose {
             Err(message) => return CommandReply::Failed { message },
         };
         match verify(&request.target, &directory, Purpose::Command(request)) {
-            Ok(ready) => CommandReply::Launch(launch(request, &directory, &ready)),
+            Ok(ready) => {
+                let new = mode(&request.target) == Mode::New;
+                common::launched(request, new, launch(request, &directory, &ready))
+            }
             Err(Unready::Probes(probes)) => CommandReply::Probes { probes },
             Err(Unready::Failed(message, _)) => CommandReply::Failed { message },
         }

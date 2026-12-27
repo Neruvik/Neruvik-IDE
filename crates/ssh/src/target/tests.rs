@@ -79,6 +79,7 @@ fn command(target: Target) -> CommandRequest {
         variables: BTreeMap::from([("APP_KEY".into(), "s3cret".into())]),
         paths: Vec::new(),
         preview: false,
+        asked: true,
     }
 }
 

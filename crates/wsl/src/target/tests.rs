@@ -103,6 +103,7 @@ fn command(target: Target) -> CommandRequest {
         variables: BTreeMap::from([("APP_ENV".into(), "test".into())]),
         paths: Vec::new(),
         preview: false,
+        asked: true,
     }
 }
 
