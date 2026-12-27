@@ -411,14 +411,11 @@ impl Editor {
         }
     }
 
-    /// The target that one runs through. While its plugin does not say which setting that is, it
-    /// is any that names a target.
+    /// The target that one runs through. Only its plugin knows which setting that is: while it does
+    /// not say, none is known, because any other value can be the same as the ID of a target.
     pub(super) fn through(&self, target: &Target) -> Option<&Target> {
-        let mut settings = target.settings();
-        match self.session.kind(target) {
-            Some(kind) => self.target(&settings.remove(kind.through_field.as_ref()?)?),
-            None => settings.values().find_map(|value| self.target(value)),
-        }
+        let field = self.session.kind(target)?.through_field.as_ref()?;
+        self.target(&target.settings().remove(field)?)
     }
 
     /// The names of the targets that run through one, and of the configurations that run in it.

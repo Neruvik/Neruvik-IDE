@@ -663,7 +663,7 @@ fn a_target_that_others_use_is_deleted_only_after_a_question() -> io::Result<()>
         "run_targets": [
             target("b1", "build", "acme.places", &serde_json::json!({})),
             target("c1", "php", "acme.places", &serde_json::json!({"through": "b1"})),
-            // Nobody says which setting of this one names a target.
+            // Nobody says which setting of this one names a target, so it is not named.
             target("d1", "old", "acme.gone", &serde_json::json!({"by": "b1"})),
         ],
     });
@@ -676,9 +676,9 @@ fn a_target_that_others_use_is_deleted_only_after_a_question() -> io::Result<()>
     };
     let editor = harness.editor();
     editor.session.know("acme.places", vec![kind]);
-    assert_eq!(editor.users("b1"), (vec!["php", "old"], vec!["Tests"]));
+    assert_eq!(editor.users("b1"), (vec!["php"], vec!["Tests"]));
     editor.target_mut("b1").unwrap().saved.name = "renamed".into();
-    assert_eq!(editor.users("b1"), (vec!["php", "old"], vec!["Tests"]));
+    assert_eq!(editor.users("b1"), (vec!["php"], vec!["Tests"]));
 
     editor.act(Action::DeleteTarget("b1".into()));
     assert_eq!(editor.removing.as_deref(), Some("b1"));
@@ -814,5 +814,33 @@ fn an_edited_pair_is_the_one_that_was_opened_wherever_it_is_now() -> io::Result<
         editor.targets[0].saved.paths,
         [new, pair("api", "/api", "")]
     );
+    Ok(())
+}
+
+#[test]
+fn without_its_plugin_a_target_is_not_said_to_run_through_anything() -> io::Result<()> {
+    // Its host is called like the target itself, and another target like the user.
+    let target = |id: &str, settings: serde_json::Value| {
+        serde_json::json!({"id": id, "name": id, "plugin": "acme.places", "kind": "box",
+            "kind_name": "Box", "settings": settings})
+    };
+    let build = target("build", serde_json::json!({"host": "build", "user": "app"}));
+    let app = target("app", serde_json::json!({"through": "build"}));
+    let config = serde_json::json!({"run_targets": [build, app]});
+    let mut harness = Harness::new(&config.to_string())?;
+    let editor = harness.editor();
+    let through = |editor: &Editor| -> Vec<Option<String>> {
+        let targets = editor.targets.iter();
+        let named = targets.map(|target| editor.through(target).map(|it| it.saved.id.clone()));
+        named.collect()
+    };
+    assert_eq!(through(editor), [None, None]);
+    let kind = Kind {
+        id: "box".into(),
+        through_field: Some("through".into()),
+        ..Kind::default()
+    };
+    editor.session.know("acme.places", vec![kind]);
+    assert_eq!(through(editor), [None, Some("build".into())]);
     Ok(())
 }
