@@ -11,20 +11,13 @@
 
 ## Interface components
 
-Build new or changed interface from the components below, not from an `egui::Button` or a painted control of its own. When a case is missing, extend the component and its design (page **Components** of `Neruvik-IDE.fig` in `Neruvik/Neruvik-IDE-Design`) instead of making a variant in a module.
+Build new or changed interface from the shared components and the values of `src/theme.rs`, not from an `egui::Button`, a painted control or literal sizes and colors. Before you add or change a control, read its page, and only that one:
 
-| Component | File | When to use it |
-| --- | --- | --- |
-| `ActionButton` | `src/button.rs` | A button with a text. `primary`: the main action, at most one in a place. `secondary`: any other action. `quiet`: in bars and rows where an outline would be too much. `danger`: only in the confirmation of something that destroys. `danger_outlined`: opens that confirmation. `busy` while what it started runs; `menu` when it opens a menu |
-| `IconButton` | `src/button.rs` | A button with only an icon. It always has a name, which is also the tooltip. `close` for everything that closes, removes or clears, never the text `×`; `run` and `stop` for programs; `selected` for a switch between two states |
-| `MenuIcon` | `src/ui/menu_icons.rs` | The icons of buttons, menus and dialogs. Add a new icon there |
-| `Confirm`, `Surface` | `src/dialog.rs` | A question with its buttons, and a dialog with a layout of its own. The order of the buttons comes from `from_right` |
+- [Buttons](docs/ui/buttons.md): with a text or an icon, and their icons
+- [Dialogs](docs/ui/dialogs.md): questions, forms and other modal windows
+- [Values](docs/ui/values.md): text sizes, roundings, heights, colors and the keyboard focus
 
-- Text sizes, roundings, heights and colors come from `src/theme.rs`: `text`, `radius`, `row`, `control` and `pal()`. Write no literal values in the modules.
-- Buttons are 32 high in dialogs and forms, 28 in toolbars (`toolbar()`) and 24 in rows and cards (`row()`). An `IconButton` is 28 unless it says `normal()` or `row()`.
-- What can be pressed shows the keyboard focus: use `button::focus_ring` for a control that is not a button.
-- Entries of menus stay plain `ui.button`: a menu has a look of its own.
-- The title bar keeps its own buttons in `src/chrome.rs` until it has a design. The text editor, the diff and the conflict view keep their own measures for lines and gutters.
+When a case is missing, extend the component and its design instead of making a variant in a module, and update its page in the same change. A new component gets a page of its own and a line here.
 
 ## Language
 
