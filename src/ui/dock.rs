@@ -1,4 +1,5 @@
 use crate::button::{ActionButton, IconButton};
+use crate::segmented::{Choice, Segmented};
 use crate::ui::menu_icons::MenuIcon;
 use std::borrow::Cow;
 
@@ -229,20 +230,15 @@ impl App {
     fn terminal_modes(&mut self, ui: &mut Ui) {
         let mut fix = None;
         ui.horizontal(|ui| {
-            if ui
-                .selectable_label(self.shell.interactive, t!("dock.terminal.shell"))
-                .on_hover_text(t!("dock.terminal.shell_tooltip"))
-                .clicked()
-            {
-                self.shell.interactive = true;
-                self.shell.focus = true;
-            }
-            if ui
-                .selectable_label(!self.shell.interactive, t!("dock.terminal.commands"))
-                .on_hover_text(t!("dock.terminal.commands_tooltip"))
-                .clicked()
-            {
-                self.shell.interactive = false;
+            let options = [
+                Choice::new(true, t!("dock.terminal.shell"))
+                    .hint(t!("dock.terminal.shell_tooltip")),
+                Choice::new(false, t!("dock.terminal.commands"))
+                    .hint(t!("dock.terminal.commands_tooltip")),
+            ];
+            let modes = Segmented::new(t!("dock.terminal.mode"), options);
+            if modes.show(ui, &mut self.shell.interactive) {
+                self.shell.focus = self.shell.interactive;
             }
             if !self.shell.interactive {
                 return;

@@ -176,6 +176,9 @@ testing.go.unbuilt:
 testing.pytest.uncollected:
   en: "These files could not be read, so their tests did not run:\n%{output}"
   pl: "Tych plików nie udało się wczytać, więc ich testy się nie wykonały:\n%{output}"
+results.pages:
+  en: "Pages of the run"
+  pl: "Strony uruchomienia"
 results.page.tests:
   en: "Tests"
   pl: "Testy"
@@ -500,6 +503,9 @@ trace.page.data:
 trace.page.compare:
   en: "Before and After"
   pl: "Przed i po zmianie"
+trace.baseline:
+  en: "Compare with"
+  pl: "Porównaj z"
 trace.baseline.head:
   en: "HEAD → current version"
   pl: "HEAD → bieżąca wersja"
@@ -509,6 +515,9 @@ trace.baseline.proposal:
 trace.refresh:
   en: "Refresh"
   pl: "Odśwież"
+trace.direction:
+  en: "Direction of calls"
+  pl: "Kierunek wywołań"
 trace.direction.incoming:
   en: "Callers"
   pl: "Kto wywołuje"
@@ -650,6 +659,9 @@ map.generate.tooltip:
 map.busy:
   en: "The agent is reading the project…"
   pl: "Agent przegląda projekt…"
+map.view:
+  en: "Map view"
+  pl: "Widok mapy"
 map.view.list:
   en: "List"
   pl: "Lista"

@@ -9,6 +9,8 @@ use super::{
     view::{header_line, json_line_indented, mono, plain_line_indented, status_color},
 };
 use crate::button::ActionButton;
+use crate::tabs::{self, TabStrip};
+use crate::theme::tab;
 use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, chrome::text_cell, pal, tools};
 use egui::{Align2, FontId, Sense, Stroke};
 use neruvik::DATA_DIR;
@@ -1167,20 +1169,22 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
                 }
             });
         });
-    tabs(ui, view, summary.protocol);
-    detail_footer(ui, &detail, action);
-    if detail.summary.protocol == Protocol::WebSocket && view.tab == DetailTab::Messages {
-        message_list(ui, &detail);
-        return;
-    }
-    egui::ScrollArea::both()
-        .id_salt("http-history-detail-body")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            Frame::new()
-                .inner_margin(egui::Margin::symmetric(24, 8))
-                .show(ui, |ui| detail_text(ui, view.tab, &detail));
-        });
+    let tab = tab_strip(ui, view, summary.protocol);
+    tabs::panel(ui, tab, |ui| {
+        detail_footer(ui, &detail, action);
+        if detail.summary.protocol == Protocol::WebSocket && view.tab == DetailTab::Messages {
+            message_list(ui, &detail);
+            return;
+        }
+        egui::ScrollArea::both()
+            .id_salt("http-history-detail-body")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                Frame::new()
+                    .inner_margin(egui::Margin::symmetric(24, 8))
+                    .show(ui, |ui| detail_text(ui, view.tab, &detail));
+            });
+    });
 }
 
 /// The messages of a session, one row each; only the rows in sight are laid out.
@@ -1208,46 +1212,22 @@ fn message_list(ui: &mut Ui, detail: &Detail) {
     );
 }
 
-fn tabs(ui: &mut Ui, view: &mut View, protocol: Protocol) {
-    let bar = Frame::new()
-        .inner_margin(egui::Margin::symmetric(24, 0))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 18.0;
-                let labels = if protocol == Protocol::WebSocket {
-                    [
-                        (DetailTab::Messages, t!("http.history.messages")),
-                        (DetailTab::Headers, t!("http.history.headers")),
-                    ]
-                } else {
-                    [
-                        (DetailTab::Request, t!("http.history.request")),
-                        (DetailTab::Response, t!("http.history.response")),
-                    ]
-                };
-                for (tab, label) in labels {
-                    let active = view.tab == tab;
-                    let color = if active { pal().ink } else { pal().muted };
-                    let response = ui.add(
-                        egui::Label::new(RichText::new(label).strong().color(color))
-                            .sense(Sense::click()),
-                    );
-                    if active {
-                        let rect = response.rect;
-                        ui.painter().hline(
-                            rect.x_range(),
-                            rect.bottom() + 2.0,
-                            Stroke::new(2.0, pal().ink),
-                        );
-                    }
-                    if response.clicked() {
-                        view.tab = tab;
-                    }
-                }
-            });
-            ui.add_space(6.0);
-        });
-    crate::chrome::bottom_border(ui, bar.response.rect, pal().soft_line);
+fn tab_strip(ui: &mut Ui, view: &mut View, protocol: Protocol) -> egui::Id {
+    let tabs = if protocol == Protocol::WebSocket {
+        [
+            (DetailTab::Messages, t!("http.history.messages")),
+            (DetailTab::Headers, t!("http.history.headers")),
+        ]
+    } else {
+        [
+            (DetailTab::Request, t!("http.history.request")),
+            (DetailTab::Response, t!("http.history.response")),
+        ]
+    };
+    TabStrip::new(t!("http.tab.history"), tabs)
+        .inset(24.0 - tab::PADDING)
+        .show(ui, &mut view.tab)
+        .selected
 }
 
 fn detail_text(ui: &mut Ui, tab: DetailTab, detail: &Detail) {

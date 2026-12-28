@@ -3,6 +3,7 @@ use super::{
     TryRecvError, Ui, Value, agent, gitlab, language, mpsc, pal, tools, workspace,
 };
 use crate::button::ActionButton;
+use crate::tabs;
 
 mod assist;
 mod model;
@@ -604,8 +605,8 @@ impl App {
         let mut open_url = false;
         let mut assist_click = None;
         window.show(ctx, |ui| {
-            open_url = review_header(ui, review, forge);
-            ui.separator();
+            let tab;
+            (open_url, tab) = review_header(ui, review, forge);
             let footer = review.assist.height()
                 + if review.target.is_some() {
                     230.0
@@ -613,7 +614,7 @@ impl App {
                     150.0
                 };
             let height = (ui.available_height() - footer).max(120.0);
-            match review.page {
+            tabs::panel(ui, tab, |ui| match review.page {
                 Page::Changes => line_action = changes_page(ui, review, height),
                 Page::Comments => {
                     if let Some((thread, resolve)) =
@@ -622,7 +623,7 @@ impl App {
                         post = Some(resolve_post(lab, number, &thread, resolve));
                     }
                 }
-            }
+            });
             ui.separator();
             assist_click =
                 assist::assist_box(ui, &mut review.assist, matches!(review.diff, Some(Ok(_))));

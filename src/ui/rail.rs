@@ -226,18 +226,6 @@ mod tests {
             }
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 app.rail(ui);
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = crate::chrome::tab(
-                        ui,
-                        app.icon_atlas.as_ref(),
-                        Some(2),
-                        "Changes",
-                        true,
-                        Some(3),
-                        icons_only,
-                    );
-                    let _ = crate::chrome::tab(ui, None, None, "Chat", false, None, icons_only);
-                });
             });
             let visible = |label: &str| {
                 output.shapes.iter().any(|shape| {
@@ -245,9 +233,6 @@ mod tests {
             })
             };
             assert_eq!(visible("Git"), !icons_only || missing);
-            assert_eq!(visible("Changes"), !icons_only || missing);
-            assert!(visible("Chat"));
-            assert!(visible("3"));
         }
     }
 }

@@ -13,10 +13,12 @@ mod widgets;
 
 use super::{
     App, Color32, Context, Frame, Instant, Receiver, RichText, Stroke, TryRecvError, Ui, Value,
-    Workspace, chrome, json, mpsc, pal, tools,
+    Workspace, json, mpsc, pal, tools,
 };
+use crate::button::ActionButton;
 use crate::elasticsearch::{self, Auth};
 use crate::plugin_ui::panel as plugin_view;
+use crate::tabs::{self, TabStrip};
 
 use edit::DocumentEdit;
 use neruvik_plugin_api::{
@@ -431,10 +433,19 @@ impl App {
             self.select_elastic_environment(environment, ctx);
         }
 
-        if let Some(page) = self.elastic_navigation(ui) {
+        let (page, tab) = self.elastic_navigation(ui);
+        if let Some(page) = page {
             self.select_elastic_page(page, ctx);
         }
+        // Without the plugin there are no tabs.
+        match tab {
+            Some(tab) => tabs::panel(ui, tab, |ui| self.elastic_page(ui, ctx)),
+            None => self.elastic_page(ui, ctx),
+        }
+    }
 
+    /// The page that the tabs chose.
+    fn elastic_page(&mut self, ui: &mut Ui, ctx: &Context) {
         egui::ScrollArea::vertical()
             .id_salt((
                 "elastic-content",
@@ -489,45 +500,49 @@ impl App {
             });
     }
 
-    fn elastic_navigation(&mut self, ui: &mut Ui) -> Option<Page> {
+    /// The tabs of the pages: what was chosen anew, and the ID of the selected one.
+    fn elastic_navigation(&mut self, ui: &mut Ui) -> (Option<Page>, Option<egui::Id>) {
+        let mut tab = None;
         let client = self.elastic_host.client();
         let status = self.elastic_host.status();
         let panel = &mut self.elastic_workspace;
-        let nav = Frame::new()
-            .inner_margin(egui::Margin::symmetric(8, 2))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                let page = panel.page;
-                let running = matches!(status, neruvik_plugin_host::Status::Running { .. });
-                let picked_tab = &mut panel.picked_tab;
-                if !running {
-                    *picked_tab = None;
-                }
-                let action = panel.navigation.show_with(
-                    ui,
-                    &client,
-                    &status,
-                    panel.job.is_some(),
-                    |_, ui, view, ready| {
-                        navigation_event(ui, view, page, (running, ready), picked_tab)
-                    },
-                );
-                if let Some(PluginAction::OpenElasticsearchPage { page: picked }) = action {
-                    return (picked != page).then_some(picked);
-                }
-                // Connection settings stay reachable when the worker cannot mount a view.
-                if matches!(
-                    status,
-                    neruvik_plugin_host::Status::Failed(_) | neruvik_plugin_host::Status::Stopped
-                ) && page != Page::Settings
-                    && layout::tab(ui, &t!("es.nav.connection"), false).clicked()
-                {
-                    return Some(Page::Settings);
-                }
-                None
-            });
-        chrome::bottom_border(ui, nav.response.rect, pal().line);
-        nav.inner
+        let nav = Frame::new().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let page = panel.page;
+            let running = matches!(status, neruvik_plugin_host::Status::Running { .. });
+            let picked_tab = &mut panel.picked_tab;
+            if !running {
+                *picked_tab = None;
+            }
+            let action = panel.navigation.show_with(
+                ui,
+                &client,
+                &status,
+                panel.job.is_some(),
+                |_, ui, view, ready| {
+                    let (event, selected) =
+                        navigation_event(ui, view, page, (running, ready), picked_tab);
+                    tab = selected;
+                    event
+                },
+            );
+            if let Some(PluginAction::OpenElasticsearchPage { page: picked }) = action {
+                return (picked != page).then_some(picked);
+            }
+            // Connection settings stay reachable when the worker cannot mount a view.
+            if matches!(
+                status,
+                neruvik_plugin_host::Status::Failed(_) | neruvik_plugin_host::Status::Stopped
+            ) && page != Page::Settings
+                && ui
+                    .add(ActionButton::quiet(t!("es.nav.connection")).toolbar())
+                    .clicked()
+            {
+                return Some(Page::Settings);
+            }
+            None
+        });
+        (nav.inner, tab)
     }
 
     fn select_elastic_page(&mut self, page: Page, ctx: &Context) {
@@ -764,35 +779,34 @@ fn navigation_event(
     page: Page,
     (running, ready): (bool, bool),
     picked: &mut Option<String>,
-) -> Option<Event> {
+) -> (Option<Event>, Option<egui::Id>) {
     let active = if page == Page::Diagnostics {
         Page::Overview
     } else {
         page
     };
-    ui.horizontal_wrapped(|ui| {
-        for control in view.sections.iter().flat_map(|section| &section.controls) {
-            let ControlKind::Button { label } = &control.kind else {
-                continue;
-            };
-            if ui
-                .add_enabled_ui(running, |ui| {
-                    layout::tab(ui, label, active.id() == control.id)
-                })
-                .inner
-                .clicked()
-            {
-                *picked = Some(control.id.clone());
-            }
-        }
+    let controls = view.sections.iter().flat_map(|section| &section.controls);
+    let tabs = controls.filter_map(|control| match &control.kind {
+        ControlKind::Button { label } => Some((control.id.as_str(), label)),
+        _ => None,
     });
-    let action = picked.take_if(|_| ready)?;
-    Some(Event {
+    let mut chosen = active.id();
+    let strip = TabStrip::new("Elasticsearch", tabs).inset(8.0);
+    let shown = ui
+        .add_enabled_ui(running, |ui| strip.show(ui, &mut chosen))
+        .inner;
+    // Diagnostics are below the overview, which takes the person back to it.
+    if shown.pressed {
+        *picked = Some(chosen.to_owned());
+    }
+    let action = picked.take_if(|_| ready);
+    let event = action.map(|action| Event {
         view: view.id.clone(),
         revision: view.revision,
         action,
         fields: std::collections::BTreeMap::new(),
-    })
+    });
+    (event, Some(shown.selected))
 }
 
 fn diagnostic_title(diagnostic: Diagnostic) -> Cow<'static, str> {
@@ -976,7 +990,7 @@ mod tests {
         let state = (true, None, None::<String>);
         let mut harness = egui_kittest::Harness::new_ui_state(
             |ui, (ready, picked, sent): &mut (bool, Option<String>, Option<String>)| {
-                if let Some(event) =
+                if let (Some(event), _) =
                     navigation_event(ui, &view, Page::Indices, (true, *ready), picked)
                 {
                     *sent = Some(event.action);

@@ -1,5 +1,6 @@
 use super::{card, plugin_view::PluginView, section_title};
 use crate::button::ActionButton;
+use crate::tabs::{self, TabStrip};
 use crate::{MAX_FILE, pal};
 use egui::{RichText, Ui};
 use neruvik_plugin_api::ui::Action;
@@ -166,7 +167,7 @@ impl Console {
                 ui.label(t!("es_rest.response_empty"));
                 return;
             };
-            let Some(tab) = self.view.output(ui) else {
+            let Some((tab, id)) = self.view.output(ui, &t!("es_rest.response")) else {
                 return;
             };
             let text = match tab.source.as_str() {
@@ -182,63 +183,62 @@ impl Console {
                 ),
                 _ => return,
             };
-            super::copyable_text(ui, &tab.id, &text);
+            tabs::panel(ui, id, |ui| super::copyable_text(ui, &tab.id, &text));
         });
     }
 
     fn library(&mut self, ui: &mut Ui, root: Option<&Path>) {
         let query = card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (tab, label) in [
-                    (Library::Examples, t!("es_rest.examples")),
-                    (Library::Saved, t!("es_rest.saved_short")),
-                    (Library::History, t!("es_rest.history_short")),
-                ] {
-                    ui.selectable_value(&mut self.library, tab, label);
-                }
-            });
-            egui::ScrollArea::vertical()
-                .id_salt("elastic-rest-library")
-                .max_height(380.0)
-                .show(ui, |ui| match self.library {
-                    Library::Examples => EXAMPLES.iter().find_map(|(id, query)| {
-                        ui.button(example_title(id))
-                            .on_hover_text(*query)
-                            .clicked()
-                            .then(|| (*query).into())
-                    }),
-                    Library::Saved => {
-                        let paths = root.map_or_default(saved_queries);
-                        if paths.is_empty() {
-                            ui.label(t!("es_rest.no_saved"));
-                        }
-                        paths.iter().find_map(|path| {
-                            let label = path.file_name().unwrap_or_default().to_string_lossy();
-                            if ui.add(egui::Button::new(label).truncate()).clicked() {
-                                match read_query(path) {
-                                    Ok(query) => return Some(query),
-                                    Err(error) => {
-                                        self.status =
-                                            t!("es_rest.read_error", error = error).into_owned();
+            let tabs = [
+                (Library::Examples, t!("es_rest.examples")),
+                (Library::Saved, t!("es_rest.saved_short")),
+                (Library::History, t!("es_rest.history_short")),
+            ];
+            let tab = TabStrip::new(t!("es.library"), tabs).show(ui, &mut self.library);
+            tabs::panel(ui, tab.selected, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("elastic-rest-library")
+                    .max_height(380.0)
+                    .show(ui, |ui| match self.library {
+                        Library::Examples => EXAMPLES.iter().find_map(|(id, query)| {
+                            ui.button(example_title(id))
+                                .on_hover_text(*query)
+                                .clicked()
+                                .then(|| (*query).into())
+                        }),
+                        Library::Saved => {
+                            let paths = root.map_or_default(saved_queries);
+                            if paths.is_empty() {
+                                ui.label(t!("es_rest.no_saved"));
+                            }
+                            paths.iter().find_map(|path| {
+                                let label = path.file_name().unwrap_or_default().to_string_lossy();
+                                if ui.add(egui::Button::new(label).truncate()).clicked() {
+                                    match read_query(path) {
+                                        Ok(query) => return Some(query),
+                                        Err(error) => {
+                                            self.status = t!("es_rest.read_error", error = error)
+                                                .into_owned();
+                                        }
                                     }
                                 }
-                            }
-                            None
-                        })
-                    }
-                    Library::History => {
-                        if self.history.is_empty() {
-                            ui.label(t!("es_rest.no_history"));
+                                None
+                            })
                         }
-                        self.history.iter().find_map(|query| {
-                            let label = query.trim().lines().next().unwrap_or_default();
-                            ui.add(egui::Button::new(label).truncate())
-                                .clicked()
-                                .then(|| query.clone())
-                        })
-                    }
-                })
-                .inner
+                        Library::History => {
+                            if self.history.is_empty() {
+                                ui.label(t!("es_rest.no_history"));
+                            }
+                            self.history.iter().find_map(|query| {
+                                let label = query.trim().lines().next().unwrap_or_default();
+                                ui.add(egui::Button::new(label).truncate())
+                                    .clicked()
+                                    .then(|| query.clone())
+                            })
+                        }
+                    })
+                    .inner
+            })
         });
         if let Some(query) = query
             && let Err(error) = self.set_query(&query)

@@ -4,14 +4,13 @@
 //! Nothing here keeps a value: [`Rows`] is what is shown, and an [`Edit`] is what the person did.
 
 use crate::button::{ActionButton, IconButton};
-use crate::preferences::widgets::{
-    NARROWEST, dropdown_with, paint_chevron, paint_segment, segment_frame, toggle,
-};
+use crate::preferences::widgets::{NARROWEST, dropdown_with, paint_chevron, toggle};
 use crate::runs::card::{CONTROL, control_width, row};
-use crate::theme::control;
+use crate::segmented::Segmented;
+use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{FontId, RichText, Stroke, Ui, pal};
-use egui::{Align, EventFilter, Key, Layout, Popup, Rect, Response, Role, Sense, UiBuilder};
+use egui::{Align, Layout, Popup, Rect, Response, Role, Sense, UiBuilder};
 use egui::{WidgetInfo, pos2, vec2};
 use neruvik_plugin_api::ui::{
     Choice, Control, ControlKind, Field, Input, Options, Pick, Section, View,
@@ -195,19 +194,11 @@ fn hint(fields: &[(&str, Cow<'_, Field>)], rows: &Rows<'_>) -> Option<(String, b
     (!texts.is_empty()).then(|| (texts.join(" "), false))
 }
 
-/// The width of the choices side by side.
-fn segments(ui: &Ui, options: &[Choice]) -> Vec<f32> {
-    let font = FontId::proportional(13.0);
-    let width = |option: &Choice| {
-        let text = option.shown().to_owned();
-        let galley = ui.painter().layout_no_wrap(text, font.clone(), pal().ink);
-        galley.size().x + 28.0
-    };
-    options.iter().map(width).collect()
-}
-
-fn frame_width(segments: &[f32]) -> f32 {
-    segments.iter().sum::<f32>() + 2.0 * (segments.len() as f32 - 1.0) + 8.0
+/// A few options side by side.
+fn choice(field: &Field, options: &[Choice]) -> Segmented<String> {
+    let options = options.iter();
+    let options = options.map(|option| (option.value.clone(), option.shown()));
+    Segmented::new(&field.label, options)
 }
 
 /// What assistive technology reads about a field besides its value.
@@ -431,7 +422,7 @@ impl Rows<'_> {
                 Input::Button { text } => ActionButton::secondary(text).width(ui),
                 Input::Switch { .. } => 40.0,
                 Input::Choice { options, .. } => {
-                    let width = frame_width(&segments(ui, options));
+                    let width = choice(field, options).width(ui);
                     // Without room for all of them it is a list.
                     if width > ui.available_width() * room {
                         limit
@@ -504,11 +495,10 @@ impl Rows<'_> {
                 response.changed().then(|| on.to_string())
             }
             Input::Choice { options, .. } => {
-                let segments = segments(ui, options);
-                if frame_width(&segments) > width + 0.5 {
+                if choice(field, options).width(ui) > width + 0.5 {
                     self.list(ui, (id, field), &value, options, width)
                 } else {
-                    choose(ui, field, &value, options, &segments)
+                    choose(ui, field, &value, options)
                 }
             }
             Input::Select {
@@ -807,83 +797,27 @@ fn spin(ui: &Ui, field: Rect) {
     egui::Spinner::new().color(pal().muted).paint_at(ui, area);
 }
 
-/// A few options side by side. It is one stop for Tab, and arrows move the choice.
-fn choose(
-    ui: &mut Ui,
-    field: &Field,
-    value: &str,
-    options: &[Choice],
-    widths: &[f32],
-) -> Option<String> {
-    let size = vec2(frame_width(widths), CONTROL);
-    let (frame, _) = ui.allocate_exact_size(size, Sense::hover());
-    let id = ui.scope_id().with("choice");
-    let group = ui.interact(frame, id, Sense::focusable_noninteractive());
-    let chosen = options.iter().position(|option| option.value == value);
-    group.widget_info(|| WidgetInfo::labeled(Role::RadioGroup, true, &field.label));
-    describe(ui, id, field, "");
-    if let Some(chosen) = chosen {
-        let shown = options[chosen].shown();
+/// Draws [`choice`], and gives what was chosen anew.
+fn choose(ui: &mut Ui, field: &Field, value: &str, options: &[Choice]) -> Option<String> {
+    let mut chosen = value.to_owned();
+    let drawn = choice(field, options).draw(ui, &mut chosen);
+    describe(ui, drawn.group, field, "");
+    if let Some(option) = options.iter().find(|option| option.value == value) {
+        let shown = option.shown();
         ui.ctx()
-            .accesskit_node_builder(id, |node| node.set_value(shown));
+            .accesskit_node_builder(drawn.group, |node| node.set_value(shown));
     }
-    segment_frame(ui, frame);
-    if group.has_focus() || !field.error.is_empty() {
-        let color = if field.error.is_empty() {
-            pal().accent
-        } else {
-            pal().error
-        };
-        let stroke = Stroke::new(1.0_f32, color);
+    if !field.error.is_empty() {
+        let stroke = Stroke::new(1.0_f32, pal().error);
+        let inside = egui::StrokeKind::Inside;
         ui.painter()
-            .rect_stroke(frame, 8.0, stroke, egui::StrokeKind::Inside);
+            .rect_stroke(drawn.rect, radius::CONTROL, stroke, inside);
     }
-    let mut picked = None;
-    let mut x = frame.left() + 4.0;
-    for (option, width) in options.iter().zip(widths) {
-        let rect = pos2(x, frame.top() + 3.0);
-        let rect = Rect::from_min_size(rect, vec2(*width, CONTROL - 6.0));
-        x += width + 2.0;
-        let selected = option.value == value;
-        let response = ui.interact(rect, id.with(&option.value), Sense::CLICK);
-        response.widget_info(|| {
-            WidgetInfo::selected(Role::RadioButton, true, selected, option.shown())
-        });
-        paint_segment(ui, rect, option.shown(), selected, response.hovered());
-        if response.clicked() {
-            group.request_focus();
-            picked = Some(option.value.clone());
-        }
+    if drawn.changed {
+        // Arrows go on from what was clicked.
+        ui.memory_mut(|memory| memory.request_focus(drawn.chosen));
     }
-    if group.has_focus() {
-        let filter = EventFilter {
-            horizontal_arrows: true,
-            vertical_arrows: true,
-            ..EventFilter::default()
-        };
-        ui.memory_mut(|memory| memory.set_focus_lock_filter(id, filter));
-        let next = ui.input(|input| moved(input, chosen, options.len()));
-        picked = next.map(|next| options[next].value.clone()).or(picked);
-    }
-    picked
-}
-
-/// The option that a key moves the choice to.
-fn moved(input: &egui::InputState, chosen: Option<usize>, count: usize) -> Option<usize> {
-    let pressed = |keys: [Key; 2]| keys.iter().any(|key| input.key_pressed(*key));
-    if pressed([Key::ArrowRight, Key::ArrowDown]) {
-        Some(chosen.map_or(0, |chosen| (chosen + 1) % count))
-    } else if pressed([Key::ArrowLeft, Key::ArrowUp]) {
-        Some(chosen.map_or(count - 1, |chosen| (chosen + count - 1) % count))
-    } else if input.key_pressed(Key::Home) {
-        Some(0)
-    } else if input.key_pressed(Key::End) {
-        Some(count - 1)
-    } else if input.key_pressed(Key::Space) && chosen.is_none() {
-        Some(0)
-    } else {
-        None
-    }
+    drawn.changed.then_some(chosen)
 }
 
 /// Lets the person pick a path in the dialog of the system, starting at the current one.

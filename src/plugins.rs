@@ -5,9 +5,9 @@
 mod bundled;
 pub(crate) mod parts;
 
-#[cfg(feature = "marketplace")]
-use crate::preferences::widgets::segmented;
 use crate::preferences::widgets::{Hint, text_field};
+#[cfg(feature = "marketplace")]
+use crate::segmented::Segmented;
 use crate::{App, Context, Ui, pal};
 use parts::{Head, Picked, Row, Switch, Tone};
 
@@ -85,10 +85,11 @@ impl App {
         #[cfg(feature = "marketplace")]
         {
             let tabs = [
-                (Tab::Installed, t!("plugins.tab.installed").into_owned()),
-                (Tab::Catalog, t!("plugins.tab.catalog").into_owned()),
-                (Tab::Sources, t!("plugins.tab.sources").into_owned()),
+                (Tab::Installed, t!("plugins.tab.installed")),
+                (Tab::Catalog, t!("plugins.tab.catalog")),
+                (Tab::Sources, t!("plugins.tab.sources")),
             ];
+            let tabs = Segmented::new(t!("sidebar.plugins.title"), tabs);
             let tab = &mut self.plugins_page.tab;
             let wide = ui.available_width() >= TABS_BESIDE_TITLE;
             // A search in the settings draws the page without its header.
@@ -100,9 +101,9 @@ impl App {
                 );
                 let layout = egui::Layout::right_to_left(egui::Align::Center);
                 let builder = egui::UiBuilder::new().max_rect(place).layout(layout);
-                segmented(&mut ui.new_child(builder), tab, &tabs);
+                tabs.show(&mut ui.new_child(builder), tab);
             } else {
-                segmented(ui, tab, &tabs);
+                tabs.show(ui, tab);
                 ui.add_space(16.0);
             }
         }

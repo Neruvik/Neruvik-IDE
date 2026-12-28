@@ -9,6 +9,7 @@ use super::{
 };
 use crate::button::{ActionButton, IconButton};
 use crate::dialog::{Answer, Confirm};
+use crate::tabs::{self, TabStrip};
 use crate::ui::editor::{Source, syntax_for};
 use crate::ui::menu_icons::MenuIcon;
 use egui::{FontId, ScrollArea};
@@ -173,14 +174,17 @@ impl DetailTab {
         }
     }
 
-    fn show<'a>(&mut self, ui: &mut Ui, region: &'a Region<'_>) -> Option<Cow<'a, str>> {
+    fn show<'a>(
+        &mut self,
+        ui: &mut Ui,
+        region: &'a Region<'_>,
+    ) -> Option<(Cow<'a, str>, egui::Id)> {
+        let name = t!("es.indices.details");
         if region.tabs().is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                for tab in [Self::Mapping, Self::Settings, Self::Shards] {
-                    ui.selectable_value(self, tab, tab.label());
-                }
-            });
-            return Some(self.label());
+            let tabs = [Self::Mapping, Self::Settings, Self::Shards];
+            let tabs = tabs.map(|tab| (tab, tab.label()));
+            let shown = TabStrip::new(name, tabs).show(ui, self);
+            return Some((self.label(), shown.selected));
         }
         let tabs = || {
             region
@@ -191,12 +195,9 @@ impl DetailTab {
         if !tabs().any(|(tab, _)| tab == *self) {
             *self = tabs().next()?.0;
         }
-        ui.horizontal_wrapped(|ui| {
-            for (tab, label) in tabs() {
-                ui.selectable_value(self, tab, label);
-            }
-        });
-        tabs().find_map(|(tab, label)| (tab == *self).then_some(Cow::Borrowed(label)))
+        let shown = TabStrip::new(name, tabs()).show(ui, self);
+        let label = tabs().find_map(|(tab, label)| (tab == *self).then_some(label))?;
+        Some((Cow::Borrowed(label), shown.selected))
     }
 }
 
@@ -675,18 +676,20 @@ impl View {
         let (Some(name), Some(details)) = (&self.selected, &mut self.details) else {
             return picked;
         };
-        let Some(label) = self.tab.show(ui, region) else {
+        let Some((label, tab)) = self.tab.show(ui, region) else {
             return picked;
         };
-        ui.heading(format!("{label} · {name}"));
-        ui.push_id(name, |ui| match self.tab {
-            DetailTab::Shards => details.shards_table(ui),
-            DetailTab::Mapping => {
-                json_panel(ui, "mapping", details.mapping_json.as_mut(), highlighting);
-            }
-            DetailTab::Settings => {
-                json_panel(ui, "settings", details.settings_json.as_mut(), highlighting);
-            }
+        tabs::panel(ui, tab, |ui| {
+            ui.heading(format!("{label} · {name}"));
+            ui.push_id(name, |ui| match self.tab {
+                DetailTab::Shards => details.shards_table(ui),
+                DetailTab::Mapping => {
+                    json_panel(ui, "mapping", details.mapping_json.as_mut(), highlighting);
+                }
+                DetailTab::Settings => {
+                    json_panel(ui, "settings", details.settings_json.as_mut(), highlighting);
+                }
+            });
         });
         picked
     }

@@ -653,6 +653,7 @@ impl App {
         };
         let output = t!("titlebar.run.output", name = title);
         let (_, pressed) = Row::new(&title)
+            .about(tab.id)
             .lead(lead)
             .strong()
             .below(&line)
@@ -687,7 +688,9 @@ impl App {
             let goes = !self.execution.runs.going_of(&key, list).is_empty();
             let command = format!("{} {}", config.program, config.args);
             let running = t!("dock.run.running");
+            let chosen_as = runs::Chosen::of(config);
             let mut row = Row::new(&config.name)
+                .about((chosen_as.name, chosen_as.detected))
                 .strong()
                 .note(&place)
                 .selected(chosen);

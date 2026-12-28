@@ -4,6 +4,7 @@ use super::{
     App, Call, Page, card, copyable_text, field, layout, rest, section_title, valid_search_target,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::tabs::{self, TabStrip};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
     elasticsearch, pal,
@@ -516,26 +517,23 @@ impl Workbench {
     }
 
     fn library(&mut self, ui: &mut Ui, root: &Path) -> bool {
-        ui.horizontal_wrapped(|ui| {
-            for (page, label) in [
-                (Library::Saved, t!("es_rest.saved_short")),
-                (Library::Templates, t!("es.queries.templates")),
-                (Library::History, t!("es_rest.history_short")),
-            ] {
-                if layout::tab(ui, &label, self.library == page).clicked() {
-                    self.library = page;
-                }
-            }
+        let tabs = [
+            (Library::Saved, t!("es_rest.saved_short")),
+            (Library::Templates, t!("es.queries.templates")),
+            (Library::History, t!("es_rest.history_short")),
+        ];
+        let tab = TabStrip::new(t!("es.library"), tabs).show(ui, &mut self.library);
+        let picked = tabs::panel(ui, tab.selected, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("elastic-query-library")
+                .max_height(225.0)
+                .show(ui, |ui| match self.library {
+                    Library::Saved => self.saved(ui, root),
+                    Library::Templates => templates(ui),
+                    Library::History => history(ui, &self.history, self.history.len()),
+                })
+                .inner
         });
-        let picked = egui::ScrollArea::vertical()
-            .id_salt("elastic-query-library")
-            .max_height(225.0)
-            .show(ui, |ui| match self.library {
-                Library::Saved => self.saved(ui, root),
-                Library::Templates => templates(ui),
-                Library::History => history(ui, &self.history, self.history.len()),
-            })
-            .inner;
         if let Some(editor) = picked {
             self.open(editor);
             true
@@ -762,21 +760,15 @@ impl ResultView {
         let mut open = false;
         card(ui, |ui| {
             self.result_summary(ui);
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                for (value, label) in [
-                    (ResultTab::Hits, t!("es.search.results")),
-                    (ResultTab::Json, "JSON".into()),
-                    (ResultTab::Curl, "cURL".into()),
-                    (ResultTab::Shards, t!("es.indices.shards")),
-                    (ResultTab::Time, t!("es.queries.time")),
-                ] {
-                    if layout::tab(ui, &label, controls.tab == value).clicked() {
-                        controls.tab = value;
-                    }
-                }
-            });
-            match controls.tab {
+            let tabs = [
+                (ResultTab::Hits, t!("es.search.results")),
+                (ResultTab::Json, "JSON".into()),
+                (ResultTab::Curl, "cURL".into()),
+                (ResultTab::Shards, t!("es.indices.shards")),
+                (ResultTab::Time, t!("es.queries.time")),
+            ];
+            let tab = TabStrip::new(t!("es_rest.response"), tabs).show(ui, &mut controls.tab);
+            tabs::panel(ui, tab.selected, |ui| match controls.tab {
                 ResultTab::Hits => hits_table(ui, &self.body, controls),
                 ResultTab::Json => {
                     open = ui
@@ -787,7 +779,7 @@ impl ResultView {
                 ResultTab::Curl => copyable_text(ui, "query-curl", &self.curl),
                 ResultTab::Shards => super::show_data(ui, &self.body["_shards"]),
                 ResultTab::Time => self.timing(ui),
-            }
+            });
         });
         open
     }

@@ -50,6 +50,9 @@ commit.parent.tooltip:
 commit.open_file:
   en: "Open File"
   pl: "Otwórz plik"
+commit.view:
+  en: "Diff layout"
+  pl: "Układ różnic"
 commit.view.split:
   en: "Side by Side"
   pl: "Obok siebie"
@@ -231,8 +234,11 @@ review.page.changes:
   en: "Changes"
   pl: "Zmiany"
 review.page.comments:
-  en: "Comments · %{count}"
-  pl: "Komentarze · %{count}"
+  en: "Comments"
+  pl: "Komentarze"
+review.pages:
+  en: "Review"
+  pl: "Recenzja"
 review.thread.resolved:
   en: "Thread resolved."
   pl: "Wątek rozwiązany."

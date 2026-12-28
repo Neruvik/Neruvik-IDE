@@ -17,6 +17,9 @@ prefs.page.editor:
 prefs.page.project:
   en: "Project"
   pl: "Projekt"
+prefs.scope:
+  en: "Settings for"
+  pl: "Ustawienia dla"
 prefs.scope.global:
   en: "Global"
   pl: "Globalne"

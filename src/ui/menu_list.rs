@@ -7,7 +7,7 @@ use crate::button::IconButton;
 use crate::theme::{self, control, radius, row};
 use crate::{pal, theme::text};
 use egui::{
-    Color32, Frame, Margin, Popup, PopupCloseBehavior, Rect, RectAlign, Response, Role, Sense,
+    Color32, Frame, Id, Margin, Popup, PopupCloseBehavior, Rect, RectAlign, Response, Role, Sense,
     Shadow, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 
@@ -121,6 +121,7 @@ pub(super) struct Row<'a> {
     below: Option<&'a str>,
     end: Option<(&'a str, End)>,
     name: Option<String>,
+    id: Option<Id>,
     buttons: Vec<IconButton>,
     selected: bool,
     height: f32,
@@ -136,6 +137,7 @@ impl<'a> Row<'a> {
             below: None,
             end: None,
             name: None,
+            id: None,
             buttons: Vec::new(),
             selected: false,
             height: row::NORMAL,
@@ -201,6 +203,13 @@ impl<'a> Row<'a> {
     }
 
     /// A button at the right end, after those that are there.
+    /// What the row is about, for a list that can change while it is open. Without it the row and
+    /// its buttons are known by their place, and a click could go to the row that moves there.
+    pub(super) fn about(mut self, what: impl std::hash::Hash + std::fmt::Debug) -> Self {
+        self.id = Some(Id::unique(("menu-row", what)));
+        self
+    }
+
     pub(super) fn button(mut self, button: IconButton) -> Self {
         self.buttons.push(button.row());
         self
@@ -235,7 +244,13 @@ impl<'a> Row<'a> {
 
     pub(super) fn show(self, ui: &mut Ui) -> (Response, Option<Pressed>) {
         let size = vec2(ui.available_width(), self.height);
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let (rect, response) = match self.id {
+            Some(id) => {
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                (rect, ui.interact(rect, id, Sense::click()))
+            }
+            None => ui.allocate_exact_size(size, Sense::click()),
+        };
         let name = self.name.as_deref().unwrap_or(self.title);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
         let fill = if self.selected {
@@ -376,4 +391,45 @@ pub(super) fn paint_key(ui: &Ui, key: &str, right: f32, y: f32) {
         egui::StrokeKind::Inside,
     );
     parts::paint_text(ui, &label, rect.left() + 5.0, y);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable as _;
+
+    #[test]
+    fn a_click_stays_with_its_row_when_one_above_goes_away() {
+        let page = |ui: &mut Ui, (rows, pressed): &mut (Vec<&str>, Vec<String>)| {
+            for title in rows.iter() {
+                let run = IconButton::run(format!("Run {title}"));
+                let (_, press) = Row::new(title).about(title).button(run).show(ui);
+                if press == Some(Pressed::Button(0)) {
+                    pressed.push((*title).to_owned());
+                }
+            }
+        };
+        let rows = vec!["Going", "Tests", "Cargo"];
+        let mut harness = Harness::new_ui_state(page, (rows, Vec::new()));
+        harness.run_steps(3);
+        let pos = harness.get_by_label("Run Tests").rect().center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(pos));
+        harness.input_mut().events.push(button(true));
+        harness.step();
+        // What ran ends in the frame in which the button is let go.
+        harness.state_mut().0.remove(0);
+        harness.input_mut().events.push(button(false));
+        harness.step();
+        assert_eq!(harness.state().1, ["Tests"]);
+    }
 }

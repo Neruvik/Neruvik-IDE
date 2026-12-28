@@ -209,6 +209,9 @@ history.select:
 history.compare_work:
   en: "Compare with working dir"
   pl: "Porównaj z katalogiem roboczym"
+history.view:
+  en: "File layout"
+  pl: "Układ plików"
 history.view.list:
   en: "List"
   pl: "Lista"
@@ -653,6 +656,9 @@ git.ago.days:
 git.ago.months:
   en: "%{count} mo ago"
   pl: "%{count} mies. temu"
+diff.layout:
+  en: "Diff layout"
+  pl: "Układ różnic"
 diff.inline:
   en: "Inline"
   pl: "W linii"
@@ -1675,6 +1681,9 @@ git.branches.tag:
 git.branches.files:
   en: "Files"
   pl: "Pliki"
+git.branches.shown:
+  en: "Show from the comparison"
+  pl: "Pokaż z porównania"
 git.branches.commits:
   en: "Commits"
   pl: "Commity"

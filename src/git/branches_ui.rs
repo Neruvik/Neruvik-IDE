@@ -8,6 +8,7 @@ use super::{Action, App, Change, Color32, Context, FontId, Receiver, RichText, S
 use super::{chrome, history, mpsc, pal};
 use crate::button::{ActionButton, IconButton};
 use crate::dialog::{self, Confirm, Form};
+use crate::segmented::Segmented;
 use crate::theme::control;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Rect, Sense, pos2, vec2};
@@ -975,8 +976,17 @@ fn title_row(
         icon,
         pal().accent,
     );
-    // The segmented switch between commits and files sits at the right edge.
-    let switch_width = 150.0;
+    // The choice between commits and files sits at the right edge.
+    let files_label = files.map_or_else(
+        || t!("git.branches.files").into_owned(),
+        |count| format!("{} {count}", t!("git.branches.files")),
+    );
+    let options = [
+        (View::Commits, t!("git.branches.commits").into_owned()),
+        (View::Files, files_label),
+    ];
+    let switch = Segmented::new(t!("git.branches.shown"), options);
+    let switch_width = switch.width(ui);
     let show_switch = width > 520.0;
     let text_width = width
         - 40.0
@@ -1014,24 +1024,18 @@ fn title_row(
     )
     .on_hover_text(format!("{}\n{note}", selected.name));
     if show_switch {
-        let switch = Rect::from_min_size(
-            pos2(rect.right() - 12.0 - switch_width, y - 13.0),
-            vec2(switch_width, 26.0),
+        let place = Rect::from_min_size(
+            pos2(
+                rect.right() - 12.0 - switch_width,
+                y - control::HEIGHT / 2.0,
+            ),
+            vec2(switch_width, control::HEIGHT),
         );
-        let files_label = files.map_or_else(
-            || t!("git.branches.files").into_owned(),
-            |count| format!("{} {count}", t!("git.branches.files")),
-        );
-        segmented(
-            ui,
-            switch,
-            view,
-            &[
-                (View::Commits, t!("git.branches.commits").into_owned()),
-                (View::Files, files_label),
-            ],
-            clicks,
-        );
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(place));
+        let mut view = view;
+        if switch.show(ui, &mut view) {
+            clicks.push(Click::View(view));
+        }
     }
 }
 
@@ -1059,54 +1063,6 @@ fn subtitle(selected: &Branch, current: Option<&Branch>) -> String {
         what
     } else {
         format!("{what} \u{b7} {compared}")
-    }
-}
-
-fn segmented(
-    ui: &mut Ui,
-    rect: Rect,
-    view: View,
-    entries: &[(View, String)],
-    clicks: &mut Vec<Click>,
-) {
-    ui.painter().rect(
-        rect,
-        6.0,
-        pal().card,
-        Stroke::new(1.0_f32, pal().line),
-        egui::StrokeKind::Inside,
-    );
-    let each = rect.width() / entries.len() as f32;
-    for (index, (kind, label)) in entries.iter().enumerate() {
-        let part = Rect::from_min_size(
-            pos2(rect.left() + each * index as f32, rect.top()),
-            vec2(each, rect.height()),
-        );
-        let response = ui.interact(
-            part,
-            ui.scope_id().with(("branch-view", index)),
-            Sense::click(),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Button, true, view == *kind, label)
-        });
-        if view == *kind {
-            ui.painter()
-                .rect_filled(part.shrink(2.0), 4.0, pal().active);
-        }
-        let ink = if view == *kind {
-            pal().active_ink
-        } else {
-            pal().muted
-        };
-        let galley = ui
-            .painter()
-            .layout_no_wrap(label.clone(), FontId::proportional(12.0), ink);
-        ui.painter()
-            .galley(part.center() - galley.size() / 2.0, galley, ink);
-        if response.clicked() {
-            clicks.push(Click::View(*kind));
-        }
     }
 }
 

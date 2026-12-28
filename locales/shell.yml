@@ -464,6 +464,9 @@ dock.problems.empty:
 dock.fix_with_agent:
   en: "Fix with Agent"
   pl: "Napraw z agentem"
+dock.terminal.mode:
+  en: "Terminal mode"
+  pl: "Tryb terminala"
 dock.terminal.shell:
   en: "Shell"
   pl: "Powłoka"

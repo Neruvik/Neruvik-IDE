@@ -2,9 +2,10 @@
 //! texts, dots and progress, laid out in one line.
 
 use super::menu_icons::{self, MenuIcon};
+use crate::button::focus_ring_in;
 use crate::{pal, theme};
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{Align2, Color32, Galley, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, Galley, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use std::f32::consts::TAU;
 use std::sync::Arc;
 use std::time::Duration;
@@ -177,11 +178,7 @@ impl Strip {
 
 /// The ring of a control that lies in a bar or a list, where one around it would be cut.
 pub(super) fn inner_ring(ui: &Ui, response: &egui::Response, radius: u8) {
-    if response.has_focus() {
-        let ring = Stroke::new(theme::control::RING, pal().accent);
-        ui.painter()
-            .rect_stroke(response.rect, radius, ring, StrokeKind::Inside);
-    }
+    focus_ring_in(ui, response, response.rect, radius);
 }
 
 /// Tells a screen reader what the control shows besides its name.

@@ -325,7 +325,11 @@ impl App {
                             Part::Icon(MenuIcon::GitBranch, pal().muted)
                         };
                         let switch = t!("titlebar.branch.switch", branch = branch.name);
-                        let mut row = Row::new(&branch.name).lead(lead).end(&when).name(switch);
+                        let mut row = Row::new(&branch.name)
+                            .about((branch.kind == Kind::Local, &branch.name))
+                            .lead(lead)
+                            .end(&when)
+                            .name(switch);
                         if branch.current {
                             row = row.strong();
                         }

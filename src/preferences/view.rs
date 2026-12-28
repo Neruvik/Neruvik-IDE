@@ -3,7 +3,7 @@
 
 use super::widgets::{
     self, COLUMN, Number, dropdown, hover_fill, inset_block, note, number_field, page_header,
-    password_field, segmented, setting_row, slider, text_field, toggle,
+    password_field, setting_row, slider, text_field, toggle,
 };
 use super::{
     AutoSave, FONT_SIZES, INDENTS, LineSpacing, Preferences, matches_search, shortcut_label,
@@ -11,6 +11,7 @@ use super::{
 };
 use crate::button::{ActionButton, IconButton};
 use crate::chrome::paint_icon;
+use crate::segmented::{Choice, Segmented};
 use crate::theme::control;
 use crate::{
     App, Context, FontId, Frame, Path, RichText, Stroke, Ui, caption, pal, theme, welcome,
@@ -387,7 +388,8 @@ impl App {
         let mut changed = self.nav_search(ui);
         ui.add_space(8.0);
         let scope = self.preferences_page.scope();
-        if let Some(chosen) = scope_switch(ui, scope) {
+        let mut chosen = scope;
+        if scope_switch(ui, &mut chosen) {
             self.select_page(chosen.first_page());
             changed = true;
         }
@@ -644,8 +646,8 @@ impl App {
                 LineSpacing::Normal,
                 LineSpacing::Relaxed,
             ]
-            .map(|spacing| (spacing, spacing.label().into_owned()));
-            segmented(ui, &mut prefs.line_spacing, &options);
+            .map(|spacing| (spacing, spacing.label()));
+            Segmented::new(t!("prefs.spacing"), options).show(ui, &mut prefs.line_spacing);
         });
         ui.add_space(24.0);
         self.editor_preview(ui);
@@ -738,7 +740,7 @@ impl App {
                         .color(pal().muted),
                 );
                 let options = INDENTS.map(|width| (width, width.to_string()));
-                segmented(ui, &mut prefs.indent, &options);
+                Segmented::new(t!("prefs.indent"), options).show(ui, &mut prefs.indent);
             },
         );
         for (label, value) in [
@@ -756,9 +758,9 @@ impl App {
             Some(&t!("prefs.markdown_view.tooltip")),
             32.0,
             |ui| {
-                let options =
-                    crate::preview::View::ALL.map(|view| (view, view.label().into_owned()));
-                segmented(ui, &mut prefs.markdown_view, &options);
+                let options = crate::preview::View::ALL.map(|view| (view, view.label()));
+                Segmented::new(t!("prefs.markdown_view"), options)
+                    .show(ui, &mut prefs.markdown_view);
             },
         );
         let label = t!("prefs.suggestions");
@@ -773,9 +775,9 @@ impl App {
         );
         setting_row(ui, &t!("prefs.suggestion_model"), None, 32.0, |ui| {
             ui.add_enabled_ui(prefs.suggestions, |ui| {
-                let options =
-                    crate::suggest::Model::ALL.map(|model| (model, model.label().into_owned()));
-                segmented(ui, &mut prefs.suggestion_model, &options);
+                let options = crate::suggest::Model::ALL.map(|model| (model, model.label()));
+                Segmented::new(t!("prefs.suggestion_model"), options)
+                    .show(ui, &mut prefs.suggestion_model);
             });
         });
         ui.add_space(24.0);
@@ -1097,23 +1099,13 @@ impl App {
 }
 
 /// The switch between the settings of every project and those of the open one, as wide as the
-/// tree below it. Returns the half that was chosen anew.
-fn scope_switch(ui: &mut Ui, current: Scope) -> Option<Scope> {
-    let (frame, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-    widgets::segment_frame(ui, frame);
-    let inner = frame.shrink(3.0);
-    let half = (inner.width() - 2.0) / 2.0;
-    let mut chosen = None;
-    for (index, scope) in [Scope::Global, Scope::Project].into_iter().enumerate() {
-        let left = inner.left() + index as f32 * (half + 2.0);
-        let rect = Rect::from_min_size(pos2(left, inner.top()), vec2(half, inner.height()));
-        let selected = scope == current;
-        let response = widgets::segment(ui, rect, &scope.title(), &scope.label(), selected);
-        if response.clicked() && !selected {
-            chosen = Some(scope);
-        }
-    }
-    chosen
+/// tree below it. True when the other half was chosen.
+fn scope_switch(ui: &mut Ui, scope: &mut Scope) -> bool {
+    let options = [Scope::Global, Scope::Project];
+    let options = options.map(|scope| Choice::new(scope, scope.title()).name(scope.label()));
+    Segmented::new(t!("prefs.scope"), options)
+        .wide(ui.available_width())
+        .show(ui, scope)
 }
 
 /// What a row of the tree stands for.

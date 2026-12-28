@@ -564,7 +564,7 @@ fn search_row(ui: &mut Ui, item: &SearchItem, selected: bool) -> (egui::Response
         .lead(Part::Icon(item.icon(), ink))
         .selected(selected);
     if let SearchItem::File(path) = item {
-        row = row.strong().name(path.display().to_string());
+        row = row.about(path).strong().name(path.display().to_string());
     }
     if let Some(folder) = &folder {
         row = row.note(folder);

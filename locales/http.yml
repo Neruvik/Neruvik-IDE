@@ -503,6 +503,12 @@ http.auth.none:
 http.tab.access:
   en: "Response tab: %{name}"
   pl: "Karta odpowiedzi: %{name}"
+http.tabs:
+  en: "HTTP response"
+  pl: "Odpowiedź HTTP"
+http.tab.tests.access:
+  en: "Response tab: Tests, %{passed} passed"
+  pl: "Karta odpowiedzi: Testy, zaliczone: %{passed}"
 http.auth.log.stored:
   en: "Used the stored token"
   pl: "Użyto zapisanego tokena"
