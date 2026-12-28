@@ -3,7 +3,7 @@
 use super::{
     Action, App, Change, Context, HunkAction, Moved, Place, Source, Ui, diff_view, stash, workspace,
 };
-use crate::confirm::{Answer, Confirm};
+use crate::dialog::{Answer, Confirm};
 
 impl App {
     /// The diff in the editor area.

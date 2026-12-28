@@ -3,6 +3,7 @@
 
 use super::remote::{self, Failure, Outgoing, PullStrategy, PushOptions, Rejection};
 use super::{Action, App, Context, Path, RichText, Status, pal};
+use crate::dialog;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::Color32;
 
@@ -151,57 +152,44 @@ impl Dialog {
     }
 
     fn show(&mut self, ctx: &Context) -> Option<Event> {
-        let mut event = None;
-        let frame = egui::Frame::new()
-            .fill(pal().card)
-            .stroke(egui::Stroke::new(1.0, pal().line))
-            .corner_radius(12)
-            .shadow(ctx.global_style().visuals.window_shadow);
-        egui::Window::new(t!("git.push.title"))
-            .id(egui::Id::unique("git-push-dialog"))
-            .title_bar(false)
-            .collapsible(false)
-            .resizable(false)
-            .frame(frame)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.set_width(WIDTH);
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
-                if self.header(ui) {
-                    event = Some(Event::Close);
-                }
-                if let State::Done(log) = &self.state {
-                    padded(ui, 12, |ui| {
-                        ui.label(RichText::new(t!("git.push.done")).color(pal().green));
-                        output(ui, log, &self.hooks);
-                        ui.add_space(8.0);
-                        if ui.button(t!("common.close")).clicked() {
-                            event = Some(Event::Close);
-                        }
-                    });
-                    return;
-                }
-                if let Some(chosen) = self.problem(ui) {
-                    event = Some(chosen);
-                }
-                padded(ui, 16, |ui| {
-                    self.target_row(ui);
-                    ui.add_space(12.0);
-                    self.commit_list(ui);
-                    ui.add_space(12.0);
-                    self.options_block(ui);
+        let surface = dialog::Surface::new("git-push-dialog", WIDTH)
+            .flush()
+            .sticky();
+        surface.show(ctx, Event::Close, |ui, form| {
+            let mut event = None;
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+            if self.header(ui) {
+                event = Some(Event::Close);
+            }
+            if let State::Done(log) = &self.state {
+                padded(ui, 12, |ui| {
+                    ui.label(RichText::new(t!("git.push.done")).color(pal().green));
+                    output(ui, log, &self.hooks);
+                    ui.add_space(8.0);
+                    if ui.button(t!("common.close")).clicked() {
+                        event = Some(Event::Close);
+                    }
                 });
-                let line = ui.available_rect_before_wrap();
-                ui.painter().hline(
-                    line.x_range(),
-                    ui.cursor().top(),
-                    egui::Stroke::new(1.0, pal().line),
-                );
-                if let Some(chosen) = padded(ui, 12, |ui| self.footer(ui)) {
-                    event = Some(chosen);
-                }
+                return event;
+            }
+            if let Some(chosen) = self.problem(ui) {
+                event = Some(chosen);
+            }
+            padded(ui, 16, |ui| {
+                self.target_row(ui);
+                ui.add_space(12.0);
+                self.commit_list(ui);
+                ui.add_space(12.0);
+                self.options_block(ui);
             });
-        event
+            let line = ui.available_rect_before_wrap();
+            ui.painter().hline(
+                line.x_range(),
+                ui.cursor().top(),
+                egui::Stroke::new(1.0, pal().line),
+            );
+            padded(ui, 12, |ui| self.footer(ui, form)).or(event)
+        })
     }
 
     /// The icon badge, the title with the number of commits, and the close button.
@@ -287,7 +275,9 @@ impl Dialog {
                             &t!("git.push.fetch_rebase"),
                             Look::Plain,
                             true,
-                        ) {
+                        )
+                        .clicked()
+                        {
                             event = Some(Event::Integrate(PullStrategy::Rebase));
                         }
                         if icon_button(
@@ -296,7 +286,9 @@ impl Dialog {
                             &t!("git.push.fetch_merge"),
                             Look::Plain,
                             true,
-                        ) {
+                        )
+                        .clicked()
+                        {
                             event = Some(Event::Integrate(PullStrategy::Merge));
                         }
                     });
@@ -490,7 +482,7 @@ impl Dialog {
         hint(ui, t!("git.push.lease_hint").to_string());
     }
 
-    fn footer(&mut self, ui: &mut egui::Ui) -> Option<Event> {
+    fn footer(&self, ui: &mut egui::Ui, form: &mut dialog::Form) -> Option<Event> {
         let mut event = None;
         ui.horizontal(|ui| {
             if !self.hooks.is_empty() {
@@ -509,17 +501,20 @@ impl Dialog {
                 } else {
                     t!("git.push.button")
                 };
-                if icon_button(
-                    ui,
-                    MenuIcon::ArrowUpFromLine,
-                    &label,
-                    Look::Primary,
-                    self.can_push(),
-                ) {
-                    event = Some(Event::Push(self.options()));
-                }
-                if icon_button(ui, MenuIcon::X, &t!("common.cancel"), Look::Plain, true) {
-                    event = Some(Event::Close);
+                for push in dialog::from_right(ui.ctx(), [true, false]) {
+                    if push {
+                        let look = Look::Primary;
+                        let icon = MenuIcon::ArrowUpFromLine;
+                        let response = icon_button(ui, icon, &label, look, self.can_push());
+                        form.first(&response);
+                        if response.clicked() {
+                            event = Some(Event::Push(self.options()));
+                        }
+                    } else if icon_button(ui, MenuIcon::X, &t!("common.cancel"), Look::Plain, true)
+                        .clicked()
+                    {
+                        event = Some(Event::Close);
+                    }
                 }
             });
         });
@@ -547,7 +542,13 @@ enum Look {
 }
 
 /// A 32 point high button with an icon before its text, as the design draws them.
-fn icon_button(ui: &mut egui::Ui, icon: MenuIcon, text: &str, look: Look, enabled: bool) -> bool {
+fn icon_button(
+    ui: &mut egui::Ui,
+    icon: MenuIcon,
+    text: &str,
+    look: Look,
+    enabled: bool,
+) -> egui::Response {
     let p = pal();
     let (fill, border, ink) = match look {
         Look::Plain => (p.card, p.line, p.ink),
@@ -597,7 +598,8 @@ fn icon_button(ui: &mut egui::Ui, icon: MenuIcon, text: &str, look: Look, enable
         galley,
         fade(ink),
     );
-    enabled && response.clicked()
+    dialog::focus_ring(ui, &response);
+    response
 }
 
 /// What a command printed, in a box that scrolls; the hooks that ran are named above it.

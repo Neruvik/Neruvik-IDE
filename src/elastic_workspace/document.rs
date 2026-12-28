@@ -268,7 +268,7 @@ impl App {
                         panel.pending = Some("document".into());
                     }
                 });
-                panel.document_confirmation(ui)
+                panel.document_confirmation(ui.ctx())
             })
             .inner;
         if let Some((method, path, body, mode)) = call {

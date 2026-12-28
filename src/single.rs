@@ -10,7 +10,7 @@ use super::{
     save::{SaveSnapshot, SaveTrigger},
     ui::editor,
 };
-use crate::confirm::{Answer, Confirm};
+use crate::dialog::{Answer, Confirm};
 use std::{
     io,
     sync::mpsc::{Receiver, TryRecvError},

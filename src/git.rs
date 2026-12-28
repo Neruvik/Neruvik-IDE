@@ -2,7 +2,7 @@ use super::{
     App, Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError,
     Ui, chrome, diff_view, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
 };
-use crate::confirm::{Answer, Confirm};
+use crate::dialog::{Answer, Confirm};
 use std::process::{Command, Stdio};
 
 pub mod branches;

@@ -17,7 +17,7 @@ mod code_actions;
 mod commit;
 mod compare;
 mod completion;
-mod confirm;
+
 mod conflicts;
 mod credentials;
 mod database;
@@ -26,6 +26,7 @@ mod marketplace;
 use neruvik_editor::dataflow;
 mod debugger;
 mod diagnostics;
+mod dialog;
 mod diff_view;
 mod documentation;
 mod drop;
@@ -1006,7 +1007,7 @@ impl App {
     /// Draw one frame of the whole window.
     fn draw(&mut self, root: &mut Ui) {
         let ctx = &root.ctx().clone();
-        confirm::give_keyboard_back(ctx);
+        dialog::give_keyboard_back(ctx);
         self.ending_window(ctx);
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);

@@ -6,7 +6,7 @@ use egui::{Button, Key, Sense, Stroke, TextEdit, Ui, vec2};
 
 use super::menu_icons::{self, MenuIcon};
 
-use crate::confirm::{Answer, Confirm};
+use crate::dialog::{Answer, Confirm};
 use crate::shortcuts::{CommandId, Scope, tree};
 use crate::tree_ops::{NameError, PathStyle};
 use crate::{FontId, TreeAction, chrome, pal};

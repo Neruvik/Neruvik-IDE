@@ -3,7 +3,7 @@
 
 use super::rewrite::{self, Impact, Job, Kind, Mode, Plan, Verb};
 use super::{Action, App, Context, Key, RichText, Ui, pal};
-use crate::confirm;
+use crate::dialog;
 use crate::history::CommitChoice;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Color32, Margin, Rect, Sense, vec2};
@@ -283,16 +283,6 @@ impl App {
 
 type Answer = (Option<Pending>, Option<Job>);
 
-pub(super) fn dialog(ctx: &Context, id: &'static str) -> egui::Window<'static> {
-    egui::Window::new(id)
-        .id(egui::Id::unique(id))
-        .title_bar(false)
-        .collapsible(false)
-        .resizable(false)
-        .frame(confirm::frame(ctx))
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-}
-
 /// How much history a rewrite touches, and whether it was already pushed.
 fn impact_lines(ui: &mut Ui, impact: &Impact, noun: &str) {
     ui.label(
@@ -332,21 +322,6 @@ fn warning(ui: &mut Ui, text: &str) {
     });
 }
 
-pub(super) fn buttons(ui: &mut Ui, label: &str, ready: bool) -> Option<bool> {
-    let mut answer = None;
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
-        let button = crate::theme::primary(egui::Button::new(label));
-        if ui.add_enabled(ready, button).clicked() {
-            answer = Some(true);
-        }
-        if ui.button(t!("common.cancel")).clicked() {
-            answer = Some(false);
-        }
-    });
-    answer
-}
-
 fn confirm_window(ctx: &Context, confirm: Confirm) -> Answer {
     let (title, body, button, noun) = match confirm.danger {
         Danger::Drop => (
@@ -368,7 +343,7 @@ fn confirm_window(ctx: &Context, confirm: Confirm) -> Answer {
             t!("git.rewrite.noun.leave"),
         ),
     };
-    let question = confirm::Confirm::new("git-rewrite-confirm", title, button).danger();
+    let question = dialog::Confirm::new("git-rewrite-confirm", title, button).danger();
     let answer = question.show(ctx, |ui| {
         ui.label(
             RichText::new(format!("{}  {}", confirm.short, confirm.subject))
@@ -392,23 +367,21 @@ fn confirm_window(ctx: &Context, confirm: Confirm) -> Answer {
         }
     });
     match answer {
-        Some(confirm::Answer::Confirm) => (None, Some(confirm.job)),
+        Some(dialog::Answer::Confirm) => (None, Some(confirm.job)),
         Some(_) => (None, None),
         None => (Some(Pending::Confirm(confirm)), None),
     }
 }
 
 fn reword_window(ctx: &Context, mut reword: Reword, root: Option<std::path::PathBuf>) -> Answer {
-    let mut answer = None;
     let ready = !rewrite::clean_message(&reword.message).is_empty();
-    dialog(ctx, "git-rewrite-reword").show(ctx, |ui| {
-        ui.set_width(460.0);
-        ui.label(
-            RichText::new(t!("git.rewrite.reword.title"))
-                .size(15.0)
-                .strong()
-                .color(pal().ink),
-        );
+    let question = dialog::Confirm::new(
+        "git-rewrite-reword",
+        t!("git.rewrite.reword.title"),
+        t!("git.rewrite.reword.confirm"),
+    );
+    let question = question.icon(MenuIcon::Pencil).width(500.0).enabled(ready);
+    let answer = question.show_form(ctx, |ui, form| {
         ui.label(
             RichText::new(reword.short.clone())
                 .monospace()
@@ -416,18 +389,15 @@ fn reword_window(ctx: &Context, mut reword: Reword, root: Option<std::path::Path
                 .color(pal().muted),
         );
         ui.add_space(8.0);
-        let edit = ui.add(
-            crate::theme::textarea(&mut reword.message)
-                .desired_width(f32::INFINITY)
-                .desired_rows(5),
+        form.text(
+            ui,
+            crate::theme::textarea(&mut reword.message).desired_rows(5),
         );
-        edit.request_focus();
         ui.add_space(6.0);
         impact_lines(ui, &reword.impact, &t!("git.rewrite.noun.rewritten"));
-        answer = buttons(ui, &t!("git.rewrite.reword.confirm"), ready);
     });
     match answer {
-        Some(true) => {
+        Some(dialog::Answer::Confirm) => {
             let plan = root
                 .ok_or_else(String::new)
                 .and_then(|root| rewrite::plan_reword(&root, &reword.hash, &reword.message));
@@ -444,22 +414,21 @@ fn reword_window(ctx: &Context, mut reword: Reword, root: Option<std::path::Path
                 _ => (None, None),
             }
         }
-        Some(false) => (None, None),
+        Some(_) => (None, None),
         None => (Some(Pending::Reword(reword)), None),
     }
 }
 
 fn name_window(ctx: &Context, mut named: Name) -> Answer {
-    let mut answer = None;
     let ready = !named.text.trim().is_empty();
-    let title = if named.tag {
-        t!("git.rewrite.tag.title")
+    let (title, icon) = if named.tag {
+        (t!("git.rewrite.tag.title"), MenuIcon::Tag)
     } else {
-        t!("git.rewrite.branch.title")
+        (t!("git.rewrite.branch.title"), MenuIcon::GitBranchPlus)
     };
-    dialog(ctx, "git-rewrite-name").show(ctx, |ui| {
-        ui.set_width(340.0);
-        ui.label(RichText::new(title).size(15.0).strong().color(pal().ink));
+    let question = dialog::Confirm::new("git-rewrite-name", title, t!("git.rewrite.create"));
+    let question = question.icon(icon).enabled(ready);
+    let answer = question.show_form(ctx, |ui, form| {
         ui.label(
             RichText::new(named.short.clone())
                 .monospace()
@@ -467,20 +436,13 @@ fn name_window(ctx: &Context, mut named: Name) -> Answer {
                 .color(pal().muted),
         );
         ui.add_space(8.0);
-        let input = ui.add(
-            crate::theme::input(&mut named.text)
-                .hint_text(t!("git.rewrite.name_hint"))
-                .desired_width(f32::INFINITY),
+        form.line(
+            ui,
+            crate::theme::input(&mut named.text).hint_text(t!("git.rewrite.name_hint")),
         );
-        let enter = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        if !enter {
-            input.request_focus();
-        }
-        let create = buttons(ui, &t!("git.rewrite.create"), ready);
-        answer = create.or((ready && enter).then_some(true));
     });
     match answer {
-        Some(true) => {
+        Some(dialog::Answer::Confirm) => {
             let name = named.text.trim().to_owned();
             let hash = named.hash;
             let job = if named.tag {
@@ -490,7 +452,7 @@ fn name_window(ctx: &Context, mut named: Name) -> Answer {
             };
             (None, Some(job))
         }
-        Some(false) => (None, None),
+        Some(_) => (None, None),
         None => (Some(Pending::Name(named)), None),
     }
 }
@@ -720,41 +682,29 @@ impl Rebase {
 
 fn rebase_window(ctx: &Context, mut dialog_state: Rebase) -> Answer {
     dialog_state.keys(ctx);
-    let mut answer = None;
-    let frame = confirm::frame(ctx).inner_margin(Margin::ZERO);
-    egui::Window::new("git-rebase")
-        .id(egui::Id::unique("git-rebase-dialog"))
-        .title_bar(false)
-        .collapsible(false)
-        .resizable(false)
-        .frame(frame)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_width(REBASE_WIDTH);
-            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            if rebase_header(ui, &dialog_state) {
-                answer = Some(false);
-            }
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let top_down = egui::Layout::top_down(egui::Align::Min);
-                ui.allocate_ui_with_layout(vec2(LIST_WIDTH, PANES), top_down, |ui| {
-                    ui.set_min_size(vec2(LIST_WIDTH, PANES));
-                    rebase_list(ui, &mut dialog_state);
-                });
-                ui.allocate_ui_with_layout(
-                    vec2(REBASE_WIDTH - LIST_WIDTH, PANES),
-                    top_down,
-                    |ui| {
-                        ui.set_min_size(vec2(REBASE_WIDTH - LIST_WIDTH, PANES));
-                        rebase_message(ui, &mut dialog_state);
-                    },
-                );
+    let surface = dialog::Surface::new("git-rebase-dialog", REBASE_WIDTH)
+        .flush()
+        .sticky();
+    let answer = surface.show(ctx, false, |ui, _| {
+        let mut answer = None;
+        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+        if rebase_header(ui, &dialog_state) {
+            answer = Some(false);
+        }
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let top_down = egui::Layout::top_down(egui::Align::Min);
+            ui.allocate_ui_with_layout(vec2(LIST_WIDTH, PANES), top_down, |ui| {
+                ui.set_min_size(vec2(LIST_WIDTH, PANES));
+                rebase_list(ui, &mut dialog_state);
             });
-            if let Some(start) = rebase_footer(ui, &mut dialog_state) {
-                answer = Some(start);
-            }
+            ui.allocate_ui_with_layout(vec2(REBASE_WIDTH - LIST_WIDTH, PANES), top_down, |ui| {
+                ui.set_min_size(vec2(REBASE_WIDTH - LIST_WIDTH, PANES));
+                rebase_message(ui, &mut dialog_state);
+            });
         });
+        rebase_footer(ui, &mut dialog_state).or(answer)
+    });
     match answer {
         Some(true) => (None, Some(Job::Rebase(dialog_state.finished()))),
         Some(false) => (None, None),
@@ -826,7 +776,7 @@ fn rebase_header(ui: &mut Ui, state: &Rebase) -> bool {
         ui.min_rect().bottom(),
         egui::Stroke::new(1.0, pal().line),
     );
-    close || ui.input(|input| input.key_pressed(Key::Escape))
+    close
 }
 
 fn rebase_list(ui: &mut Ui, state: &mut Rebase) {
@@ -1148,20 +1098,19 @@ fn rebase_footer(ui: &mut Ui, state: &mut Rebase) -> Option<bool> {
                     t!("git.rewrite.rebase.autostash"),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     let ready = state.plan.steps.iter().any(|step| step.verb != Verb::Drop);
-                    if ui
-                        .add_enabled(
-                            ready,
-                            crate::theme::primary(egui::Button::new(t!(
-                                "git.rewrite.rebase.start"
-                            ))),
-                        )
-                        .clicked()
-                    {
-                        answer = Some(true);
-                    }
-                    if ui.button(t!("common.cancel")).clicked() {
-                        answer = Some(false);
+                    for start in dialog::from_right(ui.ctx(), [true, false]) {
+                        let response = if start {
+                            let button = egui::Button::new(t!("git.rewrite.rebase.start"));
+                            ui.add_enabled(ready, crate::theme::primary(button))
+                        } else {
+                            ui.button(t!("common.cancel"))
+                        };
+                        dialog::focus_ring(ui, &response);
+                        if response.clicked() {
+                            answer = Some(start);
+                        }
                     }
                 });
             });

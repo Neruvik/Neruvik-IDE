@@ -109,3 +109,73 @@ fn buttons_are_in_the_order_of_the_platform() {
         assert_eq!(labels, expected);
     }
 }
+
+/// A page with a text field, and over it a question for a name that is accepted when not empty.
+fn naming() -> Harness<'static, (String, String, bool, Option<Answer>)> {
+    let state = (String::new(), String::new(), false, None);
+    let mut harness = Harness::builder()
+        .with_size(vec2(700.0, 400.0))
+        .build_ui_state(
+            |ui, (text, name, open, answer): &mut (String, String, bool, Option<Answer>)| {
+                give_keyboard_back(ui.ctx());
+                let label = ui.label("Text").id;
+                ui.add(egui::TextEdit::multiline(text).id(Id::unique("field")))
+                    .labelled_by(label);
+                if *open {
+                    let ready = !name.is_empty();
+                    let question = Confirm::new("test-name", "Name?", "Create").enabled(ready);
+                    *answer = question.show_form(ui.ctx(), |ui, form| {
+                        form.line(ui, TextEdit::singleline(name).hint_text("name"));
+                    });
+                    *open = answer.is_none();
+                }
+            },
+            state,
+        );
+    harness
+        .ctx
+        .memory_mut(|memory| memory.request_focus(Id::unique("field")));
+    harness.run();
+    harness.state_mut().2 = true;
+    harness.run();
+    harness
+}
+
+#[test]
+fn a_field_has_the_keyboard_and_enter_confirms_what_is_accepted() {
+    let mut harness = naming();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().3, None);
+    harness.event(egui::Event::Text("topic".into()));
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().3, Some(Answer::Confirm));
+    assert_eq!(harness.state().1, "topic");
+    harness.event(egui::Event::Text("back".into()));
+    harness.run();
+    assert_eq!(harness.state().0, "back");
+}
+
+#[test]
+fn a_click_outside_keeps_what_is_typed() {
+    let mut harness = naming();
+    harness.event(egui::Event::Text("topic".into()));
+    harness.run();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerMoved(egui::pos2(5.0, 390.0)));
+        harness.event(egui::Event::PointerButton {
+            pos: egui::pos2(5.0, 390.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+    }
+    assert!(harness.state().2);
+    assert_eq!(harness.state().1, "topic");
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert_eq!(harness.state().3, Some(Answer::Cancel));
+}

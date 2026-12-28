@@ -6,7 +6,7 @@ use super::{
     sent::Sent,
     stream,
 };
-use crate::confirm::{Answer, Confirm};
+use crate::dialog::{Answer, Confirm};
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
     completion::Local,

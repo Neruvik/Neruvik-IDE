@@ -6,7 +6,7 @@ use super::card::{
 };
 use super::editor::{Action, Editor, Page};
 use super::{TEMPLATES, command_line, invocation, split_args, template_name};
-use crate::confirm::{Answer, Confirm};
+use crate::dialog::{Answer, Confirm};
 use crate::preferences::widgets::{button, dropdown, paint_semibold, toggle};
 use crate::run_targets::plugins::{Absence, Plugin};
 use crate::run_targets::{Launcher, Target};

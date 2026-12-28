@@ -2,7 +2,7 @@
 //! only once it has ended completely.
 
 use super::{Chosen, launch, quote, script, steps};
-use crate::confirm::{Answer, Confirm};
+use crate::dialog::{Answer, Confirm};
 use crate::execution::{Console, Finished, Key, Restart, RunId, Start, Started, Tab};
 use crate::run_targets::Launcher;
 use crate::testing::Pick;

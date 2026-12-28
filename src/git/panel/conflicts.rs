@@ -5,7 +5,7 @@ use super::{
     Action, App, Change, Color32, Context, FontId, Place, Status, Stroke, Ui, clipped, mark_color,
     name, paint_chevron, paint_text, pal,
 };
-use crate::confirm::{Answer, Confirm};
+use crate::dialog::{Answer, Confirm};
 use crate::git::operation::{Conflict, Conflicted, Kind, Operation, Step};
 use egui::{Align2, Rect, Sense, pos2, vec2};
 use std::borrow::Cow;

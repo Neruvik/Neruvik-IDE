@@ -32,7 +32,7 @@ use super::{
     App, Closing, Context, Dock, Frame, Key, Operation, Stroke, Workspace, pal, preferences,
 };
 
-use crate::confirm::{Answer, Confirm};
+use crate::dialog::{Answer, Confirm};
 use crate::panes::Direction;
 use editor::view_id;
 
