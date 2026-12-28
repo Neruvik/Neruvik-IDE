@@ -177,6 +177,12 @@ impl Runs {
         same.map(|tab| tab.id).collect()
     }
 
+    /// The run of this that goes, or the last one that ended.
+    pub(crate) fn latest(&self, key: &Key, list: &[RunConfig]) -> Option<&Tab> {
+        let same = self.tabs.iter().filter(|tab| tab.what.key.is(key, list));
+        same.max_by_key(|tab| (tab.console.is_active(), tab.id.0))
+    }
+
     /// The runs that have to end before this one may start.
     pub(crate) fn in_the_way(&self, start: &Start, list: &[RunConfig]) -> Vec<RunId> {
         let own = start.tab.and_then(|id| self.tab(id));

@@ -50,5 +50,5 @@ if ui.add(IconButton::close(t!("common.close")).row()).clicked() {
 ## Not from here
 
 - Entries of menus stay plain `ui.button`: a menu has a look of its own.
-- The title bar keeps its own buttons in `src/chrome.rs` until it has a design.
+- The controls of the title bar are described in [Title bar and its menus](title-bar.md).
 - The design has no text button that stays selected and no primary button with only an icon. Ask for a design before you add one.

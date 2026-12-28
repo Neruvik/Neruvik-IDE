@@ -541,6 +541,8 @@ struct Run {
     held: VecDeque<String>,
     part: Part,
     target: String,
+    /// How many tests the targets that began said that they run.
+    count: usize,
     /// A test whose name was told before its result: with one thread it runs meanwhile.
     open: Option<String>,
     /// The failed test whose text is read, and the text.
@@ -560,11 +562,13 @@ fn status(outcome: &str) -> Option<Status> {
     }
 }
 
-fn is_start(line: &str) -> bool {
+/// How many tests the line says that a target runs, when it is the first line of one.
+fn announced(line: &str) -> Option<usize> {
     let count = line
         .strip_prefix("running ")
-        .and_then(|rest| rest.strip_suffix(" tests").or(rest.strip_suffix(" test")));
-    count.is_some_and(|count| !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|rest| rest.strip_suffix(" tests").or(rest.strip_suffix(" test")))?;
+    let digits = !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| count.parse().ok()).flatten()
 }
 
 impl Run {
@@ -580,7 +584,7 @@ impl Run {
             }
         }
         while let Some(line) = self.held.front() {
-            if self.part == Part::Between && is_start(line) && !self.targets.is_known() {
+            if self.part == Part::Between && announced(line).is_some() && !self.targets.is_known() {
                 break;
             }
             self.next(&mut results);
@@ -594,7 +598,8 @@ impl Run {
         };
         match self.part {
             Part::Between => {
-                if is_start(&line) {
+                if let Some(count) = announced(&line) {
+                    self.count += count;
                     self.target = self.targets.advance();
                     self.part = Part::Tests;
                 }
@@ -657,7 +662,7 @@ impl Run {
 
     /// Reads `test result: ok. 2 passed; …; finished in 0.01s`, which ends a target.
     fn result(&mut self, line: &str, results: &mut Vec<Found>) {
-        if is_start(line) {
+        if announced(line).is_some() {
             // The program before it died without a result.
             self.end_target(results);
             self.held.push_front(line.to_owned());
@@ -702,6 +707,11 @@ impl Reader for Run {
             Stream::Errors => self.targets.errors.take(text),
         };
         self.lines(stream, lines)
+    }
+
+    /// Grows with every target, as Cargo does not say how many tests all of them have.
+    fn count(&self) -> Option<usize> {
+        Some(self.count).filter(|count| *count > 0)
     }
 
     fn end(mut self: Box<Self>, result: &JobResult) -> Ending {

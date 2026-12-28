@@ -245,3 +245,20 @@ fn targets_with_a_main_of_their_own_are_found_in_the_manifests() -> std::io::Res
     assert_eq!(own_mains(temp.path()).len(), 2);
     Ok(())
 }
+
+#[test]
+fn the_number_of_tests_grows_with_every_target() {
+    let mut run = Run::default();
+    let errors = "     Running unittests src/lib.rs (target/debug/deps/a-0123456789abcdef)\n";
+    run.read(Stream::Errors, errors);
+    assert_eq!(run.count(), None);
+    run.read(Stream::Output, "running 2 tests\ntest x ... ok\n");
+    assert_eq!(run.count(), Some(2));
+    run.read(
+        Stream::Output,
+        "test y ... ok\n\ntest result: ok. 2 passed\n\n",
+    );
+    run.read(Stream::Errors, &errors.replace("lib", "main"));
+    run.read(Stream::Output, "running 1 test\n");
+    assert_eq!(run.count(), Some(3));
+}

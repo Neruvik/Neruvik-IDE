@@ -11,9 +11,11 @@ pub(crate) use highlight::timings as text_timings;
 pub(crate) use highlight::{colored_lines, colored_text};
 pub(crate) mod commit_menu;
 pub(crate) mod menu_icons;
+mod menu_list;
 mod output_tabs;
 mod panel_icons;
 mod panes;
+mod parts;
 mod problem_card;
 mod problem_rows;
 mod rail;
@@ -28,9 +30,7 @@ mod titlebar;
 pub(crate) mod tool_windows;
 pub(crate) mod tree_menu;
 
-use super::{
-    App, Closing, Context, Dock, Frame, Key, Operation, Stroke, Workspace, pal, preferences,
-};
+use super::{App, Closing, Context, Dock, Key, Operation, Workspace, preferences};
 use crate::button::ActionButton;
 
 use crate::dialog::{Answer, Confirm};
@@ -69,29 +69,7 @@ impl LineDialog {
 
 impl App {
     pub(super) fn dialogs(&mut self, ctx: &Context) {
-        if self.palette.open {
-            let mut visible = true;
-            egui::Window::new(t!("titlebar.search"))
-                .id(egui::Id::unique("search_everywhere"))
-                .open(&mut visible)
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
-                .default_width(550.0)
-                .collapsible(false)
-                .resizable(false)
-                .frame(
-                    Frame::new()
-                        .fill(pal().panel)
-                        .corner_radius(12.0)
-                        .stroke(Stroke::new(1.0_f32, pal().line))
-                        .inner_margin(10.0),
-                )
-                .show(ctx, |ui| {
-                    if let Some(item) = self.file_search(ui) {
-                        self.perform_search(item, ctx);
-                    }
-                });
-            self.palette.open &= visible;
-        }
+        self.search_window(ctx);
         if self.scratch.open {
             let mut visible = true;
             egui::Window::new(t!("shell.scratch.title"))
@@ -387,6 +365,8 @@ impl App {
             }
             Key::F12 if modifiers.shift => self.request(Operation::References, ctx, false),
             Key::F12 => self.request(Operation::Definition, ctx, false),
+            // The key is taken before a menu could see it.
+            Key::Escape if egui::Popup::is_any_open(ctx) => egui::Popup::close_all(ctx),
             Key::Escape => {
                 if let Some(view) = self.editor_view_mut() {
                     view.carets.collapse();

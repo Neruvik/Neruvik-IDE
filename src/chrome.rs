@@ -251,20 +251,21 @@ pub fn window_buttons(ui: &mut Ui, ctx: &Context) {
         return;
     }
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+    let inactive = ctx.input(|input| input.viewport().focused == Some(false));
     for (label, color, command) in [
         (
             t!("chrome.window.close"),
-            Color32::from_rgb(224, 121, 116),
+            Color32::from_rgb(255, 95, 87),
             egui::ViewportCommand::Close,
         ),
         (
             t!("chrome.window.minimize"),
-            Color32::from_rgb(226, 179, 101),
+            Color32::from_rgb(254, 188, 46),
             egui::ViewportCommand::Minimized(true),
         ),
         (
             t!("chrome.window.resize"),
-            Color32::from_rgb(128, 185, 135),
+            Color32::from_rgb(40, 200, 64),
             egui::ViewportCommand::Maximized(!maximized),
         ),
     ] {
@@ -272,9 +273,11 @@ pub fn window_buttons(ui: &mut Ui, ctx: &Context) {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
         ui.painter().circle_filled(
             rect.center(),
-            5.5,
+            6.0,
             if response.hovered() {
                 color.gamma_multiply(0.82)
+            } else if inactive {
+                pal().line
             } else {
                 color
             },
@@ -356,129 +359,12 @@ pub fn install_native_fonts(ctx: &Context) {
     ctx.set_fonts(fonts);
 }
 
-/// The height of the plain buttons of the title bar, which waits for a design of its own.
-pub const TITLE_BUTTON: f32 = 31.0;
-
-/// A button of the title bar. Its buttons get a design of their own; anywhere else use
-/// [`crate::button`].
-fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), sense);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    if enabled && (response.hovered() || response.has_focus()) {
-        ui.painter().rect(
-            rect,
-            7,
-            pal().hover,
-            if response.has_focus() {
-                Stroke::new(1.0_f32, pal().accent)
-            } else {
-                Stroke::NONE
-            },
-            egui::StrokeKind::Inside,
-        );
-    }
-    response.on_hover_text(label)
-}
-
-pub fn run_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
-    let response = toolbar_button(ui, label, enabled);
-    let color = if enabled {
-        pal().green
-    } else {
-        pal().muted.gamma_multiply(0.5)
-    };
-    paint_play(ui, response.rect.center(), 1.0, color);
-    response
-}
-
 /// The triangle that stands for running.
 pub fn paint_play(ui: &Ui, center: egui::Pos2, scale: f32, color: Color32) {
     let points = [(-3.5, -5.5), (5.5, 0.0), (-3.5, 5.5)];
     let points = points.map(|(x, y)| center + scale * egui::vec2(x, y));
     let triangle = egui::Shape::convex_polygon(points.to_vec(), color, Stroke::NONE);
     ui.painter().add(triangle);
-}
-
-pub fn stop_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let response = toolbar_button(ui, label, true);
-    ui.painter().rect_filled(
-        egui::Rect::from_center_size(response.rect.center(), egui::vec2(9.0, 9.0)),
-        2.0,
-        Color32::from_rgb(224, 121, 116),
-    );
-    response
-}
-
-pub fn shelf_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let response = toolbar_button(ui, label, true);
-    if !response.has_focus() {
-        ui.painter().rect_stroke(
-            response.rect,
-            7,
-            Stroke::new(
-                1.0_f32,
-                if response.hovered() {
-                    pal().accent_line
-                } else {
-                    pal().line
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
-    }
-    let c = response.rect.center();
-    let stroke = Stroke::new(1.4_f32, pal().muted);
-    let painter = ui.painter();
-    painter.line_segment(
-        [c + egui::vec2(-7.0, 5.0), c + egui::vec2(7.0, 5.0)],
-        stroke,
-    );
-    painter.line_segment(
-        [c + egui::vec2(-7.0, 5.0), c + egui::vec2(-7.0, -1.0)],
-        stroke,
-    );
-    painter.line_segment(
-        [c + egui::vec2(7.0, 5.0), c + egui::vec2(7.0, -1.0)],
-        stroke,
-    );
-    painter.rect_stroke(
-        egui::Rect::from_center_size(c + egui::vec2(-2.0, -1.0), egui::vec2(5.0, 6.0)),
-        1.0,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    painter.rect_stroke(
-        egui::Rect::from_center_size(c + egui::vec2(3.5, 0.0), egui::vec2(4.0, 4.0)),
-        1.0,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    response
-}
-
-pub fn settings_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let response = toolbar_button(ui, label, true);
-    let c = response.rect.center();
-    let stroke = Stroke::new(1.4_f32, pal().muted);
-    for step in 0..8 {
-        let angle = step as f32 * std::f32::consts::FRAC_PI_4;
-        let (sin, cos) = angle.sin_cos();
-        ui.painter().line_segment(
-            [
-                egui::pos2(c.x + cos * 4.5, c.y + sin * 4.5),
-                egui::pos2(c.x + cos * 7.0, c.y + sin * 7.0),
-            ],
-            stroke,
-        );
-    }
-    ui.painter().circle_stroke(c, 4.5, stroke);
-    ui.painter().circle_stroke(c, 1.8, stroke);
-    response
 }
 
 /// Gives the borderless Windows window the system shadow, as a decorated one has. Extending the
@@ -593,10 +479,11 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
 }
 
 const CONTROL_WIDTH: f32 = 46.0;
-/// The height of the title bar's content, inside the margin of its frame.
-pub const TITLE_BAR_HEIGHT: f32 = 53.0;
-/// The inner margin of the title bar's frame, as in `bar` in `main.rs`.
-const TITLE_BAR_MARGIN: f32 = 8.0;
+/// The room that all of them take together.
+pub const CONTROLS_WIDTH: f32 = 3.0 * CONTROL_WIDTH;
+pub const TITLE_BAR_HEIGHT: f32 = 44.0;
+/// The inner margin of the frame around [`windows_controls`], as in `bar` in `main.rs`.
+pub const TITLE_BAR_MARGIN: f32 = 8.0;
 
 /// The hover and pressed backgrounds: red for closing, a faint tint of the text color for the
 /// rest, which stays visible on both light and dark themes.
@@ -1096,7 +983,7 @@ pub fn search_field(
     let mut frame = egui::Frame::new()
         .fill(pal().base)
         .stroke(Stroke::new(1.0_f32, pal().line))
-        .corner_radius(10)
+        .corner_radius(crate::theme::radius::CONTROL)
         .inner_margin(egui::Margin::symmetric(10, 4))
         .begin(ui);
     let margin = frame.frame.total_margin().sum();

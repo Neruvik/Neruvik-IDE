@@ -1,0 +1,27 @@
+{
+  "name": "Filter the branches in the title bar and switch to one",
+  "feature": "git.title-bar",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {"git": ["checkout", "--quiet", "-b", "topic"]},
+    {"write_file": {"path": "topic.txt", "text": "topic\n"}},
+    {"git": ["add", "."]},
+    {"git": ["commit", "--quiet", "--message=Add the topic note"]},
+    {"git": ["checkout", "--quiet", "-b", "other", "HEAD~1"]}
+  ],
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"click": "other"},
+    {"expect": {"visible": "Switch to topic"}},
+    {"type": "top"},
+    {"expect": {"hidden": "Switch to other"}},
+    {"click": "Switch to topic"},
+    {"expect": {"git": {"branch": "topic", "subject": "Add the topic note"}}},
+    {"expect": {"visible": "topic", "hidden": "Switch to topic"}}
+  ]
+}

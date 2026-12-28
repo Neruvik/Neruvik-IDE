@@ -775,7 +775,7 @@ fn group_time(time: Duration) -> String {
     seconds(time, 2)
 }
 
-fn run_time(time: Duration) -> String {
+pub(super) fn run_time(time: Duration) -> String {
     seconds(time, 1)
 }
 

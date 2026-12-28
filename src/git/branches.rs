@@ -32,6 +32,8 @@ pub struct Branch {
     pub behind: usize,
     /// The upstream is set but the remote branch no longer exists.
     pub gone: bool,
+    /// When its last commit was made, in seconds since the epoch.
+    pub time: i64,
 }
 
 impl Branch {
@@ -76,6 +78,7 @@ pub fn parse(output: &str) -> Vec<Branch> {
             let upstream = fields.next()?.to_owned();
             let (ahead, behind, gone) = parse_track(fields.next()?);
             let current = fields.next()? == "*";
+            let time = fields.next().and_then(|time| time.parse().ok());
             let (kind, name) = if let Some(name) = reference.strip_prefix("refs/heads/") {
                 (Kind::Local, name)
             } else if let Some(name) = reference.strip_prefix("refs/remotes/") {
@@ -95,6 +98,7 @@ pub fn parse(output: &str) -> Vec<Branch> {
                 ahead,
                 behind,
                 gone,
+                time: time.unwrap_or_default(),
             })
         })
         .collect()
@@ -106,7 +110,7 @@ pub fn list(root: &Path) -> Result<Vec<Branch>, String> {
     command.args([
         "for-each-ref",
         "--sort=refname",
-        "--format=%(refname)%1f%(objectname)%1f%(upstream:short)%1f%(upstream:track,nobracket)%1f%(HEAD)",
+        "--format=%(refname)%1f%(objectname)%1f%(upstream:short)%1f%(upstream:track,nobracket)%1f%(HEAD)%1f%(committerdate:unix)",
         "refs/heads",
         "refs/remotes",
         "refs/tags",
@@ -676,6 +680,7 @@ mod tests {
             ahead: 0,
             behind: 0,
             gone: false,
+            time: 0,
         };
         assert!(branch.matches(""));
         assert!(branch.matches("FILE tree"));

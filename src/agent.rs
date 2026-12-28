@@ -15,7 +15,7 @@ mod work;
 
 pub(crate) use engine::command;
 pub use engine::{Access, ENGINES, Engine, choose};
-pub use fix::FixLoop;
+pub use fix::{ATTEMPTS, FixLoop};
 pub(crate) use prompts::context;
 pub use prompts::{conversation, execute_prompt};
 use prompts::{fix_prompt, meaning_prompt};

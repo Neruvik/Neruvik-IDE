@@ -16,6 +16,19 @@ pub mod text {
     pub const CAPTION: f32 = 11.0;
     /// Code outside the text editor, which has a size of its own in the settings.
     pub const CODE: f32 = 13.0;
+
+    /// The weight of names in bars and menus.
+    pub const MEDIUM: f32 = 500.0;
+    /// The weight of titles and of what stands out.
+    pub const SEMIBOLD: f32 = 600.0;
+
+    /// Text of the interface with a weight. A font without that weight shows its normal one.
+    pub fn weighted(size: f32, weight: f32, color: egui::Color32) -> egui::TextFormat {
+        egui::TextFormat {
+            coords: egui::epaint::text::VariationCoords::new([(b"wght", weight)]),
+            ..egui::TextFormat::simple(egui::FontId::proportional(size), color)
+        }
+    }
 }
 
 /// The roundings of corners. What is round, such as a badge, uses half of its height.
