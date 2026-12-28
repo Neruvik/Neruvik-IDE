@@ -51,6 +51,12 @@ pub(crate) enum MenuIcon {
     Restore,
     Plus,
     PlayInBackground,
+    /// Starts something again that runs.
+    Again,
+    Warning,
+    Shelves,
+    /// The agent, in the title bar and its menus.
+    Agent,
     List,
     Filter,
     ExpandAll,
@@ -135,6 +141,25 @@ impl Canvas<'_> {
                 (center.0 + at.x, center.1 + at.y)
             })
             .collect();
+        self.closed(&points);
+    }
+
+    /// A star with four points and hollow sides.
+    fn spark(&self) {
+        let tips = [(8.0, 2.2), (13.8, 8.0), (8.0, 13.8), (2.2, 8.0), (8.0, 2.2)];
+        let mut points = Vec::new();
+        for pair in tips.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            for step in 0_u8..8 {
+                let at = f32::from(step) / 8.0;
+                // The curve bends towards a point near the middle of the star.
+                let bend = |from: f32, to: f32| {
+                    let middle = 8.0 + 0.18 * (from + to - 16.0);
+                    (1.0 - at).powi(2) * from + 2.0 * at * (1.0 - at) * middle + at * at * to
+                };
+                points.push((bend(from.0, to.0), bend(from.1, to.1)));
+            }
+        }
         self.closed(&points);
     }
 
@@ -352,6 +377,16 @@ fn paint_action(canvas: &Canvas<'_>, icon: MenuIcon) {
             canvas.line(&[(8.0, 3.0), (8.0, 13.0)]);
             canvas.line(&[(3.0, 8.0), (13.0, 8.0)]);
         }
+        MenuIcon::Again => {
+            canvas.arc((8.0, 8.0), 4.8, 0.0, 313.0);
+            canvas.line(&[(12.9, 2.4), (12.9, 5.3), (10.0, 5.3)]);
+        }
+        MenuIcon::Warning => {
+            canvas.closed(&[(8.0, 2.8), (13.8, 13.0), (2.2, 13.0)]);
+            canvas.line(&[(8.0, 6.8), (8.0, 9.5)]);
+            canvas.dot((8.0, 11.3), 0.8);
+        }
+        MenuIcon::Agent => canvas.spark(),
         _ => paint_place(canvas, icon),
     }
 }
@@ -404,6 +439,11 @@ fn paint_view(canvas: &Canvas<'_>, icon: MenuIcon) {
             for y in [3.5, 8.0, 12.5] {
                 canvas.line(&[(3.0, y), (13.5, y)]);
             }
+        }
+        MenuIcon::Shelves => {
+            canvas.line(&[(2.5, 3.0), (2.5, 13.5), (13.5, 13.5), (13.5, 3.0)]);
+            canvas.line(&[(5.0, 13.5), (5.0, 7.0), (7.5, 7.0), (7.5, 13.5)]);
+            canvas.line(&[(9.0, 13.5), (9.0, 9.0), (11.5, 9.0), (11.5, 13.5)]);
         }
         MenuIcon::Filter => canvas.closed(&[
             (2.5, 3.5),
@@ -634,6 +674,10 @@ mod tests {
             MenuIcon::Restore,
             MenuIcon::Plus,
             MenuIcon::PlayInBackground,
+            MenuIcon::Again,
+            MenuIcon::Warning,
+            MenuIcon::Shelves,
+            MenuIcon::Agent,
             MenuIcon::List,
             MenuIcon::Filter,
             MenuIcon::ExpandAll,

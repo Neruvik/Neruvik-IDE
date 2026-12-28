@@ -1,12 +1,14 @@
 use crate::button::{ActionButton, IconButton};
 use crate::ui::menu_icons::MenuIcon;
+use crate::ui::menu_list::{self, Row};
+use crate::ui::parts::{self, Part};
 use std::borrow::Cow;
 
-use crate::chrome::{TreeStyle, paint_clipped, paint_icon, search_field};
+use crate::chrome::TreeStyle;
 use crate::ui::tree_menu;
 use crate::{
-    App, BTreeMap, Context, FontId, Key, Path, PathBuf, RichText, Sidebar, TreeAction,
-    TreeSelection, Ui, caption, fs, name, pal, preferences, search,
+    App, BTreeMap, Context, Key, Path, PathBuf, RichText, Sidebar, TreeAction, TreeSelection, Ui,
+    caption, fs, name, pal, preferences, search,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -320,20 +322,45 @@ impl App {
         }
     }
 
-    pub(super) fn file_search(&mut self, ui: &mut Ui) -> Option<SearchItem> {
+    /// The search of files and actions, in the place of its field in the title bar.
+    pub(super) fn search_window(&mut self, ctx: &Context) {
+        if !self.palette.open {
+            return;
+        }
+        let screen = ctx.content_rect();
+        let width = SEARCH_WIDTH.min(screen.width() - 16.0);
+        let shown = egui::Area::new(egui::Id::unique("search_everywhere"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(
+                screen.center().x - width / 2.0,
+                screen.top() + 4.0,
+            ))
+            .show(ctx, |ui| {
+                menu_list::frame(pal().accent)
+                    .show(ui, |ui| {
+                        ui.set_width(width - 12.0);
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 1.0);
+                        self.file_search(ui)
+                    })
+                    .inner
+            });
+        let outside = ctx.input(|input| {
+            let at = input.pointer.interact_pos();
+            input.pointer.any_pressed() && at.is_some_and(|at| !shown.response.rect.contains(at))
+        });
+        if let Some(item) = shown.inner {
+            self.perform_search(item, ctx);
+        } else if outside {
+            self.palette.open = false;
+        }
+    }
+
+    fn file_search(&mut self, ui: &mut Ui) -> Option<SearchItem> {
         if self.palette.query.starts_with('/') {
             // Reads .neruvik/prompts when the cached list is old.
             self.recipes();
         }
-        let atlas = self.icon_atlas.as_ref();
-        let input = search_field(
-            ui,
-            atlas,
-            egui::TextEdit::singleline(&mut self.palette.query)
-                .hint_text(t!("sidebar.palette.hint"))
-                .font(FontId::proportional(14.0)),
-            egui::vec2(f32::INFINITY, 38.0),
-        );
+        let input = self.search_input(ui);
         if std::mem::take(&mut self.palette.focus) {
             input.request_focus();
         }
@@ -361,59 +388,74 @@ impl App {
                 return results.into_iter().nth(self.palette.index);
             }
         }
-        ui.separator();
-        let selected = self.palette.index;
+        menu_list::separator(ui);
+        let open = self.search_rows(ui, results, scroll);
+        menu_list::separator(ui);
+        search_hints(ui);
+        open
+    }
+
+    fn search_input(&mut self, ui: &mut Ui) -> egui::Response {
+        let size = egui::vec2(ui.available_width(), 36.0);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let y = rect.center().y;
+        let icon = Part::Icon(MenuIcon::Search, pal().accent);
+        icon.paint(ui, rect.left() + 8.0, y);
+        let key = "esc";
+        menu_list::paint_key(ui, key, rect.right() - 6.0, y);
+        let end = rect.right() - 6.0 - menu_list::key_width(ui, key) - 8.0;
+        let field = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 32.0, y - 14.0),
+            egui::pos2(end, y + 14.0),
+        );
+        let hint = t!("sidebar.palette.hint");
+        menu_list::edit(ui, field, &mut self.palette.query, &hint)
+    }
+
+    /// The results, files before actions. Returns the one that was clicked.
+    fn search_rows(
+        &self,
+        ui: &mut Ui,
+        results: Vec<SearchItem>,
+        scroll: bool,
+    ) -> Option<SearchItem> {
         let mut open = None;
         egui::ScrollArea::vertical()
             .id_salt("palette-results")
             .max_height(380.0)
             .show(ui, |ui| {
                 if results.is_empty() {
-                    let message = if self
+                    let indexing = self
                         .workspace
                         .as_ref()
-                        .is_some_and(|workspace| workspace.indexing.is_some())
-                    {
+                        .is_some_and(|workspace| workspace.indexing.is_some());
+                    let message = if indexing {
                         t!("sidebar.palette.indexing")
                     } else {
                         t!("sidebar.palette.no_results")
                     };
-                    ui.label(RichText::new(message).color(pal().muted));
+                    ui.add_enabled_ui(false, |ui| Row::new(&message).show(ui));
                 }
-                let style = TreeStyle { atlas, depth: 0 };
+                let mut above = None;
                 for (index, item) in results.into_iter().enumerate() {
-                    let response = match &item {
-                        SearchItem::File(path) => style.file(
+                    let file = matches!(item, SearchItem::File(_));
+                    if above != Some(file) {
+                        above = Some(file);
+                        menu_list::caption(
                             ui,
-                            path,
-                            &path.display().to_string(),
-                            selected == index,
-                            None,
-                        ),
-                        action => TreeStyle::row(ui, selected == index, &action.label()).1,
-                    };
-                    if !matches!(&item, SearchItem::File(_)) {
-                        paint_icon(
-                            ui,
-                            atlas,
-                            9,
-                            egui::pos2(response.rect.left() + 17.0, response.rect.center().y),
-                            13.0,
-                            pal().muted,
-                        );
-                        paint_clipped(
-                            ui,
-                            response.rect,
-                            34.0,
-                            &item.label(),
-                            FontId::proportional(13.0),
-                            pal().ink,
+                            &if file {
+                                t!("sidebar.palette.files")
+                            } else {
+                                t!("sidebar.palette.actions")
+                            },
                         );
                     }
-                    if selected == index && scroll {
+                    let selected = self.palette.index == index;
+                    let (response, pressed) = search_row(ui, &item, selected);
+                    if selected && scroll {
                         response.scroll_to_me(Some(egui::Align::Center));
                     }
-                    if response.clicked() {
+                    if pressed {
                         open = Some(item);
                     }
                 }
@@ -502,6 +544,57 @@ impl App {
     }
 }
 
+/// How wide the search is while it is open.
+const SEARCH_WIDTH: f32 = 560.0;
+
+fn search_row(ui: &mut Ui, item: &SearchItem, selected: bool) -> (egui::Response, bool) {
+    let ink = if selected {
+        pal().active_ink
+    } else {
+        pal().muted
+    };
+    let shortcut = item.shortcut().map(|keys| menu_list::keys(ui, keys));
+    let (title, folder) = if let SearchItem::File(path) = item {
+        let folder = path.parent().filter(|path| !path.as_os_str().is_empty());
+        (name(path), folder.map(|path| path.display().to_string()))
+    } else {
+        (item.label(), None)
+    };
+    let mut row = Row::new(&title)
+        .lead(Part::Icon(item.icon(), ink))
+        .selected(selected);
+    if let SearchItem::File(path) = item {
+        row = row.strong().name(path.display().to_string());
+    }
+    if let Some(folder) = &folder {
+        row = row.note(folder);
+    }
+    if let Some(shortcut) = &shortcut {
+        row = row.end(shortcut);
+    } else if selected {
+        row = row.key("↵");
+    }
+    let (response, pressed) = row.show(ui);
+    (response, pressed.is_some())
+}
+
+/// The keys that work in the search.
+fn search_hints(ui: &mut Ui) {
+    let hints = [
+        t!("sidebar.palette.keys.choose"),
+        t!("sidebar.palette.keys.open"),
+        t!("sidebar.palette.keys.recipes"),
+    ];
+    let size = egui::vec2(ui.available_width(), crate::theme::row::DENSE);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let mut left = rect.left() + 10.0;
+    for hint in hints {
+        let hint = parts::plain(ui, &hint, crate::theme::text::CAPTION, pal().muted);
+        parts::paint_text(ui, &hint, left, rect.center().y);
+        left += hint.size().x + 16.0;
+    }
+}
+
 /// The files whose path contains `query` (already lowercase), at most 100: names that
 /// start with it first, then shallower paths.
 fn matching_files<'a>(files: &'a [PathBuf], query: &str) -> Vec<&'a PathBuf> {
@@ -557,6 +650,37 @@ impl SearchItem {
             Self::SearchMeaning(_) => t!("sidebar.action.search_meaning"),
             Self::SearchCode(_) => t!("sidebar.action.search_code"),
         }
+    }
+
+    fn icon(&self) -> MenuIcon {
+        match self {
+            Self::File(_) => MenuIcon::OpenFile,
+            Self::OpenProject => MenuIcon::Folder,
+            Self::NewScratch => MenuIcon::FilePlus,
+            Self::Scratches | Self::NewRecipe | Self::Settings => MenuIcon::Pencil,
+            Self::Plugins => MenuIcon::Structure,
+            Self::Refresh => MenuIcon::Refresh,
+            Self::Save => MenuIcon::Check,
+            Self::CloseProject => MenuIcon::X,
+            Self::ProjectMap => MenuIcon::Directory,
+            Self::Recipe(..) | Self::SearchMeaning(_) => MenuIcon::Agent,
+            Self::Shelves => MenuIcon::Shelves,
+            Self::SearchCode(_) => MenuIcon::Search,
+        }
+    }
+
+    /// The keys that do the same without the search.
+    fn shortcut(&self) -> Option<egui::KeyboardShortcut> {
+        let command = egui::Modifiers::COMMAND;
+        let shift = command | egui::Modifiers::SHIFT;
+        let (modifiers, key) = match self {
+            Self::Save => (command, Key::S),
+            Self::Settings => (command, Key::Comma),
+            Self::Shelves => (shift, Key::S),
+            Self::SearchCode(_) => (shift, Key::F),
+            _ => return None,
+        };
+        Some(egui::KeyboardShortcut::new(modifiers, key))
     }
 
     fn label(&self) -> String {

@@ -1,0 +1,18 @@
+{
+  "name": "Open a file from the search in the title bar, and close the search with Escape",
+  "feature": "navigation.palette",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/main.rs"},
+    {"click": "Search Everywhere"},
+    {"type": "lib"},
+    {"expect": {"visible": "src/lib.rs"}},
+    {"keys": "Escape"},
+    {"expect": {"hidden": "src/lib.rs", "active": "src/main.rs"}},
+    {"click": "Search Everywhere"},
+    {"frames": 3},
+    {"keys": "Enter"},
+    {"expect": {"active": "src/lib.rs"}}
+  ]
+}

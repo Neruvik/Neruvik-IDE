@@ -1,7 +1,6 @@
 use crate::chrome::paint_icon;
 use crate::{
-    App, Dock, FontId, Path, RichText, Sidebar, Stroke, Ui, bar, language, name, pal, preferences,
-    usage,
+    App, Dock, FontId, Path, RichText, Stroke, Ui, bar, language, name, pal, preferences, usage,
 };
 
 impl App {
@@ -14,23 +13,6 @@ impl App {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let atlas = self.icon_atlas.as_ref();
-                    if let Some(workspace) = &self.workspace {
-                        let (icon, label, hint) = workspace.branch.as_ref().map_or_else(
-                            || (8, name(workspace.root()), t!("statusbar.show_project")),
-                            |branch| (2, branch.clone(), t!("statusbar.open_git")),
-                        );
-                        if status_item(ui, atlas, Some(icon), &label)
-                            .on_hover_text(hint)
-                            .clicked()
-                        {
-                            action = Some(if workspace.branch.is_some() {
-                                StatusAction::Git
-                            } else {
-                                StatusAction::Project
-                            });
-                        }
-                        status_separator(ui);
-                    }
                     let (errors, warnings) = self.problem_counts();
                     if problem_counts(ui, atlas, errors, warnings)
                         .on_hover_text(t!("statusbar.show_problems"))
@@ -84,13 +66,6 @@ impl App {
                 });
             });
         match action {
-            Some(StatusAction::Git) => {
-                self.panels.show(Sidebar::Git);
-                self.git.wanted = true;
-            }
-            Some(StatusAction::Project) => {
-                self.panels.show(Sidebar::Project);
-            }
             Some(StatusAction::Problems) => self.panels.show(Dock::Problems),
             Some(StatusAction::Agent) => {
                 self.panels.show(crate::tool_windows::Panel::Agent);
@@ -143,8 +118,6 @@ impl App {
 
 enum StatusAction {
     Agent,
-    Git,
-    Project,
     Problems,
     Settings,
 }

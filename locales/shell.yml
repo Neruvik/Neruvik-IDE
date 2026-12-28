@@ -11,18 +11,192 @@ titlebar.project.close:
 titlebar.project.recent:
   en: "RECENT PROJECTS"
   pl: "OSTATNIE PROJEKTY"
-titlebar.project.community:
-  en: "Discord Community"
-  pl: "Społeczność na Discordzie"
-titlebar.shelves.tooltip:
-  en: "Shelves (⌘/Ctrl+Shift+S)"
-  pl: "Półki (⌘/Ctrl+Shift+S)"
-titlebar.run.edit_tooltip:
-  en: "Edit run configurations"
-  pl: "Edytuj konfiguracje uruchamiania"
 titlebar.run.tooltip:
   en: "Run Configuration (Shift+F10)"
   pl: "Uruchom konfigurację (Shift+F10)"
+titlebar.project.tooltip:
+  en: "Open or switch projects"
+  pl: "Otwórz lub zmień projekt"
+titlebar.project.shelves:
+  en: "Shelves…"
+  pl: "Półki…"
+titlebar.search.short:
+  en: "Search…"
+  pl: "Szukaj…"
+titlebar.branch.rebase_step:
+  en: "Rebase %{at} of %{all}"
+  pl: "Rebase %{at} z %{all}"
+titlebar.branch.rebase:
+  en: "Rebase"
+  pl: "Rebase"
+titlebar.branch.merge:
+  en: "Merge"
+  pl: "Scalanie"
+titlebar.branch.cherry_pick:
+  en: "Cherry-pick"
+  pl: "Cherry-pick"
+titlebar.branch.revert:
+  en: "Revert"
+  pl: "Cofanie"
+titlebar.branch.conflicts:
+  en: "Conflicts"
+  pl: "Konflikty"
+titlebar.branch.conflict.one:
+  en: "%{n} conflict"
+  pl: "%{n} konflikt"
+titlebar.branch.conflict.few:
+  en: "%{n} conflicts"
+  pl: "%{n} konflikty"
+titlebar.branch.conflict.many:
+  en: "%{n} conflicts"
+  pl: "%{n} konfliktów"
+titlebar.branch.settled:
+  en: "No conflicts left"
+  pl: "Nie ma już konfliktów"
+titlebar.branch.show:
+  en: "Show"
+  pl: "Pokaż"
+titlebar.branch.to_push.one:
+  en: "%{n} commit to push"
+  pl: "%{n} commit do wypchnięcia"
+titlebar.branch.to_push.few:
+  en: "%{n} commits to push"
+  pl: "%{n} commity do wypchnięcia"
+titlebar.branch.to_push.many:
+  en: "%{n} commits to push"
+  pl: "%{n} commitów do wypchnięcia"
+titlebar.branch.to_pull.one:
+  en: "%{n} commit to pull"
+  pl: "%{n} commit do pobrania"
+titlebar.branch.to_pull.few:
+  en: "%{n} commits to pull"
+  pl: "%{n} commity do pobrania"
+titlebar.branch.to_pull.many:
+  en: "%{n} commits to pull"
+  pl: "%{n} commitów do pobrania"
+titlebar.branch.changed:
+  en: "Uncommitted changes"
+  pl: "Niezacommitowane zmiany"
+titlebar.branch.files.one:
+  en: "%{n} changed file"
+  pl: "%{n} zmieniony plik"
+titlebar.branch.files.few:
+  en: "%{n} changed files"
+  pl: "%{n} zmienione pliki"
+titlebar.branch.files.many:
+  en: "%{n} changed files"
+  pl: "%{n} zmienionych plików"
+titlebar.branch.show_changes:
+  en: "Show Changes"
+  pl: "Pokaż zmiany"
+titlebar.branch.tracks:
+  en: "tracks %{upstream}"
+  pl: "śledzi %{upstream}"
+titlebar.branch.local_only:
+  en: "not published yet"
+  pl: "jeszcze nieopublikowana"
+titlebar.branch.push:
+  en: "Push"
+  pl: "Wypchnij"
+titlebar.branch.pull:
+  en: "Pull"
+  pl: "Pobierz"
+titlebar.branch.local:
+  en: "LOCAL"
+  pl: "LOKALNE"
+titlebar.branch.remote:
+  en: "REMOTE"
+  pl: "ZDALNE"
+titlebar.branch.switch:
+  en: "Switch to %{branch}"
+  pl: "Przełącz na %{branch}"
+titlebar.branch.new:
+  en: "New Branch…"
+  pl: "Nowa gałąź…"
+titlebar.branch.panel:
+  en: "Open Git Panel"
+  pl: "Otwórz panel Git"
+titlebar.run.add:
+  en: "Add Configuration"
+  pl: "Dodaj konfigurację"
+titlebar.run.here:
+  en: "local"
+  pl: "lokalnie"
+titlebar.run.no_target:
+  en: "no run target"
+  pl: "brak miejsca uruchomienia"
+titlebar.run.going:
+  en: "RUNNING"
+  pl: "DZIAŁA"
+titlebar.run.configurations:
+  en: "CONFIGURATIONS"
+  pl: "KONFIGURACJE"
+titlebar.run.detected:
+  en: "DETECTED"
+  pl: "WYKRYTE"
+titlebar.run.progress:
+  en: "%{done} of %{all}"
+  pl: "%{done} z %{all}"
+titlebar.run.tests_done:
+  en: "%{tests} tests"
+  pl: "%{tests} testów"
+titlebar.run.tests.one:
+  en: "%{n} test"
+  pl: "%{n} test"
+titlebar.run.tests.few:
+  en: "%{n} tests"
+  pl: "%{n} testy"
+titlebar.run.tests.many:
+  en: "%{n} tests"
+  pl: "%{n} testów"
+titlebar.run.failed.one:
+  en: "%{n} failed"
+  pl: "%{n} nieudany"
+titlebar.run.failed.few:
+  en: "%{n} failed"
+  pl: "%{n} nieudane"
+titlebar.run.failed.many:
+  en: "%{n} failed"
+  pl: "%{n} nieudanych"
+titlebar.run.fixing:
+  en: "fix %{attempt} of %{max}"
+  pl: "poprawka %{attempt} z %{max}"
+titlebar.run.fix_short:
+  en: "Fix"
+  pl: "Napraw"
+titlebar.run.fix_tries:
+  en: "up to %{max} attempts"
+  pl: "do %{max} prób"
+titlebar.run.others:
+  en: "other runs: %{count}"
+  pl: "inne uruchomienia: %{count}"
+titlebar.agent.name:
+  en: "Agent"
+  pl: "Agent"
+titlebar.agent.button:
+  en: "Agent Panel"
+  pl: "Panel agenta"
+titlebar.agent.consent:
+  en: "Consent"
+  pl: "Zgoda"
+titlebar.agent.open:
+  en: "Show or hide the agent"
+  pl: "Pokaż lub ukryj agenta"
+titlebar.agent.working:
+  en: "The agent is working"
+  pl: "Agent pracuje"
+titlebar.agent.waiting:
+  en: "The agent waits for your consent"
+  pl: "Agent czeka na Twoją zgodę"
+titlebar.agent.changed.one:
+  en: "The agent changed %{n} file to review"
+  pl: "Agent zmienił %{n} plik do przejrzenia"
+titlebar.agent.changed.few:
+  en: "The agent changed %{n} files to review"
+  pl: "Agent zmienił %{n} pliki do przejrzenia"
+titlebar.agent.changed.many:
+  en: "The agent changed %{n} files to review"
+  pl: "Agent zmienił %{n} plików do przejrzenia"
 titlebar.search:
   en: "Search Everywhere"
   pl: "Szukaj wszędzie"
@@ -30,23 +204,14 @@ titlebar.run.none:
   en: "No configuration"
   pl: "Brak konfiguracji"
 titlebar.run.fix:
-  en: "Run and Fix (Agent)"
-  pl: "Uruchom i napraw (agent)"
+  en: "Run and Fix with Agent"
+  pl: "Uruchom i napraw z agentem"
 titlebar.run.fix_tooltip:
   en: "On failure the agent fixes the code and Neruvik runs again, up to 3 attempts"
   pl: "Przy błędzie agent poprawia kod i Neruvik uruchamia ponownie, do 3 prób"
 titlebar.run.edit:
   en: "Edit Configurations…"
   pl: "Edytuj konfiguracje…"
-titlebar.run.config_tooltip:
-  en: "Run configuration"
-  pl: "Konfiguracja uruchomienia"
-statusbar.show_project:
-  en: "Show project"
-  pl: "Pokaż projekt"
-statusbar.open_git:
-  en: "Open Git"
-  pl: "Otwórz Git"
 statusbar.show_problems:
   en: "Show problems"
   pl: "Pokaż problemy"
@@ -185,6 +350,21 @@ sidebar.scratches.open_project:
 sidebar.palette.hint:
   en: "Search files or actions…"
   pl: "Szukaj pliku lub akcji…"
+sidebar.palette.files:
+  en: "FILES"
+  pl: "PLIKI"
+sidebar.palette.actions:
+  en: "ACTIONS"
+  pl: "AKCJE"
+sidebar.palette.keys.choose:
+  en: "↑↓ choose"
+  pl: "↑↓ wybór"
+sidebar.palette.keys.open:
+  en: "↵ open"
+  pl: "↵ otwórz"
+sidebar.palette.keys.recipes:
+  en: "/ agent recipes"
+  pl: "/ polecenia agenta"
 sidebar.palette.indexing:
   en: "Indexing files…"
   pl: "Indeksowanie plików…"
@@ -498,9 +678,6 @@ sidebar.plugins.http:
 sidebar.plugins.dockerfile:
   en: "Dockerfile editing"
   pl: "Edycja Dockerfile"
-titlebar.run.running:
-  en: "Running: %{names}"
-  pl: "Działa: %{names}"
 titlebar.run.output:
   en: "Output of %{name}"
   pl: "Wynik: %{name}"

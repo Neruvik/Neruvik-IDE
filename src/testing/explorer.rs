@@ -184,7 +184,8 @@ impl List {
             }
         };
         let left = || self.done + self.cases.iter().map(running).sum::<usize>();
-        let all = self.count.or_else(|| self.planned.then(left));
+        // A program that says it for one part after another knows less than the plan at first.
+        let all = self.count.max(self.planned.then(left));
         (self.done, all.map(|all| all.max(self.done)))
     }
 

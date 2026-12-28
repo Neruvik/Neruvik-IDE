@@ -3,6 +3,7 @@
 use super::{append_log, take_events};
 use crate::output_links::{Escapes, Links};
 use crate::workspace::{Job, JobResult};
+use std::time::{Duration, Instant};
 
 /// Where a program is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,9 @@ pub struct Console {
     links: Option<Links>,
     stopping: bool,
     result: Option<JobResult>,
+    began: Option<Instant>,
+    /// How long the last program ran.
+    took: Option<Duration>,
 }
 
 /// What one look at a program gave.
@@ -54,6 +58,13 @@ impl Console {
         self.job = Some(job);
         self.stopping = false;
         self.result = None;
+        self.began = Some(Instant::now());
+        self.took = None;
+    }
+
+    /// How long the last program ran, or runs until now.
+    pub(crate) fn time(&self) -> Option<Duration> {
+        self.took.or_else(|| Some(self.began?.elapsed()))
     }
 
     pub fn log(&self) -> &str {
@@ -117,6 +128,7 @@ impl Console {
     /// Hands over the program. Nobody waits here for its end any more.
     pub(super) fn leave(&mut self) -> Option<Job> {
         let job = self.job.take()?;
+        self.took = self.time();
         self.result = Some(JobResult::Stopped);
         Some(job)
     }
@@ -146,6 +158,7 @@ impl Console {
         if let Some(links) = &mut self.links {
             links.ended();
         }
+        self.took = self.time();
         let stopped = std::mem::take(&mut self.stopping);
         // It can have ended by itself a moment before.
         let ended = matches!(result, JobResult::Exited(_) | JobResult::Stopped);

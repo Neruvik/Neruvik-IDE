@@ -25,7 +25,7 @@ enum View {
 }
 
 /// A question the tab asks before it changes a branch.
-enum Dialog {
+pub(super) enum Dialog {
     Create {
         start: String,
         name: String,
@@ -105,6 +105,14 @@ impl State {
                 .or_else(|| self.list.iter().find(|b| b.current));
             self.selected = first.map(|b| (b.kind, b.name.clone()));
         }
+    }
+
+    pub(super) fn listing(&self) -> &[Branch] {
+        &self.list
+    }
+
+    pub(super) fn ask(&mut self, dialog: Dialog) {
+        self.dialog = Some(dialog);
     }
 
     fn current(&self) -> Option<&Branch> {

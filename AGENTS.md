@@ -15,6 +15,7 @@ Build new or changed interface from the shared components and the values of `src
 
 - [Buttons](docs/ui/buttons.md): with a text or an icon, and their icons
 - [Dialogs](docs/ui/dialogs.md): questions, forms and other modal windows
+- [Title bar and its menus](docs/ui/title-bar.md): the controls of the bar, menus with captions and rows, the search
 - [Values](docs/ui/values.md): text sizes, roundings, heights, colors and the keyboard focus
 
 When a case is missing, extend the component and its design instead of making a variant in a module, and update its page in the same change. A new component gets a page of its own and a line here.

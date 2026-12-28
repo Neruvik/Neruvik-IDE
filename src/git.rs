@@ -22,6 +22,8 @@ mod rewrite_ui;
 mod snapshot;
 pub mod stash;
 mod status;
+mod title;
+pub(crate) use title::Standing;
 
 pub use commands::{
     base_text, blame, branches, commit_meta, commits_since, diff, discard, file_patch, head,
@@ -249,6 +251,8 @@ pub struct Panel {
     queued: Option<Action>,
     /// The running job pushes, so its failure may be a rejected push.
     pushing: bool,
+    /// The title bar asked for what runs or waits.
+    from_title: bool,
     /// The push dialog, while it is open.
     push_dialog: Option<push::Dialog>,
     /// What hooks printed, shown until dismissed.
@@ -633,6 +637,7 @@ impl App {
             self.git.job = None;
             self.git.loaded = true;
             let (result, error, done, history, stashes, log, listed) = reply;
+            let asked = !std::mem::take(&mut self.git.refreshing);
             let pushed = std::mem::take(&mut self.git.pushing);
             let committed = matches!(done, Some(Done::Commit | Done::CommitPush));
             let error = self.route_remote_result(pushed, committed, error, log);
@@ -666,6 +671,9 @@ impl App {
                     }
                     self.git.error = Some(error);
                 }
+            }
+            if asked && std::mem::take(&mut self.git.from_title) && self.git.error.is_some() {
+                self.panels.show(super::Sidebar::Git);
             }
             self.git_done(done, ctx);
             // A move that failed leaves nothing to undo or to show again.

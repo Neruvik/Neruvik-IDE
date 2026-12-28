@@ -1,88 +1,331 @@
-use crate::chrome::paint_icon;
-use crate::execution::{Key, RunId};
-use crate::{
-    App, Context, Dock, FontId, Path, RichText, RunTarget, Stream, Stroke, Ui, bar, caption,
-    chrome, name, pal, runs, welcome,
-};
+//! The bar at the top of the window: where the person is, the search, and what goes on.
+//!
+//! Its parts keep their places when a state changes: the run control grows to the left, the agent
+//! has one width, and the search depends on the width of the window alone.
+
+mod branch;
+mod project;
+mod run;
+
+use super::menu_icons::MenuIcon;
+use super::menu_list;
+use super::parts::{self, Part, Strip};
+use crate::execution::RunId;
+use crate::git::branches::Kind;
+use crate::theme::{control, radius, text};
+use crate::{App, Context, Dock, Path, PathBuf, RunTarget, Stream, Stroke, Ui, chrome, pal};
+use egui::{CornerRadius, Frame, Rect, Response, Role, Sense, WidgetInfo, pos2, vec2};
+
+/// The height of the controls in the bar.
+const HEIGHT: f32 = control::TOOLBAR;
+/// Between the last control and the edge of the window.
+const EDGE: f32 = 10.0;
+/// The least room between the search and what is beside it.
+const APART: f32 = 12.0;
+/// The room for the run control that the search leaves in every state of it.
+const RUN_ROOM: f32 = 200.0;
+/// The widths of the search: with its whole text, with a short one, and only the icon.
+const SEARCH: [f32; 3] = [340.0, 220.0, 34.0];
+/// The width of the agent button with its name. Longer words in another language widen it.
+const AGENT: f32 = 80.0;
+/// Below this room for its controls the bar shows the agent without its name.
+const NARROW: f32 = 1100.0;
+
+/// What was asked for in the bar.
+enum Action {
+    PickProject,
+    OpenProject(PathBuf),
+    CloseProject,
+    Shelves,
+    Push,
+    Pull,
+    ShowChanges,
+    ShowGit,
+    Checkout(String, Kind),
+    NewBranch,
+    Search,
+    Run(RunTarget),
+    RunChosen,
+    RunAndFix,
+    /// Ends the runs of the chosen configuration.
+    Stop,
+    StopRun(RunId),
+    /// Lets the agent repair what a run shows.
+    Fix(RunId),
+    StopFixing,
+    /// Shows the output of a run.
+    ShowRun(RunId),
+    Select(usize),
+    EditRuns,
+    /// The list of configurations was opened.
+    Detect,
+    Agent,
+}
+
+/// What the agent button shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AgentState {
+    Idle,
+    Working,
+    /// It asks for a permission.
+    Waiting,
+    /// It changed this many files, which wait for a review.
+    Changed(usize),
+}
+
+/// The place of a control in the bar.
+fn control_at(left: f32, width: f32, bar: Rect) -> Rect {
+    let top = bar.center().y - HEIGHT / 2.0;
+    Rect::from_min_size(pos2(left, top), vec2(width, HEIGHT))
+}
+
+/// A control of the bar. It takes drags too, so that they do not move the window.
+fn press(ui: &Ui, rect: Rect, id: &str, name: &str) -> Response {
+    let response = ui.interact(rect, ui.scope_id().with(id), Sense::click_and_drag());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
+    response
+}
+
+/// The background of a control that has none of its own.
+fn quiet(ui: &Ui, response: &Response, open: bool) {
+    let fill = if open || response.is_pointer_button_down_on() {
+        pal().active
+    } else if response.hovered() {
+        pal().hover
+    } else {
+        return;
+    };
+    ui.painter()
+        .rect_filled(response.rect, radius::CONTROL, fill);
+}
+
+/// Where the search is and how wide, between the controls at the left and the room that the
+/// others may need.
+fn search_place(bar: Rect, left: f32, right: f32) -> Rect {
+    let center = bar.center().x;
+    let room = 2.0 * (center - left - APART).min(right - RUN_ROOM - APART - center);
+    let width = SEARCH.into_iter().find(|width| *width <= room);
+    let width = width.unwrap_or(SEARCH[2]);
+    let start = (center - width / 2.0).max(left + APART);
+    control_at(start.round(), width, bar)
+}
 
 impl App {
     pub(crate) fn titlebar(&mut self, root: &mut Ui) {
         let ctx = &root.ctx().clone();
-        egui::Panel::top("title")
+        let muted = ctx.input(|input| input.viewport().focused == Some(false));
+        let fill = if muted { pal().side } else { pal().chrome };
+        let action = egui::Panel::top("title")
             .exact_size(chrome::TITLE_BAR_HEIGHT)
-            .frame(bar(pal().chrome))
+            .frame(Frame::new().fill(fill))
             .show(root, |ui| {
-                ui.spacing_mut().interact_size.y = chrome::TITLE_BUTTON;
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.add_space(6.0);
-                    chrome::window_buttons(ui, ctx);
-                    if let Some(logo) = &self.logo {
-                        ui.image((logo.id(), egui::vec2(23.0, 23.0)));
-                    }
-                    ui.label(RichText::new("Neruvik").strong().size(17.0));
-                    ui.label(RichText::new("IDE").size(11.0).color(pal().muted));
-                    ui.separator();
-                    self.project_menu(ui, ctx);
-                    let screen = ctx.content_rect();
-                    let actions_width = if self.workspace.is_some() {
-                        302.0 + self.run_controls_width()
-                    } else {
-                        35.0
-                    };
-                    let window_controls = if chrome::custom_frame() { 150.0 } else { 0.0 };
-                    let search_end = screen.right() - actions_width - window_controls;
-                    let left = ui.cursor().left();
-                    let width = (screen.width() * 0.30)
-                        .clamp(170.0, 358.0)
-                        .min((search_end - left - 12.0).max(34.0));
-                    let start = (screen.center().x - width / 2.0).min(search_end - width - 12.0);
-                    drag_area(ui, ctx, start - left);
-                    if search_box(ui, self.icon_atlas.as_ref(), width) {
-                        self.palette.open = true;
-                        self.palette.focus = true;
-                    }
-                    let mut action = None;
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        action = self.title_actions(ui, ctx);
-                        // The space left between the search box and the run picker moves the
-                        // window too.
-                        drag_area(ui, ctx, ui.available_width() - 4.0);
-                    });
-                    if let Some(action) = action {
-                        self.top_action(action, ctx);
-                    }
-                });
-            });
+                let bar = ui.max_rect();
+                // Below the controls, which come later.
+                drag_area(ui, ctx, bar);
+                self.bar_controls(ui, ctx, bar, muted)
+            })
+            .inner;
+        if let Some(action) = action {
+            self.title_action(action, ctx);
+        }
+        if self.execution.runs.going().next().is_some() {
+            // The time goes on.
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
     }
 
-    fn project_menu(&mut self, ui: &mut Ui, ctx: &Context) {
-        let title = self.workspace.as_ref().map_or_else(
-            || t!("titlebar.project.default").into_owned(),
-            |w| name(w.root()),
-        );
-        ui.menu_button(title, |ui| {
-            if ui.button(t!("titlebar.project.open_folder")).clicked() {
-                ui.close();
-                self.pick_project(ctx);
+    fn bar_controls(&self, ui: &mut Ui, ctx: &Context, bar: Rect, muted: bool) -> Option<Action> {
+        let left = self.window_start(ui, ctx, bar);
+        let (left, project) = self.project_button(ui, left, bar, muted);
+        let (left, branch) = self.branch_button(ui, left, bar, muted);
+        let right = bar.right()
+            - if chrome::custom_frame() {
+                chrome::CONTROLS_WIDTH
+            } else {
+                EDGE
+            };
+        let full = agent_width(ui);
+        let place = search_place(bar, left, right - full - control::GAP);
+        let search = search_box(ui, place).then_some(Action::Search);
+
+        let state = self.agent_state();
+        let narrow = right - bar.left() < NARROW;
+        let width = match state {
+            AgentState::Waiting => full,
+            _ if narrow => HEIGHT,
+            _ => full,
+        };
+        let agent = control_at(right - width, width, bar);
+        let end = agent.left() - control::GAP;
+        let run = self.run_control(ui, (place.right() + APART, end), bar, muted);
+        let agent = self
+            .agent_button(ui, agent, state, narrow, muted)
+            .then_some(Action::Agent);
+        window_end(ui, ctx, bar);
+        project.or(branch).or(search).or(run).or(agent)
+    }
+
+    /// The buttons of the window on macOS, elsewhere the logo. Returns where the rest begins.
+    fn window_start(&self, ui: &mut Ui, ctx: &Context, bar: Rect) -> f32 {
+        if cfg!(target_os = "macos") {
+            let place = Rect::from_min_max(pos2(bar.left() + 15.0, bar.top()), bar.max);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    chrome::window_buttons(ui, ctx);
+                });
+            });
+            return bar.left() + 84.0;
+        }
+        if let Some(logo) = &self.logo {
+            let center = pos2(bar.left() + 24.0, bar.center().y);
+            let place = Rect::from_center_size(center, vec2(20.0, 20.0));
+            egui::Image::new((logo.id(), place.size())).paint_at(ui, place);
+        }
+        bar.left() + 46.0
+    }
+
+    fn run_control(
+        &self,
+        ui: &mut Ui,
+        (from, to): (f32, f32),
+        bar: Rect,
+        muted: bool,
+    ) -> Option<Action> {
+        let chosen = self.chosen_run();
+        let nothing = self
+            .workspace
+            .as_ref()
+            .is_none_or(|workspace| workspace.runs.is_empty());
+        let script = self.active.and_then(|index| self.tabs.get(index));
+        let script = script.is_some_and(|tab| crate::runs::script(&tab.relative).is_some());
+        if nothing && !script && chosen.others == 0 {
+            return add_configuration(ui, to, bar, to - from).then_some(Action::EditRuns);
+        }
+        let control = run::Control::new(ui, &chosen, muted, to - from);
+        let width = control.width();
+        let rect = control_at(to - width, width, bar);
+        control.show(ui, rect, bar, |ui| self.run_menu(ui))
+    }
+
+    fn agent_state(&self) -> AgentState {
+        let asks = |turn: &crate::AgentTurn| !turn.asks.is_empty();
+        let changed = self.work.as_ref().map_or(0, |work| work.changes.len());
+        if self.permission.is_some()
+            || self.agent_turns.last().is_some_and(asks)
+            || self.tasks.tasks.iter().any(|task| task.ask.is_some())
+        {
+            AgentState::Waiting
+        } else if self.agent_job.is_some() {
+            AgentState::Working
+        } else if changed > 0 {
+            AgentState::Changed(changed)
+        } else {
+            AgentState::Idle
+        }
+    }
+
+    /// The agent button; true when pressed.
+    fn agent_button(
+        &self,
+        ui: &Ui,
+        rect: Rect,
+        state: AgentState,
+        narrow: bool,
+        muted: bool,
+    ) -> bool {
+        let p = pal();
+        let response = press(ui, rect, "title-agent", &t!("titlebar.agent.button"));
+        let says = match state {
+            AgentState::Idle => t!("titlebar.agent.open").into_owned(),
+            AgentState::Working => t!("titlebar.agent.working").into_owned(),
+            AgentState::Waiting => t!("titlebar.agent.waiting").into_owned(),
+            AgentState::Changed(count) => crate::i18n::plural("titlebar.agent.changed", count),
+        };
+        parts::describe(ui, &response, &says);
+        if state == AgentState::Waiting {
+            let fill = p.chrome.lerp_to_gamma(p.amber, 0.14);
+            ui.painter().rect_filled(rect, radius::CONTROL, fill);
+        }
+        let shown = self.panels.shows(crate::tool_windows::Panel::Agent);
+        quiet(ui, &response, shown);
+        let mut parts = vec![match state {
+            AgentState::Idle => Part::Icon(MenuIcon::Agent, if muted { p.muted } else { p.accent }),
+            AgentState::Working => Part::Ring(None, p.accent),
+            AgentState::Waiting => Part::Dot(p.amber, 8.0),
+            AgentState::Changed(count) => Part::badge(ui, &count.to_string(), p.accent, p.base),
+        }];
+        let ink = match (shown, muted) {
+            (true, _) => p.active_ink,
+            (false, true) => p.muted,
+            (false, false) => p.ink,
+        };
+        if state == AgentState::Waiting {
+            let format = text::weighted(text::BODY, text::SEMIBOLD, p.ink);
+            let label = t!("titlebar.agent.consent");
+            parts.push(Part::Text(parts::text(ui, &label, format, f32::INFINITY)));
+        } else if !narrow {
+            let label = t!("titlebar.agent.name");
+            parts.push(Part::Text(parts::name(ui, &label, ink, f32::INFINITY)));
+        }
+        let strip = Strip { parts, gap: 6.0 };
+        let left = rect.center().x - strip.width() / 2.0;
+        strip.paint(ui, left, rect.center().y);
+        parts::inner_ring(ui, &response, radius::CONTROL);
+        response.on_hover_text(says).clicked()
+    }
+
+    fn title_action(&mut self, action: Action, ctx: &Context) {
+        match action {
+            Action::PickProject => self.pick_project(ctx),
+            Action::OpenProject(path) => self.open_project(&path, ctx),
+            Action::CloseProject => self.close_project(),
+            Action::Shelves => self.open_shelves(),
+            Action::Push => self.push_from_title(),
+            Action::Pull => self.pull_from_title(ctx),
+            Action::ShowChanges => self.show_git_changes(),
+            Action::ShowGit => {
+                self.panels.show(crate::Sidebar::Git);
+                self.git.wanted = true;
             }
-            if ui.button(t!("titlebar.project.close")).clicked() {
-                ui.close();
-                self.close_project();
+            Action::Checkout(name, kind) => self.checkout_from_title(name, kind, ctx),
+            Action::NewBranch => self.new_branch_from_title(),
+            Action::Search => {
+                self.palette.open = true;
+                self.palette.focus = true;
             }
-            if !self.recent.is_empty() {
-                ui.separator();
-                caption(ui, &t!("titlebar.project.recent"));
+            Action::Agent => {
+                self.panels.toggle(crate::tool_windows::Panel::Agent);
             }
-            for path in self.recent.clone() {
-                if recent_project(ui, &path).clicked() {
-                    ui.close();
-                    self.open_project(&path, ctx);
+            action => self.run_action(&action, ctx),
+        }
+    }
+
+    fn run_action(&mut self, action: &Action, ctx: &Context) {
+        match *action {
+            Action::Run(target) => self.launch_config(target, ctx),
+            Action::RunChosen => self.run_task(ctx),
+            Action::RunAndFix => self.fix_current_run(ctx),
+            Action::Stop => {
+                for id in self.chosen_runs() {
+                    self.execution.runs.stop_for_good(id);
                 }
             }
-            ui.separator();
-            ui.hyperlink_to(t!("titlebar.project.community"), welcome::COMMUNITY_URL);
-        });
+            Action::StopRun(id) => self.execution.runs.stop_for_good(id),
+            Action::Fix(id) => self.fix_run(id, ctx),
+            Action::StopFixing => self.stop_fixing(),
+            Action::ShowRun(id) => {
+                self.execution.runs.show(id);
+                self.panels.show(Dock::Process(Stream::Output));
+            }
+            Action::Select(index) => self.choose_run(index),
+            Action::EditRuns => self.open_run_editor(),
+            Action::Detect => {
+                self.detect_soon();
+                ctx.request_repaint();
+            }
+            _ => {}
+        }
     }
 
     /// The runs of the chosen configuration.
@@ -92,101 +335,60 @@ impl App {
         };
         let config = workspace.runs.get(self.task);
         config.map_or_default(|config| {
-            let key = Key::Config(runs::Chosen::of(config));
+            let key = crate::execution::Key::Config(crate::runs::Chosen::of(config));
             self.execution.runs.going_of(&key, &workspace.runs)
         })
     }
-
-    /// The room for what is shown only while something runs.
-    fn run_controls_width(&self) -> f32 {
-        let chosen = self.chosen_runs().len();
-        let stop = if chosen > 0 { 32.0 } else { 0.0 };
-        let others = self.execution.runs.going().count() > chosen;
-        stop + if others { COUNTER + 4.0 } else { 0.0 }
-    }
-
-    /// Window controls and, with a project, shelves and run controls.
-    fn title_actions(&self, ui: &mut Ui, ctx: &Context) -> Option<TopAction> {
-        let mut action = None;
-        chrome::windows_controls(ui, ctx);
-        let workspace = self.workspace.as_ref()?;
-        if chrome::shelf_button(ui, &t!("titlebar.shelves.tooltip")).clicked() {
-            action = Some(TopAction::Shelves);
-        }
-        if chrome::settings_button(ui, &t!("titlebar.run.edit_tooltip")).clicked() {
-            action = Some(TopAction::EditRuns);
-        }
-        let chosen = self.chosen_runs();
-        if chrome::run_button(
-            ui,
-            &t!("titlebar.run.tooltip"),
-            workspace.runs.get(self.task).is_some(),
-        )
-        .clicked()
-        {
-            action = Some(TopAction::Run(RunTarget::Configured(self.task)));
-        }
-        // Left of the other one, which so stays in its place when this one goes: a second click
-        // on it starts nothing.
-        if !chosen.is_empty() && chrome::stop_button(ui, &t!("common.stop")).clicked() {
-            action = Some(TopAction::Stop);
-        }
-        if let Some(picked) = run_picker(ui, self) {
-            action = Some(picked);
-        }
-        if self.execution.runs.going().count() > chosen.len()
-            && let Some(id) = running_menu(ui, self)
-        {
-            action = Some(TopAction::ShowRun(id));
-        }
-        action
-    }
-
-    fn top_action(&mut self, action: TopAction, ctx: &Context) {
-        match action {
-            TopAction::Run(target) => self.launch_config(target, ctx),
-            TopAction::Stop => {
-                for id in self.chosen_runs() {
-                    self.execution.runs.stop_for_good(id);
-                }
-            }
-            TopAction::ShowRun(id) => {
-                self.execution.runs.show(id);
-                self.panels.show(Dock::Process(Stream::Output));
-            }
-            TopAction::Select(index) => self.choose_run(index),
-            TopAction::EditRuns => self.open_run_editor(),
-            TopAction::Detect => {
-                self.detect_soon();
-                ctx.request_repaint();
-            }
-            TopAction::Shelves => self.open_shelves(),
-            TopAction::RunAndFix => self.fix_current_run(ctx),
-        }
-    }
 }
 
-/// Characters of a recent project's location that fit in the menu.
-const LOCATION_LENGTH: usize = 44;
+/// The room for the widest word of the agent button.
+fn agent_width(ui: &Ui) -> f32 {
+    let format = text::weighted(text::BODY, text::SEMIBOLD, pal().ink);
+    let widest = [t!("titlebar.agent.name"), t!("titlebar.agent.consent")]
+        .into_iter()
+        .map(|label| {
+            let label = parts::text(ui, &label, format.clone(), f32::INFINITY);
+            label.size().x
+        })
+        .fold(0.0, f32::max);
+    AGENT.max(widest + control::ICON + 6.0 + 16.0)
+}
 
-/// A recent project in the menu: its name and, below it, the folder it is in.
-fn recent_project(ui: &mut Ui, path: &Path) -> egui::Response {
-    let mut text = egui::text::LayoutJob::default();
-    let mut line = |line: &str, size, color| {
-        text.append(
-            line,
-            0.0,
-            egui::TextFormat::simple(FontId::proportional(size), color),
-        );
+/// The buttons of the window where the system does not draw them.
+fn window_end(ui: &mut Ui, ctx: &Context, bar: Rect) {
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    let place = bar.shrink(chrome::TITLE_BAR_MARGIN);
+    let builder = egui::UiBuilder::new().max_rect(place).layout(layout);
+    ui.scope_builder(builder, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        chrome::windows_controls(ui, ctx);
+    });
+}
+
+/// What stands in the place of the run control while there is nothing to run; true when pressed.
+fn add_configuration(ui: &Ui, right: f32, bar: Rect, room: f32) -> bool {
+    let p = pal();
+    let label = t!("titlebar.run.add");
+    let strip = Strip {
+        parts: vec![
+            Part::Icon(MenuIcon::Plus, p.muted),
+            Part::Text(parts::name(ui, &label, p.muted, room - 42.0)),
+        ],
+        gap: 6.0,
     };
-    line(&name(path), 13.5, pal().ink);
-    if let Some(folder) = path.parent() {
-        let home = std::env::home_dir();
-        let location = short_location(folder, home.as_deref(), LOCATION_LENGTH);
-        line(&format!("\n{location}"), 11.5, pal().muted);
-    }
-    ui.add(egui::Button::new(text).min_size(egui::vec2(0.0, 42.0)))
-        .on_hover_text(welcome::display_path(path))
+    let width = 8.0 + strip.width() + 12.0;
+    let rect = control_at(right - width, width, bar);
+    let response = press(ui, rect, "run-add", &label);
+    quiet(ui, &response, false);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(radius::CONTROL),
+        Stroke::new(1.0_f32, p.line),
+        egui::StrokeKind::Inside,
+    );
+    strip.paint(ui, rect.left() + 8.0, rect.center().y);
+    parts::inner_ring(ui, &response, radius::CONTROL);
+    response.clicked()
 }
 
 /// A folder in at most `limit` characters: `~` stands for the home folder, and a long path
@@ -194,8 +396,8 @@ fn recent_project(ui: &mut Ui, path: &Path) -> egui::Response {
 fn short_location(folder: &Path, home: Option<&Path>, limit: usize) -> String {
     let location = match home.and_then(|home| folder.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => welcome::display_path(&Path::new("~").join(rest)),
-        None => welcome::display_path(folder),
+        Some(rest) => crate::welcome::display_path(&Path::new("~").join(rest)),
+        None => crate::welcome::display_path(folder),
     };
     let length = location.chars().count();
     if length <= limit {
@@ -207,27 +409,9 @@ fn short_location(folder: &Path, home: Option<&Path>, limit: usize) -> String {
     format!("…{}", &end[start..])
 }
 
-#[derive(Clone, Copy)]
-enum TopAction {
-    Shelves,
-    Run(RunTarget),
-    RunAndFix,
-    /// Ends the runs of the chosen configuration.
-    Stop,
-    /// Shows the output of a run.
-    ShowRun(RunId),
-    Select(usize),
-    EditRuns,
-    /// The list of configurations was opened.
-    Detect,
-}
-
-/// Empty title bar space that moves the window, and maximizes it on a double click.
-fn drag_area(ui: &mut Ui, ctx: &Context, width: f32) {
-    if width <= 0.0 {
-        return;
-    }
-    let (_, drag) = ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click_and_drag());
+/// Moves the window, and maximizes it on a double click.
+fn drag_area(ui: &Ui, ctx: &Context, rect: Rect) {
+    let drag = ui.interact(rect, ui.scope_id().with("drag"), Sense::click_and_drag());
     if drag.drag_started() {
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
@@ -237,187 +421,40 @@ fn drag_area(ui: &mut Ui, ctx: &Context, width: f32) {
     }
 }
 
-/// The "search everywhere" field that opens the palette; true when clicked.
-fn search_box(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, width: f32) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("titlebar.search")));
+/// The field that opens the search in its place; true when clicked.
+fn search_box(ui: &Ui, rect: Rect) -> bool {
+    let p = pal();
+    let response = press(ui, rect, "title-search", &t!("titlebar.search"));
     let hovered = response.hovered();
-    let border = if response.has_focus() {
-        pal().accent
-    } else if hovered {
-        pal().accent_line
-    } else {
-        pal().line
-    };
     ui.painter().rect(
         rect,
-        12,
-        if hovered { pal().side } else { pal().base },
-        Stroke::new(1.0_f32, border),
+        radius::CONTROL,
+        if hovered { p.side } else { p.base },
+        Stroke::new(1.0_f32, if hovered { p.accent_line } else { p.line }),
         egui::StrokeKind::Inside,
     );
-    paint_icon(
-        ui,
-        atlas,
-        1,
-        egui::pos2(rect.left() + 19.0, rect.center().y),
-        14.0,
-        pal().muted,
-    );
-    if width >= 176.0 {
-        ui.painter().text(
-            egui::pos2(rect.left() + 36.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            t!("titlebar.search"),
-            FontId::proportional(13.0),
-            pal().muted,
-        );
-        ui.painter().text(
-            egui::pos2(rect.right() - 12.0, rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            if cfg!(target_os = "macos") {
-                "⌘ K"
-            } else {
-                "Ctrl K"
-            },
-            FontId::proportional(11.0),
-            pal().muted,
-        );
-    }
-    response.on_hover_text(t!("titlebar.search")).clicked()
-}
-
-/// The width of the button that says how many runs go.
-const COUNTER: f32 = 42.0;
-
-/// How many runs go, with a menu that leads to the output of each. It is there while other
-/// configurations than the chosen one run.
-fn running_menu(ui: &mut Ui, app: &App) -> Option<RunId> {
-    let going: Vec<_> = app.execution.runs.going().collect();
-    let names: Vec<_> = going.iter().map(|tab| tab.title()).collect();
-    let label = t!("titlebar.run.running", names = names.join(", "));
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(COUNTER, 28.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
-    let border = if response.has_focus() {
-        pal().accent
+    let y = rect.center().y;
+    let icon = Part::Icon(MenuIcon::Search, p.muted);
+    let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K);
+    let shortcut = menu_list::keys(ui, shortcut);
+    if rect.width() > SEARCH[2] {
+        icon.paint(ui, rect.left() + 10.0, y);
+        let hint = if rect.width() >= SEARCH[0] {
+            t!("sidebar.palette.hint")
+        } else {
+            t!("titlebar.search.short")
+        };
+        let key = menu_list::key_width(ui, &shortcut);
+        let format = egui::TextFormat::simple(egui::FontId::proportional(text::BODY), p.muted);
+        let hint = parts::text(ui, &hint, format, rect.width() - 34.0 - key - 13.0);
+        parts::paint_text(ui, &hint, rect.left() + 34.0, y);
+        menu_list::paint_key(ui, &shortcut, rect.right() - 5.0, y);
     } else {
-        pal().line
-    };
-    let fill = if response.hovered() {
-        pal().hover
-    } else {
-        pal().side
-    };
-    let stroke = Stroke::new(1.0_f32, border);
-    let inside = egui::StrokeKind::Inside;
-    ui.painter().rect(rect, 9, fill, stroke, inside);
-    let left = rect.left_center() + egui::vec2(14.0, 0.0);
-    chrome::paint_play(ui, left, 0.8, pal().green);
-    ui.painter().text(
-        left + egui::vec2(9.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        going.len(),
-        FontId::proportional(12.5),
-        pal().ink,
-    );
-    let mut picked = None;
-    egui::Popup::menu(&response).show(|ui| {
-        for (tab, name) in going.iter().zip(names) {
-            let label = t!("titlebar.run.output", name = name);
-            if ui.button(label).clicked() {
-                picked = Some(tab.id);
-            }
-        }
-    });
-    response.on_hover_text(&*label);
-    picked
-}
-
-fn run_picker(ui: &mut Ui, app: &App) -> Option<TopAction> {
-    let workspace = app.workspace.as_ref()?;
-    let task = app.task;
-    let mut action = None;
-    let none = t!("titlebar.run.none");
-    let selected = workspace
-        .runs
-        .get(task)
-        .map_or(&*none, |config| config.name.as_str());
-    let going: Vec<_> = app
-        .execution
-        .runs
-        .going()
-        .map(|tab| &tab.what.key)
-        .collect();
-    let going: Vec<_> = going
-        .into_iter()
-        .filter_map(|key| match key {
-            Key::Config(chosen) => chosen.position(&workspace.runs),
-            _ => None,
-        })
-        .collect();
-    let dot = going.contains(&task).then(|| pal().green);
-    let picker = chrome::picker(ui, "run-configuration", 160.0, selected, dot, |ui| {
-        if let Some(tab) = app.active.and_then(|i| app.tabs.get(i))
-            && let Some(config) = runs::script(&tab.relative)
-        {
-            let saved = !tab.dirty() && !tab.saving();
-            let label = t!("titlebar.run.file", file = config.name);
-            let mut response = ui.add_enabled(saved, egui::Button::new(label));
-            if !saved {
-                response = response.on_disabled_hover_text(t!("titlebar.run.save_first"));
-            }
-            if response.clicked() {
-                action = Some(TopAction::Run(RunTarget::ActiveFile));
-            }
-            ui.separator();
-        }
-        let own = workspace.settings.run_configurations.len();
-        for (index, config) in workspace.runs.iter().enumerate() {
-            // What the person saved, then what the project has.
-            if index == own && own > 0 {
-                ui.separator();
-            }
-            ui.horizontal(|ui| {
-                let label = t!("titlebar.run.once", name = config.name);
-                if chrome::run_button(ui, &label, true).clicked() {
-                    action = Some(TopAction::Run(RunTarget::Configured(index)));
-                }
-                if ui
-                    .selectable_label(task == index, &config.name)
-                    .on_hover_text(format!("{} {}", config.program, config.args))
-                    .clicked()
-                {
-                    action = Some(TopAction::Select(index));
-                }
-                if going.contains(&index) {
-                    let state = RichText::new(t!("dock.run.running")).size(11.0);
-                    ui.label(state.color(pal().green));
-                }
-            });
-        }
-        if !workspace.runs.is_empty() {
-            ui.separator();
-            if ui
-                .selectable_label(false, t!("titlebar.run.fix"))
-                .on_hover_text(t!("titlebar.run.fix_tooltip"))
-                .clicked()
-            {
-                action = Some(TopAction::RunAndFix);
-            }
-        }
-        if ui
-            .selectable_label(false, t!("titlebar.run.edit"))
-            .clicked()
-        {
-            action = Some(TopAction::EditRuns);
-        }
-    })
-    .on_hover_text(t!("titlebar.run.config_tooltip"));
-    if picker.clicked() {
-        action = action.or(Some(TopAction::Detect));
+        icon.paint(ui, rect.center().x - control::ICON / 2.0, y);
     }
-    action
+    parts::inner_ring(ui, &response, radius::CONTROL);
+    let hint = format!("{} ({shortcut})", t!("titlebar.search"));
+    response.on_hover_text(hint).clicked()
 }
 
 #[cfg(test)]
@@ -450,9 +487,22 @@ mod tests {
         app.open_project(project.path(), &ctx);
         app.open_tab(path);
         app.tabs[0].text.push(' ');
-        app.top_action(TopAction::Run(RunTarget::ActiveFile), &ctx);
+        app.title_action(Action::Run(RunTarget::ActiveFile), &ctx);
         assert!(app.execution.runs.tabs().is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn the_search_depends_on_the_window_and_not_on_what_runs() {
+        let bar = |width| Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 44.0));
+        // At 1280 it is whole and in the middle, and the smallest window has only the icon.
+        let place = search_place(bar(1280.0), 300.0, 1050.0);
+        assert!((place.width() - SEARCH[0]).abs() < 0.1);
+        assert!((place.center().x - 640.0).abs() < 1.0);
+        let place = search_place(bar(900.0), 300.0, 670.0);
+        assert!((place.width() - SEARCH[2]).abs() < 0.1);
+        // Long names at the left push it away in place of being covered.
+        assert!(search_place(bar(900.0), 460.0, 670.0).left() >= 460.0);
     }
 
     #[test]
@@ -463,6 +513,13 @@ mod tests {
         app.recent_path = None;
         app.open_project(project.path(), &ctx);
         app.environment = "Staging".into();
+        if let Some(workspace) = &mut app.workspace {
+            workspace.runs = vec![crate::RunConfig {
+                name: "Suite".into(),
+                program: "true".into(),
+                ..Default::default()
+            }];
+        }
         let mut frame = |events| {
             ctx.run_ui_quiet(
                 egui::RawInput {
@@ -486,7 +543,7 @@ mod tests {
             label(&idle, &t!("titlebar.run.edit")).is_none(),
             "the picker starts closed"
         );
-        let pos = label(&idle, &t!("titlebar.run.none")).expect("run picker");
+        let pos = label(&idle, "Suite").expect("run picker");
         for pressed in [true, false] {
             let _ = frame(vec![
                 egui::Event::PointerMoved(pos),

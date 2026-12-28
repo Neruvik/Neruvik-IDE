@@ -259,7 +259,7 @@ impl App {
     }
 
     /// Ends the loop: its run, or the agent when that one works.
-    fn stop_fixing(&mut self) {
+    pub(crate) fn stop_fixing(&mut self) {
         let Some(fix) = self.fix.take() else {
             return;
         };
