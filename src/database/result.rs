@@ -35,6 +35,8 @@ pub struct Output {
     pub rest: Rest,
     /// The source and the first line of the query, set with the first page.
     pub summary: String,
+    /// A script can still change its schema when the remaining rows are read.
+    pub(super) changes_schema: bool,
     elapsed: Duration,
     /// The outcome of the last action on the result, and whether it failed.
     note: Option<(String, bool)>,
@@ -48,6 +50,7 @@ impl Output {
             table,
             rest,
             summary: String::new(),
+            changes_schema: false,
             elapsed,
             note: None,
         }

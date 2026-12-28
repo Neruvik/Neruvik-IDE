@@ -1,0 +1,39 @@
+{
+  "name": "Complete SQL against the selected SQLite in-memory source",
+  "feature": "data.database",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"databases\":{\"Local\":[{\"name\":\"Memory database\",\"kind\":\"sqlite\",\"path\":\":memory:\"},{\"name\":\"Other memory database\",\"kind\":\"sqlite\",\"path\":\":memory:\"}]}}",
+    "setup.sql": "CREATE TEMP TABLE notes AS SELECT 'stored in memory' AS note_text;",
+    "query.sql": "SELECT n.note_ FROM notes n;",
+    "other-setup.sql": "CREATE TEMP TABLE notes AS SELECT 'from the other source' AS note_other;",
+    "other-query.sql": "SELECT n.note_ FROM notes n;"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"open": "setup.sql"},
+    {"caret": [1, 1]},
+    {"keys": "Mod+Enter"},
+    {"expect": {"visible": "Query executed."}},
+    {"open": "query.sql"},
+    {"caret": [1, 15]},
+    {"keys": "Ctrl+Space"},
+    {"expect": {"visible": "note_text"}},
+    {"keys": "Enter"},
+    {"expect": {"line": [1, "SELECT n.\"note_text\" FROM notes n;"]}},
+    {"keys": "Mod+Enter"},
+    {"expect": {"visible": "stored in memory"}},
+    {"click": "Memory database"},
+    {"click": "Other memory database"},
+    {"open": "other-setup.sql"},
+    {"caret": [1, 1]},
+    {"keys": "Mod+Enter"},
+    {"expect": {"visible": "Query executed."}},
+    {"open": "other-query.sql"},
+    {"caret": [1, 15]},
+    {"keys": "Ctrl+Space"},
+    {"expect": {"visible": "note_other", "hidden": "note_text"}},
+    {"keys": "Enter"},
+    {"expect": {"line": [1, "SELECT n.\"note_other\" FROM notes n;"]}}
+  ]
+}

@@ -739,6 +739,7 @@ impl App {
     }
 
     fn clear_completions(&mut self) {
+        self.dismiss_sql_completion();
         if let Some(view) = self.editor_view_mut() {
             view.completion.items.clear();
             view.completion.documented = None;
@@ -756,6 +757,7 @@ impl App {
         self.poll_http(ctx);
         self.refresh_problems();
         self.poll_database();
+        self.poll_sql_catalog(ctx);
         self.poll_frameworks(ctx);
         self.poll_detection(ctx);
         self.poll_runtimes(ctx);
@@ -855,6 +857,14 @@ impl App {
         }
         // The rest of the list goes with it, below.
         let item = tab.view.completion.items.swap_remove(index);
+        if tab
+            .relative
+            .extension()
+            .is_some_and(|extension| extension == "sql")
+        {
+            tab.undo
+                .checkpoint(&undo::Snapshot::new(&tab.text, tab.view.carets.list()));
+        }
         let selection = item.apply(tab);
         tab.changes += 1;
         tab.queue_jump(selection);

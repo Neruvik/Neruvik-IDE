@@ -81,7 +81,7 @@ Coverage values:
 | `agent.permission` | Allow or deny what the agent wants to run | `permission.rs`, `guard.rs` | `agent/allow-command`, `agent/deny-command` | partial |
 | `agent.tasks` | Parallel tasks in worktrees | `tasks.rs`, `worktree.rs`, `ui/tasks_panel.rs` | | manual (agent CLI) |
 | `agent.recipes` | Prompt recipes | `recipes.rs` | | none |
-| `data.database` | Database queries | `database.rs`, `database/` | `data/database-plugin`, `data/plugins-bundled-databases` | partial (SQLite plugin) |
+| `data.database` | Database queries and SQL completion for the selected source | `database.rs`, `database/` | `data/database-plugin`, `data/database-sql-completion`, `data/database-sql-completion-memory`, `data/plugins-bundled-databases` | partial (SQLite plugin) |
 | `data.http` | HTTP client for `.http` files: environments, `.env` files, captures | `http/` | `data/send-http-request`, `data/http-problems`, `editing/http-capture-directive` | partial |
 | `data.http-panel` | The HTTP panel: buttons for the history, a new file and the Postman import, and rows that use the width of the panel | `http/side_panel.rs` | `data/http-panel` | partial: the widths run in unit tests |
 | `data.http-run` | Run all requests of a file, `run`/`import` lines, `# @foreach` | `http/runner.rs`, `http/plan.rs` | `data/http-run-all`, `data/http-run-stops-at-connection-error` | partial |

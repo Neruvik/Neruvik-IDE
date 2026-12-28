@@ -355,7 +355,12 @@ impl App {
             {
                 return;
             }
-            Operation::Complete => self.request_syntax_completion(),
+            Operation::Complete => {
+                if self.request_sql_completion(ctx) {
+                    return;
+                }
+                self.request_syntax_completion();
+            }
             Operation::Format if self.active.is_some_and(|index| self.format_locally(index)) => {
                 return;
             }

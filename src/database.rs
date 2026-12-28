@@ -4,6 +4,8 @@ use neruvik_database::open;
 #[cfg(all(test, feature = "sqlite"))]
 use neruvik_database::sqlite;
 pub use neruvik_database::{Kind, Source, Tls};
+mod catalog;
+mod completion;
 mod csv;
 pub(super) mod plugin;
 mod result;
@@ -36,7 +38,7 @@ pub struct Table {
 }
 
 /// A table from a source's listing; PostgreSQL lists its schema in a column of its own.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct TableName {
     schema: Option<String>,
     name: String,
@@ -69,16 +71,18 @@ impl TableName {
 
     /// The name quoted for the SQL dialect of the source.
     fn quoted(&self, kind: Kind) -> String {
-        let quote = |part: &str, mark: char| {
-            let doubled = part.replace(mark, &format!("{mark}{mark}"));
-            format!("{mark}{doubled}{mark}")
-        };
-        let mark = if kind == Kind::Mysql { '`' } else { '"' };
+        let name = quote_identifier(&self.name, kind);
         match &self.schema {
-            Some(schema) => format!("{}.{}", quote(schema, mark), quote(&self.name, mark)),
-            None => quote(&self.name, mark),
+            Some(schema) => format!("{}.{name}", quote_identifier(schema, kind)),
+            None => name,
         }
     }
+}
+
+fn quote_identifier(name: &str, kind: Kind) -> String {
+    let mark = if kind == Kind::Mysql { '`' } else { '"' };
+    let doubled = name.replace(mark, &format!("{mark}{mark}"));
+    format!("{mark}{doubled}{mark}")
 }
 
 pub fn statement_at(text: &str, cursor: usize) -> String {
@@ -157,6 +161,7 @@ struct Pending {
     note: Option<String>,
     /// Stops work the panel runs on a thread of its own, such as writing a CSV file.
     stop: Option<Arc<Fate>>,
+    changes_schema: bool,
 }
 
 impl Pending {
@@ -168,6 +173,7 @@ impl Pending {
             wait,
             note: None,
             stop: None,
+            changes_schema: false,
         }
     }
 }
@@ -225,6 +231,7 @@ pub struct Panel {
     draft: Source,
     secret: String,
     message: String,
+    catalog: catalog::Catalog,
 }
 
 impl Panel {
@@ -321,6 +328,7 @@ impl Panel {
     }
 
     fn unlink_engine(&mut self, kind: Kind) {
+        self.catalog.invalidate_engine(kind);
         let keys: Vec<_> = self
             .links
             .iter()
@@ -360,6 +368,7 @@ impl Panel {
     /// statement it runs is interrupted off this thread. Its open result keeps the rows
     /// read so far, but no more can be read or exported.
     fn unlink(&mut self, key: &str) {
+        self.catalog.invalidate(key);
         if let Some(pending) = self.pending.take_if(|pending| pending.key == key)
             && let Some(stop) = &pending.stop
         {
@@ -426,6 +435,10 @@ impl Panel {
 
     /// Handles one event of a worker.
     fn receive(&mut self, key: &str, event: Event) {
+        if self.catalog.accepts_memory(key, &event) {
+            self.catalog.receive(event);
+            return;
+        }
         match event {
             Event::Connected { version, cancel } => {
                 let Some(link) = self.links.get_mut(key) else {
@@ -445,6 +458,7 @@ impl Panel {
                 let Some(pending) = self.answered(key, id) else {
                     return;
                 };
+                self.refresh_catalog_after(&pending);
                 let rest = if last { Rest::Complete } else { Rest::Open };
                 match pending.wait {
                     Wait::Query(Purpose::Tables(source)) => {
@@ -464,12 +478,14 @@ impl Panel {
                         let elapsed = pending.started.elapsed();
                         let mut output = Output::new(key, id, table, rest, elapsed);
                         output.summary = summary;
+                        output.changes_schema = pending.changes_schema && !last;
                         self.result = Some(Ok(output));
                     }
                     Wait::Page | Wait::Export => {
                         if let Some(output) = self.output(id) {
                             output.table.rows.extend(rows);
                             output.rest = rest;
+                            output.changes_schema &= !last;
                         }
                     }
                 }
@@ -483,6 +499,7 @@ impl Panel {
                     }
                     return;
                 };
+                self.refresh_catalog_after(&pending);
                 match pending.wait {
                     Wait::Query(Purpose::Tables(_)) => self.message = error,
                     Wait::Query(Purpose::Query(_)) => self.result = Some(Err(error)),
@@ -494,7 +511,9 @@ impl Panel {
                 }
             }
             Event::Exported { id, result } => {
-                self.answered(key, id);
+                if let Some(pending) = self.answered(key, id) {
+                    self.refresh_catalog_after(&pending);
+                }
                 if let Some(output) = self.output(id) {
                     match result {
                         Ok((path, rows)) => output.close(
@@ -512,6 +531,16 @@ impl Panel {
                     }
                 }
             }
+        }
+    }
+
+    fn refresh_catalog_after(&mut self, pending: &Pending) {
+        if pending.changes_schema
+            || self
+                .output(pending.id)
+                .is_some_and(|result| result.changes_schema)
+        {
+            self.catalog.invalidate(&pending.key);
         }
     }
 
@@ -579,13 +608,21 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn selected_source(&self) -> Option<Source> {
-        let sources = self.database_sources();
+    fn selected_source_ref(&self) -> Option<&Source> {
+        let sources = self
+            .workspace
+            .as_ref()?
+            .settings
+            .databases
+            .get(&self.environment)?;
         sources
             .iter()
             .find(|source| Some(&source.name) == self.db.selected.as_ref())
             .or_else(|| sources.first())
-            .cloned()
+    }
+
+    fn selected_source(&self) -> Option<Source> {
+        self.selected_source_ref().cloned()
     }
 
     fn start_query(&mut self, source: &Source, sql: &str, purpose: Purpose, ctx: &Context) {
@@ -632,7 +669,13 @@ impl App {
             }
             output.close(Some(t!("database.result.replaced").into_owned()), false);
         }
-        self.db.pending = Some(Pending::new(key, id, Wait::Query(purpose)));
+        let changes_schema = match purpose {
+            Purpose::Query(_) => completion::changes_schema(sql, source.kind),
+            Purpose::Tables(_) => true,
+        };
+        let mut pending = Pending::new(key, id, Wait::Query(purpose));
+        pending.changes_schema = changes_schema;
+        self.db.pending = Some(pending);
     }
 
     pub(super) fn execute_sql_tab(&mut self, ctx: &Context) {
@@ -682,6 +725,15 @@ impl App {
                     Ok(event) => events.push((key.clone(), event)),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
+                        if let Some(id) = self.db.catalog.memory_read_id(key) {
+                            events.push((
+                                key.clone(),
+                                Event::Failed {
+                                    id,
+                                    error: t!("database.error.no_result").into_owned(),
+                                },
+                            ));
+                        }
                         if let Some(pending) = self.db.pending.as_ref().filter(|p| &p.key == key) {
                             let error = t!("database.error.no_result").into_owned();
                             events.push((
@@ -759,6 +811,7 @@ impl App {
                     .clicked();
             }
         });
+        self.sync_sql_catalog();
         if run {
             self.execute_sql_tab(ctx);
         }
