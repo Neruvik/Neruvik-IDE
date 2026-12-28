@@ -88,6 +88,13 @@ struct Remote {
     version: Option<String>,
     reusable_after_cancel: bool,
     alive: bool,
+    usage: SessionUse,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum SessionUse {
+    Queries,
+    Catalog,
 }
 
 pub(super) fn open(
@@ -96,6 +103,17 @@ pub(super) fn open(
     source: &Source,
     enabled: bool,
     password: impl FnOnce() -> Option<String>,
+) -> Result<Box<dyn driver::Connection>, String> {
+    open_session(client, root, source, enabled, password, SessionUse::Queries)
+}
+
+pub(super) fn open_session(
+    client: &Client,
+    root: &Path,
+    source: &Source,
+    enabled: bool,
+    password: impl FnOnce() -> Option<String>,
+    usage: SessionUse,
 ) -> Result<Box<dyn driver::Connection>, String> {
     if !enabled {
         return Err(t!(
@@ -127,19 +145,17 @@ pub(super) fn open(
         version: connection.version,
         reusable_after_cancel: connection.reusable_after_cancel,
         alive: true,
+        usage,
     }))
 }
 
 impl Remote {
     fn next(&mut self, method: &str, request: &impl Serialize) -> Result<Reply, String> {
-        call(
-            &self.client,
-            method,
-            request,
-            Effect::MayWrite,
-            Duration::from_hours(24),
-        )
-        .map_err(|error| {
+        let (effect, timeout) = match self.usage {
+            SessionUse::Queries => (Effect::MayWrite, Duration::from_hours(24)),
+            SessionUse::Catalog => (Effect::ReadOnly, driver::SETUP_TIMEOUT),
+        };
+        call(&self.client, method, request, effect, timeout).map_err(|error| {
             self.alive = false;
             plugin_error(error)
         })
