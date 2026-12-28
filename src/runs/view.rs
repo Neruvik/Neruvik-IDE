@@ -6,6 +6,7 @@ use super::card::{
 };
 use super::editor::{Action, Editor, Page};
 use super::{TEMPLATES, command_line, invocation, split_args, template_name};
+use crate::dialog::{Answer, Confirm};
 use crate::preferences::widgets::{button, dropdown, paint_semibold, toggle};
 use crate::run_targets::plugins::{Absence, Plugin};
 use crate::run_targets::{Launcher, Target};
@@ -269,31 +270,17 @@ impl Editor {
         if !self.closing {
             return None;
         }
-        let mut action = None;
-        let dialog = egui::Modal::new(egui::Id::unique("runs-close")).show(ctx, |ui| {
-            ui.set_width(388.0);
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.add_space(6.0);
-            ui.label(RichText::new(t!("runs.close.title")).size(15.0).strong());
-            ui.add_space(6.0);
-            ui.label(t!("runs.close.text"));
-            ui.add_space(12.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if primary(ui, &t!("common.save"), true).clicked() {
-                    action = Some(Action::Close { save: true });
-                }
-                if button(ui, &t!("runs.editor.discard")).clicked() {
-                    action = Some(Action::Close { save: false });
-                }
-                if button(ui, &t!("common.cancel")).clicked() {
-                    action = Some(Action::KeepOpen);
-                }
-            });
-        });
-        if dialog.should_close() {
-            action = action.or(Some(Action::KeepOpen));
-        }
-        action
+        let question = Confirm::new("runs-close", t!("runs.close.title"), t!("common.save"));
+        let answer = question
+            .alternative(t!("runs.editor.discard"))
+            .show(ctx, |ui| {
+                ui.label(t!("runs.close.text"));
+            })?;
+        Some(match answer {
+            Answer::Confirm => Action::Close { save: true },
+            Answer::Alternative => Action::Close { save: false },
+            Answer::Cancel => Action::KeepOpen,
+        })
     }
 
     /// Names what uses a target before it is deleted.
@@ -301,14 +288,12 @@ impl Editor {
         let id = self.removing.as_ref()?;
         let name = &self.target(id)?.saved.name;
         let (targets, configs) = self.users(id);
-        let mut action = None;
-        let dialog = egui::Modal::new(egui::Id::unique("target-remove")).show(ctx, |ui| {
-            ui.set_width(388.0);
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.add_space(6.0);
-            let title = RichText::new(t!("targets.remove.title", name = name));
-            ui.label(title.size(15.0).strong());
-            ui.add_space(6.0);
+        let question = Confirm::new(
+            "target-remove",
+            t!("targets.remove.title", name = name),
+            t!("targets.remove.confirm"),
+        );
+        let answer = question.danger().show(ctx, |ui| {
             for (names, key) in [
                 (&targets, "targets.remove.targets"),
                 (&configs, "targets.remove.configurations"),
@@ -318,20 +303,8 @@ impl Editor {
                 }
             }
             ui.label(RichText::new(t!("targets.remove.text")).color(pal().muted));
-            ui.add_space(12.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if primary(ui, &t!("targets.remove.confirm"), true).clicked() {
-                    action = Some(Action::Remove(true));
-                }
-                if button(ui, &t!("common.cancel")).clicked() {
-                    action = Some(Action::Remove(false));
-                }
-            });
-        });
-        if dialog.should_close() {
-            action = action.or(Some(Action::Remove(false)));
-        }
-        action
+        })?;
+        Some(Action::Remove(answer == Answer::Confirm))
     }
 
     fn config_list(&self, ui: &mut Ui) -> Option<Action> {

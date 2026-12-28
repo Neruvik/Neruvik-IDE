@@ -6,6 +6,8 @@ use super::{
     Status, Stroke, Ui, chrome, export, mark_color, mpsc, name, pal, stash,
 };
 use crate::caption;
+use crate::dialog::{Answer, Confirm};
+use crate::ui::menu_icons::MenuIcon;
 use std::collections::{BTreeMap, HashSet};
 
 mod compare;
@@ -1459,54 +1461,35 @@ impl App {
             return;
         };
         let index = *index;
-        let mut decision = None;
-        egui::Window::new(t!("git.stash.branch"))
-            .id(egui::Id::unique("git-stash-branch"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(t!("git.stash.branch_name"));
-                let input = ui.add(
-                    crate::theme::input(name)
-                        .hint_text(t!("git.stash.branch_hint"))
-                        .desired_width(260.0),
-                );
-                input.request_focus();
-                let ready = !name.trim().is_empty();
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            ready,
-                            crate::theme::primary(egui::Button::new(t!("git.stash.branch_create"))),
-                        )
-                        .clicked()
-                        || (ready
-                            && input.lost_focus()
-                            && ui.input(|input| input.key_pressed(Key::Enter)))
-                    {
-                        decision = Some(true);
-                    }
-                    if ui.button(t!("common.cancel")).clicked() {
-                        decision = Some(false);
-                    }
-                });
-            });
-        match decision {
-            Some(true) => {
-                if let Some((_, name)) = self.git.stash_branch.take() {
-                    self.git.error = None;
-                    self.guarded_git(
-                        Action::StashBranch {
-                            index,
-                            name: name.trim().to_owned(),
-                        },
-                        ctx,
-                    );
-                }
-            }
-            Some(false) => self.git.stash_branch = None,
-            None => {}
+        let ready = !name.trim().is_empty();
+        let question = Confirm::new(
+            "git-stash-branch",
+            t!("git.stash.branch"),
+            t!("git.stash.branch_create"),
+        );
+        let question = question.icon(MenuIcon::GitBranchPlus).enabled(ready);
+        let answer = question.show_form(ctx, |ui, form| {
+            ui.label(t!("git.stash.branch_name"));
+            ui.add_space(4.0);
+            form.line(
+                ui,
+                crate::theme::input(name).hint_text(t!("git.stash.branch_hint")),
+            );
+        });
+        let Some(answer) = answer else {
+            return;
+        };
+        if let Some((_, name)) = self.git.stash_branch.take()
+            && answer == Answer::Confirm
+        {
+            self.git.error = None;
+            self.guarded_git(
+                Action::StashBranch {
+                    index,
+                    name: name.trim().to_owned(),
+                },
+                ctx,
+            );
         }
     }
 

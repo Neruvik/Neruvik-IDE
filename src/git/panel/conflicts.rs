@@ -5,6 +5,7 @@ use super::{
     Action, App, Change, Color32, Context, FontId, Place, Status, Stroke, Ui, clipped, mark_color,
     name, paint_chevron, paint_text, pal,
 };
+use crate::dialog::{Answer, Confirm};
 use crate::git::operation::{Conflict, Conflicted, Kind, Operation, Step};
 use egui::{Align2, Rect, Sense, pos2, vec2};
 use std::borrow::Cow;
@@ -138,39 +139,17 @@ impl App {
             return None;
         }
         let kind = self.git.status.as_ref()?.operation.as_ref()?.kind;
-        let mut decision = None;
-        egui::Window::new(t!("git.operation.abort.title"))
-            .id(egui::Id::unique("git-abort-operation"))
-            .collapsible(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(t!("git.operation.abort.body"));
-                ui.horizontal(|ui| {
-                    if ui.button(t!("common.cancel")).clicked() {
-                        decision = Some(false);
-                    }
-                    if ui
-                        .button(
-                            egui::RichText::new(t!("git.operation.abort.confirm"))
-                                .color(pal().error),
-                        )
-                        .clicked()
-                    {
-                        decision = Some(true);
-                    }
-                });
-            });
-        match decision {
-            Some(true) => {
-                self.git.confirm_abort = false;
-                Some(Action::Operation(kind, Step::Abort))
-            }
-            Some(false) => {
-                self.git.confirm_abort = false;
-                None
-            }
-            None => None,
-        }
+        let answer = Confirm::new(
+            "git-abort-operation",
+            t!("git.operation.abort.title"),
+            t!("git.operation.abort.confirm"),
+        )
+        .danger()
+        .show(ctx, |ui| {
+            ui.label(t!("git.operation.abort.body"));
+        })?;
+        self.git.confirm_abort = false;
+        (answer == Answer::Confirm).then_some(Action::Operation(kind, Step::Abort))
     }
 
     fn conflict_lists(&self, ui: &mut Ui, status: &Status) -> Option<Pick> {

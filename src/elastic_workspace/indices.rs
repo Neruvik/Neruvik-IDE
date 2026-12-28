@@ -7,6 +7,7 @@ use super::{
     plugin_view::Region,
     primary, show_data,
 };
+use crate::dialog::{Answer, Confirm};
 use crate::ui::editor::{Source, syntax_for};
 use egui::{FontId, ScrollArea};
 use neruvik_plugin_api::ui::Event;
@@ -1095,14 +1096,21 @@ impl IndexUi<'_> {
             return None;
         }
         let ctx = ui.ctx();
+        // The question takes the place of the actions, which come back when it is cancelled.
+        if let Some(operation) = pending.clone() {
+            let answer = confirm(ctx, &operation, pending_target, environment, region)?;
+            **pending = None;
+            if answer != Answer::Confirm {
+                return None;
+            }
+            indices.operations_open = false;
+            return region.event(&operation, [("index", pending_target.clone())]);
+        }
         let dialog = egui::Modal::new(egui::Id::unique("elastic-index-actions")).show(ctx, |ui| {
             ui.set_width(440.0_f32.min((ctx.content_rect().width() - 48.0).max(120.0)));
             ui.heading(t!("es.indices.actions_for", index = index));
             ui.label(*environment);
             ui.separator();
-            if let Some(operation) = pending.clone() {
-                return confirm(ui, &operation, pending_target, environment, region, pending);
-            }
             let maintenance = maintenance_buttons(ui, index, pending, pending_target, region);
             let alias = aliases_buttons(ui, index, alias, region);
             if let Some(details) = &indices.details {
@@ -1141,33 +1149,31 @@ impl IndexUi<'_> {
     }
 }
 
+/// Asks before an index is deleted or closed.
 fn confirm(
-    ui: &mut Ui,
+    ctx: &Context,
     operation: &str,
     target: &str,
     environment: &str,
     region: &Region<'_>,
-    pending: &mut Option<String>,
-) -> Option<Event> {
-    let question = if operation == "delete-index" {
-        "es.indices.confirm_delete"
+) -> Option<Answer> {
+    let delete = operation == "delete-index";
+    let (title, details) = if delete {
+        ("es.indices.confirm_delete", t!("es.indices.delete_details"))
     } else {
-        "es.indices.confirm_close"
+        ("es.indices.confirm_close", t!("es.indices.close_details"))
     };
-    ui.group(|ui| {
-        ui.label(t!(question, index = target, cluster = environment));
-        if ui
-            .add_enabled(region.enabled, egui::Button::new(t!("es.indices.confirm")))
-            .clicked()
-        {
-            return region.event(operation, [("index", target.into())]);
-        }
-        if ui.button(t!("common.cancel")).clicked() {
-            *pending = None;
-        }
-        None
+    let title = t!(title, index = target, cluster = environment);
+    let action = region.label(operation).unwrap_or_default();
+    let question = Confirm::new("elastic-index-confirm", title, action).enabled(region.enabled);
+    let question = if delete {
+        question.danger()
+    } else {
+        question.caution()
+    };
+    question.show(ctx, |ui| {
+        ui.label(details);
     })
-    .inner
 }
 
 fn maintenance_buttons(

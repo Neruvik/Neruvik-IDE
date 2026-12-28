@@ -29,10 +29,10 @@ pub(crate) mod tool_windows;
 pub(crate) mod tree_menu;
 
 use super::{
-    App, Closing, Context, Dock, Frame, Key, Operation, RichText, Stroke, Workspace, pal,
-    preferences,
+    App, Closing, Context, Dock, Frame, Key, Operation, Stroke, Workspace, pal, preferences,
 };
 
+use crate::dialog::{Answer, Confirm};
 use crate::panes::Direction;
 use editor::view_id;
 
@@ -159,69 +159,73 @@ impl App {
         } else {
             t!("shell.closing.unsaved_title")
         };
-        egui::Window::new(title)
-            .id(egui::Id::unique("closing_confirm"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                if let Some(count) = files {
-                    ui.label(t!("editor.tab.confirm_close", count = count));
-                } else if unsaved {
-                    if unsaved_files {
-                        ui.label(t!("shell.closing.unsaved"));
-                    }
-                    if unsaved_runs {
-                        ui.label(t!("shell.closing.unsaved_runs"));
-                    }
-                } else if plain {
-                    ui.label(t!("shell.closing.confirm"));
-                    let mut silent = !self.preferences.confirm_quit;
-                    if ui
-                        .checkbox(&mut silent, t!("shell.closing.dont_ask"))
-                        .changed()
-                    {
-                        self.preferences.confirm_quit = !silent;
-                        self.save_preferences();
-                    }
-                }
-                if running > 0 {
-                    ui.label(t!("shell.closing.running", running = running));
-                }
-                if !going.is_empty() {
-                    ui.label(t!("leaving.names"));
-                    crate::leaving::show_names(ui, going.iter().map(String::as_str));
-                } else if way.is_some() {
-                    ui.label(t!("leaving.nothing"));
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button(t!("shell.closing.back")).clicked() {
-                        self.closing = Closing::No;
-                    }
-                    let label = match (unsaved, running > 0) {
-                        _ if plain => t!("shell.closing.quit"),
-                        _ if way.is_some() && going.is_empty() => t!("titlebar.project.close"),
-                        (true, _) if !going.is_empty() => t!("leaving.discard_and_stop"),
-                        (false, _) if !going.is_empty() => t!("leaving.stop"),
-                        (true, true) => t!("shell.closing.discard_and_stop"),
-                        (false, true) => t!("shell.closing.stop"),
-                        _ => t!("shell.closing.discard"),
-                    };
-                    if ui.button(RichText::new(label).color(pal().error)).clicked() {
-                        if files.is_some() {
-                            self.confirm_file_close();
-                        } else if let Some(way) = way {
-                            self.go_way(way, ctx);
-                        } else {
-                            self.end_and_close(ctx);
-                        }
-                    }
-                });
-            });
+        let label = match (unsaved, running > 0) {
+            _ if plain => t!("shell.closing.quit"),
+            _ if way.is_some() && going.is_empty() => t!("titlebar.project.close"),
+            (true, _) if !going.is_empty() => t!("leaving.discard_and_stop"),
+            (false, _) if !going.is_empty() => t!("leaving.stop"),
+            (true, true) => t!("shell.closing.discard_and_stop"),
+            (false, true) => t!("shell.closing.stop"),
+            _ => t!("shell.closing.discard"),
+        };
+        let mut question =
+            Confirm::new("closing_confirm", title, label).cancel(t!("shell.closing.back"));
+        if unsaved || running > 0 || !going.is_empty() {
+            question = question.danger();
+        }
+        let answer = question.show(ctx, |ui| {
+            if let Some(count) = files {
+                ui.label(t!("editor.tab.confirm_close", count = count));
+            }
+            if unsaved_files && files.is_none() {
+                ui.label(t!("shell.closing.unsaved"));
+            }
+            if unsaved_runs {
+                ui.label(t!("shell.closing.unsaved_runs"));
+            }
+            if plain {
+                self.quit_question(ui);
+            }
+            if running > 0 {
+                ui.label(t!("shell.closing.running", running = running));
+            }
+            if !going.is_empty() {
+                ui.label(t!("leaving.names"));
+                crate::leaving::show_names(ui, going.iter().map(String::as_str));
+            } else if way.is_some() {
+                ui.label(t!("leaving.nothing"));
+            }
+        });
+        match answer {
+            Some(Answer::Confirm) if files.is_some() => self.confirm_file_close(),
+            Some(Answer::Confirm) => match way {
+                Some(way) => self.go_way(way, ctx),
+                None => self.end_and_close(ctx),
+            },
+            Some(_) => self.closing = Closing::No,
+            None => {}
+        }
+    }
+
+    /// Asks before quitting when nothing would be lost, and offers not to ask again.
+    fn quit_question(&mut self, ui: &mut egui::Ui) {
+        ui.label(t!("shell.closing.confirm"));
+        ui.add_space(4.0);
+        let mut silent = !self.preferences.confirm_quit;
+        if ui
+            .checkbox(&mut silent, t!("shell.closing.dont_ask"))
+            .changed()
+        {
+            self.preferences.confirm_quit = !silent;
+            self.save_preferences();
+        }
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
+        // An open dialog has the keyboard: Escape closes it, not what is behind it.
+        if ctx.memory(|memory| memory.top_modal_layer().is_some()) {
+            return;
+        }
         // Caret shortcuts in the editor win over the app's: ⌃G on macOS is not go to line,
         // Ctrl+Alt+Shift+J does not toggle the panel and ⌥⌥↑ clones instead of moving lines.
         // The tree comes first when it has the focus; the editor and the global keys follow.

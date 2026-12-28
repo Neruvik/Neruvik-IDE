@@ -3,10 +3,10 @@
 
 use super::branches::{self, Branch, Comparison, Done, Job, Kind};
 use super::panel::{clipped, paint_chevron, paint_text};
-use super::rewrite_ui::{buttons, dialog};
 use super::stash::Rev;
-use super::{Action, App, Change, Color32, Context, FontId, Key, Receiver, RichText, Stroke, Ui};
+use super::{Action, App, Change, Color32, Context, FontId, Receiver, RichText, Stroke, Ui};
 use super::{chrome, history, mpsc, pal};
+use crate::dialog::{self, Confirm, Form};
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Rect, Sense, pos2, vec2};
 use std::collections::HashSet;
@@ -1464,17 +1464,9 @@ fn file_list(ui: &mut Ui, result: &Comparison, clicks: &mut Vec<Click>) {
 
 type Outcome = (Option<Dialog>, Option<Job>);
 
-fn name_field(ui: &mut Ui, text: &mut String) -> bool {
-    let input = ui.add(
-        crate::theme::input(text)
-            .hint_text(t!("git.rewrite.name_hint"))
-            .desired_width(f32::INFINITY),
-    );
-    let enter = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-    if !enter {
-        input.request_focus();
-    }
-    enter
+fn name_field(ui: &mut Ui, form: &mut Form, text: &mut String) {
+    let field = crate::theme::input(text).hint_text(t!("git.rewrite.name_hint"));
+    form.line(ui, field);
 }
 
 fn valid(name: &str) -> bool {
@@ -1483,50 +1475,43 @@ fn valid(name: &str) -> bool {
 }
 
 fn create_window(ctx: &Context, start: String, mut name: String) -> Outcome {
-    let mut answer = None;
-    let ready = valid(&name);
-    dialog(ctx, "git-branches-create").show(ctx, |ui| {
-        ui.set_width(340.0);
-        ui.label(
-            RichText::new(t!("git.branches.create.title"))
-                .size(15.0)
-                .strong()
-                .color(pal().ink),
-        );
+    let question = Confirm::new(
+        "git-branches-create",
+        t!("git.branches.create.title"),
+        t!("git.rewrite.create"),
+    );
+    let question = question.icon(MenuIcon::GitBranchPlus).enabled(valid(&name));
+    let answer = question.show_form(ctx, |ui, form| {
         ui.label(
             RichText::new(t!("git.branches.create.from", start = start.as_str()))
                 .size(11.5)
                 .color(pal().muted),
         );
         ui.add_space(8.0);
-        let enter = name_field(ui, &mut name);
-        answer = buttons(ui, &t!("git.rewrite.create"), false, ready)
-            .or((ready && enter).then_some(true));
+        name_field(ui, form, &mut name);
     });
     match answer {
-        Some(true) => (
+        Some(dialog::Answer::Confirm) => (
             None,
             Some(Job::Create {
                 name: name.trim().to_owned(),
                 start,
             }),
         ),
-        Some(false) => (None, None),
+        Some(_) => (None, None),
         None => (Some(Dialog::Create { start, name }), None),
     }
 }
 
 fn rename_window(ctx: &Context, old: String, mut name: String) -> Outcome {
-    let mut answer = None;
     let ready = valid(&name) && name.trim() != old;
-    dialog(ctx, "git-branches-rename").show(ctx, |ui| {
-        ui.set_width(340.0);
-        ui.label(
-            RichText::new(t!("git.branches.rename.title"))
-                .size(15.0)
-                .strong()
-                .color(pal().ink),
-        );
+    let question = Confirm::new(
+        "git-branches-rename",
+        t!("git.branches.rename.title"),
+        t!("git.branches.rename.confirm"),
+    );
+    let question = question.icon(MenuIcon::Pencil).enabled(ready);
+    let answer = question.show_form(ctx, |ui, form| {
         ui.label(
             RichText::new(old.clone())
                 .monospace()
@@ -1534,33 +1519,33 @@ fn rename_window(ctx: &Context, old: String, mut name: String) -> Outcome {
                 .color(pal().muted),
         );
         ui.add_space(8.0);
-        let enter = name_field(ui, &mut name);
-        answer = buttons(ui, &t!("git.branches.rename.confirm"), false, ready)
-            .or((ready && enter).then_some(true));
+        name_field(ui, form, &mut name);
     });
     match answer {
-        Some(true) => (
+        Some(dialog::Answer::Confirm) => (
             None,
             Some(Job::Rename {
                 old,
                 new: name.trim().to_owned(),
             }),
         ),
-        Some(false) => (None, None),
+        Some(_) => (None, None),
         None => (Some(Dialog::Rename { old, name }), None),
     }
 }
 
 fn delete_window(ctx: &Context, name: String, kind: Kind, mut force: bool) -> Outcome {
-    let mut answer = None;
-    dialog(ctx, "git-branches-delete").show(ctx, |ui| {
-        ui.set_width(340.0);
-        let title = match kind {
-            Kind::Local => t!("git.branches.delete.title_branch"),
-            Kind::Remote => t!("git.branches.delete.title_remote"),
-            Kind::Tag => t!("git.branches.delete.title_tag"),
-        };
-        ui.label(RichText::new(title).size(15.0).strong().color(pal().ink));
+    let title = match kind {
+        Kind::Local => t!("git.branches.delete.title_branch"),
+        Kind::Remote => t!("git.branches.delete.title_remote"),
+        Kind::Tag => t!("git.branches.delete.title_tag"),
+    };
+    let question = Confirm::new(
+        "git-branches-delete",
+        title,
+        t!("git.branches.delete.confirm"),
+    );
+    let answer = question.danger().show(ctx, |ui| {
         ui.label(
             RichText::new(name.clone())
                 .monospace()
@@ -1579,11 +1564,10 @@ fn delete_window(ctx: &Context, name: String, kind: Kind, mut force: bool) -> Ou
             ui.add_space(8.0);
             ui.checkbox(&mut force, t!("git.branches.delete.force"));
         }
-        answer = buttons(ui, &t!("git.branches.delete.confirm"), true, true);
     });
     match answer {
-        Some(true) => (None, Some(Job::Delete { name, kind, force })),
-        Some(false) => (None, None),
+        Some(dialog::Answer::Confirm) => (None, Some(Job::Delete { name, kind, force })),
+        Some(_) => (None, None),
         None => (Some(Dialog::Delete { name, kind, force }), None),
     }
 }

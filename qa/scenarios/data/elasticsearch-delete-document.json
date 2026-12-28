@@ -1,0 +1,137 @@
+{
+  "name": "Delete a document only after confirming",
+  "feature": "data.elasticsearch",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\n  \"elasticsearch\": {\n    \"Local\": {\n      \"url\": \"${HTTP}\",\n      \"username\": \"\",\n      \"auth\": \"none\"\n    }\n  }\n}\n"
+  },
+  "http": {
+    "GET /": {
+      "body": {
+        "cluster_name": "qa-cluster"
+      }
+    },
+    "GET /_cluster/health": {
+      "body": {
+        "cluster_name": "qa-cluster",
+        "status": "green"
+      }
+    },
+    "GET /_cat/indices": {
+      "body": [
+        {
+          "index": "products",
+          "status": "open"
+        }
+      ]
+    },
+    "GET /_cat/shards": {
+      "body": []
+    },
+    "GET /_nodes/stats/os,jvm,fs,indices/shard_stats": {
+      "body": {
+        "nodes": {}
+      }
+    },
+    "DELETE /products/_doc/p-1": {
+      "body": {
+        "result": "deleted"
+      }
+    },
+    "POST /products/_search": {
+      "body": {
+        "timed_out": false,
+        "_shards": {
+          "failed": 0,
+          "successful": 1,
+          "total": 1
+        },
+        "hits": {
+          "total": 1,
+          "hits": [
+            {
+              "_index": "products",
+              "_id": "p-1",
+              "_source": {
+                "title": "Camera",
+                "stock": 5
+              },
+              "_seq_no": 7,
+              "_primary_term": 1
+            }
+          ]
+        }
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Elastic"
+    },
+    {
+      "expect": {
+        "visible": "products"
+      }
+    },
+    {
+      "click": "Documents"
+    },
+    {
+      "click": "Indices, aliases or pattern"
+    },
+    {
+      "type": "products"
+    },
+    {
+      "click": "Lucene query, e.g. status:active"
+    },
+    {
+      "type": "*"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "click": "p-1"
+    },
+    {
+      "click": "Delete Selected"
+    },
+    {
+      "expect": {
+        "visible": "Delete document p-1 from products?"
+      }
+    },
+    {
+      "keys": "Escape"
+    },
+    {
+      "expect": {
+        "hidden": "Delete document p-1 from products?"
+      }
+    },
+    {
+      "expect": {
+        "visible": "products / p-1"
+      }
+    },
+    {
+      "click": "Delete Selected"
+    },
+    {
+      "click": "Delete Document"
+    },
+    {
+      "expect": {
+        "visible": "Document deleted. Run the search to refresh the results.",
+        "hidden": "Delete document p-1 from products?"
+      }
+    }
+  ]
+}

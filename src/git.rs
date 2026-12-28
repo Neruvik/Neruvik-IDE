@@ -2,6 +2,7 @@ use super::{
     App, Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError,
     Ui, chrome, diff_view, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
 };
+use crate::dialog::{Answer, Confirm};
 use std::process::{Command, Stdio};
 
 pub mod branches;
@@ -789,12 +790,9 @@ impl App {
             Action::Push(_) => (t!("git.guard.title_push"), t!("git.guard.push_anyway")),
             _ => (t!("git.guard.title_commit"), t!("git.guard.commit_anyway")),
         };
-        let mut decision = None;
-        egui::Window::new(title)
-            .id(egui::Id::unique("guard"))
-            .collapsible(false)
-            .default_width(620.0)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        let answer = Confirm::new("guard", title, go)
+            .danger()
+            .width(620.0)
             .show(ctx, |ui| {
                 ui.label(t!("git.guard.intro"));
                 ui.add_space(6.0);
@@ -807,23 +805,14 @@ impl App {
                         .size(11.5)
                         .color(pal().muted),
                 );
-                ui.horizontal(|ui| {
-                    if ui.button(t!("common.cancel")).clicked() {
-                        decision = Some(false);
-                    }
-                    if ui.button(RichText::new(go).color(pal().error)).clicked() {
-                        decision = Some(true);
-                    }
-                });
             });
-        match decision {
-            Some(true) => {
-                if let Some((action, _)) = self.git.guard.take() {
-                    self.run_git(action, ctx);
-                }
-            }
-            Some(false) => self.git.guard = None,
-            None => {}
+        let Some(answer) = answer else {
+            return;
+        };
+        if let Some((action, _)) = self.git.guard.take()
+            && answer == Answer::Confirm
+        {
+            self.run_git(action, ctx);
         }
     }
 
@@ -831,34 +820,22 @@ impl App {
         let Some(change) = self.git.confirm.clone() else {
             return;
         };
-        let mut decision = None;
-        egui::Window::new(t!("git.discard.title"))
-            .id(egui::Id::unique("discard_changes"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(t!("git.discard.body", path = change.path.display()));
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(RichText::new(t!("git.discard.confirm")).color(pal().error))
-                        .clicked()
-                    {
-                        decision = Some(true);
-                    }
-                    if ui.button(t!("common.cancel")).clicked() {
-                        decision = Some(false);
-                    }
-                });
-            });
-        match decision {
-            Some(true) => {
-                self.git.confirm = None;
-                self.git.reload.push(change.path.clone());
-                self.run_git(Action::Discard(change), ctx);
-            }
-            Some(false) => self.git.confirm = None,
-            None => {}
+        let answer = Confirm::new(
+            "discard_changes",
+            t!("git.discard.title"),
+            t!("git.discard.confirm"),
+        )
+        .danger()
+        .show(ctx, |ui| {
+            ui.label(t!("git.discard.body", path = change.path.display()));
+        });
+        let Some(answer) = answer else {
+            return;
+        };
+        self.git.confirm = None;
+        if answer == Answer::Confirm {
+            self.git.reload.push(change.path.clone());
+            self.run_git(Action::Discard(change), ctx);
         }
     }
 

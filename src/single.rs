@@ -10,6 +10,7 @@ use super::{
     save::{SaveSnapshot, SaveTrigger},
     ui::editor,
 };
+use crate::dialog::{Answer, Confirm};
 use std::{
     io,
     sync::mpsc::{Receiver, TryRecvError},
@@ -370,31 +371,28 @@ impl App {
         } else {
             t!("shell.closing.confirm_title")
         };
-        egui::Window::new(title)
-            .id(egui::Id::unique("unsaved_changes"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(if unsaved {
-                    t!("single.unsaved.message")
-                } else {
-                    t!("shell.closing.confirm")
-                });
-                ui.horizontal(|ui| {
-                    if ui.button(t!("single.unsaved.back")).clicked() {
-                        self.closing = Closing::No;
-                    }
-                    let close = if unsaved {
-                        t!("single.unsaved.close")
-                    } else {
-                        t!("shell.closing.quit")
-                    };
-                    if ui.button(close).clicked() {
-                        self.end_and_close(ctx);
-                    }
-                });
+        let close = if unsaved {
+            t!("single.unsaved.close")
+        } else {
+            t!("shell.closing.quit")
+        };
+        let mut question =
+            Confirm::new("unsaved_changes", title, close).cancel(t!("single.unsaved.back"));
+        if unsaved {
+            question = question.danger();
+        }
+        let answer = question.show(ctx, |ui| {
+            ui.label(if unsaved {
+                t!("single.unsaved.message")
+            } else {
+                t!("shell.closing.confirm")
             });
+        });
+        match answer {
+            Some(Answer::Confirm) => self.end_and_close(ctx),
+            Some(_) => self.closing = Closing::No,
+            None => {}
+        }
     }
 }
 

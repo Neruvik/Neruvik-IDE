@@ -431,9 +431,12 @@ es.indices.confirm_delete:
 es.indices.confirm_close:
   en: "Close index %{index} in cluster %{cluster}?"
   pl: "Zamknąć indeks %{index} w klastrze %{cluster}?"
-es.indices.confirm:
-  en: "Confirm"
-  pl: "Potwierdź"
+es.indices.delete_details:
+  en: "The index and all its documents will be deleted. This cannot be undone."
+  pl: "Indeks i wszystkie jego dokumenty zostaną usunięte. Tej operacji nie można cofnąć."
+es.indices.close_details:
+  en: "A closed index can be neither searched nor written to until it is opened again."
+  pl: "Zamkniętego indeksu nie można przeszukiwać ani zapisywać, dopóki nie zostanie ponownie otwarty."
 es.indices.no_match:
   en: "No indices match the filter."
   pl: "Brak indeksów pasujących do filtra."
@@ -630,8 +633,11 @@ es.document.confirm_question:
   en: "Delete document %{id} from %{index}?"
   pl: "Usunąć dokument %{id} z %{index}?"
 es.document.confirm:
-  en: "Confirm Document Deletion"
-  pl: "Potwierdź usunięcie dokumentu"
+  en: "Delete Document"
+  pl: "Usuń dokument"
+es.document.delete_details:
+  en: "This cannot be undone."
+  pl: "Tej operacji nie można cofnąć."
 es.search.hits.one:
   en: "%{n} hit"
   pl: "%{n} trafienie"

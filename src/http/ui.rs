@@ -6,6 +6,7 @@ use super::{
     sent::Sent,
     stream,
 };
+use crate::dialog::{Answer, Confirm};
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
     completion::Local,
@@ -825,36 +826,36 @@ impl App {
         if self.http.trust_ask.is_none() {
             return;
         }
-        let mut trust = false;
-        let mut cancel = false;
-        let dialog = egui::Modal::new(egui::Id::unique("http-trust-scripts")).show(ctx, |ui| {
-            ui.set_width(420.0_f32.min((ctx.content_rect().width() - 48.0).max(120.0)));
-            ui.heading(t!("http.trust.title"));
-            ui.add_space(6.0);
-            ui.label(t!("http.trust.explain"));
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                let run = egui::Button::new(RichText::new(t!("http.trust.run")).strong());
-                trust = ui.add(crate::theme::primary(run)).clicked();
-                cancel = ui.button(t!("http.trust.cancel")).clicked();
+        let question = Confirm::new(
+            "http-trust-scripts",
+            t!("http.trust.title"),
+            t!("http.trust.run"),
+        );
+        let answer = question
+            .caution()
+            .cancel(t!("http.trust.cancel"))
+            .show(ctx, |ui| {
+                ui.label(t!("http.trust.explain"));
             });
-        });
-        if trust {
-            if let Some(workspace) = &mut self.workspace {
-                workspace.trust.http_scripts = true;
-            }
-            self.save_trust();
-            if let Some(ask) = self.http.trust_ask.take() {
-                self.begin_http_run(
-                    &ask.file,
-                    ask.steps,
-                    ask.multi,
-                    ask.selected.as_deref(),
-                    ctx,
-                );
-            }
-        } else if cancel || dialog.should_close() {
-            self.http.trust_ask = None;
+        let Some(answer) = answer else {
+            return;
+        };
+        let ask = self.http.trust_ask.take();
+        if answer != Answer::Confirm {
+            return;
+        }
+        if let Some(workspace) = &mut self.workspace {
+            workspace.trust.http_scripts = true;
+        }
+        self.save_trust();
+        if let Some(ask) = ask {
+            self.begin_http_run(
+                &ask.file,
+                ask.steps,
+                ask.multi,
+                ask.selected.as_deref(),
+                ctx,
+            );
         }
     }
 

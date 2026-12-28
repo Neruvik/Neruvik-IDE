@@ -2,6 +2,25 @@ use super::{Color32, Context, Stroke};
 use egui::{Button, FontId, Margin, RichText, TextEdit, TextStyle, Ui, Widget};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The measures of what a person clicks and types in, shared by the style and the components.
+pub mod control {
+    pub const HEIGHT: f32 = 31.0;
+    pub const RADIUS: u8 = 8;
+    /// The size of the text.
+    pub const TEXT: f32 = 13.0;
+    /// The room above and below the text of a button.
+    pub const PADDING_Y: f32 = 4.0;
+    /// The room at the sides of a button in a toolbar or a panel.
+    pub const PADDING: f32 = 9.0;
+    /// The room at the sides of the button of an action, see [`crate::button`].
+    pub const ACTION_PADDING: f32 = 14.0;
+    /// Between two buttons next to each other.
+    pub const GAP: f32 = 8.0;
+    pub const ICON: f32 = 14.0;
+    /// Between an icon and the text after it.
+    pub const ICON_GAP: f32 = 6.0;
+}
+
 #[derive(Clone, Copy)]
 pub struct Palette {
     /// The name in English; show [`Palette::title`].
@@ -214,7 +233,7 @@ pub fn apply(ctx: &Context, id: &str) {
         widget.weak_bg_fill = fill;
         widget.bg_stroke = Stroke::new(1.0_f32, border);
         widget.fg_stroke.color = ink;
-        widget.corner_radius = 8.into();
+        widget.corner_radius = control::RADIUS.into();
         widget.expansion = 0.0;
     }
     visuals.selection.bg_fill = p.active;
@@ -227,25 +246,25 @@ pub fn apply(ctx: &Context, id: &str) {
     });
     ctx.global_style_mut(|style| {
         style.visuals = visuals;
-        style.spacing.button_padding = egui::vec2(9.0, 4.0);
-        style.spacing.interact_size.y = 31.0;
+        style.spacing.button_padding = egui::vec2(control::PADDING, control::PADDING_Y);
+        style.spacing.interact_size.y = control::HEIGHT;
         style
             .text_styles
-            .insert(TextStyle::Button, FontId::proportional(13.0));
+            .insert(TextStyle::Button, FontId::proportional(control::TEXT));
     });
 }
 
 pub fn input(text: &mut String) -> TextEdit<'_> {
     TextEdit::singleline(text)
-        .font(FontId::proportional(13.0))
+        .font(FontId::proportional(control::TEXT))
         .margin(Margin::symmetric(9, 6))
-        .min_size(egui::vec2(0.0, 31.0))
+        .min_size(egui::vec2(0.0, control::HEIGHT))
         .align(egui::Align2::LEFT_CENTER)
 }
 
 pub fn textarea(text: &mut String) -> TextEdit<'_> {
     TextEdit::multiline(text)
-        .font(FontId::proportional(13.0))
+        .font(FontId::proportional(control::TEXT))
         .margin(Margin::symmetric(9, 6))
 }
 
@@ -257,17 +276,26 @@ pub fn compact(text: impl Into<egui::WidgetText>) -> Button<'static> {
 }
 
 pub fn primary(button: Button<'_>) -> impl Widget + '_ {
+    filled(button, pal().accent)
+}
+
+/// The button that destroys something.
+pub fn danger(button: Button<'_>) -> impl Widget + '_ {
+    filled(button, pal().error)
+}
+
+fn filled(button: Button<'_>, fill: Color32) -> impl Widget + '_ {
     move |ui: &mut Ui| {
         ui.scope(|ui| {
             let p = pal();
             let widgets = &mut ui.visuals_mut().widgets;
-            widgets.inactive.weak_bg_fill = p.accent;
+            widgets.inactive.weak_bg_fill = fill;
             widgets.inactive.bg_stroke = Stroke::NONE;
-            widgets.hovered.weak_bg_fill = p.accent.lerp_to_gamma(Color32::WHITE, 0.16);
+            widgets.hovered.weak_bg_fill = fill.lerp_to_gamma(Color32::WHITE, 0.16);
             widgets.hovered.bg_stroke = Stroke::NONE;
-            widgets.active.weak_bg_fill = p.accent.lerp_to_gamma(p.on_accent, 0.12);
+            widgets.active.weak_bg_fill = fill.lerp_to_gamma(p.on_accent, 0.12);
             widgets.active.bg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-            widgets.noninteractive.weak_bg_fill = p.accent;
+            widgets.noninteractive.weak_bg_fill = fill;
             widgets.noninteractive.bg_stroke = Stroke::NONE;
             for widget in [
                 &mut widgets.inactive,
@@ -275,7 +303,7 @@ pub fn primary(button: Button<'_>) -> impl Widget + '_ {
                 &mut widgets.active,
                 &mut widgets.noninteractive,
             ] {
-                widget.corner_radius = 8.into();
+                widget.corner_radius = control::RADIUS.into();
                 widget.fg_stroke.color = p.on_accent;
             }
             ui.add(button)
