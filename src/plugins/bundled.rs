@@ -2,7 +2,8 @@
 
 use super::parts::{self, Head, Row, Switch, Tone};
 use super::{Action, Chosen, State, failed};
-use crate::preferences::widgets::{Hint, button, hint_row};
+use crate::button::ActionButton;
+use crate::preferences::widgets::{Hint, hint_row};
 use crate::{App, Context, Ui, native_plugins, pal};
 use neruvik_plugin_api::Permission;
 use neruvik_plugin_host::{BundledPlugin, Error, Status};
@@ -338,10 +339,16 @@ impl App {
             if !stops {
                 return;
             }
-            if button(ui, &t!("elastic_plugin.restart")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("elastic_plugin.restart")))
+                .clicked()
+            {
                 action = Some(Action::Start(key()));
             }
-            if button(ui, &t!("elastic_plugin.stop")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("elastic_plugin.stop")))
+                .clicked()
+            {
                 action = Some(Action::Stop(key()));
             }
         });

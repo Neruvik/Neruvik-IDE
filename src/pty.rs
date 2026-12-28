@@ -3,6 +3,7 @@ use super::{
     App, BTreeMap, Color32, Context, FontId, Key, LayoutJob, Path, RichText, Stroke, TextFormat,
     Ui, chrome, io, pal, workspace,
 };
+use crate::button::ActionButton;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::io::{Read, Write};
 use std::sync::{
@@ -426,7 +427,10 @@ impl App {
         }
         if let Some(error) = &self.shell.error {
             ui.label(RichText::new(error).color(pal().error));
-            if ui.button(t!("pty.retry")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("pty.retry")).toolbar())
+                .clicked()
+            {
                 self.shell.error = None;
             }
             return;

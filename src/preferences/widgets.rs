@@ -40,9 +40,11 @@ pub(crate) fn page_header(ui: &mut Ui, crumbs: &[String], title: &str, subtitle:
                 ui.label(RichText::new(crumb).size(12.0).color(ink));
             }
         });
-        let galley =
-            ui.painter()
-                .layout_no_wrap(title.to_owned(), FontId::proportional(20.0), pal().ink);
+        let galley = ui.painter().layout_no_wrap(
+            title.to_owned(),
+            FontId::proportional(crate::theme::text::TITLE),
+            pal().ink,
+        );
         let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
         response.widget_info(|| WidgetInfo::labeled(Role::Heading, true, title));
         paint_semibold(
@@ -50,7 +52,7 @@ pub(crate) fn page_header(ui: &mut Ui, crumbs: &[String], title: &str, subtitle:
             rect.left_top(),
             egui::Align2::LEFT_TOP,
             title,
-            FontId::proportional(20.0),
+            FontId::proportional(crate::theme::text::TITLE),
             pal().ink,
         );
         ui.label(RichText::new(subtitle).size(13.0).color(pal().muted));
@@ -316,19 +318,6 @@ pub(crate) fn paint_chevron(ui: &Ui, center: egui::Pos2, color: Color32) {
         .line_segment([center + vec2(-3.5, -1.5), center + vec2(0.0, 2.0)], stroke);
     ui.painter()
         .line_segment([center + vec2(0.0, 2.0), center + vec2(3.5, -1.5)], stroke);
-}
-
-/// A button 32 high: the field's fill, the line around it and the text in the middle.
-pub(crate) fn button(ui: &mut Ui, text: &str) -> Response {
-    ui.scope(|ui| {
-        let spacing = ui.spacing_mut();
-        spacing.button_padding = vec2(14.0, 0.0);
-        spacing.interact_size.y = CONTROL;
-        ui.add(egui::Button::new(
-            RichText::new(text).size(13.0).color(pal().ink),
-        ))
-    })
-    .inner
 }
 
 /// A one-line text field 32 high and `width` wide.

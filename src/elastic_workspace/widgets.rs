@@ -1,6 +1,7 @@
 //! Small building blocks the pages of the workspace share.
 
 use super::{Color32, Frame, RichText, Stroke, Ui, Value, pal};
+use crate::button::ActionButton;
 
 pub(super) fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> egui::TextEdit<'a> {
     crate::theme::input(text)
@@ -33,7 +34,7 @@ pub(super) fn index_target<'a>(
 }
 
 pub(super) fn primary(ui: &mut Ui, label: &str) -> egui::Response {
-    ui.add(crate::theme::primary(egui::Button::new(label)))
+    ui.add(ActionButton::primary(label))
 }
 
 pub(super) fn section_title(ui: &mut Ui, title: &str) {
@@ -97,7 +98,10 @@ pub(super) fn text_cell(ui: &mut Ui, row: &Value, key: &str) {
 }
 
 pub(super) fn copyable_text(ui: &mut Ui, id: &str, text: &str) {
-    if ui.button(t!("common.copy")).clicked() {
+    if ui
+        .add(ActionButton::secondary(t!("common.copy")).row())
+        .clicked()
+    {
         ui.ctx().copy_text(text.to_owned());
     }
     egui::ScrollArea::both()

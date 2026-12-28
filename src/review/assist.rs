@@ -3,6 +3,7 @@
 //! keeps, edits and sends the comments; the verdict stays theirs.
 
 use super::{DiffLine, Kind, Target, comment_args, gh, glab};
+use crate::button::ActionButton;
 use crate::{
     App, Context, RichText, Ui,
     agent::{self, Access, Engine},
@@ -144,7 +145,10 @@ pub fn assist_box(ui: &mut Ui, assist: &mut Assist, diff_ready: bool) -> Option<
         if assist.busy() {
             ui.spinner();
             ui.label(RichText::new(t!("assist.busy")).color(pal().muted));
-            if ui.button(t!("common.stop")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("common.stop")).toolbar())
+                .clicked()
+            {
                 click = Some(Click::Stop);
             }
         } else if assist.has_result() {
@@ -153,11 +157,14 @@ pub fn assist_box(ui: &mut Ui, assist: &mut Assist, diff_ready: bool) -> Option<
             } else {
                 t!("assist.hide", count = assist.drafts.len())
             };
-            if ui.button(label).clicked() {
+            if ui.add(ActionButton::secondary(label).toolbar()).clicked() {
                 assist.collapsed = !assist.collapsed;
             }
         } else if ui
-            .add_enabled(diff_ready, egui::Button::new(t!("assist.start")))
+            .add_enabled(
+                diff_ready,
+                ActionButton::secondary(t!("assist.start")).toolbar(),
+            )
             .on_hover_text(t!("assist.start.tooltip"))
             .on_disabled_hover_text(t!("assist.needs_diff"))
             .clicked()
@@ -206,13 +213,16 @@ pub fn assist_box(ui: &mut Ui, assist: &mut Assist, diff_ready: bool) -> Option<
         if ui
             .add_enabled(
                 kept > 0,
-                crate::theme::primary(egui::Button::new(t!("assist.send", count = kept))),
+                ActionButton::primary(t!("assist.send", count = kept)).toolbar(),
             )
             .clicked()
         {
             click = Some(Click::Send);
         }
-        if ui.button(t!("assist.discard")).clicked() {
+        if ui
+            .add(ActionButton::secondary(t!("assist.discard")).toolbar())
+            .clicked()
+        {
             click = Some(Click::Discard);
         }
     });

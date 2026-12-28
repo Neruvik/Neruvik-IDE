@@ -668,6 +668,9 @@ es_rest.history_short:
 es.queries.new:
   en: "New Query"
   pl: "Nowe zapytanie"
+es.queries.add:
+  en: "Open a New Query"
+  pl: "Otwórz nowe zapytanie"
 es.queries.templates:
   en: "Templates"
   pl: "Szablony"

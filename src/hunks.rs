@@ -1,6 +1,7 @@
 //! Reviewing the agent's work one hunk at a time: what each hunk changes, why the agent
 //! says it made it, and keeping or reverting it on its own.
 
+use crate::button::ActionButton;
 use crate::{App, Context, Frame, Path, PathBuf, RichText, Stroke, Ui, agent, git, pal, tools};
 use serde::Deserialize;
 
@@ -425,7 +426,10 @@ fn review_header(ui: &mut Ui, hunks: &[Hunk], noting: bool) -> Option<Click> {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .add_enabled(open > 0, egui::Button::new(t!("hunks.keep_rest")))
+                .add_enabled(
+                    open > 0,
+                    ActionButton::secondary(t!("hunks.keep_rest")).row(),
+                )
                 .clicked()
             {
                 click = Some(Click::KeepRest);

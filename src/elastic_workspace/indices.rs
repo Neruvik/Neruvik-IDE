@@ -7,8 +7,10 @@ use super::{
     plugin_view::Region,
     primary, show_data,
 };
+use crate::button::{ActionButton, IconButton};
 use crate::dialog::{Answer, Confirm};
 use crate::ui::editor::{Source, syntax_for};
+use crate::ui::menu_icons::MenuIcon;
 use egui::{FontId, ScrollArea};
 use neruvik_plugin_api::ui::Event;
 use reqwest::Method;
@@ -578,15 +580,19 @@ impl View {
                 count = count
             ));
             if ui
-                .add_enabled(self.page > 0, egui::Button::new("‹"))
-                .on_hover_text(t!("es.indices.previous"))
+                .add(
+                    IconButton::new(MenuIcon::ArrowLeft, t!("es.indices.previous"))
+                        .enabled(self.page > 0),
+                )
                 .clicked()
             {
                 self.page -= 1;
             }
             if ui
-                .add_enabled(end < count, egui::Button::new("›"))
-                .on_hover_text(t!("es.indices.next"))
+                .add(
+                    IconButton::new(MenuIcon::ArrowRight, t!("es.indices.next"))
+                        .enabled(end < count),
+                )
                 .clicked()
             {
                 self.page += 1;
@@ -802,7 +808,10 @@ fn setting_text(value: &Value) -> &str {
 fn json_panel(ui: &mut Ui, id: &str, source: Option<&mut SourceJson>, highlighting: &Source<'_>) {
     card(ui, |ui| {
         if let Some(source) = source {
-            if ui.button(t!("es.preview.copy_json")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("es.preview.copy_json")).row())
+                .clicked()
+            {
                 ui.ctx().copy_text(source.text.clone());
             }
             ui.push_id(id, |ui| source.show(ui, highlighting));
@@ -1067,7 +1076,7 @@ impl IndexUi<'_> {
                             return region.event("create-index", [("index", index.clone())]);
                         }
                         if let Some(label) = region.label("inspect-name")
-                            && ui.button(label).clicked()
+                            && ui.add(ActionButton::secondary(label)).clicked()
                         {
                             return region.event("inspect-name", [("index", index.clone())]);
                         }
@@ -1126,16 +1135,16 @@ impl IndexUi<'_> {
             ui.horizontal_wrapped(|ui| {
                 if let Some(label) = region.label("delete-index")
                     && ui
-                        .add_enabled(
-                            region.enabled,
-                            egui::Button::new(RichText::new(label).color(pal().error)),
-                        )
+                        .add_enabled(region.enabled, ActionButton::danger_outlined(label))
                         .clicked()
                 {
                     **pending_target = index.into();
                     **pending = Some("delete-index".into());
                 }
-                if ui.button(t!("common.cancel")).clicked() {
+                if ui
+                    .add(ActionButton::secondary(t!("common.cancel")))
+                    .clicked()
+                {
                     ui.close();
                 }
             });
@@ -1187,7 +1196,7 @@ fn maintenance_buttons(
         for id in ["refresh-index", "open-index", "close-index"] {
             if let Some(label) = region.label(id)
                 && ui
-                    .add_enabled(region.enabled, egui::Button::new(label))
+                    .add_enabled(region.enabled, ActionButton::secondary(label))
                     .clicked()
             {
                 if id == "close-index" {
@@ -1216,7 +1225,7 @@ fn aliases_buttons(
                 && ui
                     .add_enabled(
                         region.enabled && concrete_index(alias),
-                        egui::Button::new(label),
+                        ActionButton::secondary(label),
                     )
                     .clicked()
             {
@@ -1238,7 +1247,10 @@ fn index_toolbar(ui: &mut Ui, indices: &View, index: &str, region: &Region<'_>) 
             "manage" if indices.selected.is_some() => indices.can_manage(index),
             _ => continue,
         };
-        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+        if ui
+            .add_enabled(enabled, ActionButton::secondary(label).toolbar())
+            .clicked()
+        {
             return if id == "manage" {
                 region.event(id, [("index", index.to_owned())])
             } else {

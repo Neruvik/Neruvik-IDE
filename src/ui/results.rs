@@ -9,6 +9,8 @@ mod tree;
 use crate::chrome;
 use crate::output_links::{Link, Links};
 use crate::testing::{List, Pick, Runner, Status};
+use crate::theme::control;
+use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{Key as Press, RichText, Ui, pal};
 use bar::{Progress, paint_progress};
 use details::Details;
@@ -19,7 +21,7 @@ use tree::{Grouping, Item, Row, Shown, Tree};
 
 /// The height of a row. It is fixed, so that only those in view are drawn: a project can have ten
 /// thousand tests.
-const ROW: f32 = 26.0;
+const ROW: f32 = crate::theme::row::DENSE;
 /// How far a level is from the one above it.
 const INDENT: f32 = 18.0;
 /// The room for the triangle that opens a group, and for the mark of a state.
@@ -300,8 +302,8 @@ impl ResultsView {
         let layout = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(size, layout, |ui| {
             let (text, name) = (t!("results.run"), t!("results.run_chosen_group"));
-            let look = (!facts.busy, pal().green);
-            let button = marks::button(ui, (marks::Icon::Run, &text, &name), look, true);
+            let free = !facts.busy;
+            let button = marks::button(ui, (MenuIcon::Play, &text, &name), free, true);
             if button.clicked() {
                 act = Some(Act::Run(self.picks(list, Item::Group(at))));
             }
@@ -660,7 +662,12 @@ impl ResultsView {
             } else {
                 pal().green
             };
-            marks::icon(ui, place.center(), marks::Icon::Run, color);
+            menu_icons::paint(
+                ui,
+                Rect::from_center_size(place.center(), vec2(control::ICON, control::ICON)),
+                MenuIcon::Play,
+                color,
+            );
         }
         run.on_hover_text(&*name).clicked()
     }
@@ -709,8 +716,8 @@ pub(crate) fn error_mark(ui: &mut Ui) {
 
 /// The button that gives something to the agent.
 pub(crate) fn agent_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    let button = (marks::Icon::Agent, text, text);
-    marks::button(ui, button, (enabled, pal().accent), true)
+    let button = (MenuIcon::Sparkles, text, text);
+    marks::button(ui, button, enabled, true)
 }
 
 struct Look {

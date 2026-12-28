@@ -1,6 +1,7 @@
 //! What goes into the agent besides the typed prompt: pictures, and the messages
 //! queued while it works.
 
+use crate::button::{ActionButton, IconButton};
 use crate::{App, RichText, Stroke, images::Image, pal};
 use egui::{Frame, Ui};
 use std::path::Path;
@@ -97,7 +98,9 @@ impl App {
             };
             ui.label(RichText::new(title).size(11.5).color(pal().muted));
             if self.queue_paused {
-                resume = ui.small_button(t!("agent_inputs.resume")).clicked();
+                resume = ui
+                    .add(ActionButton::secondary(t!("agent_inputs.resume")).row())
+                    .clicked();
             }
         });
         for (index, item) in self.agent_queue.iter().enumerate() {
@@ -142,14 +145,7 @@ fn chip(ui: &mut Ui, label: &str, remove_hint: &str) -> bool {
                 ui.add(
                     egui::Label::new(RichText::new(label).size(12.0).color(pal().ink)).truncate(),
                 );
-                remove = ui
-                    .add(
-                        egui::Button::new(RichText::new("×").size(12.0))
-                            .small()
-                            .frame(false),
-                    )
-                    .on_hover_text(remove_hint)
-                    .clicked();
+                remove = ui.add(IconButton::close(remove_hint).row()).clicked();
             });
         });
     remove

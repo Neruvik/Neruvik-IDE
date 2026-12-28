@@ -31,6 +31,7 @@ pub(crate) mod tree_menu;
 use super::{
     App, Closing, Context, Dock, Frame, Key, Operation, Stroke, Workspace, pal, preferences,
 };
+use crate::button::ActionButton;
 
 use crate::dialog::{Answer, Confirm};
 use crate::panes::Direction;
@@ -102,9 +103,7 @@ impl App {
                     ui.label(t!("shell.scratch.name"));
                     let input = ui.add(crate::theme::input(&mut self.scratch.text));
                     if (ui
-                        .add(crate::theme::primary(egui::Button::new(t!(
-                            "shell.scratch.create"
-                        ))))
+                        .add(ActionButton::primary(t!("shell.scratch.create")))
                         .clicked()
                         || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))))
                         && let Some(workspace) = &self.workspace

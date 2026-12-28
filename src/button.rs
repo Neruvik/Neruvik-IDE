@@ -1,28 +1,175 @@
-//! The button of an action, such as Save or Cancel: one shape, font and padding wherever it is.
+//! The buttons: one look, font and padding wherever they are.
 //!
-//! The dialogs use it. New buttons should too, instead of an [`egui::Button`] with a size and
-//! colors of its own; the measures are in [`crate::theme::control`].
+//! [`ActionButton`] has a text, and [`IconButton`] only an icon. Both have three heights, for forms,
+//! toolbars and rows. New interface code uses them instead of an [`egui::Button`] or a painted
+//! control of its own; the measures are in [`crate::theme`].
 
-use egui::{Atom, FontId, IntoAtoms as _, Response, RichText, Stroke, Ui, Vec2, Widget, vec2};
+use egui::{
+    Color32, FontId, Id, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, TextWrapMode, Ui,
+    Vec2, Widget, WidgetInfo, WidgetText, vec2,
+};
+use std::time::Duration;
 
 use crate::pal;
-use crate::theme::{self, control};
+use crate::theme::{control, radius, text};
 use crate::ui::menu_icons::{self, MenuIcon};
+
+/// The diameter of the circle that turns in a busy button.
+const SPINNER: f32 = 12.0;
+/// Between that circle and the text.
+const SPINNER_GAP: f32 = 8.0;
+/// How long the circle takes to turn once, in seconds.
+const SPINNER_TURN: f64 = 1.2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
     Primary,
     Secondary,
+    Quiet,
     Danger,
+    DangerOutlined,
+}
+
+/// Where a button is, which decides its height, padding and font.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Size {
+    /// Dialogs and forms.
+    Normal,
+    Toolbar,
+    /// Rows and cards.
+    Row,
+}
+
+impl Size {
+    const fn height(self) -> f32 {
+        match self {
+            Self::Normal => control::HEIGHT,
+            Self::Toolbar => control::TOOLBAR,
+            Self::Row => control::ROW,
+        }
+    }
+
+    const fn padding(self) -> f32 {
+        match self {
+            Self::Normal => 14.0,
+            Self::Toolbar => 10.0,
+            Self::Row => 8.0,
+        }
+    }
+
+    const fn text(self) -> f32 {
+        match self {
+            Self::Normal => text::BODY,
+            Self::Toolbar | Self::Row => text::SMALL,
+        }
+    }
+
+    const fn radius(self) -> u8 {
+        match self {
+            Self::Normal => radius::CONTROL,
+            Self::Toolbar | Self::Row => radius::SMALL,
+        }
+    }
+}
+
+/// What the pointer does to a button. The focus is no part of it: the ring shows it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Touch {
+    None,
+    Hovered,
+    Pressed,
+}
+
+impl Touch {
+    fn of(response: &Response) -> Self {
+        if response.is_pointer_button_down_on() {
+            Self::Pressed
+        } else if response.hovered() {
+            Self::Hovered
+        } else {
+            Self::None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    fill: Color32,
+    /// The outline; [`Color32::TRANSPARENT`] when there is none.
+    line: Color32,
+    ink: Color32,
+}
+
+impl Look {
+    /// The look of what lies flat on its background until the pointer is over it.
+    fn quiet(touch: Touch) -> Self {
+        let p = pal();
+        let (fill, ink) = match touch {
+            Touch::None => (Color32::TRANSPARENT, p.muted),
+            Touch::Hovered => (p.hover, p.ink),
+            Touch::Pressed => (p.active, p.active_ink),
+        };
+        Self {
+            fill,
+            line: Color32::TRANSPARENT,
+            ink,
+        }
+    }
+
+    fn paint(self, ui: &Ui, rect: Rect, radius: u8) {
+        let line = Stroke::new(1.0_f32, self.line);
+        ui.painter()
+            .rect(rect, radius, self.fill, line, StrokeKind::Inside);
+    }
+}
+
+impl Kind {
+    fn look(self, touch: Touch) -> Look {
+        let p = pal();
+        let filled = |fill: Color32| Look {
+            fill: match touch {
+                Touch::None => fill,
+                Touch::Hovered => fill.lerp_to_gamma(Color32::WHITE, 0.16),
+                Touch::Pressed => fill.lerp_to_gamma(Color32::BLACK, 0.18),
+            },
+            line: Color32::TRANSPARENT,
+            ink: p.on_accent,
+        };
+        let outlined = |ink| {
+            let (fill, line) = match touch {
+                Touch::None => (p.card, p.line),
+                Touch::Hovered => (p.hover, p.accent_line),
+                Touch::Pressed => (p.active, p.accent),
+            };
+            Look { fill, line, ink }
+        };
+        match self {
+            Self::Primary => filled(p.accent),
+            Self::Danger => filled(p.error),
+            Self::Secondary => outlined(p.ink),
+            Self::DangerOutlined => outlined(p.error),
+            Self::Quiet => Look {
+                ink: p.ink,
+                ..Look::quiet(touch)
+            },
+        }
+    }
 }
 
 /// A button with a label and, if set, an icon before it.
+///
+/// The label stays on one line. Where a plain `egui` label would wrap, it ends with "…", and the
+/// whole text is shown on hover.
 #[must_use = "a button is only shown when it is added to a `Ui`"]
 pub(crate) struct ActionButton {
     label: String,
     kind: Kind,
+    size: Size,
     icon: Option<MenuIcon>,
     enabled: bool,
+    busy: bool,
+    min_width: f32,
+    name: Option<String>,
 }
 
 impl ActionButton {
@@ -30,8 +177,12 @@ impl ActionButton {
         Self {
             label: label.into(),
             kind,
+            size: Size::Normal,
             icon: None,
             enabled: true,
+            busy: false,
+            min_width: 0.0,
+            name: None,
         }
     }
 
@@ -45,9 +196,31 @@ impl ActionButton {
         Self::new(Kind::Secondary, label)
     }
 
-    /// The action that destroys something.
+    /// An action in a bar or a row that has no outline until the pointer is over it.
+    pub(crate) fn quiet(label: impl Into<String>) -> Self {
+        Self::new(Kind::Quiet, label)
+    }
+
+    /// The action that destroys something, in the dialog that confirms it.
     pub(crate) fn danger(label: impl Into<String>) -> Self {
         Self::new(Kind::Danger, label)
+    }
+
+    /// Opens the dialog that confirms destroying something.
+    pub(crate) fn danger_outlined(label: impl Into<String>) -> Self {
+        Self::new(Kind::DangerOutlined, label)
+    }
+
+    /// The height for a toolbar.
+    pub(crate) fn toolbar(mut self) -> Self {
+        self.size = Size::Toolbar;
+        self
+    }
+
+    /// The height for a row or a card.
+    pub(crate) fn row(mut self) -> Self {
+        self.size = Size::Row;
+        self
     }
 
     pub(crate) fn icon(mut self, icon: MenuIcon) -> Self {
@@ -59,90 +232,267 @@ impl ActionButton {
         self.enabled = enabled;
         self
     }
-}
 
-impl Widget for ActionButton {
-    fn ui(self, ui: &mut Ui) -> Response {
-        let response = ui
-            .add_enabled_ui(self.enabled, |ui| {
-                // What is around the button, such as a tight list, does not change its shape.
-                let spacing = ui.spacing_mut();
-                spacing.button_padding = vec2(control::ACTION_PADDING, control::PADDING_Y);
-                spacing.interact_size.y = control::HEIGHT;
-                spacing.icon_spacing = control::ICON_GAP;
-                let label = RichText::new(self.label).font(FontId::proportional(control::TEXT));
-                let atoms = match self.icon {
-                    Some(icon) => {
-                        let size = Vec2::splat(control::ICON);
-                        let icon = Atom::paint(size, move |ui, args| {
-                            menu_icons::paint(ui, args.rect, icon, args.fallback_text_color);
-                        });
-                        (icon, label).into_atoms()
-                    }
-                    None => label.into_atoms(),
-                };
-                let button = egui::Button::new(atoms).corner_radius(control::RADIUS);
-                match self.kind {
-                    Kind::Primary => ui.add(theme::primary(button)),
-                    Kind::Secondary => ui.add(button),
-                    Kind::Danger => ui.add(theme::danger(button)),
-                }
-            })
-            .inner;
-        // Enter presses the button with the focus, so it has to stand out.
-        if response.has_focus() {
-            ui.painter().rect_stroke(
-                response.rect.expand(2.0),
-                control::RADIUS + 2,
-                Stroke::new(2.0_f32, pal().accent_line),
-                egui::StrokeKind::Outside,
+    /// What it started is still running: a circle turns in the place of the icon, and it cannot be
+    /// pressed. It keeps the focus. Its label should say what happens, such as "Saving…".
+    pub(crate) fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
+    }
+
+    /// Makes it wider than its text, such as the only button of a narrow panel.
+    pub(crate) fn min_width(mut self, width: f32) -> Self {
+        self.min_width = width;
+        self
+    }
+
+    /// What a screen reader says in place of the label, where that alone does not tell this button
+    /// from another one.
+    pub(crate) fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Shows the button, and a menu below it while it is open.
+    pub(crate) fn menu(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui)) -> Response {
+        let response = ui.add(self);
+        egui::Popup::menu(&response).show(contents);
+        response
+    }
+
+    /// How wide it is with its whole text, to lay out several of them.
+    pub(crate) fn width(&self, ui: &Ui) -> f32 {
+        let font = FontId::proportional(self.size.text());
+        let galley = ui
+            .painter()
+            .layout_no_wrap(self.label.clone(), font, Color32::PLACEHOLDER);
+        (galley.size().x + self.around()).max(self.min_width)
+    }
+
+    /// The room at the sides of the text, with the icon.
+    fn around(&self) -> f32 {
+        let (lead, closer) = self.lead();
+        2.0 * self.size.padding() - closer + lead
+    }
+
+    /// The room before the text beside the padding, and what the padding there is reduced by.
+    fn lead(&self) -> (f32, f32) {
+        if self.busy {
+            (SPINNER + SPINNER_GAP, 0.0)
+        } else if self.icon.is_some() {
+            (control::ICON + control::ICON_GAP, 2.0)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui) -> Response {
+        let (lead, closer) = self.lead();
+        let around = self.around();
+        let wrap = match ui.wrap_mode() {
+            TextWrapMode::Extend => TextWrapMode::Extend,
+            TextWrapMode::Wrap | TextWrapMode::Truncate => TextWrapMode::Truncate,
+        };
+        // In rows that wrap, a button without room goes to the next row before its text is cut.
+        let width = if ui.layout().is_horizontal() && ui.layout().main_wrap() {
+            ui.max_rect().width()
+        } else {
+            ui.available_width()
+        };
+        let room = (width - around).max(0.0);
+        let font = FontId::proportional(self.size.text());
+        let galley = WidgetText::from(self.label.as_str()).into_galley(ui, Some(wrap), room, font);
+        let width = (galley.size().x + around).max(self.min_width);
+        let sense = if self.busy {
+            Sense::focusable_noninteractive()
+        } else {
+            Sense::click()
+        };
+        let (rect, response) = ui.allocate_at_least(vec2(width, self.size.height()), sense);
+        let enabled = ui.is_enabled() && !self.busy;
+        let name = self.name.as_ref().unwrap_or(&self.label);
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+        if self.busy {
+            ui.ctx()
+                .accesskit_node_builder(response.id, egui::accesskit::Node::set_busy);
+        }
+        if ui.is_rect_visible(rect) {
+            let look = self.kind.look(Touch::of(&response));
+            look.paint(ui, rect, self.size.radius());
+            // What is wider than its content has it in the middle.
+            let content = Rect::from_center_size(
+                rect.center() - vec2(closer / 2.0, 0.0),
+                vec2(lead + galley.size().x, rect.height()),
             );
+            if self.busy {
+                let center = content.left_center() + vec2(SPINNER / 2.0, 0.0);
+                paint_spinner(ui, center, look.ink);
+            } else if let Some(icon) = self.icon {
+                let center = content.left_center() + vec2(control::ICON / 2.0, 0.0);
+                let square = Rect::from_center_size(center, Vec2::splat(control::ICON));
+                menu_icons::paint(ui, square, icon, look.ink);
+            }
+            let at = content.right_center() - vec2(galley.size().x, galley.size().y / 2.0);
+            let elided = galley.elided;
+            ui.painter().galley(at, galley, look.ink);
+            focus_ring(ui, &response, self.size.radius());
+            if elided {
+                return response.on_hover_text(&self.label);
+            }
         }
         response
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use egui_kittest::{Harness, kittest::Queryable as _};
-
-    fn buttons() -> [ActionButton; 5] {
-        [
-            ActionButton::primary("Same"),
-            ActionButton::secondary("Same"),
-            ActionButton::danger("Same"),
-            ActionButton::primary("Same").enabled(false),
-            ActionButton::secondary("Same").icon(MenuIcon::X),
-        ]
-    }
-
-    #[test]
-    fn every_kind_has_the_same_shape_whatever_is_around_it() {
-        let mut harness = Harness::new_ui(|ui| {
-            theme::apply(ui.ctx(), "material");
-            for button in buttons() {
-                ui.add(button);
-            }
-            ui.spacing_mut().button_padding = vec2(1.0, 0.0);
-            ui.spacing_mut().interact_size.y = 16.0;
-            for button in buttons() {
-                ui.add(button);
-            }
-        });
-        harness.run();
-        let sizes: Vec<_> = harness
-            .get_all_by_label("Same")
-            .map(|node| node.rect().size())
-            .collect();
-        assert_eq!(sizes.len(), 10);
-        for row in sizes.chunks(5) {
-            let plain = row[0];
-            assert_eq!(plain.y, control::HEIGHT);
-            assert!(row[..4].iter().all(|size| *size == plain), "{row:?}");
-            let with_icon = plain + vec2(control::ICON + control::ICON_GAP, 0.0);
-            assert!((row[4] - with_icon).length() < 0.5, "{row:?}");
+impl Widget for ActionButton {
+    fn ui(self, ui: &mut Ui) -> Response {
+        // What is disabled as a whole already has the paler colors. A child `Ui` would not go to
+        // the next row where there is no room.
+        if !self.enabled && ui.is_enabled() {
+            return ui.add_enabled(false, self.enabled(true));
         }
-        assert_eq!(sizes[..5], sizes[5..]);
+        self.draw(ui)
     }
 }
+
+/// A square button with an icon, for toolbars and rows. Its name is the tooltip and what a screen
+/// reader says.
+#[must_use = "a button is only shown when it is added to a `Ui`"]
+pub(crate) struct IconButton {
+    icon: MenuIcon,
+    name: String,
+    size: Size,
+    tint: Option<Color32>,
+    selected: Option<bool>,
+    enabled: bool,
+}
+
+impl IconButton {
+    /// A button for a toolbar, and for whatever has no height of its own.
+    pub(crate) fn new(icon: MenuIcon, name: impl Into<String>) -> Self {
+        Self {
+            icon,
+            name: name.into(),
+            size: Size::Toolbar,
+            tint: None,
+            selected: None,
+            enabled: true,
+        }
+    }
+
+    /// Closes, removes or clears something: always the same icon.
+    pub(crate) fn close(name: impl Into<String>) -> Self {
+        Self::new(MenuIcon::X, name)
+    }
+
+    /// Starts something.
+    pub(crate) fn run(name: impl Into<String>) -> Self {
+        Self::new(MenuIcon::Play, name).tint(pal().green)
+    }
+
+    /// Stops what runs.
+    pub(crate) fn stop(name: impl Into<String>) -> Self {
+        Self::new(MenuIcon::Stop, name).tint(pal().error)
+    }
+
+    /// The height of a form, beside fields and buttons with the normal height.
+    pub(crate) fn normal(mut self) -> Self {
+        self.size = Size::Normal;
+        self
+    }
+
+    /// The height for a row or a card.
+    pub(crate) fn row(mut self) -> Self {
+        self.size = Size::Row;
+        self
+    }
+
+    /// A color with a meaning, such as green for running.
+    pub(crate) fn tint(mut self, tint: Color32) -> Self {
+        self.tint = Some(tint);
+        self
+    }
+
+    /// Makes it a switch between two states, which a screen reader says too.
+    pub(crate) fn selected(mut self, selected: bool) -> Self {
+        self.selected = Some(selected);
+        self
+    }
+
+    pub(crate) fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Draws it in `rect` of a row that is laid out by hand.
+    pub(crate) fn show_at(self, ui: &Ui, id: Id, rect: Rect) -> Response {
+        let response = ui.interact(rect, id, Sense::click());
+        self.dress(ui, response)
+    }
+
+    /// Everything but the place: the role, the look and the tooltip.
+    fn dress(self, ui: &Ui, response: Response) -> Response {
+        let enabled = ui.is_enabled();
+        response.widget_info(|| match self.selected {
+            Some(selected) => WidgetInfo::selected(Role::Button, enabled, selected, &self.name),
+            None => WidgetInfo::labeled(Role::Button, enabled, &self.name),
+        });
+        if ui.is_rect_visible(response.rect) {
+            let touch = Touch::of(&response);
+            let mut look = Look::quiet(touch);
+            if self.selected == Some(true) {
+                look = Look {
+                    line: pal().accent_line,
+                    ..Look::quiet(Touch::Pressed)
+                };
+            }
+            look.paint(ui, response.rect, self.size.radius());
+            let square = Rect::from_center_size(response.rect.center(), Vec2::splat(control::ICON));
+            menu_icons::paint(ui, square, self.icon, self.tint.unwrap_or(look.ink));
+            focus_ring(ui, &response, self.size.radius());
+        }
+        response
+            .on_hover_text(&self.name)
+            .on_disabled_hover_text(&self.name)
+    }
+}
+
+impl Widget for IconButton {
+    fn ui(self, ui: &mut Ui) -> Response {
+        if !self.enabled && ui.is_enabled() {
+            return ui.add_enabled(false, self.enabled(true));
+        }
+        let size = Vec2::splat(self.size.height());
+        let (_, response) = ui.allocate_exact_size(size, Sense::click());
+        self.dress(ui, response)
+    }
+}
+
+/// The ring around a control with the keyboard focus: Enter presses it, so it has to stand out.
+pub(crate) fn focus_ring(ui: &Ui, response: &Response, radius: u8) {
+    if response.has_focus() {
+        let out = control::RING_GAP + control::RING;
+        ui.painter().rect_stroke(
+            response.rect.expand(out),
+            f32::from(radius) + out,
+            Stroke::new(control::RING, pal().accent),
+            StrokeKind::Inside,
+        );
+    }
+}
+
+fn paint_spinner(ui: &Ui, center: egui::Pos2, ink: Color32) {
+    let track = Stroke::new(1.6_f32, ink.gamma_multiply(0.35));
+    let radius = (SPINNER - track.width) / 2.0;
+    #[expect(clippy::cast_possible_truncation, reason = "a part of one turn")]
+    let turn = (ui.input(|input| input.time) / SPINNER_TURN).fract() as f32;
+    // It starts at the top.
+    let angle = (turn - 0.25) * std::f32::consts::TAU;
+    ui.painter().circle_stroke(center, radius, track);
+    let dot = center + radius * Vec2::angled(angle);
+    ui.painter().add(Shape::circle_filled(dot, 1.5, ink));
+    ui.ctx().request_repaint_after(Duration::from_millis(33));
+}
+
+#[cfg(test)]
+mod tests;

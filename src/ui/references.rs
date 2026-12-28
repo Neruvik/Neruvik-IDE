@@ -1,5 +1,6 @@
 //! The editor's location results and the handoff from references to the Usages dock.
 
+use crate::button::ActionButton;
 use crate::{App, Dock, Document, FileText, Location, MAX_FILE, byte_at, language, pal, search};
 use egui::{Context, Frame, Pos2, Stroke, Ui, Vec2};
 use serde_json::Value;
@@ -144,7 +145,10 @@ impl Peek {
             return None;
         }
         if self.kind == Kind::Usages {
-            if ui.button(t!("editor.references.pin")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("editor.references.pin")).toolbar())
+                .clicked()
+            {
                 return Some(Action::Pin);
             }
             ui.separator();

@@ -1,6 +1,7 @@
 //! The Debugowanie tab of the dock: the controls, the call stack, the variables and the
 //! program's output.
 
+use crate::button::ActionButton;
 use crate::{
     App, Context, RichText, Ui,
     debugger::{Session, StackFrame, State, Variable},
@@ -69,7 +70,7 @@ impl App {
                 t!("debug_panel.debug")
             };
             if ui
-                .add_enabled(!live || stopped, egui::Button::new(start))
+                .add_enabled(!live || stopped, ActionButton::secondary(start).toolbar())
                 .clicked()
             {
                 click = Some(Click::Start);
@@ -80,7 +81,7 @@ impl App {
                 ("stepOut", t!("debug_panel.step_out"), "Shift+F11"),
             ] {
                 if ui
-                    .add_enabled(stopped, egui::Button::new(label))
+                    .add_enabled(stopped, ActionButton::secondary(label).toolbar())
                     .on_hover_text(key)
                     .clicked()
                 {
@@ -90,7 +91,7 @@ impl App {
             if ui
                 .add_enabled(
                     matches!(state, Some(State::Running)),
-                    egui::Button::new(t!("debug_panel.pause")),
+                    ActionButton::secondary(t!("debug_panel.pause")).toolbar(),
                 )
                 .clicked()
             {
@@ -99,7 +100,7 @@ impl App {
             if ui
                 .add_enabled(
                     live && !self.debugger.building,
-                    egui::Button::new(t!("debug_panel.stop")),
+                    ActionButton::secondary(t!("debug_panel.stop")).toolbar(),
                 )
                 .on_hover_text("Shift+F5")
                 .clicked()

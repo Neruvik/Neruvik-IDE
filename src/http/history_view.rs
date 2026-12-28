@@ -8,6 +8,7 @@ use super::{
     syntax::{Origin, Protocol},
     view::{header_line, json_line_indented, mono, plain_line_indented, status_color},
 };
+use crate::button::ActionButton;
 use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, chrome::text_cell, pal, tools};
 use egui::{Align2, FontId, Sense, Stroke};
 use neruvik::DATA_DIR;
@@ -16,7 +17,7 @@ use std::{
     time::SystemTime,
 };
 
-const ROW: f32 = 32.0;
+const ROW: f32 = crate::theme::row::NORMAL;
 
 /// Which responses the status filter lets through.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -516,8 +517,12 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(t!("http.compare.title")).strong().size(15.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        back = ui.button(t!("http.compare.back")).clicked();
-                        swap = ui.button(t!("http.compare.swap")).clicked();
+                        back = ui
+                            .add(ActionButton::secondary(t!("http.compare.back")).toolbar())
+                            .clicked();
+                        swap = ui
+                            .add(ActionButton::secondary(t!("http.compare.swap")).toolbar())
+                            .clicked();
                     });
                 });
                 ui.add_space(8.0);
@@ -644,17 +649,17 @@ fn filters(ui: &mut Ui, view: &mut View, typed: f32) {
 fn list_buttons(ui: &mut Ui, view: &View, action: &mut Option<Action>) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let clear = if view.confirm_clear {
-            t!("http.history.clear_confirm")
+            ActionButton::danger(t!("http.history.clear_confirm"))
         } else {
-            t!("http.history.clear")
+            ActionButton::danger_outlined(t!("http.history.clear"))
         };
-        if ui.button(clear).clicked() {
+        if ui.add(clear.toolbar()).clicked() {
             *action = Some(Action::Clear);
         }
         let picked = view.checked.len();
         let label = t!("http.history.compare", count = picked);
-        let button = crate::theme::primary(egui::Button::new(label));
-        if ui.add_enabled(picked == 2, button).clicked() {
+        let compare = ActionButton::primary(label).toolbar();
+        if ui.add(compare.enabled(picked == 2)).clicked() {
             *action = Some(Action::Compare);
         }
     });
@@ -1138,18 +1143,26 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
                 } else {
                     t!("http.history.rerun")
                 };
-                let rerun = crate::theme::primary(egui::Button::new(rerun));
-                if ui.add(rerun).clicked() {
+                if ui.add(ActionButton::primary(rerun).toolbar()).clicked() {
                     *action = Some(Action::Rerun);
                 }
-                if ui.button(t!("http.history.to_http")).clicked() {
+                if ui
+                    .add(ActionButton::secondary(t!("http.history.to_http")).toolbar())
+                    .clicked()
+                {
                     *action = Some(Action::ToHttp);
                 }
                 if socket {
-                    if ui.button(t!("http.history.export_har")).clicked() {
+                    if ui
+                        .add(ActionButton::secondary(t!("http.history.export_har")).toolbar())
+                        .clicked()
+                    {
                         *action = Some(Action::ExportHar);
                     }
-                } else if ui.button(t!("http.history.as_curl")).clicked() {
+                } else if ui
+                    .add(ActionButton::secondary(t!("http.history.as_curl")).toolbar())
+                    .clicked()
+                {
                     *action = Some(Action::AsCurl);
                 }
             });

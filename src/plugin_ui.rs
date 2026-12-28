@@ -3,6 +3,7 @@
 pub(crate) mod fields;
 pub(crate) mod panel;
 
+use crate::button::ActionButton;
 use egui::{RichText, Ui};
 use fields::{Edit, Labels, Rows, TYPING};
 use neruvik_plugin_api::ui::{Control, ControlKind, Event, OutputTab, Pick, Section, View};
@@ -294,7 +295,9 @@ impl Form {
                     });
             }
             ControlKind::Button { label } => {
-                return ui.add_enabled(enabled, egui::Button::new(label)).clicked();
+                return ui
+                    .add_enabled(enabled, ActionButton::secondary(label))
+                    .clicked();
             }
             ControlKind::Region { .. } | ControlKind::Tabs { .. } | ControlKind::Field(_) => {}
         }

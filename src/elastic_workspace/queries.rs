@@ -3,6 +3,8 @@ mod completion;
 use super::{
     App, Call, Page, card, copyable_text, field, layout, rest, section_title, valid_search_target,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{
     elasticsearch, pal,
     ui::editor::{Highlight, Source, syntax_for},
@@ -310,12 +312,14 @@ impl Workbench {
             })
             .inner
         } else {
-            ui.menu_button(t!("es_rest.library"), |ui| {
-                ui.set_width(218.0);
-                if self.library(ui, root) {
-                    ui.close();
-                }
-            });
+            ActionButton::secondary(t!("es_rest.library"))
+                .toolbar()
+                .menu(ui, |ui| {
+                    ui.set_width(218.0);
+                    if self.library(ui, root) {
+                        ui.close();
+                    }
+                });
             self.editor(ui, root, indices, source)
         }
     }
@@ -352,19 +356,21 @@ impl Workbench {
         ui.horizontal_wrapped(|ui| {
             self.editors[self.active].draft.target_controls(ui, indices);
             let run = ui
-                .add(crate::theme::primary(crate::theme::compact(t!(
-                    "es_rest.run"
-                ))))
+                .add(ActionButton::primary(t!("es_rest.run")).toolbar())
                 .clicked();
             let profile = ui
-                .add(crate::theme::compact(t!("es.queries.profile")))
+                .add(ActionButton::secondary(t!("es.queries.profile")).toolbar())
                 .clicked();
-            ui.menu_button(t!("common.save"), |ui| {
-                if self.save(ui, root) {
-                    ui.close();
-                }
-            });
-            if ui.button(t!("query_file.open")).clicked()
+            ActionButton::secondary(t!("common.save"))
+                .toolbar()
+                .menu(ui, |ui| {
+                    if self.save(ui, root) {
+                        ui.close();
+                    }
+                });
+            if ui
+                .add(ActionButton::secondary(t!("query_file.open")).toolbar())
+                .clicked()
                 && let Some(file) = crate::query_files::pick(ui.ctx(), root, "es", false)
                 && let Some(editor) = self.read_editor(&file)
             {
@@ -381,13 +387,15 @@ impl Workbench {
     }
 
     fn save(&mut self, ui: &mut Ui, root: &Path) -> bool {
-        let save_as = ui.button(t!("query_file.save_as")).clicked();
+        let save_as = ui
+            .add(ActionButton::secondary(t!("query_file.save_as")).toolbar())
+            .clicked();
         ui.separator();
         ui.label(t!("es_rest.query_name"));
         ui.add(field(&mut self.name, "", 160.0));
         if !save_as
             && !ui
-                .add(crate::theme::compact(t!("es_rest.save_es")))
+                .add(ActionButton::secondary(t!("es_rest.save_es")).toolbar())
                 .clicked()
         {
             return false;
@@ -452,8 +460,7 @@ impl Workbench {
                             }
                             if self.editors.len() > 1
                                 && ui
-                                    .add(egui::Button::new("×").frame(false).small())
-                                    .on_hover_text(t!("common.close"))
+                                    .add(IconButton::close(t!("common.close")).row())
                                     .clicked()
                             {
                                 close = Some(position);
@@ -466,16 +473,18 @@ impl Workbench {
                         tab.active = true;
                     }
                     if ui
-                        .add(egui::Button::new("×").frame(false).small())
-                        .on_hover_text(t!("common.close"))
+                        .add(IconButton::close(t!("common.close")).row())
                         .clicked()
                     {
                         self.response = None;
                     }
                 }
                 if ui
-                    .add_enabled(self.editors.len() < 12, crate::theme::compact("+"))
-                    .on_hover_text(t!("es.queries.new"))
+                    .add(
+                        IconButton::new(MenuIcon::Plus, t!("es.queries.add"))
+                            .row()
+                            .enabled(self.editors.len() < 12),
+                    )
                     .clicked()
                 {
                     self.open(Editor::default());
@@ -770,7 +779,9 @@ impl ResultView {
             match controls.tab {
                 ResultTab::Hits => hits_table(ui, &self.body, controls),
                 ResultTab::Json => {
-                    open = ui.button(t!("es.queries.open_response")).clicked();
+                    open = ui
+                        .add(ActionButton::secondary(t!("es.queries.open_response")).toolbar())
+                        .clicked();
                     copyable_text(ui, "query-response", &self.raw);
                 }
                 ResultTab::Curl => copyable_text(ui, "query-curl", &self.curl),

@@ -1,4 +1,5 @@
 use super::{App, Page, Panel, auth_label, card, copyable_text, field, primary, section_title};
+use crate::button::ActionButton;
 use crate::elasticsearch::{self, Auth, Config, HttpResponse};
 use crate::{pal, workspace};
 use egui::{Context, RichText, Ui};
@@ -104,7 +105,7 @@ impl Panel {
             ui.add_enabled_ui(!busy, |ui| self.connection_fields(ui));
             ui.horizontal_wrapped(|ui| {
                 let test = ui
-                    .add_enabled(!busy, egui::Button::new(t!("es.connection.test")))
+                    .add_enabled(!busy, ActionButton::secondary(t!("es.connection.test")))
                     .clicked();
                 let save = ui
                     .add_enabled_ui(!busy, |ui| primary(ui, &t!("es.connection.save")))

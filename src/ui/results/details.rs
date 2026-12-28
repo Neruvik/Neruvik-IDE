@@ -2,13 +2,14 @@
 //! code and its output.
 
 use super::super::dock::{linked_row, text_rows};
-use super::marks::{self, Icon};
+use super::marks;
 use super::tree::Key;
 use super::{Act, Facts, fold, test_time};
 use crate::http::history::{Hunk, diff_lines};
 use crate::output_links::Links;
 use crate::testing::failure::{self, Kind, Part};
 use crate::testing::{Case, Pick, Runner, Status};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{RichText, Ui, pal};
 use egui::{Align, FontId, Layout, Role, WidgetInfo, vec2};
 use std::collections::HashSet;
@@ -267,8 +268,7 @@ fn heading(
         ui.spacing_mut().item_spacing.x = 8.0;
         if status.is_failure() {
             let text = t!("tests_panel.fix");
-            let button =
-                marks::button(ui, (Icon::Agent, &text, &text), (true, pal().accent), roomy);
+            let button = marks::button(ui, (MenuIcon::Sparkles, &text, &text), true, roomy);
             if button
                 .on_hover_text(t!("tests_panel.fix.tooltip"))
                 .clicked()
@@ -277,15 +277,15 @@ fn heading(
             }
         }
         let text = t!("results.open");
-        let button = marks::button(ui, (Icon::Open, &text, &text), (true, pal().ink), roomy);
+        let button = marks::button(ui, (MenuIcon::OpenFile, &text, &text), true, roomy);
         let tip = t!("tests_panel.open.tooltip", id = case.id);
         if button.on_hover_text(tip).clicked() {
             act = Some(Act::Open(case.id.clone()));
         }
         // The row in the tree has a button with the name of the test.
         let (text, name) = (t!("results.run"), t!("results.run_chosen"));
-        let look = (!facts.busy, pal().green);
-        let button = marks::button(ui, (Icon::Run, &text, &name), look, roomy);
+        let free = !facts.busy;
+        let button = marks::button(ui, (MenuIcon::Play, &text, &name), free, roomy);
         let tip = t!("tests_panel.run_one.tooltip");
         if button.on_hover_text(tip).clicked() {
             act = Some(Act::Run(vec![pick(case, key.1.clone())]));
@@ -478,8 +478,8 @@ pub(super) fn nothing_chosen(
         ui.label(RichText::new(text).color(pal().muted));
         if let Some(again) = again {
             ui.add_space(6.0);
-            let button = (Icon::Run, again, again);
-            clicked = marks::button(ui, button, (true, pal().green), true).clicked();
+            let button = (MenuIcon::Play, again, again);
+            clicked = marks::button(ui, button, true, true).clicked();
         }
     });
     clicked

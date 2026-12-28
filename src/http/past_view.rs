@@ -8,6 +8,8 @@ use super::{
     sent::Sent,
     view::{LOW_DOCK, header_line, json_line_indented, mono, status_color},
 };
+use crate::button::ActionButton;
+use crate::theme::control;
 use crate::{
     App, Color32, Frame, PathBuf, RichText, Ui,
     chrome::{cut_text, text_cell},
@@ -139,11 +141,11 @@ impl App {
 fn request_cells(ui: &mut Ui, rect: Rect, sent: &Sent) {
     const GAP: f32 = 10.0;
     let label = t!("http.request.copy_url");
-    let text = cut_text(ui, &label, f32::MAX, FontId::proportional(12.0), pal().ink);
-    let width = text.size().x + 2.0 * ui.spacing().button_padding.x + 4.0;
+    let copy = ActionButton::secondary(label).row();
+    let width = copy.width(ui).ceil();
     let button = Rect::from_center_size(
         egui::pos2(rect.right() - width / 2.0, rect.center().y),
-        vec2(width, 23.0),
+        vec2(width, control::ROW),
     );
     let right = button.left() - GAP;
     // Without a name, the request is called by its address, which is there anyway.
@@ -183,11 +185,7 @@ fn request_cells(ui: &mut Ui, rect: Rect, sent: &Sent) {
     let access = t!("http.request.access", name = sent.origin.title());
     about.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, access.as_ref()));
     about.on_hover_text(format!("{}\n{text}", sent.origin.title()));
-    let copy = crate::theme::compact(RichText::new(label).size(12.0));
-    if ui
-        .put(button, copy.wrap_mode(egui::TextWrapMode::Extend))
-        .clicked()
-    {
+    if ui.put(button, copy).clicked() {
         ui.ctx().copy_text(sent.url.clone());
     }
 }
@@ -251,7 +249,7 @@ fn past_rows(ui: &mut Ui, entries: &[&Summary], shown: Option<&std::path::Path>)
                 let count = crate::i18n::plural("http.past.count", entries.len());
                 ui.label(RichText::new(count).size(12.0).color(pal().muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let open = crate::theme::compact(t!("http.past.open"));
+                    let open = ActionButton::secondary(t!("http.past.open")).row();
                     if ui.add(open).clicked() {
                         click = Some(Click::All);
                     }

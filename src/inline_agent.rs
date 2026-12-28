@@ -2,6 +2,7 @@
 //! rewritten as the person asks. The agent only reads; its new code comes back as a diff
 //! to insert or drop, and the file changes only in the editor, as an unsaved edit.
 
+use crate::button::ActionButton;
 use crate::{
     App, Context, Frame, Key, RichText, Stroke,
     agent::{self, Access, Engine},
@@ -310,14 +311,15 @@ impl App {
             diff_view(ui, &self.inline.original, new);
             ui.horizontal(|ui| {
                 if ui
-                    .add(crate::theme::primary(egui::Button::new(t!(
-                        "inline_agent.insert"
-                    ))))
+                    .add(ActionButton::primary(t!("inline_agent.insert")).row())
                     .clicked()
                 {
                     click = Some(InlineClick::Accept);
                 }
-                if ui.button(t!("inline_agent.discard")).clicked() {
+                if ui
+                    .add(ActionButton::secondary(t!("inline_agent.discard")).row())
+                    .clicked()
+                {
                     click = Some(InlineClick::Close);
                 }
                 ui.label(

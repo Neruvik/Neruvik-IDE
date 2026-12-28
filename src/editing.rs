@@ -6,6 +6,7 @@ use super::{
     App, Context, FileText, Format, Key, Operation, Path, PathBuf, RichText, Value, Workspace,
     language, name, pal, tools, ui, workspace,
 };
+use crate::button::ActionButton;
 use crate::language::Range;
 use std::io;
 
@@ -615,13 +616,14 @@ impl App {
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     ui.horizontal(|ui| {
                         send = (ui
-                            .add(crate::theme::primary(egui::Button::new(t!(
-                                "editing.rename.button"
-                            ))))
+                            .add(ActionButton::primary(t!("editing.rename.button")))
                             .clicked()
                             || enter)
                             && !self.rename.text.trim().is_empty();
-                        if ui.button(t!("common.cancel")).clicked() {
+                        if ui
+                            .add(ActionButton::secondary(t!("common.cancel")))
+                            .clicked()
+                        {
                             self.rename.open = false;
                         }
                     });

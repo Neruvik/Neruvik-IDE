@@ -1,9 +1,10 @@
 //! The pieces of the page with plugins: a list on the left, and the details of the chosen item
 //! on the right.
 
+use crate::button::ActionButton;
 use crate::chrome::cut_text;
-use crate::preferences::widgets::{Hint, button, hint_row, paint_semibold, toggle};
-use crate::runs::card::{badge, group_caption, primary};
+use crate::preferences::widgets::{Hint, hint_row, paint_semibold, toggle};
+use crate::runs::card::{badge, group_caption};
 use crate::{Color32, FontId, Frame, RichText, Ui, pal};
 use egui::{Align, Align2, Layout, Rect, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
@@ -11,7 +12,7 @@ const LIST: f32 = 320.0;
 const GAP: f32 = 16.0;
 /// Below this width the details go under the list.
 const NARROW: f32 = 700.0;
-const ROW: f32 = 44.0;
+const ROW: f32 = crate::theme::row::TALL;
 /// The height of the line under a list.
 const FOOTER: f32 = 44.0;
 
@@ -311,7 +312,7 @@ impl Head<'_> {
         );
         let clicked = self
             .button
-            .is_some_and(|text| primary(&mut right, text, true).clicked());
+            .is_some_and(|text| right.add(ActionButton::primary(text)).clicked());
         let edge = if self.button.is_some() {
             right.min_rect().left() - 12.0
         } else {
@@ -364,7 +365,7 @@ pub(crate) fn notice(
             }
             action.is_some_and(|action| {
                 ui.add_space(12.0);
-                primary(ui, action, true).clicked()
+                ui.add(ActionButton::primary(action)).clicked()
             })
         })
         .inner;
@@ -396,7 +397,7 @@ pub(crate) fn value(ui: &mut Ui, label: &str, hint: Option<&str>, value: &str, m
 pub(crate) fn action(ui: &mut Ui, label: &str, hint: Hint<'_>, text: &str) -> bool {
     let mut clicked = false;
     hint_row(ui, label, Some(hint), 32.0, |ui| {
-        clicked = button(ui, text).clicked();
+        clicked = ui.add(ActionButton::secondary(text)).clicked();
     });
     clicked
 }
@@ -405,13 +406,8 @@ pub(crate) fn action(ui: &mut Ui, label: &str, hint: Hint<'_>, text: &str) -> bo
 pub(crate) fn removal(ui: &mut Ui, label: &str, hint: &str, name: &str) -> bool {
     let mut clicked = false;
     hint_row(ui, label, Some(Hint::quiet(hint)), 32.0, |ui| {
-        let text = RichText::new(t!("plugins.remove"));
-        let text = text.size(13.0).color(pal().error);
-        ui.spacing_mut().button_padding = vec2(14.0, 0.0);
-        let response = ui.add(egui::Button::new(text).min_size(vec2(0.0, 32.0)));
-        ui.ctx()
-            .accesskit_node_builder(response.id, |node| node.set_label(name.to_owned()));
-        clicked = response.clicked();
+        let remove = ActionButton::danger_outlined(t!("plugins.remove")).name(name);
+        clicked = ui.add(remove).clicked();
     });
     clicked
 }

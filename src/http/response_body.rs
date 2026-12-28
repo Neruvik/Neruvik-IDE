@@ -7,6 +7,8 @@ use super::{
     system,
     view::{Parsed, json_line, mono, plain_line},
 };
+use crate::button::{ActionButton, IconButton};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{ColorImage, TextureHandle, text::LayoutJob};
 use std::{
@@ -257,18 +259,29 @@ impl App {
                     };
                     ui.label(RichText::new(label).size(12.0).color(pal().muted));
                     if ui
-                        .add_enabled(count > 0, crate::theme::compact("↑"))
+                        .add(
+                            IconButton::new(MenuIcon::ArrowUp, t!("http.response.find.previous"))
+                                .row()
+                                .enabled(count > 0),
+                        )
                         .clicked()
                     {
                         step = -1;
                     }
                     if ui
-                        .add_enabled(count > 0, crate::theme::compact("↓"))
+                        .add(
+                            IconButton::new(MenuIcon::ArrowDown, t!("http.response.find.next"))
+                                .row()
+                                .enabled(count > 0),
+                        )
                         .clicked()
                     {
                         step = 1;
                     }
-                    if ui.add(crate::theme::compact(t!("common.close"))).clicked() {
+                    if ui
+                        .add(ActionButton::secondary(t!("common.close")).row())
+                        .clicked()
+                    {
                         close = true;
                     }
                 });
@@ -542,14 +555,14 @@ fn large_text(ui: &mut Ui, info: &Info, shown: u64, low: bool) {
 fn large_buttons(ui: &mut Ui, reversed: bool) -> Option<Card> {
     let mut card = None;
     let open = |ui: &mut Ui, card: &mut Option<Card>| {
-        let button = crate::theme::primary(egui::Button::new(t!("http.response.large.open")));
+        let button = ActionButton::primary(t!("http.response.large.open")).row();
         if ui.add(button).clicked() {
             *card = Some(Card::OpenInEditor);
         }
     };
     let reveal = |ui: &mut Ui, card: &mut Option<Card>| {
         if ui
-            .add(crate::theme::compact(t!("http.response.large.reveal")))
+            .add(ActionButton::secondary(t!("http.response.large.reveal")).row())
             .clicked()
         {
             *card = Some(Card::Reveal);
@@ -598,19 +611,19 @@ fn card_buttons(ui: &mut Ui, editor: bool) -> Option<Card> {
     let mut card = None;
     if editor
         && ui
-            .add(crate::theme::compact(t!("http.response.open_editor")))
+            .add(ActionButton::secondary(t!("http.response.open_editor")).row())
             .clicked()
     {
         card = Some(Card::OpenInEditor);
     }
     if ui
-        .add(crate::theme::compact(t!("http.response.open_system")))
+        .add(ActionButton::secondary(t!("http.response.open_system")).row())
         .clicked()
     {
         card = Some(Card::OpenWithSystem);
     }
     if ui
-        .add(crate::theme::compact(t!("http.response.show_file")))
+        .add(ActionButton::secondary(t!("http.response.show_file")).row())
         .clicked()
     {
         card = Some(Card::Reveal);

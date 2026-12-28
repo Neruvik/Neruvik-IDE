@@ -1,4 +1,5 @@
 use super::{card, plugin_view::PluginView, section_title};
+use crate::button::ActionButton;
 use crate::{MAX_FILE, pal};
 use egui::{RichText, Ui};
 use neruvik_plugin_api::ui::Action;
@@ -131,7 +132,7 @@ impl Console {
             if ui
                 .add_enabled(
                     self.view.field("method").is_some(),
-                    egui::Button::new(t!("query_file.save_as")),
+                    ActionButton::secondary(t!("query_file.save_as")).toolbar(),
                 )
                 .clicked()
                 && let Some(query) = self.draft()
@@ -142,7 +143,9 @@ impl Console {
                     Ok(None) => {}
                 }
             }
-            if ui.button(t!("query_file.open")).clicked()
+            if ui
+                .add(ActionButton::secondary(t!("query_file.open")).toolbar())
+                .clicked()
                 && let Some(file) = crate::query_files::pick(ui.ctx(), root, "es", false)
             {
                 self.status = read_query(&file)

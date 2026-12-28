@@ -10,6 +10,7 @@ use super::{
     view::{self, RowAction},
     websocket,
 };
+use crate::button::ActionButton;
 use crate::{App, Color32, Dock, Frame, RichText, Ui, pal};
 use egui::{FontId, text::LayoutJob};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -224,22 +225,25 @@ fn spinner(view: &live::View) -> &'static str {
 /// Stop while the stream is open; Copy, Open in editor and Show file after it.
 fn buttons(ui: &mut Ui, view: &live::View, has_file: bool) -> Option<Action> {
     if view.is_open() {
-        let stop = ui.add(crate::theme::compact(t!("http.stream.stop")));
+        let stop = ui.add(ActionButton::secondary(t!("http.stream.stop")).row());
         return stop.clicked().then_some(Action::Stop);
     }
     let mut action = None;
     let show = ui.add_enabled(
         has_file,
-        crate::theme::compact(t!("http.response.show_file")),
+        ActionButton::secondary(t!("http.response.show_file")).row(),
     );
     if show.clicked() {
         action = Some(Action::Row(RowAction::ShowFile));
     }
-    let open = ui.add(crate::theme::compact(t!("http.response.open_editor")));
+    let open = ui.add(ActionButton::secondary(t!("http.response.open_editor")).row());
     if open.clicked() {
         action = Some(Action::Row(RowAction::OpenInEditor));
     }
-    if ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
+    if ui
+        .add(ActionButton::secondary(t!("common.copy")).row())
+        .clicked()
+    {
         action = Some(Action::Copy);
     }
     action

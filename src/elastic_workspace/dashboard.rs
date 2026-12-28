@@ -4,6 +4,8 @@ use super::{
     plugin_view::Region,
     section_title, shards_view,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{elasticsearch, pal};
 use egui::{Align2, Color32, Context, FontId, Pos2, RichText, Sense, Shape, Stroke, Ui};
 use neruvik_plugin_api::elastic::{OVERVIEW_PLAN, OverviewPlan};
@@ -333,7 +335,10 @@ impl Dashboard {
             for (id, label) in region.buttons() {
                 let available = id != "refresh" || self.job.is_none();
                 if ui
-                    .add_enabled(available && region.enabled, crate::theme::compact(label))
+                    .add_enabled(
+                        available && region.enabled,
+                        ActionButton::secondary(label).toolbar(),
+                    )
                     .clicked()
                 {
                     return region.event(id, []);
@@ -589,7 +594,10 @@ impl Dashboard {
         if matrix.len() > PAGE_SIZE {
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(self.matrix_page > 0, crate::theme::compact("←"))
+                    .add(
+                        IconButton::new(MenuIcon::ArrowLeft, t!("es.indices.previous"))
+                            .enabled(self.matrix_page > 0),
+                    )
                     .clicked()
                 {
                     self.matrix_page -= 1;
@@ -598,7 +606,7 @@ impl Dashboard {
                 if ui
                     .add_enabled(
                         (self.matrix_page + 1) * PAGE_SIZE < matrix.len(),
-                        crate::theme::compact("→"),
+                        IconButton::new(MenuIcon::ArrowRight, t!("es.indices.next")),
                     )
                     .clicked()
                 {
@@ -625,7 +633,7 @@ impl Dashboard {
                     }
                     ui.add_enabled(
                         self.job.is_none(),
-                        crate::theme::compact(t!("es_dashboard.refresh")),
+                        ActionButton::secondary(t!("es_dashboard.refresh")).toolbar(),
                     )
                     .clicked()
                 })
@@ -784,7 +792,7 @@ impl Dashboard {
                 let refresh = ui
                     .add_enabled(
                         self.job.is_none(),
-                        egui::Button::new(t!("es_dashboard.refresh")),
+                        ActionButton::secondary(t!("es_dashboard.refresh")).toolbar(),
                     )
                     .clicked();
                 if self.window_minutes == 0 {

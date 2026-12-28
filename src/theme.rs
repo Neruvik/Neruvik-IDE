@@ -2,23 +2,67 @@ use super::{Color32, Context, Stroke};
 use egui::{Button, FontId, Margin, RichText, TextEdit, TextStyle, Ui, Widget};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The sizes of the text. A component uses one of them, never a size of its own.
+pub mod text {
+    /// The title of a page.
+    pub const TITLE: f32 = 20.0;
+    /// The title of a dialog or a section.
+    pub const HEADING: f32 = 15.0;
+    /// Content, buttons, fields and tabs.
+    pub const BODY: f32 = 13.0;
+    /// Descriptions and small buttons.
+    pub const SMALL: f32 = 12.0;
+    /// Captions and counts.
+    pub const CAPTION: f32 = 11.0;
+    /// Code outside the text editor, which has a size of its own in the settings.
+    pub const CODE: f32 = 13.0;
+}
+
+/// The roundings of corners. What is round, such as a badge, uses half of its height.
+pub mod radius {
+    pub const CHECKBOX: u8 = 4;
+    /// Small controls and rows.
+    pub const SMALL: u8 = 6;
+    /// Buttons and fields.
+    pub const CONTROL: u8 = 8;
+    /// Dialogs and other windows.
+    pub const WINDOW: u8 = 12;
+}
+
+/// The heights of the rows of lists.
+pub mod row {
+    /// One line in a dense list, such as the project tree.
+    pub const DENSE: f32 = 26.0;
+    /// One line.
+    pub const NORMAL: f32 = 32.0;
+    /// A name with a description below it.
+    pub const TALL: f32 = 44.0;
+}
+
 /// The measures of what a person clicks and types in, shared by the style and the components.
 pub mod control {
-    pub const HEIGHT: f32 = 31.0;
-    pub const RADIUS: u8 = 8;
-    /// The size of the text.
-    pub const TEXT: f32 = 13.0;
-    /// The room above and below the text of a button.
+    /// The normal height, in dialogs and forms.
+    pub const HEIGHT: f32 = 32.0;
+    /// The height in toolbars.
+    pub const TOOLBAR: f32 = 28.0;
+    /// The height in rows and cards.
+    pub const ROW: f32 = 24.0;
+    /// The room above and below the text of a plain `egui` button.
     pub const PADDING_Y: f32 = 4.0;
-    /// The room at the sides of a button in a toolbar or a panel.
+    /// The room at the sides of a plain `egui` button.
     pub const PADDING: f32 = 9.0;
-    /// The room at the sides of the button of an action, see [`crate::button`].
-    pub const ACTION_PADDING: f32 = 14.0;
     /// Between two buttons next to each other.
     pub const GAP: f32 = 8.0;
-    pub const ICON: f32 = 14.0;
+    /// The square an icon is drawn in.
+    pub const ICON: f32 = 16.0;
     /// Between an icon and the text after it.
     pub const ICON_GAP: f32 = 6.0;
+    /// How much of its color a disabled control keeps.
+    pub const DISABLED: f32 = 0.45;
+    /// The width of the ring around the control with the keyboard focus.
+    pub const RING: f32 = 2.0;
+    /// Between a button and its ring.
+    pub const RING_GAP: f32 = 2.0;
 }
 
 #[derive(Clone, Copy)]
@@ -233,12 +277,13 @@ pub fn apply(ctx: &Context, id: &str) {
         widget.weak_bg_fill = fill;
         widget.bg_stroke = Stroke::new(1.0_f32, border);
         widget.fg_stroke.color = ink;
-        widget.corner_radius = control::RADIUS.into();
+        widget.corner_radius = radius::CONTROL.into();
         widget.expansion = 0.0;
     }
     visuals.selection.bg_fill = p.active;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
     visuals.text_cursor.stroke.color = p.accent;
+    visuals.disabled_alpha = control::DISABLED;
     ctx.set_theme(if p.is_light() {
         egui::Theme::Light
     } else {
@@ -250,13 +295,13 @@ pub fn apply(ctx: &Context, id: &str) {
         style.spacing.interact_size.y = control::HEIGHT;
         style
             .text_styles
-            .insert(TextStyle::Button, FontId::proportional(control::TEXT));
+            .insert(TextStyle::Button, FontId::proportional(text::BODY));
     });
 }
 
 pub fn input(text: &mut String) -> TextEdit<'_> {
     TextEdit::singleline(text)
-        .font(FontId::proportional(control::TEXT))
+        .font(FontId::proportional(text::BODY))
         .margin(Margin::symmetric(9, 6))
         .min_size(egui::vec2(0.0, control::HEIGHT))
         .align(egui::Align2::LEFT_CENTER)
@@ -264,30 +309,17 @@ pub fn input(text: &mut String) -> TextEdit<'_> {
 
 pub fn textarea(text: &mut String) -> TextEdit<'_> {
     TextEdit::multiline(text)
-        .font(FontId::proportional(control::TEXT))
+        .font(FontId::proportional(text::BODY))
         .margin(Margin::symmetric(9, 6))
 }
 
-pub fn compact(text: impl Into<egui::WidgetText>) -> Button<'static> {
-    Button::new(text)
-        .small()
-        .corner_radius(6)
-        .min_size(egui::vec2(0.0, 23.0))
-}
-
+/// The main action as an icon alone, which is only the button that sends to the agent. For any
+/// other use [`crate::button`].
 pub fn primary(button: Button<'_>) -> impl Widget + '_ {
-    filled(button, pal().accent)
-}
-
-/// The button that destroys something.
-pub fn danger(button: Button<'_>) -> impl Widget + '_ {
-    filled(button, pal().error)
-}
-
-fn filled(button: Button<'_>, fill: Color32) -> impl Widget + '_ {
     move |ui: &mut Ui| {
         ui.scope(|ui| {
             let p = pal();
+            let fill = p.accent;
             let widgets = &mut ui.visuals_mut().widgets;
             widgets.inactive.weak_bg_fill = fill;
             widgets.inactive.bg_stroke = Stroke::NONE;
@@ -303,7 +335,7 @@ fn filled(button: Button<'_>, fill: Color32) -> impl Widget + '_ {
                 &mut widgets.active,
                 &mut widgets.noninteractive,
             ] {
-                widget.corner_radius = control::RADIUS.into();
+                widget.corner_radius = radius::CONTROL.into();
                 widget.fg_stroke.color = p.on_accent;
             }
             ui.add(button)

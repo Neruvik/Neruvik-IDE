@@ -4,6 +4,8 @@ use super::{
     App, Call, Context, DocumentEdit, Panel, RichText, Ui, Value, card, field, index_target, json,
     primary, queries, section_title, table, table_value,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::ui::menu_icons::MenuIcon;
 use neruvik_plugin_api::elastic::{Page, concrete_index, valid_search_target};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -136,7 +138,10 @@ impl Panel {
             if primary(ui, &t!("es.search.search")).clicked() || submit {
                 search = Some(SearchAction::Run(0));
             }
-            if ui.button(t!("es.search.open_rest")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("es.search.open_rest")))
+                .clicked()
+            {
                 search = Some(SearchAction::OpenRest);
             }
             egui::ComboBox::from_id_salt("es-document-page-size")
@@ -154,7 +159,11 @@ impl Panel {
             let page = self.search_page;
             let same_size = self.search_size == self.last_search_size;
             if ui
-                .add_enabled(same_size && page > 0, egui::Button::new("←"))
+                .add(
+                    IconButton::new(MenuIcon::ArrowLeft, t!("es.indices.previous"))
+                        .normal()
+                        .enabled(same_size && page > 0),
+                )
                 .clicked()
             {
                 search = Some(SearchAction::Run(page - 1));
@@ -165,7 +174,7 @@ impl Panel {
                     same_size
                         && hits.len() == self.last_search_size
                         && (page + 2) * self.search_size <= 10_000,
-                    egui::Button::new("→"),
+                    IconButton::new(MenuIcon::ArrowRight, t!("es.indices.next")).normal(),
                 )
                 .clicked()
             {
@@ -182,7 +191,7 @@ impl Panel {
                 if ui
                     .add_enabled(
                         concrete_index(self.index.trim()),
-                        egui::Button::new(t!("es.document.new")),
+                        ActionButton::secondary(t!("es.document.new")).toolbar(),
                     )
                     .clicked()
                 {
@@ -217,7 +226,9 @@ impl Panel {
             }
             self.column_picker(ui, hits);
             ui.horizontal(|ui| {
-                if ui.button(t!("es.search.copy_json")).clicked()
+                if ui
+                    .add(ActionButton::secondary(t!("es.search.copy_json")).row())
+                    .clicked()
                     && let Ok(json) = serde_json::to_string_pretty(hits)
                 {
                     ui.ctx().copy_text(json);

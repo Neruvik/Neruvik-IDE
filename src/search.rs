@@ -4,6 +4,7 @@ use super::{
     encoding::{self, Encoding},
     file_badge, fs, language, mpsc, name, open_problem, pal, workspace,
 };
+use crate::button::ActionButton;
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
 use std::sync::{
@@ -966,7 +967,7 @@ impl Panel {
                     .font(FontId::monospace(13.0)),
             );
             let button = ui
-                .add_enabled(enabled, egui::Button::new(label))
+                .add_enabled(enabled, ActionButton::secondary(label))
                 .on_hover_text(t!("search.replace.tooltip"));
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             replace_now = button.clicked() || (entered && enabled);

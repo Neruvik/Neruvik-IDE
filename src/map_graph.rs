@@ -4,6 +4,7 @@
 //! Scroll zooms, dragging the background pans, dragging a node moves it, hovering
 //! lights up its neighbours, a click shows its details, and the legend hides groups.
 
+use crate::button::{ActionButton, IconButton};
 use crate::map::{Module, levels};
 use crate::pal;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
@@ -310,10 +311,16 @@ impl Graph {
                     .hint_text(t!("map_graph.search.hint"))
                     .desired_width(220.0),
             );
-            if ui.button(t!("map_graph.fit")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("map_graph.fit")))
+                .clicked()
+            {
                 self.fit = true;
             }
-            if ui.button(t!("map_graph.relayout")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("map_graph.relayout")))
+                .clicked()
+            {
                 self.shape.clear();
             }
             // Truncated: a long label in a row would widen the window.
@@ -586,8 +593,7 @@ impl Graph {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&module.name).strong().size(15.0));
                     if ui
-                        .small_button("✕")
-                        .on_hover_text(t!("map_graph.details.close"))
+                        .add(IconButton::close(t!("map_graph.details.close")).row())
                         .clicked()
                     {
                         self.selected = None;
@@ -634,7 +640,7 @@ impl Graph {
                     ui.label(RichText::new(title).size(12.0).color(pal().muted));
                     ui.horizontal_wrapped(|ui| {
                         for other in list {
-                            if ui.button(&modules[other].name).clicked() {
+                            if ui.add(ActionButton::secondary(&modules[other].name).row()).clicked() {
                                 select = Some(other);
                             }
                         }
@@ -642,10 +648,10 @@ impl Graph {
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button(t!("common.open")).clicked() {
+                    if ui.add(ActionButton::secondary(t!("common.open")).row()).clicked() {
                         action = Some(Action::Open(module.path.clone()));
                     }
-                    if ui.button(t!("map.ask")).clicked() {
+                    if ui.add(ActionButton::secondary(t!("map.ask")).row()).clicked() {
                         action = Some(Action::Ask(format!(
                             "Describe the module {} ({}): how it works, what it uses and what uses it. Write your answer in {}.",
                             module.name,

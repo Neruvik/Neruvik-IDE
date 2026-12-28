@@ -5,12 +5,12 @@ use super::catalog::{Field, Format, Release, Source, SourceKind};
 use super::store::{Installation, Package, Permit, Snapshot, Subscription};
 use super::worker::Task;
 use super::{Activity, Marketplace, Request};
+use crate::button::ActionButton;
 use crate::plugins::parts::{self, Head, Picked, Row, Switch, Tone};
 use crate::plugins::{Action, Chosen, State, consent, failed, search, title};
 use crate::preferences::widgets::{
-    Hint, Number, button, dropdown, hint_row, number_field, password_field, text_field,
+    Hint, Number, dropdown, hint_row, number_field, password_field, text_field,
 };
-use crate::runs::card::primary;
 use egui::Ui;
 use neruvik_plugin_api::{targets, ui as plugin_ui};
 use neruvik_plugin_host::Status;
@@ -298,12 +298,15 @@ impl Marketplace {
                     parts::quiet(ui, &t!("plugins.no_sources.text"));
                 });
                 ui.add_space(16.0);
-                if primary(ui, &t!("marketplace.subscribe"), true).clicked() {
+                if ui
+                    .add(ActionButton::primary(t!("marketplace.subscribe")))
+                    .clicked()
+                {
                     self.view.draft = Some(Draft::default());
                     return Some(Action::Open(crate::plugins::Tab::Sources));
                 }
                 ui.add_space(8.0);
-                button(ui, &t!("extension.install"))
+                ui.add(ActionButton::secondary(t!("extension.install")))
                     .clicked()
                     .then_some(Action::InstallFile)
             })
@@ -497,7 +500,9 @@ impl Marketplace {
         };
         let mut save = false;
         hint_row(ui, &label, None, 32.0, |ui| {
-            save = button(ui, &t!("marketplace.save_token")).clicked();
+            save = ui
+                .add(ActionButton::secondary(t!("marketplace.save_token")))
+                .clicked();
             password_field(ui, token, 160.0, &label);
         });
         if !save || token.is_empty() {
@@ -528,10 +533,14 @@ impl Marketplace {
         ui.add_space(16.0);
         let (mut add, mut cancel) = (false, false);
         ui.horizontal(|ui| {
-            add = primary(ui, &t!("marketplace.subscribe"), true).clicked();
+            add = ui
+                .add(ActionButton::primary(t!("marketplace.subscribe")))
+                .clicked();
             // Without another source there is nothing to go back to.
             if !self.snapshot.sources.is_empty() {
-                cancel = button(ui, &t!("plugins.cancel")).clicked();
+                cancel = ui
+                    .add(ActionButton::secondary(t!("plugins.cancel")))
+                    .clicked();
             }
         });
         if cancel {

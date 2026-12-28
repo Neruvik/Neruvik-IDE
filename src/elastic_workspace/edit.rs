@@ -3,6 +3,7 @@
 use super::{
     Call, Context, Panel, SearchSource, Ui, Value, card, document, field, primary, section_title,
 };
+use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
 use neruvik_plugin_api::elastic::{concrete_index, encode_segment};
 
@@ -68,7 +69,8 @@ impl Panel {
                 .horizontal(|ui| {
                     (
                         primary(ui, &t!("common.save")).clicked(),
-                        ui.button(t!("common.cancel")).clicked(),
+                        ui.add(ActionButton::secondary(t!("common.cancel")))
+                            .clicked(),
                     )
                 })
                 .inner;

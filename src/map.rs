@@ -1,6 +1,7 @@
 //! The project map: the agent's description of the modules and how they depend on each
 //! other, as a list and a diagram, kept in `.neruvik/map.json` with the commit it describes.
 
+use crate::button::ActionButton;
 use crate::{
     App, Context, Frame, Path, PathBuf, RichText, Sidebar, Ui, agent, fs, git, history, map_graph,
     pal, workspace,
@@ -271,7 +272,7 @@ impl App {
                 t!("map.generate")
             };
             if ui
-                .add_enabled(idle, egui::Button::new(label))
+                .add_enabled(idle, ActionButton::secondary(label).toolbar())
                 .on_hover_text(t!("map.generate.tooltip"))
                 .clicked()
             {
@@ -308,14 +309,14 @@ impl App {
                 let question = self.views.map_question.trim().to_owned();
                 let ready = idle && !question.is_empty();
                 if ui
-                    .add_enabled(ready, egui::Button::new(t!("map.ask")))
+                    .add_enabled(ready, ActionButton::secondary(t!("map.ask")).toolbar())
                     .on_hover_text(t!("map.ask.tooltip"))
                     .clicked()
                 {
                     click = Some(MapClick::Ask(question.clone()));
                 }
                 let find = ui
-                    .add_enabled(ready, egui::Button::new(t!("map.find")))
+                    .add_enabled(ready, ActionButton::secondary(t!("map.find")).toolbar())
                     .on_hover_text(t!("map.find.tooltip"))
                     .clicked();
                 let input = ui.add(

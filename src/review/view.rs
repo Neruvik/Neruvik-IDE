@@ -4,6 +4,7 @@
 use super::{
     Frame, Kind, Page, Review, RichText, Target, Ui, Verdict, ci, decision, gitlab, pal, threads,
 };
+use crate::button::ActionButton;
 
 /// A request to the forge CLI and what to report when it succeeds.
 pub(super) type Post = (Kind, Vec<String>);
@@ -33,10 +34,10 @@ pub(super) fn review_header(ui: &mut Ui, review: &mut Review, forge: gitlab::For
         ui.label(RichText::new(text).color(color));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             open_url = ui
-                .add(crate::theme::compact(t!(
-                    "review.header.open_in",
-                    forge = forge.name()
-                )))
+                .add(
+                    ActionButton::secondary(t!("review.header.open_in", forge = forge.name()))
+                        .toolbar(),
+                )
                 .clicked();
         });
     });
@@ -113,7 +114,7 @@ pub(super) fn comment_box(
         if ui
             .add_enabled(
                 !review.draft.trim().is_empty(),
-                crate::theme::primary(egui::Button::new(t!("review.comment.send"))),
+                ActionButton::primary(t!("review.comment.send")).row(),
             )
             .clicked()
         {
@@ -126,7 +127,10 @@ pub(super) fn comment_box(
                 ))
             });
         }
-        if ui.button(t!("common.cancel")).clicked() {
+        if ui
+            .add(ActionButton::secondary(t!("common.cancel")).row())
+            .clicked()
+        {
             review.target = None;
         }
     });
@@ -206,7 +210,7 @@ pub(super) fn summary_box(
     let mut verdict = None;
     ui.horizontal(|ui| {
         if ui
-            .button(RichText::new(t!("review.verdict.approve")).color(pal().green))
+            .add(ActionButton::secondary(t!("review.verdict.approve")).toolbar())
             .clicked()
         {
             verdict = Some(Verdict::Approve);
@@ -214,14 +218,17 @@ pub(super) fn summary_box(
         if ui
             .add_enabled(
                 has_body,
-                egui::Button::new(t!("review.verdict.request_changes")),
+                ActionButton::secondary(t!("review.verdict.request_changes")).toolbar(),
             )
             .clicked()
         {
             verdict = Some(Verdict::RequestChanges);
         }
         if ui
-            .add_enabled(has_body, egui::Button::new(t!("review.verdict.comment")))
+            .add_enabled(
+                has_body,
+                ActionButton::secondary(t!("review.verdict.comment")).toolbar(),
+            )
             .clicked()
         {
             verdict = Some(Verdict::Comment);
@@ -423,7 +430,7 @@ pub(super) fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Opt
 
 /// The resolved mark with the button that reopens the thread, or the one that resolves it.
 fn resolve_buttons(ui: &mut Ui, (thread, resolved): &(String, bool)) -> Option<(String, bool)> {
-    let compact = |ui: &mut Ui, text| ui.add(crate::theme::compact(text)).clicked();
+    let compact = |ui: &mut Ui, text| ui.add(ActionButton::secondary(text).row()).clicked();
     if *resolved {
         ui.label(
             RichText::new(t!("review.comments.resolved"))
@@ -490,14 +497,14 @@ pub(super) fn comments_page(
                         }
                         ui.horizontal(|ui| {
                             if ui
-                                .add(crate::theme::compact(t!("review.comments.reply")))
+                                .add(ActionButton::secondary(t!("review.comments.reply")).row())
                                 .clicked()
                             {
                                 reply = Some(root.id);
                             }
                             if let Some(line) = root.line {
                                 if ui
-                                    .add(crate::theme::compact(t!("review.comments.fix")))
+                                    .add(ActionButton::secondary(t!("review.comments.fix")).row())
                                     .on_hover_text(t!("review.comments.fix.tooltip"))
                                     .clicked()
                                 {
@@ -511,7 +518,7 @@ pub(super) fn comments_page(
                                     });
                                 }
                                 if ui
-                                    .add(crate::theme::compact(t!("review.comments.trace")))
+                                    .add(ActionButton::secondary(t!("review.comments.trace")).row())
                                     .clicked()
                                 {
                                     *action = Some(LineAction::Trace(root.path.clone(), line));

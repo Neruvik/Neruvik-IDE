@@ -3,10 +3,13 @@
 //!
 //! Nothing here keeps a value: [`Rows`] is what is shown, and an [`Edit`] is what the person did.
 
+use crate::button::{ActionButton, IconButton};
 use crate::preferences::widgets::{
-    NARROWEST, button, dropdown_with, paint_chevron, paint_segment, segment_frame, toggle,
+    NARROWEST, dropdown_with, paint_chevron, paint_segment, segment_frame, toggle,
 };
-use crate::runs::card::{CONTROL, control_width, glyph, row};
+use crate::runs::card::{CONTROL, control_width, row};
+use crate::theme::control;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{FontId, RichText, Stroke, Ui, pal};
 use egui::{Align, EventFilter, Key, Layout, Popup, Rect, Response, Role, Sense, UiBuilder};
 use egui::{WidgetInfo, pos2, vec2};
@@ -207,14 +210,6 @@ fn frame_width(segments: &[f32]) -> f32 {
     segments.iter().sum::<f32>() + 2.0 * (segments.len() as f32 - 1.0) + 8.0
 }
 
-fn button_width(ui: &Ui, text: &str) -> f32 {
-    let font = FontId::proportional(13.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, pal().ink);
-    galley.size().x + 28.0
-}
-
 /// What assistive technology reads about a field besides its value.
 fn describe(ui: &Ui, id: egui::Id, field: &Field, more: &str) {
     ui.ctx().accesskit_node_builder(id, |node| {
@@ -267,7 +262,7 @@ struct Line<'a> {
 impl Line<'_> {
     fn show(self, ui: &mut Ui, text: &mut String) -> Response {
         let font = if self.code {
-            FontId::monospace(13.0)
+            FontId::monospace(crate::theme::text::CODE)
         } else {
             FontId::proportional(13.0)
         };
@@ -404,7 +399,7 @@ impl Rows<'_> {
         match field.input {
             Input::Text { rows, .. } if rows > 1 => {
                 let lines = self.value(id, field).split('\n').count();
-                let font = FontId::monospace(13.0);
+                let font = FontId::monospace(crate::theme::text::CODE);
                 let line = ui.fonts_mut(|fonts| fonts.row_height(&font));
                 usize::from(rows).max(lines.min(24)) as f32 * line + 16.0
             }
@@ -433,7 +428,7 @@ impl Rows<'_> {
             .iter()
             .enumerate()
             .map(|(index, (_, field))| match &field.input {
-                Input::Button { text } => button_width(ui, text),
+                Input::Button { text } => ActionButton::secondary(text).width(ui),
                 Input::Switch { .. } => 40.0,
                 Input::Choice { options, .. } => {
                     let width = frame_width(&segments(ui, options));
@@ -483,20 +478,17 @@ impl Rows<'_> {
                 None
             }
             Input::Path { hint, pick, .. } => {
-                let text = t!("fields.pick");
+                let label = t!("fields.pick_named", field = field.label);
+                let pick_button = ActionButton::secondary(t!("fields.pick")).name(label);
                 let line = Line {
-                    width: width - PICK_GAP - button_width(ui, &text),
+                    width: width - PICK_GAP - pick_button.width(ui),
                     ..line(hint, 0)
                 };
                 let response = line.show(ui, &mut value);
                 describe(ui, response.id, field, "");
                 typed(edits, &response, id, value);
                 ui.add_space(PICK_GAP - GAP);
-                let response = button(ui, &text);
-                let label = t!("fields.pick_named", field = field.label);
-                ui.ctx()
-                    .accesskit_node_builder(response.id, |node| node.set_label(&*label));
-                if response.clicked() {
+                if ui.add(pick_button).clicked() {
                     edits.push(Edit::Pick(id.to_owned(), *pick));
                 }
                 None
@@ -554,7 +546,7 @@ impl Rows<'_> {
                 self.list(ui, (id, field), &value, &options, width)
             }
             Input::Button { text } => {
-                let response = ui.add_enabled_ui(self.enabled, |ui| button(ui, text)).inner;
+                let response = ui.add(ActionButton::secondary(text).enabled(self.enabled));
                 if response.clicked() {
                     edits.push(Edit::Click(id.to_owned()));
                 }
@@ -753,12 +745,14 @@ impl Rows<'_> {
             state.clear_undoer();
             state.store(ui.ctx(), name);
         }
-        let (mark, label, edit) = match state {
-            SecretState::Set => ("×", t!("targets.secret.clear", field = field.label), {
-                SecretEdit::Remove
-            }),
+        let (icon, label, edit) = match state {
+            SecretState::Set => (
+                MenuIcon::X,
+                t!("targets.secret.clear", field = field.label),
+                SecretEdit::Remove,
+            ),
             SecretState::Removed | SecretState::Typed { kept: true, .. } => (
-                "",
+                MenuIcon::Undo,
                 t!("targets.secret.keep", field = field.label),
                 SecretEdit::Keep,
             ),
@@ -770,13 +764,10 @@ impl Rows<'_> {
             }
         };
         let center = pos2(response.rect.right() - 16.0, response.rect.center().y);
-        let area = Rect::from_center_size(center, vec2(24.0, 24.0));
+        let area = Rect::from_center_size(center, egui::Vec2::splat(control::ROW));
         let mut end = ui.new_child(UiBuilder::new().id_salt("end").max_rect(area));
-        if glyph(&mut end, mark, &label, false).clicked() {
+        if end.add(IconButton::new(icon, label).row()).clicked() {
             send(edit);
-        }
-        if mark.is_empty() {
-            paint_undo(ui, center);
         }
         if response.lost_focus() {
             edits.push(Edit::Left(id.to_owned()));
@@ -814,20 +805,6 @@ fn spin(ui: &Ui, field: Rect) {
     let center = pos2(field.right() - 18.0, field.center().y);
     let area = Rect::from_center_size(center, vec2(12.0, 12.0));
     egui::Spinner::new().color(pal().muted).paint_at(ui, area);
-}
-
-/// An arrow back, which not every font has.
-fn paint_undo(ui: &Ui, center: egui::Pos2) {
-    let stroke = Stroke::new(1.2_f32, pal().muted);
-    let at = |angle: f32| center + 4.5 * egui::Vec2::angled(angle.to_radians());
-    let arc: Vec<_> = (0..=12)
-        .map(|step| at(200.0 + step as f32 * 22.5))
-        .collect();
-    let tip = arc[0];
-    let painter = ui.painter();
-    painter.add(egui::Shape::line(arc, stroke));
-    painter.line_segment([tip, tip + vec2(-1.0, -4.0)], stroke);
-    painter.line_segment([tip, tip + vec2(3.6, -1.4)], stroke);
 }
 
 /// A few options side by side. It is one stop for Tab, and arrows move the choice.

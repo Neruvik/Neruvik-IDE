@@ -10,6 +10,7 @@ use super::{
     save::{SaveSnapshot, SaveTrigger},
     ui::editor,
 };
+use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
 use std::{
     io,
@@ -276,7 +277,7 @@ impl App {
                 if ui
                     .add_enabled(
                         !file.dirty() && !file.saving(),
-                        egui::Button::new(t!("common.close")),
+                        ActionButton::secondary(t!("common.close")).toolbar(),
                     )
                     .on_disabled_hover_text(t!("single.close.tooltip"))
                     .clicked()
@@ -284,14 +285,20 @@ impl App {
                     click = Some(Click::Close);
                 }
                 if ui
-                    .add_enabled(!file.saving(), egui::Button::new(t!("single.reload")))
+                    .add_enabled(
+                        !file.saving(),
+                        ActionButton::secondary(t!("single.reload")).toolbar(),
+                    )
                     .on_hover_text(t!("single.reload.tooltip"))
                     .clicked()
                 {
                     click = Some(Click::Reload);
                 }
                 if ui
-                    .add_enabled(file.dirty(), egui::Button::new(t!("common.save")))
+                    .add_enabled(
+                        file.dirty(),
+                        ActionButton::secondary(t!("common.save")).toolbar(),
+                    )
                     .on_hover_text("Ctrl+S")
                     .clicked()
                 {

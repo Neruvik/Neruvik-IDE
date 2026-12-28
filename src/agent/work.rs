@@ -4,6 +4,7 @@ use super::{
     Access, App, Context, Followup, Frame, Path, PendingStart, Purpose, RichText, Stroke, Ui, Work,
     WorkJob, execute_prompt, git, guard, hunks, pal, tools,
 };
+use crate::button::ActionButton;
 
 enum WorkAction {
     Keep,
@@ -20,7 +21,7 @@ fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
     if work.changes.is_empty() {
         ui.label(RichText::new(t!("agent.work.no_changes")).color(pal().muted));
         return ui
-            .add(crate::theme::compact("OK"))
+            .add(ActionButton::secondary("OK").row())
             .clicked()
             .then_some(WorkAction::Keep);
     }
@@ -59,7 +60,10 @@ fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
         {
             action = Some(WorkAction::Review);
         }
-        if ui.button(t!("agent.work.show_diff")).clicked() {
+        if ui
+            .add(ActionButton::secondary(t!("agent.work.show_diff")).row())
+            .clicked()
+        {
             action = Some(WorkAction::Diff);
         }
         if ui

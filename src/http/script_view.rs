@@ -6,6 +6,7 @@ use super::{
     script::{Assertion, Failure, Level, Phase, Run, Stop, protocol::TestResult},
     tabs::Tab,
 };
+use crate::button::ActionButton;
 use crate::{App, Color32, Frame, RichText, Ui, language, pal};
 use egui::{FontId, Rect, Sense, Stroke, vec2};
 use std::path::PathBuf;
@@ -535,7 +536,7 @@ fn error_card(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
                             card_text(ui, run, failure, &file, line);
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                            let go = ui.add(crate::theme::compact(t!("http.script.goto")));
+                            let go = ui.add(ActionButton::secondary(t!("http.script.goto")).row());
                             if go.clicked() {
                                 goto = Some(Goto {
                                     file: PathBuf::from(&file),
