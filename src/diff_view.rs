@@ -3,8 +3,8 @@
 //! reverting one hunk from its header.
 
 use crate::git::Diff;
-use crate::{Color32, FontId, Path, Stroke, Ui, pal};
-use egui::{Align2, Rect, Sense, pos2, vec2};
+use crate::{Color32, Path, Stroke, Ui, pal};
+use egui::{pos2, vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -404,135 +404,6 @@ impl Colors {
                 word_added: Color32::from_rgb(0x5e, 0x4a, 0x2a),
                 word_removed: Color32::from_rgb(0x5e, 0x4a, 0x2a),
                 filler: Color32::from_rgb(0x22, 0x25, 0x2e),
-            }
-        }
-    }
-}
-
-/// A small button with a border, as the hunk headers and bars use: `true` when clicked.
-pub(crate) fn pill(ui: &mut Ui, id: egui::Id, rect: Rect, label: &str, icon: Icon) -> bool {
-    let response = ui.interact(rect, id, Sense::click());
-    let fill = if response.hovered() {
-        pal().hover
-    } else {
-        pal().card
-    };
-    ui.painter().rect(
-        rect,
-        6,
-        fill,
-        Stroke::new(1.0_f32, pal().line),
-        egui::StrokeKind::Inside,
-    );
-    let ink = pal().ink;
-    let center = pos2(rect.left() + 15.0, rect.center().y);
-    icon.paint(ui, center, ink);
-    ui.painter().text(
-        pos2(rect.left() + 27.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(12.5),
-        ink,
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    response.clicked()
-}
-
-/// How wide a pill with `label` needs to be.
-pub(crate) fn pill_width(ui: &Ui, label: &str) -> f32 {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), pal().ink);
-    galley.size().x + 27.0 + 11.0
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Icon {
-    Plus,
-    Minus,
-    Undo,
-    Open,
-    /// An arrow to the left against a bar: the change goes into the working directory.
-    Pull,
-    /// A bent arrow: apply.
-    Enter,
-    /// An arrow to the right against a bar: the left side's file goes into the result.
-    PullRight,
-    Check,
-    Trash,
-}
-
-impl Icon {
-    pub(crate) fn paint(self, ui: &Ui, at: egui::Pos2, color: Color32) {
-        let stroke = Stroke::new(1.4_f32, color);
-        let painter = ui.painter();
-        match self {
-            Self::Plus => {
-                painter.line_segment([at + vec2(-4.0, 0.0), at + vec2(4.0, 0.0)], stroke);
-                painter.line_segment([at + vec2(0.0, -4.0), at + vec2(0.0, 4.0)], stroke);
-            }
-            Self::Minus => {
-                painter.line_segment([at + vec2(-4.0, 0.0), at + vec2(4.0, 0.0)], stroke);
-            }
-            Self::Open => {
-                painter.rect_stroke(
-                    Rect::from_center_size(at + vec2(-1.0, 1.0), vec2(9.0, 9.0)),
-                    2,
-                    stroke,
-                    egui::StrokeKind::Inside,
-                );
-                painter.line_segment([at + vec2(0.0, 0.0), at + vec2(5.0, -5.0)], stroke);
-                painter.line_segment([at + vec2(1.5, -5.0), at + vec2(5.0, -5.0)], stroke);
-                painter.line_segment([at + vec2(5.0, -5.0), at + vec2(5.0, -1.5)], stroke);
-            }
-            Self::Pull => pull_arrow(painter, at, stroke),
-            Self::PullRight => {
-                painter.line_segment([at + vec2(5.0, -4.5), at + vec2(5.0, 4.5)], stroke);
-                painter.line_segment([at + vec2(-5.0, 0.0), at + vec2(4.0, 0.0)], stroke);
-                painter.line_segment([at + vec2(4.0, 0.0), at + vec2(0.5, -3.5)], stroke);
-                painter.line_segment([at + vec2(4.0, 0.0), at + vec2(0.5, 3.5)], stroke);
-            }
-            Self::Check => {
-                painter.add(egui::Shape::line(
-                    vec![
-                        at + vec2(-4.5, 0.5),
-                        at + vec2(-1.5, 3.5),
-                        at + vec2(4.5, -3.5),
-                    ],
-                    stroke,
-                ));
-            }
-            Self::Trash => {
-                painter.line_segment([at + vec2(-5.0, -3.5), at + vec2(5.0, -3.5)], stroke);
-                painter.line_segment([at + vec2(-1.5, -5.0), at + vec2(1.5, -5.0)], stroke);
-                painter.rect_stroke(
-                    Rect::from_min_max(at + vec2(-3.5, -3.5), at + vec2(3.5, 5.0)),
-                    1,
-                    stroke,
-                    egui::StrokeKind::Inside,
-                );
-            }
-            Self::Enter => enter_arrow(painter, at, stroke),
-            Self::Undo => {
-                painter.add(egui::Shape::line(
-                    vec![
-                        at + vec2(-4.0, -1.5),
-                        at + vec2(0.0, -4.5),
-                        at + vec2(4.0, -2.0),
-                        at + vec2(4.5, 2.0),
-                        at + vec2(1.5, 4.0),
-                        at + vec2(-2.0, 3.5),
-                    ],
-                    stroke,
-                ));
-                painter.add(egui::Shape::line(
-                    vec![
-                        at + vec2(-4.0, -5.0),
-                        at + vec2(-4.0, -1.5),
-                        at + vec2(-0.5, -1.5),
-                    ],
-                    stroke,
-                ));
             }
         }
     }

@@ -3,7 +3,7 @@
 
 use super::remote::{self, Failure, Outgoing, PullStrategy, PushOptions, Rejection};
 use super::{Action, App, Context, Path, RichText, Status, pal};
-use crate::button::ActionButton;
+use crate::button::{ActionButton, IconButton};
 use crate::dialog;
 use crate::ui::menu_icons::{self, MenuIcon};
 
@@ -225,15 +225,7 @@ impl Dialog {
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
-                    let color = if response.hovered() {
-                        pal().ink
-                    } else {
-                        pal().muted
-                    };
-                    menu_icons::paint(ui, rect, MenuIcon::X, color);
-                    close = response.clicked();
+                    close = ui.add(IconButton::close(t!("common.close"))).clicked();
                 });
             });
         });

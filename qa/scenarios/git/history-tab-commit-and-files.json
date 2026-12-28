@@ -34,7 +34,7 @@
       "click": "File history"
     },
     {
-      "click": "\u00d7"
+      "click": "Show the history of the whole project"
     },
     {
       "expect": {

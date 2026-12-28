@@ -2,9 +2,11 @@ use super::{
     App, Color32, Context, Dock, FontId, Frame, Path, PathBuf, RichText, Stroke, Ui, chrome,
     commit, git, mpsc, pal,
 };
+use crate::button::{ActionButton, IconButton};
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
 use crate::ui::commit_menu::{Target, commit_menu};
+use crate::ui::menu_icons::MenuIcon;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LIMIT: usize = 300;
@@ -619,9 +621,8 @@ impl App {
             } else {
                 t!("history.summary.branch_tooltip")
             });
-            refresh |= ui
-                .add_enabled(!self.git.busy(), egui::Button::new(t!("history.refresh")))
-                .clicked();
+            let button = ActionButton::secondary(t!("history.refresh")).toolbar();
+            refresh |= ui.add(button.enabled(!self.git.busy())).clicked();
             if self.git.busy() {
                 ui.spinner();
             }
@@ -673,8 +674,7 @@ impl App {
                         .strong()
                         .color(pal().ink),
                 );
-                ui.add(egui::Button::new(RichText::new("\u{d7}").color(pal().muted)).frame(false))
-                    .on_hover_text(t!("history.file.remove"))
+                ui.add(IconButton::close(t!("history.file.remove")).row())
                     .clicked()
             });
         if chip.inner {
@@ -841,7 +841,8 @@ impl App {
                 t!("history.loading")
             };
             ui.label(RichText::new(message).color(pal().muted));
-            if more && loaded && ui.button(t!("history.load_older")).clicked() {
+            let older = ActionButton::secondary(t!("history.load_older")).toolbar();
+            if more && loaded && ui.add(older).clicked() {
                 self.git.history_limit = self.git.history_limit.max(LIMIT) + LIMIT;
                 self.git.wanted = true;
             }
@@ -877,12 +878,9 @@ impl App {
                         ui.allocate_ui(egui::vec2(ui.available_width(), ROW), |ui| {
                             ui.horizontal_centered(|ui| {
                                 ui.add_space(graph + 12.0);
-                                older = ui
-                                    .add_enabled(
-                                        !self.git.busy(),
-                                        egui::Button::new(t!("history.load_older")),
-                                    )
-                                    .clicked();
+                                let button =
+                                    ActionButton::secondary(t!("history.load_older")).row();
+                                older = ui.add(button.enabled(!self.git.busy())).clicked();
                             });
                         });
                         continue;
@@ -1170,10 +1168,12 @@ fn detail_pane(
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if ui.button(t!("history.compare_work")).clicked() {
+        let compare = ActionButton::secondary(t!("history.compare_work")).toolbar();
+        if ui.add(compare).clicked() {
             clicks.push(DetailClick::Work);
         }
-        ui.menu_button("\u{22ef}", |ui| {
+        let more = ui.add(IconButton::new(MenuIcon::Dots, t!("git.branches.more")));
+        egui::Popup::menu(&more).show(|ui| {
             let stub = commit_stub(commit);
             let target = Target {
                 commit: &stub,
@@ -1368,10 +1368,12 @@ fn file_detail(ui: &mut Ui, detail: &Detail, split: bool, clicks: &mut Vec<Detai
     });
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        if ui.button(t!("history.file.compare_work")).clicked() {
+        let compare = ActionButton::secondary(t!("history.file.compare_work")).toolbar();
+        if ui.add(compare).clicked() {
             clicks.push(DetailClick::FileWork);
         }
-        if ui.button(t!("history.file.open_revision")).clicked() {
+        let open = ActionButton::secondary(t!("history.file.open_revision")).toolbar();
+        if ui.add(open).clicked() {
             clicks.push(DetailClick::FileRevision);
         }
     });

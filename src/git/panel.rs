@@ -5,10 +5,10 @@ use super::{
     Action, App, Change, Color32, Context, FontId, Key, Path, PathBuf, Place, RichText, Side,
     Status, Stroke, Ui, chrome, export, mark_color, mpsc, name, pal, stash,
 };
-use crate::button::{ActionButton, IconButton};
+use crate::button::{ActionButton, IconButton, focus_ring};
 use crate::caption;
 use crate::dialog::{Answer, Confirm};
-use crate::theme::radius;
+use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use std::collections::{BTreeMap, HashSet};
 
@@ -631,109 +631,6 @@ fn section_header(
     )
 }
 
-#[derive(Clone, Copy)]
-enum Glyph {
-    List,
-    Tree,
-    Filter,
-    Refresh,
-    Expand,
-    Collapse,
-    Copy,
-    Share,
-}
-
-fn paint_glyph(ui: &Ui, glyph: Glyph, center: egui::Pos2, color: Color32) {
-    let stroke = Stroke::new(1.3_f32, color);
-    let at = |x: f32, y: f32| center + egui::vec2(x, y);
-    let line = |from: egui::Pos2, to: egui::Pos2| ui.painter().line_segment([from, to], stroke);
-    match glyph {
-        Glyph::Copy => {
-            let back = egui::Rect::from_center_size(at(-1.5, -1.5), egui::vec2(8.0, 9.0));
-            let front = egui::Rect::from_center_size(at(1.5, 1.5), egui::vec2(8.0, 9.0));
-            ui.painter()
-                .rect_stroke(back, 1.5, stroke, egui::StrokeKind::Inside);
-            ui.painter()
-                .rect(front, 1.5, pal().side, stroke, egui::StrokeKind::Inside);
-        }
-        Glyph::Share => {
-            line(at(0.0, -5.5), at(0.0, 2.0));
-            ui.painter()
-                .line(vec![at(-3.0, -2.5), at(0.0, -5.5), at(3.0, -2.5)], stroke);
-            ui.painter().line(
-                vec![at(-5.0, 0.0), at(-5.0, 5.5), at(5.0, 5.5), at(5.0, 0.0)],
-                stroke,
-            );
-        }
-        Glyph::List => {
-            for y in [-4.5, 0.0, 4.5] {
-                line(at(-5.0, y), at(5.5, y));
-            }
-        }
-        Glyph::Tree => {
-            line(at(-5.5, -4.5), at(-1.0, -4.5));
-            line(at(-3.0, -4.5), at(-3.0, 4.5));
-            line(at(-3.0, 0.0), at(1.0, 0.0));
-            line(at(-3.0, 4.5), at(1.0, 4.5));
-            line(at(2.5, 0.0), at(5.5, 0.0));
-            line(at(2.5, 4.5), at(5.5, 4.5));
-        }
-        Glyph::Filter => {
-            ui.painter().line(
-                vec![at(-5.5, -4.5), at(5.5, -4.5), at(1.0, 0.5), at(1.0, 5.0)],
-                stroke,
-            );
-            line(at(-1.0, 5.0), at(1.0, 5.0));
-            line(at(-1.0, 5.0), at(-1.0, 0.5));
-            line(at(-1.0, 0.5), at(-5.5, -4.5));
-        }
-        Glyph::Refresh => {
-            let radius = 5.2;
-            let points: Vec<_> = (0..=14)
-                .map(|step| {
-                    let angle = -0.4 + step as f32 / 14.0 * 4.9;
-                    at(radius * angle.cos(), radius * angle.sin())
-                })
-                .collect();
-            ui.painter().line(points, stroke);
-            let tip = at(radius * (-0.4_f32).cos(), radius * (-0.4_f32).sin());
-            line(tip, tip + egui::vec2(-3.2, -0.4));
-            line(tip, tip + egui::vec2(0.4, 3.2));
-        }
-        Glyph::Expand => {
-            ui.painter()
-                .line(vec![at(-4.0, -5.0), at(0.0, -1.5), at(4.0, -5.0)], stroke);
-            ui.painter()
-                .line(vec![at(-4.0, 1.5), at(0.0, 5.0), at(4.0, 1.5)], stroke);
-        }
-        Glyph::Collapse => {
-            ui.painter()
-                .line(vec![at(-4.0, -1.5), at(0.0, -5.0), at(4.0, -1.5)], stroke);
-            ui.painter()
-                .line(vec![at(-4.0, 5.0), at(0.0, 1.5), at(4.0, 5.0)], stroke);
-        }
-    }
-}
-
-fn glyph_button(ui: &mut Ui, glyph: Glyph, active: bool, label: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
-    if active {
-        ui.painter().rect(
-            rect,
-            6.0,
-            pal().active,
-            Stroke::new(1.0_f32, pal().accent_line),
-            egui::StrokeKind::Inside,
-        );
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, pal().hover);
-    }
-    let color = if active { pal().accent } else { pal().muted };
-    paint_glyph(ui, glyph, rect.center(), color);
-    response.on_hover_text(label)
-}
-
 /// Draw the tabs; returns the one clicked.
 fn tab_bar(ui: &mut Ui, current: Tab, counts: [usize; 3]) -> Option<Tab> {
     let mut picked = None;
@@ -824,21 +721,25 @@ fn branch_row(
                 Some(upstream) => t!("git.push.hint", upstream = upstream).into_owned(),
                 None => t!("git.push.hint_first").into_owned(),
             };
+            let push = ActionButton::secondary(status.ahead.to_string())
+                .toolbar()
+                .icon(MenuIcon::ArrowUp)
+                .name(t!("git.push.name", count = status.ahead))
+                .enabled(!busy && status.branch.is_some());
             if ui
-                .add_enabled(
-                    !busy && status.branch.is_some(),
-                    egui::Button::new(RichText::new(format!("↑ {}", status.ahead)).size(11.5)),
-                )
+                .add(push)
                 .on_hover_text(t!("git.push.tooltip", hint = push_hint))
                 .clicked()
             {
                 action = Some(Action::OpenPush);
             }
+            let pull = ActionButton::secondary(status.behind.to_string())
+                .toolbar()
+                .icon(MenuIcon::ArrowDown)
+                .name(t!("git.pull.name", count = status.behind))
+                .enabled(!busy && status.upstream.is_some());
             let pull = ui
-                .add_enabled(
-                    !busy && status.upstream.is_some(),
-                    egui::Button::new(RichText::new(format!("↓ {}", status.behind)).size(11.5)),
-                )
+                .add(pull)
                 .on_hover_text(t!(
                     "git.pull.tooltip",
                     flags = strategy.flags().join(" "),
@@ -881,14 +782,11 @@ fn branch_row(
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .small_button("vs")
-                                            .on_hover_text(t!(
-                                                "git.compare.branch",
-                                                branch = branch.as_str()
-                                            ))
-                                            .clicked()
-                                        {
+                                        let name =
+                                            t!("git.compare.branch", branch = branch.as_str());
+                                        let button =
+                                            IconButton::new(MenuIcon::GitCompare, name).row();
+                                        if ui.add(button).clicked() {
                                             *compare = Some(BranchPick::Compare(branch.clone()));
                                             ui.close();
                                         }
@@ -935,7 +833,8 @@ impl App {
             crate::Sidebar::Git,
             "Git",
             |ui| {
-                refresh = glyph_button(ui, Glyph::Refresh, false, &t!("git.refresh")).clicked();
+                let button = IconButton::new(MenuIcon::Refresh, t!("git.refresh"));
+                refresh = ui.add(button).clicked();
             },
             |_| {},
         );
@@ -1029,8 +928,10 @@ impl App {
         let mut request = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            let list = glyph_button(ui, Glyph::List, !tree, &t!("git.view.list")).clicked();
-            let dirs = glyph_button(ui, Glyph::Tree, tree, &t!("git.view.tree")).clicked();
+            let list = IconButton::new(MenuIcon::List, t!("git.view.list")).selected(!tree);
+            let list = ui.add(list).clicked();
+            let dirs = IconButton::new(MenuIcon::Structure, t!("git.view.tree")).selected(tree);
+            let dirs = ui.add(dirs).clicked();
             if (list && tree) || (dirs && !tree) {
                 self.preferences.git_tree = !tree;
                 self.save_preferences();
@@ -1062,19 +963,13 @@ impl App {
             ui.label(RichText::new(label).size(12.0).color(pal().muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(status) = export {
-                    let button = glyph_button(ui, Glyph::Share, false, &t!("git.export.tooltip"));
+                    let button = ui.add(IconButton::new(MenuIcon::Share, t!("git.export.tooltip")));
                     egui::Popup::menu(&button)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| request = self.export_menu(ui, status));
                 }
-                if glyph_button(
-                    ui,
-                    Glyph::Filter,
-                    self.git.filter_open,
-                    &t!("git.filter.tooltip"),
-                )
-                .clicked()
-                {
+                let filter = IconButton::new(MenuIcon::Filter, t!("git.filter.tooltip"));
+                if ui.add(filter.selected(self.git.filter_open)).clicked() {
                     self.git.filter_open = !self.git.filter_open;
                     if !self.git.filter_open {
                         self.git.filter.clear();
@@ -1085,12 +980,12 @@ impl App {
                         && directories
                             .iter()
                             .all(|key| self.git.collapsed.contains(key));
-                    let (glyph, tip) = if all_folded {
-                        (Glyph::Expand, t!("git.view.expand_all"))
+                    let (icon, tip) = if all_folded {
+                        (MenuIcon::ExpandAll, t!("git.view.expand_all"))
                     } else {
-                        (Glyph::Collapse, t!("git.view.collapse_all"))
+                        (MenuIcon::CollapseAll, t!("git.view.collapse_all"))
                     };
-                    if glyph_button(ui, glyph, false, &tip).clicked() {
+                    if ui.add(IconButton::new(icon, tip)).clicked() {
                         if all_folded {
                             for key in directories {
                                 self.git.collapsed.remove(key);
@@ -1573,7 +1468,7 @@ impl App {
 }
 
 /// A button with a menu arrow joined to it: one rounded rectangle in two sections. Returns the
-/// main section and the arrow.
+/// main section and the arrow. The components have no such button yet.
 fn split_button(
     ui: &mut Ui,
     label: &str,
@@ -1581,8 +1476,10 @@ fn split_button(
     more: &str,
 ) -> (egui::Response, egui::Response) {
     const ARROW: f32 = 30.0;
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 31.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), control::HEIGHT),
+        egui::Sense::hover(),
+    );
     let main_rect =
         egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - ARROW, rect.max.y));
     let arrow_rect =
@@ -1604,7 +1501,7 @@ fn split_button(
             base
         }
     };
-    let radius = 8;
+    let radius = radius::CONTROL;
     ui.painter().rect_filled(
         main_rect,
         egui::CornerRadius {
@@ -1656,6 +1553,8 @@ fn split_button(
     );
     paint_text(ui, galley, left + 20.0, main_rect.center().y);
     paint_chevron(ui, arrow_rect.center(), true, pal().on_accent);
+    focus_ring(ui, &main, radius);
+    focus_ring(ui, &arrow, radius);
     (main, arrow.on_hover_text(more))
 }
 
@@ -1890,8 +1789,8 @@ mod tests {
                     })
                     .expect("branch row label")
             };
-            let pull = label("↓ 34");
-            let push = label("↑ 12");
+            let pull = label("34");
+            let push = label("12");
             assert!(pull.pos.x < push.pos.x);
             assert!(push.pos.x + push.galley.size().x <= width);
             let name = output

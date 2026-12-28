@@ -51,6 +51,22 @@ pub(crate) enum MenuIcon {
     Restore,
     Plus,
     PlayInBackground,
+    List,
+    Filter,
+    ExpandAll,
+    CollapseAll,
+    Share,
+    SwapVertical,
+    SwapHorizontal,
+    Minus,
+    OpenElsewhere,
+    PullLeft,
+    PullRight,
+    Enter,
+    ChevronUp,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
 }
 
 /// The icons are drawn on a 16 by 16 grid and scaled to the rectangle.
@@ -377,6 +393,88 @@ fn paint_place(canvas: &Canvas<'_>, icon: MenuIcon) {
                 (10.2, 10.2),
             ]);
         }
+        _ => paint_view(canvas, icon),
+    }
+}
+
+/// The icons of buttons that change what a list or a diff shows, and move changes in it.
+fn paint_view(canvas: &Canvas<'_>, icon: MenuIcon) {
+    match icon {
+        MenuIcon::List => {
+            for y in [3.5, 8.0, 12.5] {
+                canvas.line(&[(3.0, y), (13.5, y)]);
+            }
+        }
+        MenuIcon::Filter => canvas.closed(&[
+            (2.5, 3.5),
+            (13.5, 3.5),
+            (9.0, 8.5),
+            (9.0, 13.0),
+            (7.0, 13.0),
+            (7.0, 8.5),
+        ]),
+        MenuIcon::ExpandAll => {
+            canvas.line(&[(4.0, 3.0), (8.0, 6.5), (12.0, 3.0)]);
+            canvas.line(&[(4.0, 9.5), (8.0, 13.0), (12.0, 9.5)]);
+        }
+        MenuIcon::CollapseAll => {
+            canvas.line(&[(4.0, 6.5), (8.0, 3.0), (12.0, 6.5)]);
+            canvas.line(&[(4.0, 13.0), (8.0, 9.5), (12.0, 13.0)]);
+        }
+        MenuIcon::Share => {
+            canvas.line(&[(8.0, 2.5), (8.0, 10.0)]);
+            canvas.line(&[(5.0, 5.5), (8.0, 2.5), (11.0, 5.5)]);
+            canvas.line(&[(3.0, 8.0), (3.0, 13.5), (13.0, 13.5), (13.0, 8.0)]);
+        }
+        MenuIcon::SwapVertical => {
+            canvas.line(&[(5.0, 13.0), (5.0, 3.0)]);
+            canvas.line(&[(2.5, 5.5), (5.0, 3.0), (7.5, 5.5)]);
+            canvas.line(&[(11.0, 3.0), (11.0, 13.0)]);
+            canvas.line(&[(8.5, 10.5), (11.0, 13.0), (13.5, 10.5)]);
+        }
+        MenuIcon::SwapHorizontal => {
+            canvas.line(&[(3.0, 5.0), (13.0, 5.0)]);
+            canvas.line(&[(10.5, 2.5), (13.0, 5.0), (10.5, 7.5)]);
+            canvas.line(&[(13.0, 11.0), (3.0, 11.0)]);
+            canvas.line(&[(5.5, 8.5), (3.0, 11.0), (5.5, 13.5)]);
+        }
+        _ => paint_change(canvas, icon),
+    }
+}
+
+/// The icons of the buttons of a diff and of conflicts.
+fn paint_change(canvas: &Canvas<'_>, icon: MenuIcon) {
+    match icon {
+        MenuIcon::Minus => canvas.line(&[(3.0, 8.0), (13.0, 8.0)]),
+        MenuIcon::OpenElsewhere => {
+            canvas.line(&[
+                (7.5, 4.0),
+                (2.5, 4.0),
+                (2.5, 13.5),
+                (12.0, 13.5),
+                (12.0, 8.5),
+            ]);
+            canvas.line(&[(7.0, 9.0), (13.5, 2.5)]);
+            canvas.line(&[(9.5, 2.5), (13.5, 2.5), (13.5, 6.5)]);
+        }
+        MenuIcon::PullLeft => {
+            canvas.line(&[(3.0, 3.5), (3.0, 12.5)]);
+            canvas.line(&[(4.0, 8.0), (13.0, 8.0)]);
+            canvas.line(&[(7.5, 4.5), (4.0, 8.0), (7.5, 11.5)]);
+        }
+        MenuIcon::PullRight => {
+            canvas.line(&[(13.0, 3.5), (13.0, 12.5)]);
+            canvas.line(&[(12.0, 8.0), (3.0, 8.0)]);
+            canvas.line(&[(8.5, 4.5), (12.0, 8.0), (8.5, 11.5)]);
+        }
+        MenuIcon::Enter => {
+            canvas.line(&[(13.0, 3.5), (13.0, 9.0), (3.5, 9.0)]);
+            canvas.line(&[(6.5, 6.0), (3.5, 9.0), (6.5, 12.0)]);
+        }
+        MenuIcon::ChevronUp => canvas.line(&[(4.0, 10.0), (8.0, 6.0), (12.0, 10.0)]),
+        MenuIcon::ChevronDown => canvas.line(&[(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)]),
+        MenuIcon::ChevronLeft => canvas.line(&[(10.0, 4.0), (6.0, 8.0), (10.0, 12.0)]),
+        MenuIcon::ChevronRight => canvas.line(&[(6.0, 4.0), (10.0, 8.0), (6.0, 12.0)]),
         _ => {}
     }
 }
@@ -478,23 +576,7 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: MenuIcon, color: Color32) {
         | MenuIcon::GitMerge
         | MenuIcon::GitRebase
         | MenuIcon::ShieldCheck => paint_history(&canvas, icon),
-        MenuIcon::Play
-        | MenuIcon::PlayFailed
-        | MenuIcon::Stop
-        | MenuIcon::ArrowDown
-        | MenuIcon::ArrowLeft
-        | MenuIcon::ArrowRight
-        | MenuIcon::Structure
-        | MenuIcon::Directory
-        | MenuIcon::OpenFile
-        | MenuIcon::Sparkles
-        | MenuIcon::Search
-        | MenuIcon::Dots
-        | MenuIcon::Locate
-        | MenuIcon::Maximize
-        | MenuIcon::Restore
-        | MenuIcon::Plus
-        | MenuIcon::PlayInBackground => paint_action(&canvas, icon),
+        _ => paint_action(&canvas, icon),
     }
 }
 
@@ -552,6 +634,22 @@ mod tests {
             MenuIcon::Restore,
             MenuIcon::Plus,
             MenuIcon::PlayInBackground,
+            MenuIcon::List,
+            MenuIcon::Filter,
+            MenuIcon::ExpandAll,
+            MenuIcon::CollapseAll,
+            MenuIcon::Share,
+            MenuIcon::SwapVertical,
+            MenuIcon::SwapHorizontal,
+            MenuIcon::Minus,
+            MenuIcon::OpenElsewhere,
+            MenuIcon::PullLeft,
+            MenuIcon::PullRight,
+            MenuIcon::Enter,
+            MenuIcon::ChevronUp,
+            MenuIcon::ChevronDown,
+            MenuIcon::ChevronLeft,
+            MenuIcon::ChevronRight,
         ];
         let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(16.0, 16.0));
         for icon in icons {

@@ -3,7 +3,7 @@
 
 use super::rewrite::{self, Impact, Job, Kind, Mode, Plan, Verb};
 use super::{Action, App, Context, Key, RichText, Ui, pal};
-use crate::button::ActionButton;
+use crate::button::{ActionButton, IconButton};
 use crate::dialog;
 use crate::history::CommitChoice;
 use crate::ui::menu_icons::{self, MenuIcon};
@@ -753,22 +753,7 @@ fn rebase_header(ui: &mut Ui, state: &Rebase) -> bool {
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, true, "Close")
-                    });
-                    let ink = if response.hovered() {
-                        pal().ink
-                    } else {
-                        pal().muted
-                    };
-                    menu_icons::paint(
-                        ui,
-                        Rect::from_center_size(rect.center(), vec2(14.0, 14.0)),
-                        MenuIcon::X,
-                        ink,
-                    );
-                    close = response.clicked();
+                    close = ui.add(IconButton::close(t!("common.close"))).clicked();
                 });
             });
         });

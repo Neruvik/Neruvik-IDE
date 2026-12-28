@@ -1,10 +1,10 @@
 //! The two rows above a diff: the file and what can be done with it, and the view options.
 
-use super::{
-    Caps, Event, Icon, Layout, Move, State, Whitespace, crumbs, double_chevron, mode_label, pill,
-    pill_width,
-};
+use super::{Caps, Event, Layout, Move, State, Whitespace, crumbs, double_chevron, mode_label};
+use crate::button::{ActionButton, IconButton, focus_ring};
 use crate::git::Diff;
+use crate::theme::{control, radius};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Stroke, Ui, chrome, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
 
@@ -53,26 +53,14 @@ pub(super) fn title(
     );
 
     let mut right = rect.right() - 14.0;
-    let mut place = |ui: &mut Ui, label: String, icon: Icon, key: &str| {
-        let width = pill_width(ui, &label) + 6.0;
-        let button = Rect::from_min_size(
-            pos2(right - width, rect.center().y - 14.0),
-            vec2(width, 28.0),
-        );
-        right -= width + 8.0;
-        pill(
-            ui,
-            ui.make_persistent_id(("diff-title", key)),
-            button,
-            &label,
-            icon,
-        )
+    let mut place = |ui: &mut Ui, button: ActionButton, key: &str| {
+        let id = ui.make_persistent_id(("diff-title", key));
+        from_right(ui, &mut right, rect.center().y, button, id).clicked()
     };
     if diff.path.is_some()
         && place(
             ui,
-            t!("git.diff.open_file").into_owned(),
-            Icon::Open,
+            tool(t!("git.diff.open_file"), MenuIcon::OpenElsewhere),
             "open",
         )
     {
@@ -84,22 +72,20 @@ pub(super) fn title(
     if caps.revert_file
         && place(
             ui,
-            t!("diff.revert_changes").into_owned(),
-            Icon::Undo,
+            tool(t!("diff.revert_changes"), MenuIcon::Undo),
             "revert",
         )
     {
         events.push(Event::RevertFile);
     }
     match caps.stage_file {
-        Some(false) if place(ui, t!("diff.stage_file").into_owned(), Icon::Plus, "stage") => {
+        Some(false) if place(ui, tool(t!("diff.stage_file"), MenuIcon::Plus), "stage") => {
             events.push(Event::StageFile);
         }
         Some(true)
             if place(
                 ui,
-                t!("diff.unstage_file").into_owned(),
-                Icon::Minus,
+                tool(t!("diff.unstage_file"), MenuIcon::Minus),
                 "unstage",
             ) =>
         {
@@ -208,6 +194,25 @@ pub(super) fn options(ui: &mut Ui, state: &mut State, caps: Caps, events: &mut V
     if state.look != looked {
         events.push(Event::Look { keep: None });
     }
+}
+
+/// A button of a bar above a diff.
+pub(crate) fn tool(label: impl Into<String>, icon: MenuIcon) -> ActionButton {
+    ActionButton::secondary(label).toolbar().icon(icon)
+}
+
+/// Places a button of a toolbar so that it ends at `right`, which moves before it.
+pub(crate) fn from_right(
+    ui: &mut Ui,
+    right: &mut f32,
+    y: f32,
+    button: ActionButton,
+    id: egui::Id,
+) -> egui::Response {
+    let size = vec2(button.width(ui).ceil(), control::TOOLBAR);
+    let place = Rect::from_min_size(pos2(*right - size.x, y - size.y / 2.0), size);
+    *right = place.left() - control::GAP;
+    button.show_at(ui, id, place)
 }
 
 /// The Inline | Side by side switch.
@@ -350,10 +355,21 @@ pub(crate) fn collapse_toggle(ui: &mut Ui, at: egui::Pos2, room: f32, on: &mut b
     let font = FontId::proportional(12.5);
     let ink = if *on { pal().active_ink } else { pal().muted };
     let text = ui.painter().layout_no_wrap(label.to_string(), font, ink);
-    let labelled = text.size().x + 24.0 <= room;
-    let width = if labelled { text.size().x + 24.0 } else { 30.0 };
+    let width = text.size().x + 24.0;
+    let id = ui.make_persistent_id("diff-collapse");
+    if width > room {
+        let size = egui::Vec2::splat(control::TOOLBAR);
+        let place = Rect::from_center_size(at + vec2(15.0, 15.0), size);
+        let hint = format!("{label}: {}", t!("diff.collapse_hint"));
+        let button = IconButton::new(MenuIcon::CollapseAll, label).hint(hint);
+        if button.selected(*on).show_at(ui, id, place).clicked() {
+            *on = !*on;
+        }
+        return 30.0;
+    }
+    // The components have no button with a text that stays selected.
     let rect = Rect::from_min_size(at, vec2(width, 30.0));
-    let response = ui.interact(rect, ui.make_persistent_id("diff-collapse"), Sense::click());
+    let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, true, *on, label.to_string())
     });
@@ -365,25 +381,10 @@ pub(crate) fn collapse_toggle(ui: &mut Ui, at: egui::Pos2, room: f32, on: &mut b
     let border = Stroke::new(1.0_f32, pal().line);
     ui.painter()
         .rect(rect, 8, fill, border, egui::StrokeKind::Inside);
-    if labelled {
-        ui.painter()
-            .galley(rect.center() - text.size() / 2.0, text, ink);
-    } else {
-        // Two arrows that meet.
-        for down in [-1.0, 1.0] {
-            let tip = rect.center() + vec2(0.0, 2.0 * down);
-            let wings = [-4.0, 4.0].map(|x| tip + vec2(x, 4.0 * down));
-            let arrow = vec![wings[0], tip, wings[1]];
-            ui.painter()
-                .add(egui::Shape::line(arrow, Stroke::new(1.5_f32, ink)));
-        }
-    }
-    let hint = if labelled {
-        t!("diff.collapse_hint").into_owned()
-    } else {
-        format!("{label}: {}", t!("diff.collapse_hint"))
-    };
-    if response.on_hover_text(hint).clicked() {
+    ui.painter()
+        .galley(rect.center() - text.size() / 2.0, text, ink);
+    focus_ring(ui, &response, radius::CONTROL);
+    if response.on_hover_text(t!("diff.collapse_hint")).clicked() {
         *on = !*on;
     }
     width
@@ -453,70 +454,27 @@ pub(crate) fn counter(
     enabled: [bool; 2],
     vertical: bool,
 ) -> Option<isize> {
+    /// The height of what the bars are made of.
+    const BAND: f32 = 30.0;
     let mut step = None;
-    let size = 30.0;
     for (index, direction) in [(1, 1_isize), (0, -1)] {
-        let rect = Rect::from_min_size(pos2(*right - size, top), vec2(size, size));
-        *right -= size + 6.0;
-        let response = ui.interact(
-            rect,
-            ui.make_persistent_id(("diff-step", key, index)),
-            Sense::click(),
-        );
+        let center = pos2(*right - BAND / 2.0, top + BAND / 2.0);
+        let rect = Rect::from_center_size(center, egui::Vec2::splat(control::TOOLBAR));
+        *right = rect.left() - 4.0;
         let name = if index == 1 {
             t!("diff.next", what = key)
         } else {
             t!("diff.previous", what = key)
         };
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.to_string()));
-        let live = enabled[index];
-        let fill = if response.hovered() && live {
-            pal().hover
-        } else {
-            pal().card
+        let icon = match (vertical, direction > 0) {
+            (true, false) => MenuIcon::ChevronUp,
+            (true, true) => MenuIcon::ChevronDown,
+            (false, false) => MenuIcon::ChevronLeft,
+            (false, true) => MenuIcon::ChevronRight,
         };
-        ui.painter().rect(
-            rect,
-            8,
-            fill,
-            Stroke::new(1.0_f32, pal().line),
-            egui::StrokeKind::Inside,
-        );
-        let color = if live {
-            pal().ink
-        } else {
-            pal().muted.gamma_multiply(0.5)
-        };
-        let c = rect.center();
-        let wing = 4.0;
-        let points = match (vertical, direction > 0) {
-            (true, false) => [
-                c + vec2(-wing, 2.0),
-                c + vec2(0.0, -2.0),
-                c + vec2(wing, 2.0),
-            ],
-            (true, true) => [
-                c + vec2(-wing, -2.0),
-                c + vec2(0.0, 2.0),
-                c + vec2(wing, -2.0),
-            ],
-            (false, false) => [
-                c + vec2(2.0, -wing),
-                c + vec2(-2.0, 0.0),
-                c + vec2(2.0, wing),
-            ],
-            (false, true) => [
-                c + vec2(-2.0, -wing),
-                c + vec2(2.0, 0.0),
-                c + vec2(-2.0, wing),
-            ],
-        };
-        ui.painter().add(egui::Shape::line(
-            points.to_vec(),
-            Stroke::new(1.5_f32, color),
-        ));
-        if response.clicked() && live {
+        let id = ui.make_persistent_id(("diff-step", key, index));
+        let button = IconButton::new(icon, name).enabled(enabled[index]);
+        if button.show_at(ui, id, rect).clicked() {
             step = Some(direction);
         }
     }
@@ -568,34 +526,20 @@ fn move_buttons(
     kind: Move,
     can_undo: bool,
     selected: usize,
-    place: &mut impl FnMut(&mut Ui, String, Icon, &str) -> bool,
+    place: &mut impl FnMut(&mut Ui, ActionButton, &str) -> bool,
     events: &mut Vec<Event>,
 ) {
     let (label, icon) = match kind {
-        Move::ToWork { .. } => (t!("diff.move_selected"), Icon::Pull),
-        Move::Apply => (t!("diff.apply_selected"), Icon::Enter),
+        Move::ToWork { .. } => (t!("diff.move_selected"), MenuIcon::PullLeft),
+        Move::Apply => (t!("diff.apply_selected"), MenuIcon::Enter),
     };
     if matches!(kind, Move::ToWork { .. }) || selected > 0 {
-        let clicked = ui
-            .scope(|ui| {
-                if selected == 0 {
-                    ui.set_opacity(0.5);
-                }
-                place(ui, label.into_owned(), icon, "move-selected")
-            })
-            .inner;
-        if clicked && selected > 0 {
+        let button = tool(label, icon).enabled(selected > 0);
+        if place(ui, button, "move-selected") {
             events.push(Event::MoveSelected);
         }
     }
-    if can_undo
-        && place(
-            ui,
-            t!("diff.undo_move").into_owned(),
-            Icon::Undo,
-            "undo-move",
-        )
-    {
+    if can_undo && place(ui, tool(t!("diff.undo_move"), MenuIcon::Undo), "undo-move") {
         events.push(Event::MoveUndo);
     }
 }
