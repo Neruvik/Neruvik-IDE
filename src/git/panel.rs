@@ -633,7 +633,7 @@ fn section_header(
 }
 
 /// Draw the tabs.
-fn tab_bar(ui: &mut Ui, current: &mut Tab, counts: [usize; 3]) -> tabs::Shown {
+fn tab_bar(ui: &mut Ui, current: &mut Tab, counts: [usize; 3]) -> tabs::Shown<Tab> {
     let tabs = [
         tabs::Tab::new(Tab::Changes, t!("git.tab.changes")).count(counts[0]),
         tabs::Tab::new(Tab::Stash, t!("git.tab.stash")).count(counts[1]),

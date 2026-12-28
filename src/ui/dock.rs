@@ -5,6 +5,8 @@ use std::borrow::Cow;
 
 use super::problem_rows;
 use crate::output_links::{Link, Links};
+use crate::tabs;
+use crate::theme;
 use crate::tool_windows::{Edge, Panel};
 use crate::{
     App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
@@ -29,7 +31,7 @@ impl App {
                 .as_ref()
                 .map(|workspace| make::targets(workspace.root()));
         }
-        self.dock_header(ui, ctx, dock);
+        let selected = self.dock_header(ui, ctx, dock);
         // The response draws its own rows and rules, edge to edge.
         let margin = if matches!(
             dock,
@@ -42,7 +44,10 @@ impl App {
         };
         let click = Frame::new()
             .inner_margin(margin)
-            .show(ui, |ui| self.dock_body(ui, ctx, dock))
+            .show(ui, |ui| match selected {
+                Some(selected) => tabs::panel(ui, selected, |ui| self.dock_body(ui, ctx, dock)),
+                None => self.dock_body(ui, ctx, dock),
+            })
             .inner;
         match click {
             Some(DockClick::Open(location)) => self.navigate(&location),
@@ -83,11 +88,15 @@ impl App {
         self.open_at(Path::new(&link.file), position);
     }
 
-    /// The title of a result panel, then its menu, maximize and hide on the right.
-    fn dock_header(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) {
+    /// The title of a result panel, then its menu, maximize and hide on the right. The runs have
+    /// their tabs in place of the title; this gives the selected one.
+    fn dock_header(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) -> Option<egui::Id> {
         let panel = Panel::Dock(dock);
+        let runs = dock == Dock::Process(Stream::Output) && !self.execution.runs.tabs().is_empty();
+        let height = if runs { theme::tab::HEIGHT } else { 32.0 };
+        let mut selected = None;
         let header = Frame::new().fill(pal().panel).show(ui, |ui| {
-            let size = egui::vec2(ui.available_width(), 32.0);
+            let size = egui::vec2(ui.available_width(), height);
             ui.allocate_ui_with_layout(
                 size,
                 egui::Layout::right_to_left(egui::Align::Center),
@@ -100,10 +109,8 @@ impl App {
                     {
                         self.panels.maximized = !self.panels.maximized;
                     }
-                    let runs = dock == Dock::Process(Stream::Output)
-                        && !self.execution.runs.tabs().is_empty();
                     if runs {
-                        self.output_tabs(ui, ctx);
+                        selected = self.output_tabs(ui, ctx);
                         return;
                     }
                     // Painted, because the panel's icon has the same name for screen readers.
@@ -121,6 +128,7 @@ impl App {
             );
         });
         chrome::bottom_border(ui, header.response.rect, pal().line);
+        selected
     }
 
     /// The content of a result panel; a location or Make target the user clicked.

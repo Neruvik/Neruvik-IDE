@@ -182,3 +182,206 @@ fn tabs_without_room_scroll_to_the_one_with_the_focus() {
     harness.run_steps(40);
     assert!(last(&harness).right() <= 150.0, "{:?}", last(&harness));
 }
+
+/// Tabs that can be closed: their names, whether each is unsaved, and what was asked for.
+struct Files {
+    names: Vec<&'static str>,
+    selected: &'static str,
+    /// Closing asks first, and this is what it asks about.
+    asks: bool,
+    asked: Option<&'static str>,
+    dragged: Option<usize>,
+    /// Where the room for buttons begins.
+    rest: f32,
+}
+
+fn files(width: f32, names: &[&'static str]) -> Harness<'static, Files> {
+    let page = |ui: &mut Ui, state: &mut Files| {
+        theme::apply(ui.ctx(), "material");
+        let tabs = state.names.iter().map(|name| {
+            Tab::new(*name, *name)
+                .about(name)
+                .closable(format!("Close {name}"))
+                .unsaved(*name == "lib.rs")
+        });
+        let tabs: Vec<_> = tabs.collect();
+        let strip = TabStrip::new("Files", tabs).movable().room(40.0);
+        let shown = strip.show_with(ui, &mut state.selected, |_, tabs| {
+            state.dragged = tabs.iter().position(Response::dragged).or(state.dragged);
+        });
+        state.rest = shown.rest.left();
+        if let Some(name) = shown.closed {
+            if state.asks {
+                state.asked = Some(name);
+            } else {
+                state.names.retain(|other| *other != name);
+            }
+        }
+        let _ = ui.button("Inside");
+        if let Some(name) = state.asked
+            && ui.button("Discard").clicked()
+        {
+            state.asked = None;
+            state.names.retain(|other| *other != name);
+        }
+    };
+    let state = Files {
+        names: names.to_vec(),
+        selected: names[0],
+        asks: false,
+        asked: None,
+        dragged: None,
+        rest: 0.0,
+    };
+    let mut harness = Harness::builder()
+        .with_size(vec2(width, 120.0))
+        .build_ui_state(page, state);
+    harness.run_steps(3);
+    harness
+}
+
+fn focus_of(harness: &Harness<'_, Files>) -> Option<String> {
+    let node = harness.query_by(|node| node.is_focused() && node.role() != Kind::Window);
+    node.and_then(|node| node.accesskit_node().label())
+}
+
+fn key(harness: &mut Harness<'_, Files>, key: Key) {
+    harness.key_press(key);
+    harness.run_steps(4);
+}
+
+const FILES: [&str; 4] = ["main.rs", "lib.rs", "tabs.rs", "last.rs"];
+
+#[test]
+fn a_tab_that_can_be_closed_has_the_measures_of_the_design() {
+    let page = |ui: &mut Ui, selected: &mut usize| {
+        let tab = |value: usize| Tab::new(value, "main.rs").name(value.to_string());
+        let tabs = [
+            tab(0),
+            tab(1).closable("Close 1"),
+            tab(2).closable("Close 2").unsaved(true),
+            tab(3).icon(|_, _, _| {}),
+        ];
+        // The strip begins at the left also in a bar that is laid out from the right.
+        let layout = Layout::right_to_left(Align::Center);
+        ui.allocate_ui_with_layout(vec2(700.0, 36.0), layout, |ui| {
+            TabStrip::new("Files", tabs).show(ui, selected);
+        });
+    };
+    let harness = Harness::new_ui_state(page, 0);
+    let width = |name: &str| harness.get_by_label(name).rect().width();
+    let more = |name: &str| (width(name) - width("0")).round();
+    // The button and the dot take the same room, so saving moves nothing.
+    assert_eq!(more("1"), 24.0);
+    assert_eq!(more("2, unsaved"), 24.0);
+    let left = |name: &str| harness.get_by_label(name).rect().left();
+    assert!(left("0") < 20.0 && left("0") < left("1"), "{}", left("0"));
+    // 16 for the icon, and 8 beside it.
+    assert_eq!(more("3"), 24.0);
+    let harness = files(800.0, &FILES);
+    let dots = |harness: &Harness<'_, Files>| {
+        let shapes = harness.output().shapes.iter();
+        let dot = |shape: &Shape| match shape {
+            Shape::Circle(circle) => circle.fill == theme::PALETTES[0].amber,
+            _ => false,
+        };
+        shapes.filter(|clipped| dot(&clipped.shape)).count()
+    };
+    assert_eq!(dots(&harness), 1);
+}
+
+#[test]
+fn the_button_that_closes_is_beside_its_tab_and_not_a_stop_of_the_tab_key() {
+    let mut harness = files(800.0, &FILES);
+    let close = harness.get_by_label("Close main.rs");
+    let close = close.accesskit_node();
+    assert_eq!(close.role(), Kind::Button);
+    let mut above = close.parent();
+    while let Some(node) = above {
+        assert_ne!(node.role(), Kind::Tab);
+        above = node.parent();
+    }
+    key(&mut harness, Key::Tab);
+    assert_eq!(focus_of(&harness).as_deref(), Some("main.rs"));
+    key(&mut harness, Key::Tab);
+    assert_eq!(focus_of(&harness).as_deref(), Some("Inside"));
+}
+
+#[test]
+fn delete_closes_a_tab_and_the_focus_goes_to_the_next_one() {
+    let mut harness = files(800.0, &FILES);
+    harness.get_by_label("main.rs").focus();
+    harness.run_steps(3);
+    key(&mut harness, Key::ArrowRight);
+    key(&mut harness, Key::ArrowRight);
+    key(&mut harness, Key::Delete);
+    assert_eq!(harness.state().names, ["main.rs", "lib.rs", "last.rs"]);
+    assert_eq!(focus_of(&harness).as_deref(), Some("last.rs"));
+    // The last one has only a neighbor before it.
+    key(&mut harness, Key::Delete);
+    assert_eq!(focus_of(&harness).as_deref(), Some("lib.rs, unsaved"));
+    assert_eq!(harness.state().selected, "main.rs");
+}
+
+#[test]
+fn the_focus_waits_for_the_answer_when_closing_asks_first() {
+    let mut harness = files(800.0, &FILES);
+    harness.state_mut().asks = true;
+    harness.get_by_label("lib.rs, unsaved").focus();
+    harness.run_steps(3);
+    key(&mut harness, Key::Delete);
+    harness.get_by_label("Discard").focus();
+    harness.run_steps(3);
+    key(&mut harness, Key::Enter);
+    assert_eq!(harness.state().names, ["main.rs", "tabs.rs", "last.rs"]);
+    assert_eq!(focus_of(&harness).as_deref(), Some("tabs.rs"));
+}
+
+#[test]
+fn the_mouse_closes_with_the_button_and_with_its_middle_button() {
+    let mut harness = files(800.0, &FILES);
+    harness.get_by_label("Close main.rs").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().names, ["lib.rs", "tabs.rs", "last.rs"]);
+    // It is not taken for a click on the tab.
+    assert_eq!(harness.state().selected, "main.rs");
+    let middle = egui::PointerButton::Middle;
+    harness.get_by_label("tabs.rs").click_button(middle);
+    harness.run_steps(3);
+    harness.get_by_label("Close last.rs").click_accesskit();
+    harness.run_steps(3);
+    assert_eq!(harness.state().names, ["lib.rs"]);
+    assert_eq!(focus_of(&harness), None);
+}
+
+#[test]
+fn a_long_title_is_cut_and_the_buttons_keep_their_room() {
+    let long = "a_file_with_a_name_that_is_much_too_long_for_a_tab.rs";
+    let harness = files(300.0, &["main.rs", long, "other.rs", "last.rs"]);
+    let width = harness.get_by_label(long).rect().width();
+    assert!(width < tab::TITLE + 60.0, "{width}");
+    let rest = harness.state().rest;
+    assert!(rest <= 300.0 - 40.0, "{rest}");
+}
+
+#[test]
+fn a_drag_is_told_to_whoever_draws_the_strip() {
+    let mut harness = files(800.0, &FILES);
+    let from = harness.get_by_label("tabs.rs").rect().left_center() + vec2(15.0, 0.0);
+    let button = egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for event in [
+        egui::Event::PointerMoved(from),
+        button,
+        egui::Event::PointerMoved(from + vec2(60.0, 0.0)),
+    ] {
+        harness.input_mut().events.push(event);
+        harness.step();
+    }
+    harness.step();
+    assert_eq!(harness.state().dragged, Some(2));
+}

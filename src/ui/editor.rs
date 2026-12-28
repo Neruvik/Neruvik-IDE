@@ -16,10 +16,12 @@ pub(crate) use view_state::{Place, ViewState, carried};
 
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
-use super::panes::{PaneButton, pane_buttons};
-use crate::chrome::{paint_clipped, paint_icon, whole};
+use super::panes::PaneButton;
+use crate::chrome::{paint_clipped, whole};
 use crate::foldview::{Command as FoldCommand, FoldView};
 use crate::panes::{Direction, PaneId};
+use crate::tabs::{Tab, TabStrip};
+use crate::theme::{control, tab};
 use crate::undo::Snapshot;
 use crate::{
     App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
@@ -66,7 +68,7 @@ impl App {
                     return;
                 }
                 // A message takes the room of all the panes.
-                let actions = self.editor_tabs(ui, self.panes.focused());
+                let (actions, _) = self.editor_tabs(ui, self.panes.focused());
                 self.tool_ui(ui, ctx);
                 self.apply_tab_actions(&actions, ctx);
             });
@@ -1000,177 +1002,113 @@ impl App {
     }
 
     /// The tabs of a pane: its files and tools, and in the pane with the focus the buttons
-    /// that split it.
-    pub(super) fn editor_tabs(&self, ui: &mut Ui, pane: PaneId) -> TabActions {
-        let atlas = self.icon_atlas.as_ref();
+    /// that split it. Also the selected tab, if there is one, for what it shows.
+    pub(super) fn editor_tabs(&self, ui: &mut Ui, pane: PaneId) -> (TabActions, Option<egui::Id>) {
         let focused = pane == self.panes.focused();
+        let files = self.strip(pane);
+        let tools = self.tools_in(pane);
         let shown = self
             .panes
             .get(pane)
-            .and_then(|pane| self.tab_of(pane.front()?))
-            .filter(|_| self.tool_in(pane).is_none());
-        let mut actions = TabActions::default();
-        let state_id = egui::Id::unique(("editor-tabs-state", pane));
-        let (offset, scrolled_to) = ui.data(|data| {
-            data.get_temp::<(f32, Option<String>)>(state_id)
-                .unwrap_or_default()
-        });
-        // The wheel scrolls the strip sideways while the pointer is over it.
-        let strip = egui::Rect::from_min_size(
-            ui.cursor().min,
-            egui::vec2(ui.available_width(), chrome::TAB_HEIGHT),
-        );
-        let wheel = if ui.rect_contains_pointer(strip) {
-            ui.input(|input| {
-                let delta = input.smooth_scroll_delta;
-                if delta.x == 0.0 { delta.y } else { 0.0 }
-            })
+            .and_then(|pane| self.tab_of(pane.front()?));
+        let mut front = match self.tool_in(pane) {
+            Some(tool) => Some(PaneTab::Tool(tool)),
+            None => shown.map(PaneTab::File),
+        };
+        let tabs = files
+            .iter()
+            .map(|&index| file_tab(&self.tabs[index], index));
+        let tabs = tabs.chain(tools.iter().map(|&tool| {
+            let dirty = tool == tools::Tool::Runs && self.runs_dirty();
+            tool_tab(tool, &self.tool_title(tool), dirty)
+        }));
+        let buttons = if focused && self.panes_shown() {
+            PaneButton::all(self.panes.is_split())
         } else {
-            0.0
+            &[]
         };
-        let front = match self.tool_in(pane) {
-            None => shown.map(|index| format!("file:{}", self.tabs[index].relative.display())),
-            Some(tool) => Some(format!("tool:{}", tool.id())),
-        };
-        let mut front_rect = None;
-        let mut new_offset = offset;
-        let bar = Frame::new().fill(pal().side).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            let mut strip = ui.available_rect_before_wrap();
-            if focused && self.panes_shown() {
-                let (rest, clicked) = pane_buttons(ui, strip, self.panes.is_split());
-                strip = rest;
-                match clicked {
-                    Some(PaneButton::Split(direction)) => actions.split = Some((None, direction)),
-                    Some(PaneButton::Close) => actions.close_pane = true,
-                    None => {}
-                }
-            }
-            let mut area = egui::ScrollArea::horizontal()
-                .max_width(strip.width())
-                .id_salt("tabs")
-                .auto_shrink([false, true])
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
-            if wheel != 0.0 {
-                area = area.horizontal_scroll_offset((offset - wheel).max(0.0));
-            }
-            let output = area.show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    front_rect = self.file_tabs(ui, pane, shown, &mut actions);
-                    front_rect = self.tool_tabs(ui, pane, &mut actions).or(front_rect);
-                    ui.add_space(5.0);
-                    actions.search =
-                        chrome::tab_button(ui, atlas, 9, &t!("editor.tab.find_file"), false)
-                            .clicked();
-                });
-                // A tab that came to the front, by a click, a new file or a shortcut, is
-                // brought into view: with many tabs the new one is far past the visible part.
-                if front != scrolled_to
-                    && let Some(rect) = front_rect
-                {
-                    ui.scroll_to_rect(rect, None);
-                }
+        let size = egui::vec2(ui.available_width(), tab::HEIGHT);
+        let bar = egui::Rect::from_min_size(ui.cursor().min, size);
+        ui.painter().rect_filled(bar, 0.0, pal().side);
+        let mut actions = TabActions::default();
+        let selected = front.is_some();
+        let strip = TabStrip::new(t!("editor.tabs"), tabs)
+            .movable()
+            .in_front(focused)
+            .room(BAR_BUTTON * (buttons.len() + 1) as f32 + 4.0)
+            .show_with(ui, &mut front, |ui, responses| {
+                let (of_files, of_tools) = responses.split_at(files.len());
+                self.file_responses(ui, pane, &files, of_files, &mut actions);
+                tool_responses(ui, tools, of_tools, &mut actions);
             });
-            new_offset = output.state.unclamped_offset().x;
-        });
-        ui.data_mut(|data| data.insert_temp(state_id, (new_offset, front)));
-        chrome::bottom_border(ui, bar.response.rect, pal().line);
-        actions
+        if strip.pressed {
+            match front {
+                Some(PaneTab::File(index)) => actions.select = Some(index),
+                Some(PaneTab::Tool(tool)) => actions.tool_select = Some(tool),
+                None => {}
+            }
+        }
+        match strip.closed.flatten() {
+            Some(PaneTab::File(index)) => actions.close = Some(FileClose::One(index)),
+            Some(PaneTab::Tool(tool)) => actions.tool_close = Some(tool),
+            None => {}
+        }
+        let place = |left: f32| {
+            let center = egui::pos2(left + BAR_BUTTON / 2.0, bar.center().y);
+            egui::Rect::from_center_size(center, egui::Vec2::splat(control::TOOLBAR))
+        };
+        let id = ui.scope_id().with("tab-buttons");
+        let find = IconButton::new(MenuIcon::Plus, t!("editor.tab.find_file"));
+        let find = find.show_at(ui, id.with("find"), place(strip.rest.left() + 2.0));
+        actions.search = find.clicked();
+        for (at, button) in buttons.iter().enumerate() {
+            let left = bar.right() - BAR_BUTTON * (buttons.len() - at) as f32;
+            let shown = button.icon().show_at(ui, id.with(at), place(left));
+            if shown.clicked() {
+                match button {
+                    PaneButton::Split(direction) => actions.split = Some((None, *direction)),
+                    PaneButton::Close => actions.close_pane = true,
+                }
+            }
+        }
+        (actions, selected.then_some(strip.selected))
     }
 
-    /// The tabs of a pane's files, with the `shown` one marked; where that one is.
-    fn file_tabs(
+    /// The menus of a pane's files, and what a drag of one does.
+    fn file_responses(
         &self,
-        ui: &mut Ui,
+        ui: &Ui,
         pane: PaneId,
-        shown: Option<usize>,
+        files: &[usize],
+        responses: &[egui::Response],
         actions: &mut TabActions,
-    ) -> Option<egui::Rect> {
-        let atlas = self.icon_atlas.as_ref();
-        let files = self.strip(pane);
-        let focused = pane == self.panes.focused();
-        let mut front = None;
-        let mut rects = Vec::new();
-        let mut dragging = None;
-        let mut dropped = None;
-        for (at, &index) in files.iter().enumerate() {
-            let state = match (shown == Some(index), focused) {
-                (true, true) => TabState::Active,
-                (true, false) => TabState::Beside,
-                (false, _) => TabState::Behind,
-            };
-            let tab = &self.tabs[index];
-            let out = file_tab(ui, atlas, tab, index, state);
-            let place = tab_rect_id(pane, &tab.relative);
-            ui.data_mut(|data| data.insert_temp(place, out.rect));
-            match out.click {
-                Some(TabClick::Open) => actions.select = Some(index),
+    ) {
+        for (&index, response) in files.iter().zip(responses) {
+            let place = tab_rect_id(pane, &self.tabs[index].relative);
+            ui.data_mut(|data| data.insert_temp(place, response.rect));
+            match tab_menu(response, true) {
                 Some(TabClick::Close) => actions.close = Some(FileClose::One(index)),
                 Some(TabClick::CloseAll) => actions.close = Some(FileClose::All),
                 Some(TabClick::Split(direction)) => actions.split = Some((Some(index), direction)),
                 None => {}
             }
-            if state != TabState::Behind {
-                front = Some(out.rect);
-            }
-            if out.dragging {
-                dragging = Some(at);
-            }
-            if out.dropped {
-                dropped = Some(at);
-            }
-            rects.push(out.rect);
         }
+        let dragging = responses.iter().position(egui::Response::dragged);
+        let dropped = responses.iter().position(dropped);
         let held = dragging.map(|at| (files[at], false));
         actions.drag = held.or(dropped.map(|at| (files[at], true)));
         // Away from its strip a tab goes to another pane, or splits one.
         let away = self.panes_shown()
             && !ui
                 .input(|input| input.pointer.interact_pos())
-                .zip(rects.first())
-                .is_some_and(|(pointer, tab)| self.over_strip(pane, tab.y_range(), pointer));
+                .zip(responses.first())
+                .is_some_and(|(pointer, tab)| self.over_strip(pane, tab.rect.y_range(), pointer));
         if away {
-            return front;
+            return;
         }
+        let rects: Vec<_> = responses.iter().map(|response| response.rect).collect();
         actions.reorder =
             drag_tabs(ui, &rects, dragging, dropped).map(|(from, to)| (files[from], files[to]));
-        front
-    }
-
-    /// The tabs of the open tools; where the one in front is.
-    fn tool_tabs(&self, ui: &mut Ui, pane: PaneId, actions: &mut TabActions) -> Option<egui::Rect> {
-        let mut front = None;
-        for &tool in self.tools_in(pane) {
-            let title = self.tool_title(tool);
-            let active = self.tool == Some(tool);
-            let state = match (active, pane == self.panes.focused()) {
-                (true, true) => TabState::Active,
-                (true, false) => TabState::Beside,
-                (false, _) => TabState::Behind,
-            };
-            let dirty = tool == tools::Tool::Runs && self.runs_dirty();
-            let label = (title.as_str(), dirty);
-            let out = tool_tab(ui, self.icon_atlas.as_ref(), tool, label, state);
-            let place = tool_tab_rect_id(tool);
-            ui.data_mut(|data| data.insert_temp(place, out.rect));
-            match out.click {
-                Some(TabClick::Open) => actions.tool_select = Some(tool),
-                Some(TabClick::Close) => actions.tool_close = Some(tool),
-                Some(TabClick::Split(direction)) => {
-                    actions.tool_select = Some(tool);
-                    actions.split = Some((None, direction));
-                }
-                Some(TabClick::CloseAll) | None => {}
-            }
-            if out.dragging || out.dropped {
-                actions.tool_drag = Some((tool, out.dropped));
-            }
-            if active {
-                front = Some(out.rect);
-            }
-        }
-        front
     }
 
     pub(super) fn editor_toolbar(
@@ -1948,280 +1886,99 @@ pub(crate) fn syntax_for<'set>(
 }
 
 enum TabClick {
-    Open,
     Close,
     CloseAll,
     Split(Direction),
 }
 
-/// Whether a tab is the one its pane shows.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TabState {
-    Behind,
-    /// In front of a pane without the focus.
-    Beside,
-    Active,
+/// What a tab of a pane shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PaneTab {
+    File(usize),
+    Tool(tools::Tool),
 }
 
-/// What stands before a tab's name.
-enum TabGlyph {
-    /// The icon of a file type, as in the project tree.
-    File(crate::file_kind::FileKind),
-    /// The gear of the settings.
-    Gear,
-    /// The green triangle of the run configurations.
-    Play,
-    /// Nothing: the name starts at the tab's edge.
-    None,
+/// The room of a button beside the tabs.
+const BAR_BUTTON: f32 = control::TOOLBAR + 2.0;
+
+/// The tab of an open file.
+fn file_tab(document: &Document, index: usize) -> Tab<Option<PaneTab>> {
+    let label = name(&document.relative);
+    let kind = crate::file_kind::FileKind::of(&document.relative);
+    let close = t!("tabs.close", name = label);
+    Tab::new(Some(PaneTab::File(index)), label)
+        .about(&document.relative)
+        .wide_icon(kind.width(), move |ui, center, selected| {
+            crate::file_kind::paint(ui, center, kind, if selected { 1.0 } else { 0.8 });
+        })
+        .hint(document.relative.display().to_string())
+        .closable(close)
+        .unsaved(document.dirty())
 }
 
-impl TabGlyph {
-    /// Where the name starts, from the tab's left edge.
-    fn inset(&self) -> f32 {
-        match self {
-            Self::File(_) => 44.0,
-            Self::Gear | Self::Play => 34.0,
-            Self::None => 14.0,
+/// The tab of a tool, such as the settings.
+fn tool_tab(tool: tools::Tool, title: &str, dirty: bool) -> Tab<Option<PaneTab>> {
+    let tab = Tab::new(Some(PaneTab::Tool(tool)), title)
+        .about(tool.id())
+        .closable(t!("tabs.close", name = title))
+        .unsaved(dirty);
+    match tool {
+        tools::Tool::Settings => tab.icon(|ui, center, selected| {
+            let color = if selected { pal().accent } else { pal().muted };
+            chrome::paint_gear(ui, center, 0.9, color);
+        }),
+        tools::Tool::Runs => {
+            tab.icon(|ui, center, _| chrome::paint_play(ui, center, 0.8, pal().green))
+        }
+        _ => tab,
+    }
+}
+
+/// The menus and the drags of the open tools.
+fn tool_responses(
+    ui: &Ui,
+    tools: &[tools::Tool],
+    responses: &[egui::Response],
+    actions: &mut TabActions,
+) {
+    for (&tool, response) in tools.iter().zip(responses) {
+        ui.data_mut(|data| data.insert_temp(tool_tab_rect_id(tool), response.rect));
+        match tab_menu(response, false) {
+            Some(TabClick::Close) => actions.tool_close = Some(tool),
+            Some(TabClick::Split(direction)) => {
+                actions.tool_select = Some(tool);
+                actions.split = Some((None, direction));
+            }
+            Some(TabClick::CloseAll) | None => {}
+        }
+        let dropped = dropped(response);
+        if response.dragged() || dropped {
+            actions.tool_drag = Some((tool, dropped));
         }
     }
 }
 
-/// How one closable tab looks.
-struct TabLook<'a> {
-    label: &'a str,
-    glyph: TabGlyph,
-    tooltip: String,
-    state: TabState,
-    /// Unsaved changes: an amber dot takes the place of the close button until the pointer
-    /// comes over it.
-    dirty: bool,
+/// Whether the drag of a tab ended on this frame. Escape ends a drag too, without a drop.
+fn dropped(tab: &egui::Response) -> bool {
+    tab.drag_stopped() && tab.ctx.input(|input| input.pointer.any_released())
 }
 
-/// The two hit areas of a closable tab.
-struct TabHit {
-    open: egui::Response,
-    dismiss: egui::Response,
-    rect: egui::Rect,
-}
-
-impl TabHit {
-    /// A click on the close button, or a middle click anywhere on the tab, closes it.
-    fn closes(&self) -> bool {
-        self.dismiss.clicked() || self.open.middle_clicked() || self.dismiss.middle_clicked()
-    }
-}
-
-/// A closable tab, the one shape that file tabs and tool tabs (Settings, Runs…) share: the
-/// name and the close button are one element, so the hover fill, the active underline and the
-/// middle click act on all of it.
-fn closable_tab(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    id: egui::Id,
-    look: &TabLook<'_>,
-) -> TabHit {
-    let TabLook {
-        label,
-        glyph,
-        state,
-        ..
-    } = look;
-    let active = &(*state != TabState::Behind);
-    let text_width = ui
-        .painter()
-        .layout_no_wrap((*label).to_owned(), FontId::proportional(13.0), pal().ink)
-        .size()
-        .x;
-    let inset = glyph.inset();
-    let width = (text_width + inset + 53.0).clamp(127.0, 245.0);
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(width, chrome::TAB_HEIGHT), egui::Sense::hover());
-    // A square as tall as the tab, flush with its right edge.
-    let close_rect = egui::Rect::from_min_max(
-        egui::pos2(rect.right() - chrome::TAB_HEIGHT, rect.top()),
-        rect.max,
-    );
-    let open_rect =
-        egui::Rect::from_min_max(rect.min, egui::pos2(close_rect.left(), rect.bottom()));
-    let open = ui
-        .interact(open_rect, id.with("select"), egui::Sense::click_and_drag())
-        .on_hover_text(&look.tooltip);
-    let dismiss = ui
-        .interact(close_rect, id.with("close"), egui::Sense::click())
-        .on_hover_text(t!("editor.tab.close"));
-    if *active || open.hovered() || dismiss.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().card);
-    }
-    open.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, *active, label));
-    dismiss.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, t!("editor.tab.close"))
-    });
-    if dismiss.hovered() {
-        ui.painter().rect_filled(
-            close_rect,
-            0.0,
-            chrome::close_fill(dismiss.is_pointer_button_down_on()),
-        );
-    }
-    let ink = if *active { pal().ink } else { pal().muted };
-    match glyph {
-        TabGlyph::File(kind) => crate::file_kind::paint(
-            ui,
-            egui::pos2(open_rect.left() + 22.0, open_rect.center().y),
-            *kind,
-            if *active { 1.0 } else { 0.8 },
-        ),
-        TabGlyph::Gear => chrome::paint_gear(
-            ui,
-            egui::pos2(open_rect.left() + 21.0, open_rect.center().y),
-            0.9,
-            if *active { pal().accent } else { pal().muted },
-        ),
-        TabGlyph::Play => {
-            let center = egui::pos2(open_rect.left() + 21.0, open_rect.center().y);
-            chrome::paint_play(ui, center, 0.8, pal().green);
-        }
-        TabGlyph::None => {}
-    }
-    paint_clipped(ui, open_rect, inset, label, FontId::proportional(13.0), ink);
-    if look.dirty && !dismiss.hovered() {
-        ui.painter()
-            .circle_filled(close_rect.center(), 3.0, pal().amber);
-    } else {
-        let glyph = if dismiss.hovered() {
-            Color32::WHITE
-        } else {
-            pal().muted
-        };
-        paint_icon(ui, atlas, 11, close_rect.center(), 11.0, glyph);
-    }
-    ui.painter().vline(
-        rect.right(),
-        rect.y_range(),
-        Stroke::new(1.0_f32, pal().soft_line),
-    );
-    match state {
-        TabState::Active => chrome::underline(ui, rect, 9.0, pal().accent),
-        TabState::Beside => {
-            chrome::underline(ui, rect, 9.0, pal().muted.gamma_multiply(0.45));
-        }
-        TabState::Behind => {}
-    }
-    TabHit {
-        open,
-        dismiss,
-        rect,
-    }
-}
-
-/// One file tab: badge, name, the unsaved dot or the close button.
-fn file_tab(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    tab: &Document,
-    index: usize,
-    state: TabState,
-) -> TabOut {
-    let label = name(&tab.relative);
-    let hit = closable_tab(
-        ui,
-        atlas,
-        ui.scope_id().with(("file-tab", index)),
-        &TabLook {
-            label: &label,
-            glyph: TabGlyph::File(crate::file_kind::FileKind::of(&tab.relative)),
-            tooltip: tab.relative.display().to_string(),
-            state,
-            dirty: tab.dirty(),
-        },
-    );
-    let mut action = None;
-    hit.open.context_menu(|ui| {
-        if ui.button(t!("editor.tab.close")).clicked() {
-            action = Some(TabClick::Close);
-            ui.close();
-        }
-        if ui.button(t!("editor.tab.close_all")).clicked() {
-            action = Some(TabClick::CloseAll);
-            ui.close();
-        }
-        ui.separator();
-        action = split_entries(ui).or(action.take());
-    });
-    let click = if hit.closes() {
-        Some(TabClick::Close)
-    } else if hit.open.clicked() {
-        Some(TabClick::Open)
-    } else {
-        action
-    };
-    TabOut::new(click, &hit)
-}
-
-/// What one tab did in a frame.
-struct TabOut {
-    click: Option<TabClick>,
-    rect: egui::Rect,
-    /// The tab is being dragged.
-    dragging: bool,
-    /// The drag ended on this frame.
-    dropped: bool,
-}
-
-impl TabOut {
-    fn new(click: Option<TabClick>, hit: &TabHit) -> Self {
-        Self {
-            click,
-            rect: hit.rect,
-            dragging: hit.open.dragged(),
-            // Escape ends a drag too, without a drop.
-            dropped: hit.open.drag_stopped()
-                && hit.open.ctx.input(|input| input.pointer.any_released()),
-        }
-    }
-}
-
-/// One tool tab (Settings, Runs…), drawn like a file tab.
-fn tool_tab(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    tool: tools::Tool,
-    (title, dirty): (&str, bool),
-    state: TabState,
-) -> TabOut {
-    let hit = closable_tab(
-        ui,
-        atlas,
-        ui.scope_id().with(("tool-tab", tool.id())),
-        &TabLook {
-            label: title,
-            glyph: match tool {
-                tools::Tool::Settings => TabGlyph::Gear,
-                tools::Tool::Runs => TabGlyph::Play,
-                _ => TabGlyph::None,
-            },
-            tooltip: title.to_string(),
-            state,
-            dirty,
-        },
-    );
+/// The context menu of a tab.
+fn tab_menu(tab: &egui::Response, file: bool) -> Option<TabClick> {
     let mut picked = None;
-    hit.open.context_menu(|ui| {
+    tab.context_menu(|ui| {
         if ui.button(t!("editor.tab.close")).clicked() {
             picked = Some(TabClick::Close);
+            ui.close();
+        }
+        if file && ui.button(t!("editor.tab.close_all")).clicked() {
+            picked = Some(TabClick::CloseAll);
             ui.close();
         }
         ui.separator();
         picked = split_entries(ui).or(picked.take());
     });
-    let click = if hit.closes() {
-        Some(TabClick::Close)
-    } else if hit.open.clicked() {
-        Some(TabClick::Open)
-    } else {
-        picked
-    };
-    TabOut::new(click, &hit)
+    picked
 }
 
 /// The entries of a tab's menu that split its pane.
@@ -2765,82 +2522,6 @@ mod completion_tests {
         assert_eq!(app.tabs[0].text, "  function name() {}");
         assert_eq!(app.tabs[0].pending_destination(), Some(&(11..15)));
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tab_tests {
-    use super::*;
-    use crate::RunUiQuiet as _;
-    use egui::{Event, Modifiers, PointerButton, Pos2};
-
-    /// One frame with a closable tab: its rect, whether it asks to close and whether a click
-    /// opened it.
-    fn frame(ctx: &Context, events: Vec<Event>) -> (egui::Rect, bool, bool) {
-        let look = TabLook {
-            label: "Settings",
-            glyph: TabGlyph::Gear,
-            tooltip: String::new(),
-            state: TabState::Behind,
-            dirty: false,
-        };
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                Pos2::ZERO,
-                egui::vec2(800.0, 400.0),
-            )),
-            events,
-            ..Default::default()
-        };
-        let mut seen = (egui::Rect::NOTHING, false, false);
-        ctx.run_ui_quiet(input, |ui| {
-            let id = ui.scope_id().with("tab");
-            let hit = closable_tab(ui, None, id, &look);
-            seen = (
-                hit.open.rect.union(hit.dismiss.rect),
-                hit.closes(),
-                hit.open.clicked(),
-            );
-        });
-        seen
-    }
-
-    /// Presses and releases `button` at a place on the tab, and reports what the release did:
-    /// whether the tab asks to close, and whether it was opened by a click.
-    fn gesture(button: PointerButton, at: impl Fn(egui::Rect) -> Pos2) -> (bool, bool) {
-        let ctx = Context::default();
-        let (rect, ..) = frame(&ctx, vec![]);
-        let at = at(rect);
-        frame(&ctx, vec![Event::PointerMoved(at)]);
-        let mut last = (rect, false, false);
-        for pressed in [true, false] {
-            last = frame(
-                &ctx,
-                vec![Event::PointerButton {
-                    pos: at,
-                    button,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                }],
-            );
-        }
-        (last.1, last.2)
-    }
-
-    #[test]
-    fn a_middle_click_on_the_name_or_the_close_button_closes_the_tab() {
-        let name = |rect: egui::Rect| rect.left_center() + egui::vec2(40.0, 0.0);
-        let cross = |rect: egui::Rect| rect.right_center() - egui::vec2(10.0, 0.0);
-        assert_eq!(gesture(PointerButton::Middle, name), (true, false));
-        assert_eq!(gesture(PointerButton::Middle, cross), (true, false));
-    }
-
-    #[test]
-    fn a_click_closes_the_tab_only_on_the_close_button() {
-        let name = |rect: egui::Rect| rect.left_center() + egui::vec2(40.0, 0.0);
-        let cross = |rect: egui::Rect| rect.right_center() - egui::vec2(10.0, 0.0);
-        assert_eq!(gesture(PointerButton::Primary, name), (false, true));
-        assert_eq!(gesture(PointerButton::Primary, cross), (true, false));
     }
 }
 

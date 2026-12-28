@@ -368,6 +368,9 @@ editor.tab.close_changed:
 editor.tab.close:
   en: "Close Tab"
   pl: "Zamknij kartę"
+editor.tabs:
+  en: "Editor tabs"
+  pl: "Karty edytora"
 editor.tab.find_file:
   en: "Open file (search by name)"
   pl: "Otwórz plik (szukaj po nazwie)"

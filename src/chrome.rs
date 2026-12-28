@@ -73,66 +73,6 @@ pub fn picker(
     response
 }
 
-/// The height of a tab, and the side of the square buttons next to the tabs.
-pub const TAB_HEIGHT: f32 = 42.0;
-
-/// The red fill of a close button under the pointer, and while pressed.
-pub fn close_fill(pressed: bool) -> Color32 {
-    if pressed {
-        Color32::from_rgb(241, 112, 122)
-    } else {
-        Color32::from_rgb(232, 17, 35)
-    }
-}
-
-/// A flat square button as tall as a tab: red under the pointer for closing, otherwise a faint
-/// tint of the text color.
-pub fn tab_button(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    icon: usize,
-    label: &str,
-    closes: bool,
-) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(TAB_HEIGHT, TAB_HEIGHT), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let hovered = response.hovered();
-    if hovered {
-        let pressed = response.is_pointer_button_down_on();
-        let ink = pal().ink;
-        let fill = if closes {
-            close_fill(pressed)
-        } else {
-            Color32::from_rgba_unmultiplied(
-                ink.r(),
-                ink.g(),
-                ink.b(),
-                if pressed { 30 } else { 20 },
-            )
-        };
-        ui.painter().rect_filled(rect, 0.0, fill);
-    }
-    let glyph = if hovered && closes {
-        Color32::WHITE
-    } else {
-        pal().muted
-    };
-    paint_icon(ui, atlas, icon, rect.center(), 13.0, glyph);
-    response.on_hover_text(label)
-}
-
-pub fn underline(ui: &Ui, rect: egui::Rect, inset: f32, color: Color32) {
-    ui.painter().rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(rect.left() + inset, rect.bottom() - 2.0),
-            egui::pos2(rect.right() - inset, rect.bottom()),
-        ),
-        2.0,
-        color,
-    );
-}
-
 pub fn bottom_border(ui: &Ui, rect: egui::Rect, color: Color32) {
     ui.painter()
         .hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, color));
