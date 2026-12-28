@@ -58,7 +58,7 @@ python3 scripts/bench-markdown-linux.py
 
 ## Project conventions
 
-Read [AGENTS.md](AGENTS.md) for repository conventions. Follow the [BeautifulRust guidelines](.claude/skills/rust-best-practices/SKILL.md) and use the [Rust review checklist](.claude/skills/rust-review/SKILL.md) for review. The `[lints]` tables in [Cargo.toml](Cargo.toml) set lint levels, and [clippy.toml](clippy.toml) sets thresholds and disallowed methods. Keep functions under 120 lines. For egui panels, split rendering into methods that return user actions and handle those actions after drawing.
+Read [AGENTS.md](AGENTS.md) for repository conventions. Follow the [BeautifulRust guidelines](.claude/skills/rust-best-practices/SKILL.md) and use the [Rust review checklist](.claude/skills/rust-review/SKILL.md) for review. The `[lints]` tables in [Cargo.toml](Cargo.toml) set lint levels, and [clippy.toml](clippy.toml) sets thresholds and disallowed methods. Keep functions under 120 lines. For egui panels, split rendering into methods that return user actions and handle those actions after drawing. Build interface from the shared components and the values of `theme`: [Interface components](AGENTS.md#interface-components) links to a page about each of them.
 
 Keep credentials and runtime data out of commits. Project settings and environment values may contain sensitive information. Do not edit the vendored egui text editor in `crates/editor/src/text_edit/upstream/` by hand. Add new editor behavior through the `Extension` trait. Put any necessary changes to the widget hooks in `scripts/text_edit.patch`, then run `sh scripts/vendor-text-edit.sh` to regenerate the files from the egui version in `Cargo.lock`. Pass `--check` to verify the generated files.
 

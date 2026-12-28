@@ -776,6 +776,9 @@ http.stream.truncated:
 http.stream.failed:
   en: "The stream was interrupted: %{error}"
   pl: "Strumień został przerwany: %{error}"
+http.stream.stop.access:
+  en: "Stop the stream of this request"
+  pl: "Zatrzymaj strumień tego żądania"
 http.stream.stop.tooltip:
   en: "Close the connection and keep the events received"
   pl: "Zamknij połączenie i zachowaj odebrane zdarzenia"
@@ -980,6 +983,12 @@ http.response.find.hint:
 http.response.find.none:
   en: "No matches"
   pl: "Brak wyników"
+http.response.find.previous:
+  en: "Previous Match"
+  pl: "Poprzednie trafienie"
+http.response.find.next:
+  en: "Next Match"
+  pl: "Następne trafienie"
 http.response.open_file:
   en: "Open file"
   pl: "Otwórz plik"

@@ -2,14 +2,16 @@
 //! chosen configuration, target or the kinds of new targets on the right.
 
 use super::card::{
-    self, Field, badge, card, control_width, field, frame, glyph, group_caption, link, primary, row,
+    self, Field, badge, card, control_width, field, frame, group_caption, link, row,
 };
 use super::editor::{Action, Editor, Page};
 use super::{TEMPLATES, command_line, invocation, split_args, template_name};
+use crate::button::{ActionButton, IconButton};
 use crate::dialog::{Answer, Confirm};
-use crate::preferences::widgets::{button, dropdown, paint_semibold, toggle};
+use crate::preferences::widgets::{dropdown, paint_semibold, toggle};
 use crate::run_targets::plugins::{Absence, Plugin};
 use crate::run_targets::{Launcher, Target};
+use crate::ui::menu_icons::MenuIcon;
 use crate::workspace::RunConfig;
 use crate::{Context, FontId, Frame, RichText, Ui, pal};
 use egui::{Align, Align2, Layout, Popup, Rect, Response, Role, Sense, UiBuilder, WidgetInfo};
@@ -95,7 +97,12 @@ impl Header<'_> {
             left += 52.0;
         }
         let room = (right.min_rect().left() - 12.0 - left).max(40.0);
-        let title = cut(ui, self.title, FontId::proportional(20.0), room);
+        let title = cut(
+            ui,
+            self.title,
+            FontId::proportional(crate::theme::text::TITLE),
+            room,
+        );
         let place = Rect::from_min_size(pos2(left, rect.top() + 25.0), vec2(room, 24.0));
         if !self.title.is_empty() {
             let name = self.title.to_owned();
@@ -199,7 +206,7 @@ fn list_header(ui: &mut Ui, caption: &str, add: &str, chosen: bool) -> Response 
             .max_rect(text)
             .layout(Layout::right_to_left(Align::Center)),
     );
-    let response = glyph(&mut child, "+", add, chosen);
+    let response = child.add(IconButton::new(MenuIcon::Plus, add).row().selected(chosen));
     let mut left = ui.new_child(
         UiBuilder::new()
             .id_salt((caption, "text"))
@@ -449,16 +456,15 @@ impl Editor {
 
     /// The save button, and before it what is not saved, on the right of a header.
     pub(super) fn save_buttons(&self, ui: &mut Ui, main: bool) -> Option<Action> {
-        let dirty = self.dirty() && self.saving.is_none();
+        let saving = self.saving.is_some();
         let mut action = None;
-        let clicked = if main {
-            primary(ui, &t!("common.save"), dirty).clicked()
+        let save = if main {
+            ActionButton::primary(t!("common.save"))
         } else {
-            ui.add_enabled_ui(dirty, |ui| button(ui, &t!("common.save")))
-                .inner
-                .clicked()
+            ActionButton::secondary(t!("common.save"))
         };
-        if clicked {
+        let save = save.enabled(self.dirty() || saving).busy(saving);
+        if ui.add(save).clicked() {
             action = Some(Action::Save);
         }
         action
@@ -516,11 +522,14 @@ impl Editor {
             badge: None,
         };
         header.show(ui, |ui| {
-            if primary(ui, &t!("runs.run"), self.saving.is_none()).clicked() {
+            if ui
+                .add(ActionButton::primary(t!("runs.run")).enabled(self.saving.is_none()))
+                .clicked()
+            {
                 action = Some(Action::Run(index));
             }
             let save = self.save_buttons(ui, false);
-            let more = glyph(ui, "⋯", &t!("runs.more"), false);
+            let more = ui.add(IconButton::new(MenuIcon::Dots, t!("runs.more")).normal());
             Popup::menu(&more).show(|ui| {
                 action = config_menu(ui, index, detected).or(action.take());
             });
@@ -909,11 +918,8 @@ impl KindCard {
         );
         let mut action = None;
         if let Some((text, name, done)) = &self.button {
-            let response = button(&mut right, text);
-            let id = response.id;
-            ui.ctx()
-                .accesskit_node_builder(id, |node| node.set_label(name.clone()));
-            if response.clicked() {
+            let button = ActionButton::secondary(text).name(name);
+            if right.add(button).clicked() {
                 action = Some(done.clone());
             }
         }

@@ -2,14 +2,16 @@
 //! right.
 
 use super::widgets::{
-    self, COLUMN, Number, button, dropdown, hover_fill, inset_block, note, number_field,
-    page_header, password_field, segmented, setting_row, slider, text_field, toggle,
+    self, COLUMN, Number, dropdown, hover_fill, inset_block, note, number_field, page_header,
+    password_field, segmented, setting_row, slider, text_field, toggle,
 };
 use super::{
     AutoSave, FONT_SIZES, INDENTS, LineSpacing, Preferences, matches_search, shortcut_label,
     shortcuts,
 };
+use crate::button::{ActionButton, IconButton};
 use crate::chrome::paint_icon;
+use crate::theme::control;
 use crate::{
     App, Context, FontId, Frame, Path, RichText, Stroke, Ui, caption, pal, theme, welcome,
 };
@@ -440,8 +442,10 @@ impl App {
             14.0,
             pal().muted,
         );
-        let clear =
-            Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(24.0, 24.0));
+        let clear = Rect::from_center_size(
+            pos2(rect.right() - 16.0, rect.center().y),
+            egui::Vec2::splat(control::ROW),
+        );
         let field = Rect::from_min_max(
             pos2(rect.left() + 32.0, rect.top()),
             pos2(
@@ -465,20 +469,9 @@ impl App {
             )
             .changed();
         if !self.preferences_search.is_empty() {
-            let response = ui.interact(clear, ui.scope_id().with("clear-search"), Sense::click());
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("prefs.clear")));
-            if response.hovered() {
-                ui.painter().rect_filled(clear, 6.0, hover_fill());
-            }
-            paint_icon(
-                ui,
-                self.icon_atlas.as_ref(),
-                11,
-                clear.center(),
-                11.0,
-                pal().muted,
-            );
-            if response.on_hover_text(t!("prefs.clear")).clicked() {
+            let id = ui.scope_id().with("clear-search");
+            let button = IconButton::close(t!("prefs.clear")).row();
+            if button.show_at(ui, id, clear).clicked() {
                 self.preferences_search.clear();
                 changed = true;
             }
@@ -788,7 +781,7 @@ impl App {
         ui.add_space(24.0);
         self.editor_preview(ui);
         ui.add_space(24.0);
-        if button(ui, &t!("prefs.reset")).clicked() {
+        if ui.add(ActionButton::secondary(t!("prefs.reset"))).clicked() {
             self.preferences = Preferences::default();
         }
     }
@@ -920,8 +913,11 @@ impl App {
         ui.add_space(24.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            actions.edit_runs = button(ui, &t!("prefs.edit_runs")).clicked();
-            actions.open_config = button(ui, &t!("prefs.open_config"))
+            actions.edit_runs = ui
+                .add(ActionButton::secondary(t!("prefs.edit_runs")))
+                .clicked();
+            actions.open_config = ui
+                .add(ActionButton::secondary(t!("prefs.open_config")))
                 .on_hover_text(t!("prefs.open_config.tooltip"))
                 .clicked();
         });
@@ -1020,7 +1016,9 @@ impl App {
                 );
             });
             setting_row(ui, &t!("prefs.http.proxy.password"), None, 32.0, |ui| {
-                save_password = button(ui, &t!("prefs.http.proxy.save")).clicked();
+                save_password = ui
+                    .add(ActionButton::secondary(t!("prefs.http.proxy.save")))
+                    .clicked();
                 password_field(
                     ui,
                     &mut password,
@@ -1081,7 +1079,9 @@ impl App {
         setting_row(ui, &t!("prefs.http.cookies"), None, 32.0, |ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.add_enabled_ui(!empty, |ui| {
-                clear = button(ui, &t!("http.cookies.clear")).clicked();
+                clear = ui
+                    .add(ActionButton::secondary(t!("http.cookies.clear")))
+                    .clicked();
             });
             ui.label(
                 RichText::new(t!("prefs.http.cookies.count", count = count))

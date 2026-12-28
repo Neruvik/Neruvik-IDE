@@ -1,0 +1,38 @@
+{
+  "name": "Tab reaches the buttons of the find bar and Enter presses them",
+  "feature": "interface.buttons",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "keys": "Mod+F"
+    },
+    {
+      "type": "fn"
+    },
+    {
+      "expect": {
+        "visible": "Close"
+      }
+    },
+    {
+      "keys": "Tab"
+    },
+    {
+      "keys": "Tab"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "hidden": "Close"
+      }
+    }
+  ]
+}

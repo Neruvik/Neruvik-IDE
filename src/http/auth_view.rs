@@ -7,6 +7,7 @@ use super::{
     script_view::{SIDE, heading, note, rule},
     ui::{TokenRead, TokenRow, TokenStatus},
 };
+use crate::button::ActionButton;
 use crate::{App, Context, Frame, PathBuf, RichText, Ui, pal};
 use egui::{FontId, vec2};
 use std::{
@@ -241,16 +242,16 @@ impl App {
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        let forget = crate::theme::compact(t!("http.auth.forget"));
+                        let forget = ActionButton::secondary(t!("http.auth.forget")).row();
                         if ui.add_enabled(!busy, forget).clicked() {
                             asked = Some(TokenAction::Forget);
                         }
-                        let refresh = crate::theme::compact(t!("http.auth.refresh"));
+                        let refresh = ActionButton::secondary(t!("http.auth.refresh")).row();
                         if ui.add_enabled(!busy, refresh).clicked() {
                             asked = Some(TokenAction::Refresh);
                         }
-                        let get = egui::Button::new(RichText::new(t!("http.auth.get")).strong());
-                        if ui.add_enabled(!busy, crate::theme::primary(get)).clicked() {
+                        let get = ActionButton::primary(t!("http.auth.get")).row();
+                        if ui.add(get.enabled(!busy)).clicked() {
                             asked = Some(TokenAction::Get);
                         }
                         if busy {

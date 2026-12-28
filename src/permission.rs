@@ -2,6 +2,7 @@
 //! allowed up front, such as a command outside the build list, a git commit or a web
 //! page. Neruvik shows what the agent wants to do and sends back the person's answer.
 
+use crate::button::ActionButton;
 use crate::{App, Context, Frame, RichText, Ui, git, guard, pal, trust};
 use serde_json::{Value, json};
 use std::{io, path::Path};
@@ -323,9 +324,7 @@ pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add(crate::theme::primary(egui::Button::new(t!(
-                "permission.allow"
-            ))))
+            .add(ActionButton::primary(t!("permission.allow")))
             .clicked()
         {
             answer = Some(Answer::Allow);
@@ -334,13 +333,19 @@ pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
         if !ask.rules.is_empty()
             && ask.git_action().is_none()
             && ui
-                .button(t!("permission.always", rules = ask.rules.join(", ")))
+                .add(ActionButton::secondary(t!(
+                    "permission.always",
+                    rules = ask.rules.join(", ")
+                )))
                 .on_hover_text(t!("permission.always.tooltip"))
                 .clicked()
         {
             answer = Some(Answer::Always);
         }
-        if ui.button(t!("permission.deny")).clicked() {
+        if ui
+            .add(ActionButton::secondary(t!("permission.deny")))
+            .clicked()
+        {
             answer = Some(Answer::Deny);
         }
     });

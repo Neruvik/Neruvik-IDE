@@ -1,13 +1,13 @@
 //! The page of a run target: the way a command takes, the settings that its plugin describes, and
 //! the mapped paths.
 
-use super::card::{Field as Style, bare_row, card, dot, field, frame, glyph, link, row};
+use super::card::{Field as Style, bare_row, card, dot, field, frame, link, row};
 use super::editor::{Action, Editor, Page, PathDraft};
 use super::view::{Header, Shared};
+use crate::button::{ActionButton, IconButton};
 use crate::plugin_ui::fields::{
     self, Edit, Labels, Offered, Rows, SecretEdit, SecretState, TYPING,
 };
-use crate::preferences::widgets::button;
 use crate::run_targets::engine::{Failure, MAX_DEPTH, StepState};
 use crate::run_targets::paths::is_absolute;
 use crate::run_targets::plugins::Absence;
@@ -155,7 +155,10 @@ impl Editor {
             if !kept || self.dirty() {
                 action = self.save_buttons(ui, true);
             }
-            if button(ui, &t!("runs.editor.delete")).clicked() {
+            if ui
+                .add(ActionButton::danger_outlined(t!("runs.editor.delete")))
+                .clicked()
+            {
                 action = Some(Action::DeleteTarget(id.to_owned()));
             }
             let discard = self.unsaved(ui);
@@ -163,7 +166,7 @@ impl Editor {
         });
         let target = self.target_mut(id)?;
         let edit = egui::TextEdit::singleline(&mut target.saved.name)
-            .font(FontId::proportional(20.0))
+            .font(FontId::proportional(crate::theme::text::TITLE))
             .text_color(pal().ink)
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
@@ -174,7 +177,12 @@ impl Editor {
         let output = over.add(edit);
         if !output.has_focus() {
             // As heavy as the other titles.
-            let title = super::view::cut(ui, &name, FontId::proportional(20.0), place.width());
+            let title = super::view::cut(
+                ui,
+                &name,
+                FontId::proportional(crate::theme::text::TITLE),
+                place.width(),
+            );
             let at = output.rect.min + vec2(0.5, 0.0);
             ui.painter().galley(at, title, pal().ink);
         }
@@ -399,7 +407,10 @@ impl Editor {
                 });
             }
             bare_row(ui, 48.0, |ui| {
-                if button(ui, &t!("targets.proposed.use")).clicked() {
+                if ui
+                    .add(ActionButton::secondary(t!("targets.proposed.use")))
+                    .clicked()
+                {
                     accepted = Some(true);
                 }
                 if link(ui, &t!("targets.proposed.leave")).clicked() {
@@ -695,7 +706,7 @@ impl Editor {
             } else {
                 pal().ink
             };
-            let font = FontId::monospace(13.0);
+            let font = FontId::monospace(crate::theme::text::CODE);
             for (text, left, right) in [
                 (&project, rect.left(), half - 8.0),
                 (&pair.target, half + 30.0, texts.right()),
@@ -716,7 +727,7 @@ impl Editor {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let remove = t!("targets.paths.remove", path = pair.target);
-                if !kept && glyph(ui, "×", &remove, false).clicked() {
+                if !kept && ui.add(IconButton::close(remove).row()).clicked() {
                     self.path = None;
                     if let Some(target) = self.target_mut(id) {
                         target.saved.paths.remove(index);
@@ -748,7 +759,9 @@ impl Editor {
             let typed = field(ui, text, (width, &target, &target), Style::Code);
             let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
             done = typed.lost_focus() && enter;
-            done |= button(ui, &t!("targets.paths.done")).clicked();
+            done |= ui
+                .add(ActionButton::secondary(t!("targets.paths.done")))
+                .clicked();
             cancel = link(ui, &t!("common.cancel")).clicked();
         });
         if let Some(refused) = &draft.refused {

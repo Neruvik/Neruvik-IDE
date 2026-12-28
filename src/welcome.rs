@@ -1,7 +1,9 @@
 use super::{
-    App, Color32, FontId, Frame, Key, Path, PathBuf, RichText, Stroke, Ui, bar, chrome, fs, name,
-    pal, workspace,
+    App, Color32, FontId, Frame, Key, Path, PathBuf, RichText, Ui, bar, chrome, fs, name, pal,
+    workspace,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::theme::control;
 
 /// Permanent invite to the IDE's Discord community.
 pub(crate) const COMMUNITY_URL: &str = "https://discord.gg/TZbCuDYDuZ";
@@ -174,14 +176,16 @@ impl App {
                 ui.image((logo.id(), egui::vec2(64.0, 64.0)));
             }
             ui.add_space(14.0);
-            ui.label(RichText::new(t!("welcome.title")).strong().size(20.0));
+            ui.label(
+                RichText::new(t!("welcome.title"))
+                    .strong()
+                    .size(crate::theme::text::TITLE),
+            );
             ui.add_space(6.0);
             ui.label(RichText::new(t!("welcome.subtitle")).color(pal().muted));
             ui.add_space(18.0);
             if ui
-                .add(crate::theme::primary(
-                    egui::Button::new(t!("welcome.open_project")).min_size(egui::vec2(160.0, 32.0)),
-                ))
+                .add(ActionButton::primary(t!("welcome.open_project")).min_width(160.0))
                 .clicked()
             {
                 choice = Some(Choice::Pick);
@@ -207,10 +211,7 @@ impl App {
                 self.welcome.selected = 0;
             }
             if ui
-                .add(crate::theme::primary(
-                    egui::Button::new(t!("common.open_ellipsis"))
-                        .min_size(egui::vec2(open_width, 31.0)),
-                ))
+                .add(ActionButton::primary(t!("common.open_ellipsis")).min_width(open_width))
                 .clicked()
             {
                 choice = Some(Choice::Pick);
@@ -319,35 +320,13 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     );
     let remove = egui::Rect::from_center_size(
         egui::pos2(rect.right() - 22.0, rect.center().y),
-        egui::vec2(26.0, 26.0),
+        egui::Vec2::splat(control::TOOLBAR),
     );
     let mut choice = None;
     if response.hovered() || ui.rect_contains_pointer(remove) {
-        let close = ui.interact(
-            remove,
-            ui.scope_id().with(("forget", path)),
-            egui::Sense::click(),
-        );
-        close.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, t!("welcome.remove"))
-        });
-        let ink = if close.hovered() {
-            ui.painter().rect_filled(remove, 6.0, pal().hover);
-            pal().ink
-        } else {
-            pal().muted
-        };
-        let stroke = Stroke::new(1.4_f32, ink);
-        let c = remove.center();
-        ui.painter().line_segment(
-            [c + egui::vec2(-4.5, -4.5), c + egui::vec2(4.5, 4.5)],
-            stroke,
-        );
-        ui.painter().line_segment(
-            [c + egui::vec2(-4.5, 4.5), c + egui::vec2(4.5, -4.5)],
-            stroke,
-        );
-        if close.on_hover_text(t!("welcome.remove")).clicked() {
+        let id = ui.scope_id().with(("forget", path));
+        let close = IconButton::close(t!("welcome.remove")).show_at(ui, id, remove);
+        if close.clicked() {
             return Some(Choice::Remove(path.to_path_buf()));
         }
     }

@@ -2,6 +2,8 @@ mod replace;
 mod view;
 mod view_state;
 
+use crate::button::{ActionButton, IconButton};
+use crate::ui::menu_icons::MenuIcon;
 pub(crate) use replace::replace_text;
 pub use view::Layout;
 use view::{
@@ -126,12 +128,7 @@ impl App {
                 (true, true) => "   ⌘ P",
                 (true, false) => "   Ctrl P",
             };
-            let button =
-                egui::Button::new(RichText::new(format!("{action}{shortcut}")).color(pal().ink))
-                    .fill(pal().card)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .corner_radius(7.0)
-                    .min_size(egui::vec2(160.0, 32.0));
+            let button = ActionButton::secondary(format!("{action}{shortcut}")).min_width(160.0);
             if ui.add(button).clicked() {
                 if project {
                     self.palette.open = true;
@@ -215,9 +212,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(format!("Elasticsearch · {}", self.environment));
                     if ui
-                        .add(crate::theme::primary(egui::Button::new(t!(
-                            "editor.run.execute"
-                        ))))
+                        .add(ActionButton::primary(t!("editor.run.execute")).toolbar())
                         .clicked()
                     {
                         self.execute_elastic_tab(ctx);
@@ -1205,7 +1200,6 @@ impl App {
                 |workspace| format!("{}   ›   {path}", name(workspace.root())),
             )
         };
-        let atlas = self.icon_atlas.as_ref();
         let offered = Offered {
             access: if tab.editable() {
                 Access::Front
@@ -1231,7 +1225,7 @@ impl App {
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         inside.set_clip_rect(bar.intersect(ui.clip_rect()));
-        action = toolbar_buttons(&mut inside, atlas, &offered, &crumbs).or(action);
+        action = toolbar_buttons(&mut inside, &offered, &crumbs).or(action);
         chrome::bottom_border(ui, bar, pal().soft_line);
         if action.is_some() {
             self.focus_pane(pane);
@@ -1266,7 +1260,9 @@ impl App {
                 let input = ui.add(
                     crate::theme::input(&mut self.find.text).id(egui::Id::unique("neruvik-find")),
                 );
-                if ui.button(t!("editor.find.next")).clicked()
+                if ui
+                    .add(ActionButton::secondary(t!("editor.find.next")))
+                    .clicked()
                     || (input.lost_focus()
                         && ui.input_mut(|input| {
                             input.consume_key(egui::Modifiers::NONE, Key::Enter)
@@ -1276,7 +1272,10 @@ impl App {
                     self.find_next();
                     input.request_focus();
                 }
-                if ui.add(crate::theme::compact("×")).clicked() {
+                if ui
+                    .add(IconButton::close(t!("common.close")).normal())
+                    .clicked()
+                {
                     self.find.open = false;
                     self.focus_editor = true;
                 }
@@ -2266,19 +2265,14 @@ fn toolbar_room(ui: &Ui, label: &str) -> bool {
     text.size().x + 2.0 * ui.spacing().button_padding.x + 4.0 <= ui.available_width()
 }
 
-/// A flat, muted text button of the editor toolbar.
+/// A text button of the editor toolbar.
 fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
     if !toolbar_room(ui, label) {
         return false;
     }
-    ui.add(
-        egui::Button::new(RichText::new(label).size(12.5).strong().color(pal().muted))
-            .fill(Color32::TRANSPARENT)
-            .stroke(egui::Stroke::new(1.0, pal().line))
-            .corner_radius(6),
-    )
-    .on_hover_text(hint)
-    .clicked()
+    ui.add(ActionButton::secondary(label).toolbar())
+        .on_hover_text(hint)
+        .clicked()
 }
 
 /// A toggle of the toolbar: a button that is highlighted while what it shows is on.
@@ -2321,12 +2315,7 @@ struct Offered {
 }
 
 /// The editor toolbar, laid out right to left, ending with the file's breadcrumbs.
-fn toolbar_buttons(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    offered: &Offered,
-    crumbs: &str,
-) -> Option<ToolbarAction> {
+fn toolbar_buttons(ui: &mut Ui, offered: &Offered, crumbs: &str) -> Option<ToolbarAction> {
     let mut action = None;
     if let Some(on) = offered.preview {
         if toolbar_text(
@@ -2373,7 +2362,12 @@ fn toolbar_buttons(
         action = Some(ToolbarAction::CallHierarchy);
     }
     if offered.compare
-        && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
+        && ui
+            .add(IconButton::new(
+                MenuIcon::GitCompare,
+                t!("editor.toolbar.compare"),
+            ))
+            .clicked()
     {
         action = Some(ToolbarAction::Compare);
     }
@@ -3215,7 +3209,7 @@ mod caret_tests {
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let _ = toolbar_buttons(ui, None, &offered, "example.rs");
+                        let _ = toolbar_buttons(ui, &offered, "example.rs");
                     });
                 });
             });
@@ -3242,7 +3236,7 @@ mod caret_tests {
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let _ = toolbar_buttons(ui, None, &offered, "example.rs");
+                    let _ = toolbar_buttons(ui, &offered, "example.rs");
                 });
             });
         });

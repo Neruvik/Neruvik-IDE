@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LIMIT: usize = 300;
 const LANE: f32 = 14.0;
-const ROW: f32 = 26.0;
+const ROW: f32 = crate::theme::row::DENSE;
 const MAX_LANES: usize = 16;
 const COLORS: [Color32; 6] = [
     Color32::from_rgb(130, 170, 255),

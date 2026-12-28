@@ -11,7 +11,7 @@ use egui::{
 
 use crate::button::ActionButton;
 use crate::pal;
-use crate::theme::control;
+use crate::theme::{control, radius, text};
 use crate::ui::menu_icons::{self, MenuIcon};
 
 const WIDTH: f32 = 420.0;
@@ -114,7 +114,7 @@ impl Surface {
         let frame = egui::Frame::new()
             .fill(pal().card)
             .stroke(Stroke::new(1.0_f32, pal().line))
-            .corner_radius(12)
+            .corner_radius(radius::WINDOW)
             .inner_margin(self.margin)
             .shadow(ctx.global_style().visuals.window_shadow);
         let modal = egui::Modal::new(self.id).frame(frame).show(ctx, |ui| {
@@ -290,7 +290,7 @@ impl Confirm {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 self.paint_icon(ui);
                 ui.vertical(|ui| {
-                    let title = RichText::new(&self.title).size(15.0).strong();
+                    let title = RichText::new(&self.title).size(text::HEADING).strong();
                     ui.add(egui::Label::new(title.color(pal().ink)).wrap());
                     ui.add_space(4.0);
                     content(ui, form);

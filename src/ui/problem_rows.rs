@@ -1,6 +1,7 @@
 //! The rows of the Problems tab: a summary line, then for each problem its icon, its
 //! message, where it is, and the buttons of what can be done about it.
 
+use crate::button::ActionButton;
 use crate::{RichText, Ui, pal};
 use egui::{Color32, FontId, Pos2, Sense, Stroke, vec2};
 
@@ -57,9 +58,7 @@ pub(super) fn summary(
         if let Some((label, enabled)) = button {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(16.0);
-                let button = egui::Button::new(RichText::new(label).size(12.5))
-                    .corner_radius(6)
-                    .min_size(vec2(0.0, 26.0));
+                let button = ActionButton::secondary(label).toolbar();
                 clicked = ui.add_enabled(enabled, button).clicked();
             });
         }
@@ -90,9 +89,7 @@ pub(super) fn row(
             ui.add_space(16.0);
             ui.spacing_mut().item_spacing.x = 8.0;
             for (at, label) in fixes.iter().enumerate().rev() {
-                let button = egui::Button::new(RichText::new(shortened(label)).size(12.5))
-                    .corner_radius(6)
-                    .min_size(vec2(0.0, 28.0));
+                let button = ActionButton::secondary(shortened(label)).row();
                 if ui.add(button).on_hover_text(*label).clicked() {
                     fix = Some(at);
                 }

@@ -13,6 +13,7 @@ use super::{
     view,
     websocket::{self, Close, Direction, Item, Kind, State, View},
 };
+use crate::button::ActionButton;
 use crate::{App, Color32, Context, Frame, RichText, Ui, pal};
 use egui::{FontId, text::LayoutJob};
 use std::time::Duration;
@@ -185,10 +186,7 @@ impl App {
                     let entered =
                         field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let ready = open && !view.draft.is_empty();
-                    let send = ui.add_enabled(
-                        ready,
-                        crate::theme::primary(crate::theme::compact(t!("http.ws.send"))),
-                    );
+                    let send = ui.add_enabled(ready, ActionButton::primary(t!("http.ws.send")));
                     if ready && (send.clicked() || entered) {
                         action = Some(Action::Send(view.draft.clone()));
                         field.request_focus();
@@ -274,7 +272,7 @@ fn button(ui: &mut Ui, view: &View, busy: bool) -> Option<Action> {
     match view.state {
         State::Connecting => None,
         State::Connected | State::Waiting(..) => ui
-            .add(crate::theme::compact(t!("http.ws.close")))
+            .add(ActionButton::secondary(t!("http.ws.close")).toolbar())
             .clicked()
             .then_some(Action::Close),
         State::Disconnected(_) | State::Failed(_) => {
@@ -284,8 +282,7 @@ fn button(ui: &mut Ui, view: &View, busy: bool) -> Option<Action> {
                 t!("http.ws.reconnect")
             };
             // The request that ran the session is still being kept in the history.
-            let again = crate::theme::primary(crate::theme::compact(label));
-            ui.add_enabled(!busy, again)
+            ui.add(ActionButton::primary(label).toolbar().enabled(!busy))
                 .clicked()
                 .then_some(Action::Reconnect)
         }

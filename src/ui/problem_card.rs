@@ -1,6 +1,7 @@
 //! The card that stands in for the editor when a file cannot be opened.
 
-use egui::{Align2, Button, Color32, FontId, RichText, Stroke, Ui, vec2};
+use crate::button::ActionButton;
+use egui::{Align2, Color32, FontId, RichText, Stroke, Ui, vec2};
 
 use crate::file_kind::paint_outline;
 use crate::large_file::MAX_LARGE_FILE;
@@ -126,31 +127,6 @@ fn chip(ui: &mut Ui, text: &str) {
         });
 }
 
-fn button_font() -> FontId {
-    FontId::proportional(12.5)
-}
-
-fn button_width(ui: &Ui, text: &str) -> f32 {
-    text_width(ui, text, button_font()) + 2.0 * ui.spacing().button_padding.x
-}
-
-fn button(ui: &mut Ui, text: &str, primary: bool) -> bool {
-    let (fill, ink) = if primary {
-        (pal().accent, pal().on_accent)
-    } else {
-        (pal().card, pal().ink)
-    };
-    let stroke = if primary { pal().accent } else { pal().line };
-    ui.add(
-        Button::new(RichText::new(text).font(button_font()).strong().color(ink))
-            .fill(fill)
-            .stroke(Stroke::new(1.0_f32, stroke))
-            .corner_radius(6.0)
-            .min_size(vec2(0.0, 32.0)),
-    )
-    .clicked()
-}
-
 fn chips(ui: &mut Ui, problem: &OpenProblem) {
     let mut texts = vec![name(&problem.path)];
     texts.extend(problem.size.map(human_size));
@@ -168,15 +144,20 @@ fn actions(ui: &mut Ui, kind: Kind) -> Option<Choice> {
         .into_iter()
         .map(|choice| (choice, label(choice)))
         .collect();
-    let width = labels
-        .iter()
-        .map(|(_, text)| button_width(ui, text))
-        .sum::<f32>()
+    let buttons = labels.iter().enumerate().map(|(index, (_, text))| {
+        if index == 0 {
+            ActionButton::primary(text)
+        } else {
+            ActionButton::secondary(text)
+        }
+    });
+    let buttons: Vec<_> = buttons.collect();
+    let width = buttons.iter().map(|button| button.width(ui)).sum::<f32>()
         + ROW_GAP * labels.len().saturating_sub(1) as f32;
     let mut chosen = None;
     centered_row(ui, width, |ui| {
-        for (index, (choice, text)) in labels.iter().enumerate() {
-            if button(ui, text, index == 0) {
+        for ((choice, _), button) in labels.iter().zip(buttons) {
+            if ui.add(button).clicked() {
                 chosen = Some(*choice);
             }
         }

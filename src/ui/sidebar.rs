@@ -1,10 +1,12 @@
+use crate::button::{ActionButton, IconButton};
+use crate::ui::menu_icons::MenuIcon;
 use std::borrow::Cow;
 
 use crate::chrome::{TreeStyle, paint_clipped, paint_icon, search_field};
 use crate::ui::tree_menu;
 use crate::{
     App, BTreeMap, Context, FontId, Key, Path, PathBuf, RichText, Sidebar, TreeAction,
-    TreeSelection, Ui, caption, chrome, fs, name, pal, preferences, search,
+    TreeSelection, Ui, caption, fs, name, pal, preferences, search,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,14 +74,8 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 self.panel_buttons_with(ui, page.into(), &t!("sidebar.hide"), entries);
                 if page == Sidebar::Project {
-                    search = chrome::icon_button(
-                        ui,
-                        self.icon_atlas.as_ref(),
-                        1,
-                        &t!("sidebar.search_project"),
-                        false,
-                    )
-                    .clicked();
+                    let button = IconButton::new(MenuIcon::Search, t!("sidebar.search_project"));
+                    search = ui.add(button).clicked();
                 }
                 extra(ui);
             });
@@ -116,7 +112,12 @@ impl App {
             ui,
             Sidebar::Project,
             &t!("sidebar.project.title"),
-            |ui| reveal = open && chrome::reveal_button(ui, can_reveal).clicked(),
+            |ui| {
+                if open {
+                    let button = IconButton::new(MenuIcon::Locate, t!("sidebar.project.reveal"));
+                    reveal = ui.add(button.enabled(can_reveal)).clicked();
+                }
+            },
             |ui| {
                 if open {
                     command = project_entries(ui);
@@ -143,7 +144,10 @@ impl App {
         let busy = self.tree_job.is_some();
         let Some(workspace) = &self.workspace else {
             ui.add_space(8.0);
-            if ui.button(t!("sidebar.project.open")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("sidebar.project.open")))
+                .clicked()
+            {
                 self.pick_project(ctx);
             }
             if !self.recent.is_empty() {
@@ -151,7 +155,7 @@ impl App {
                 caption(ui, &t!("titlebar.project.recent"));
                 for path in self.recent.clone() {
                     if ui
-                        .button(name(&path))
+                        .add(ActionButton::quiet(name(&path)).toolbar())
                         .on_hover_text(path.display().to_string())
                         .clicked()
                     {
@@ -165,10 +169,12 @@ impl App {
         let mut map = false;
         let mut elastic = false;
         ui.horizontal_wrapped(|ui| {
-            elastic =
-                self.preferences.elasticsearch_enabled && ui.button("Elasticsearch").clicked();
+            elastic = self.preferences.elasticsearch_enabled
+                && ui
+                    .add(ActionButton::secondary("Elasticsearch").toolbar())
+                    .clicked();
             map = ui
-                .button(t!("sidebar.project.map"))
+                .add(ActionButton::secondary(t!("sidebar.project.map")).toolbar())
                 .on_hover_text(t!("sidebar.project.map_tooltip"))
                 .clicked();
         });
@@ -267,7 +273,11 @@ impl App {
 
     fn scratch_panel(&mut self, ui: &mut Ui) {
         self.sidebar_header(ui, Sidebar::Scratches, &t!("sidebar.scratches.title"));
-        if self.workspace.is_some() && ui.button(t!("sidebar.scratches.new")).clicked() {
+        if self.workspace.is_some()
+            && ui
+                .add(ActionButton::secondary(t!("sidebar.scratches.new")).toolbar())
+                .clicked()
+        {
             self.scratch.open = true;
         }
         let Some(workspace) = &self.workspace else {

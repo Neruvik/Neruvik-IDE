@@ -1,6 +1,7 @@
 //! The background tasks in the Zadania side panel: a list to paste, how many run at
 //! once, and a card per task with its state, questions and answers.
 
+use crate::button::ActionButton;
 use crate::{
     App, Context, Frame, RichText, Stroke, Ui, caption, guard, pal, permission,
     tasks::{self, Action, Outcome, State, Task},
@@ -90,10 +91,8 @@ impl App {
             }
         });
         // On a row of its own: beside the options, a narrow panel breaks its label.
-        let queue = egui::Button::new(t!("tasks_panel.queue", n = lines.len()));
-        let add = ui
-            .add_enabled(!lines.is_empty(), crate::theme::primary(queue))
-            .clicked();
+        let queue = ActionButton::primary(t!("tasks_panel.queue", n = lines.len()));
+        let add = ui.add(queue.enabled(!lines.is_empty())).clicked();
         if let Some(limit) = limit {
             self.set_tasks_parallel(limit);
         }
@@ -192,7 +191,9 @@ fn place_and_cost(task: &Task) -> Option<String> {
 
 /// A small button that says what it does on hover.
 fn button(ui: &mut Ui, label: &str, hint: &str) -> bool {
-    ui.small_button(label).on_hover_text(hint).clicked()
+    ui.add(ActionButton::secondary(label).row())
+        .on_hover_text(hint)
+        .clicked()
 }
 
 /// One task: its state, the agent's question, what went wrong, and the actions.
@@ -319,10 +320,7 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
                 Outcome::PullRequest => t!("tasks_panel.deliver.pr_anyway"),
             };
             if ui
-                .add_enabled(
-                    task.reviewed,
-                    crate::theme::primary(egui::Button::new(deliver)),
-                )
+                .add_enabled(task.reviewed, ActionButton::primary(deliver).row())
                 .on_disabled_hover_text(t!("tasks_panel.deliver.review_first.tooltip"))
                 .clicked()
             {
@@ -363,16 +361,14 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
                 }
                 ui.horizontal(|ui| {
                     if ui
-                        .add(crate::theme::primary(egui::Button::new(t!(
-                            "tasks_panel.finish_merge"
-                        ))))
+                        .add(ActionButton::primary(t!("tasks_panel.finish_merge")).row())
                         .on_hover_text(t!("tasks_panel.finish_merge.tooltip"))
                         .clicked()
                     {
                         action = Some(Action::ContinueMerge);
                     }
                     if ui
-                        .small_button(t!("tasks_panel.abort_merge"))
+                        .add(ActionButton::secondary(t!("tasks_panel.abort_merge")).row())
                         .on_hover_text(t!("tasks_panel.abort_merge.tooltip"))
                         .clicked()
                     {
@@ -423,7 +419,7 @@ fn rework(ui: &mut Ui, task: &mut Task, confirm_id: egui::Id, confirming: bool) 
         if (ui
             .add_enabled(
                 !task.follow_up.trim().is_empty(),
-                egui::Button::new(t!("tasks_panel.follow_up.send")).small(),
+                ActionButton::secondary(t!("tasks_panel.follow_up.send")).row(),
             )
             .on_hover_text(t!("tasks_panel.follow_up.send.tooltip"))
             .on_disabled_hover_text(t!("tasks_panel.follow_up.empty.tooltip"))
@@ -438,13 +434,16 @@ fn rework(ui: &mut Ui, task: &mut Task, confirm_id: egui::Id, confirming: bool) 
         if confirming {
             ui.label(RichText::new(t!("tasks_panel.discard.confirm")).size(11.5));
             if ui
-                .small_button(RichText::new(t!("tasks_panel.discard.yes")).color(pal().error))
+                .add(ActionButton::danger(t!("tasks_panel.discard.yes")).row())
                 .clicked()
             {
                 action = Some(Action::Discard);
                 ui.data_mut(|data| data.remove::<bool>(confirm_id));
             }
-            if ui.small_button(t!("tasks_panel.discard.no")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("tasks_panel.discard.no")).row())
+                .clicked()
+            {
                 ui.data_mut(|data| data.remove::<bool>(confirm_id));
             }
         } else if button(

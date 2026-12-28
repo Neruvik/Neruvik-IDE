@@ -1,6 +1,7 @@
 //! The tabs of the Output panel: one for each run, with its state, and what can be done with the
 //! one that is shown.
 
+use crate::button::IconButton;
 use crate::execution::{RunId, State};
 use crate::{App, Color32, Context, FontId, RichText, Stroke, Ui, chrome, pal};
 use egui::{Align, Layout, Pos2, Rect, Response, Role, Sense, WidgetInfo, pos2, vec2};
@@ -186,11 +187,15 @@ fn shown_buttons(ui: &mut Ui, entry: &Entry, roomy: bool) -> Option<Click> {
     if !stops {
         // The button beside it does not move here, where a second click would press it.
         ui.allocate_space(vec2(28.0, 28.0));
-    } else if chrome::stop_button(ui, &t!("dock.run.stop", name = name)).clicked() {
+    } else if ui
+        .add(IconButton::stop(t!("dock.run.stop", name = name)))
+        .clicked()
+    {
         click = Some(Click::Stop(entry.id));
     }
     let again = !entry.fixed && entry.state != State::Stopping;
-    if chrome::run_button(ui, &t!("dock.run.again", name = name), again).clicked() {
+    let run = IconButton::run(t!("dock.run.again", name = name)).enabled(again);
+    if ui.add(run).clicked() {
         click = Some(Click::Again(entry.id));
     }
     if roomy {

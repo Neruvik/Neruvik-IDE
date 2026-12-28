@@ -2,8 +2,10 @@
 //! cover, and what is dragged and picked to arrange them.
 
 use super::panel_icons::{PanelIcon, panel_icon};
+use crate::button::IconButton;
 use crate::tool_windows::{Edge, Fit, Panel, Slot, ToolWindows, strip};
-use crate::{App, Color32, Context, Dock, FontId, Frame, Sidebar, Stream, Stroke, Ui, chrome, pal};
+use crate::ui::menu_icons::MenuIcon;
+use crate::{App, Color32, Context, Dock, FontId, Frame, Sidebar, Stream, Stroke, Ui, pal};
 use egui::{Id, LayerId, Order, Pos2, Rect, Response, Sense, pos2, vec2};
 use std::borrow::Cow;
 
@@ -116,19 +118,8 @@ fn menu_button(
     panel: Panel,
     own: impl FnOnce(&mut Ui),
 ) -> Option<PanelAction> {
-    let (rect, response) = ui.allocate_exact_size(vec2(24.0, 31.0), Sense::click());
     let label = t!("panels.options", name = title(panel));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    let hovered = response.hovered();
-    if hovered {
-        ui.painter().rect_filled(rect, 6.0, pal().hover);
-    }
-    let ink = if hovered { pal().ink } else { pal().muted };
-    for step in [-4.5, 0.0, 4.5] {
-        let dot = rect.center() + vec2(0.0, step);
-        ui.painter().circle_filled(dot, 1.4, ink);
-    }
-    let response = response.on_hover_text(label);
+    let response = ui.add(IconButton::new(MenuIcon::Dots, label));
     egui::Popup::menu(&response)
         .show(|ui| {
             own(ui);
@@ -314,8 +305,8 @@ impl App {
         hide: &str,
         own: impl FnOnce(&mut Ui),
     ) {
-        let atlas = self.icon_atlas.as_ref();
-        let mut action = chrome::icon_button(ui, atlas, 11, hide, false)
+        let mut action = ui
+            .add(IconButton::close(hide))
             .clicked()
             .then_some(PanelAction::Hide(panel));
         action = menu_button(ui, &self.panels, panel, own).or(action);

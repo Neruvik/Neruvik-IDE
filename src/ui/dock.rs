@@ -1,13 +1,23 @@
+use crate::button::{ActionButton, IconButton};
+use crate::ui::menu_icons::MenuIcon;
 use std::borrow::Cow;
 
 use super::problem_rows;
-use crate::chrome::paint_icon;
 use crate::output_links::{Link, Links};
 use crate::tool_windows::{Edge, Panel};
 use crate::{
     App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
     chrome, fixes, language, make, pal, testing, workspace,
 };
+
+/// Lets a panel at the bottom cover the window, or takes it back.
+fn maximize_button(maximized: bool) -> IconButton {
+    if maximized {
+        IconButton::new(MenuIcon::Restore, t!("chrome.panel.restore"))
+    } else {
+        IconButton::new(MenuIcon::Maximize, t!("chrome.panel.maximize"))
+    }
+}
 
 impl App {
     /// A result panel: its title and what it shows.
@@ -85,7 +95,7 @@ impl App {
                     ui.add_space(5.0);
                     self.panel_buttons(ui, panel, &t!("dock.hide_tooltip"));
                     if self.panels.setup(panel).slot.edge() == Edge::Bottom
-                        && chrome::maximize_button(ui, self.panels.maximized).clicked()
+                        && ui.add(maximize_button(self.panels.maximized)).clicked()
                     {
                         self.panels.maximized = !self.panels.maximized;
                     }
@@ -199,7 +209,11 @@ impl App {
             _ => &self.elastic.result,
         };
         let copies = copies && (!text.is_empty() || dock == Dock::Elasticsearch);
-        if copies && ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
+        if copies
+            && ui
+                .add(ActionButton::secondary(t!("common.copy")).toolbar())
+                .clicked()
+        {
             ui.ctx().copy_text(text.to_owned());
         }
         let mut click = None;
@@ -235,7 +249,7 @@ impl App {
             }
             if let Some(shell) = &self.shell.terminal {
                 if ui
-                    .add(crate::theme::compact(t!("dock.terminal.copy_screen")))
+                    .add(ActionButton::secondary(t!("dock.terminal.copy_screen")).toolbar())
                     .on_hover_text(t!("dock.terminal.copy_screen_tooltip"))
                     .clicked()
                 {
@@ -244,7 +258,7 @@ impl App {
                 if ui
                     .add_enabled(
                         self.agent_job.is_none(),
-                        egui::Button::new(t!("dock.fix_with_agent")).small(),
+                        ActionButton::secondary(t!("dock.fix_with_agent")).toolbar(),
                     )
                     .on_hover_text(t!("dock.terminal.fix_tooltip"))
                     .clicked()
@@ -252,7 +266,7 @@ impl App {
                     fix = Some(shell.contents());
                 }
                 if ui
-                    .add(crate::theme::compact(t!("dock.terminal.new_shell")))
+                    .add(ActionButton::secondary(t!("dock.terminal.new_shell")).toolbar())
                     .clicked()
                 {
                     self.shell.terminal = None;
@@ -407,14 +421,8 @@ impl App {
         let mut action = None;
         for target in self.make.iter().flatten() {
             ui.horizontal(|ui| {
-                let (rect, run) =
-                    ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
-                if run.hovered() {
-                    ui.painter().rect_filled(rect, 5.0, pal().hover);
-                }
-                let color = pal().green;
-                paint_icon(ui, self.icon_atlas.as_ref(), 10, rect.center(), 12.0, color);
-                if run.on_hover_text(format!("make {}", target.name)).clicked() {
+                let run = IconButton::run(format!("make {}", target.name)).row();
+                if ui.add(run).clicked() {
                     action = Some(MakeAction::Run(target.name.clone()));
                 }
                 ui.label(RichText::new(&target.name).monospace().color(pal().ink));
@@ -485,14 +493,17 @@ impl App {
                     let enter =
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     if busy {
-                        if ui.add(crate::theme::compact(t!("common.stop"))).clicked() {
+                        if ui
+                            .add(ActionButton::secondary(t!("common.stop")).row())
+                            .clicked()
+                        {
                             self.execution.terminal.stop();
                         }
                     } else {
                         let clean = self.command_line.trim().is_empty();
                         if !clean
                             && (ui
-                                .add(crate::theme::compact(t!("dock.terminal.run")))
+                                .add(ActionButton::secondary(t!("dock.terminal.run")).row())
                                 .clicked()
                                 || enter)
                         {
@@ -511,7 +522,7 @@ impl App {
                             input.request_focus();
                         } else if clean
                             && ui
-                                .add(crate::theme::compact(t!("dock.terminal.clear")))
+                                .add(ActionButton::secondary(t!("dock.terminal.clear")).row())
                                 .clicked()
                         {
                             self.execution.terminal.clear();

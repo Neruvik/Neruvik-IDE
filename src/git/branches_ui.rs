@@ -11,7 +11,7 @@ use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Rect, Sense, pos2, vec2};
 use std::collections::HashSet;
 
-const ROW: f32 = 26.0;
+const ROW: f32 = crate::theme::row::DENSE;
 const LIST_WIDTH: f32 = 300.0;
 
 /// What the right half lists.

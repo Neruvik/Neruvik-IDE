@@ -2,6 +2,7 @@ use super::{
     App, Context, Duration, FileText, Format, Frame, Instant, Path, PathBuf, RichText, Stroke, Ui,
     agent, fs, io, pal, tools, workspace,
 };
+use crate::button::ActionButton;
 use serde::Deserialize;
 
 const CONTEXT: usize = 3;
@@ -323,14 +324,15 @@ impl App {
                 }
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button(t!("proposal.card.show")).clicked() {
+                    if ui
+                        .add(ActionButton::secondary(t!("proposal.card.show")).row())
+                        .clicked()
+                    {
                         action = Some(Card::Show);
                     }
                     if self.proposal_stale.is_empty() {
                         if ui
-                            .add(crate::theme::primary(egui::Button::new(t!(
-                                "proposal.apply"
-                            ))))
+                            .add(ActionButton::primary(t!("proposal.apply")).row())
                             .clicked()
                         {
                             action = Some(Card::Apply);
@@ -338,13 +340,16 @@ impl App {
                     } else if ui
                         .add_enabled(
                             self.agent_job.is_none(),
-                            egui::Button::new(t!("proposal.card.again")),
+                            ActionButton::secondary(t!("proposal.card.again")).row(),
                         )
                         .clicked()
                     {
                         action = Some(Card::Again);
                     }
-                    if ui.button(t!("proposal.card.reject")).clicked() {
+                    if ui
+                        .add(ActionButton::secondary(t!("proposal.card.reject")).row())
+                        .clicked()
+                    {
                         action = Some(Card::Reject);
                     }
                 });
@@ -477,7 +482,7 @@ impl App {
                     apply = ui
                         .add_enabled(
                             !stale,
-                            crate::theme::primary(egui::Button::new(t!("proposal.apply"))),
+                            ActionButton::primary(t!("proposal.apply")).toolbar(),
                         )
                         .clicked();
                 });

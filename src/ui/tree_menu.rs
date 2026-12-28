@@ -279,7 +279,7 @@ pub(super) const LABEL_INSET: f32 = 28.0;
 pub(super) const MENU_WIDTH: f32 = 220.0;
 const SUBMENU_WIDTH: f32 = 190.0;
 /// The height of a row of the menu, as in the design.
-pub(super) const ROW_HEIGHT: f32 = 26.0;
+pub(super) const ROW_HEIGHT: f32 = crate::theme::row::DENSE;
 
 /// Style a menu, or a submenu, like the design: rows of 26 points with room for an icon on
 /// the left, the active color under the pointer, and thin separators. Each submenu is a

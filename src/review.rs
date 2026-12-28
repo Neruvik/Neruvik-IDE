@@ -2,6 +2,7 @@ use super::{
     App, Color32, Context, Frame, HashMap, Operation, Path, PathBuf, Receiver, RichText,
     TryRecvError, Ui, Value, agent, gitlab, language, mpsc, pal, tools, workspace,
 };
+use crate::button::ActionButton;
 
 mod assist;
 mod model;
@@ -420,7 +421,7 @@ impl App {
                         .color(pal().muted),
                 );
                 refresh = ui
-                    .add(crate::theme::compact(t!("review.panel.refresh")))
+                    .add(ActionButton::secondary(t!("review.panel.refresh")).toolbar())
                     .clicked();
                 if !self.reviews.jobs.is_empty() {
                     ui.spinner();

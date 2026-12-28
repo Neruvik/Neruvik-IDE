@@ -2,15 +2,13 @@
 //! variables, the secrets and the OAuth tokens.
 
 use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
+use crate::button::ActionButton;
 use crate::{
     App, Color32, Frame, PathBuf, RichText, Ui,
     chrome::{cut_text, text_cell},
     language, pal,
 };
-use egui::{FontId, Rect, Response, Sense, Stroke, vec2};
-
-/// The height of the buttons at the head and the foot of the panel.
-const BUTTON: f32 = 26.0;
+use egui::{FontId, Rect, Sense, Stroke, vec2};
 
 /// The room at the right end of a variable for its lock or its ✕.
 const MARK: f32 = 24.0;
@@ -92,12 +90,6 @@ fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
         .x
 }
 
-/// A button this wide; its text ends in `…` when it does not fit.
-fn wide_button(ui: &mut Ui, text: &str, width: f32) -> Response {
-    let button = crate::theme::compact(RichText::new(text).size(12.0)).truncate();
-    ui.add_sized([width, BUTTON], button)
-}
-
 /// The buttons at the foot of the panel: side by side, or one under the other when their texts
 /// need more room than that.
 fn footer_buttons(ui: &mut Ui) -> Option<Footer> {
@@ -109,21 +101,19 @@ fn footer_buttons(ui: &mut Ui) -> Option<Footer> {
     ];
     ui.spacing_mut().item_spacing = vec2(GAP, GAP);
     let half = (ui.available_width() - GAP) / 2.0;
-    let padding = 2.0 * ui.spacing().button_padding.x + 2.0;
-    let beside = items
-        .iter()
-        .all(|(text, _)| text_width(ui, text, FontId::proportional(12.0)) + padding <= half);
+    let items = items.map(|(text, action)| (ActionButton::secondary(text).toolbar(), action));
+    let beside = items.iter().all(|(button, _)| button.width(ui) <= half);
     if beside {
         ui.horizontal(|ui| {
-            for (text, action) in items {
-                if wide_button(ui, &text, half).clicked() {
+            for (button, action) in items {
+                if ui.add(button.min_width(half)).clicked() {
                     clicked = Some(action);
                 }
             }
         });
     } else {
-        for (text, action) in items {
-            if wide_button(ui, &text, ui.available_width()).clicked() {
+        for (button, action) in items {
+            if ui.add(button.min_width(ui.available_width())).clicked() {
                 clicked = Some(action);
             }
         }
@@ -168,7 +158,12 @@ impl App {
             })
             .show(ui, |ui| {
                 let width = ui.available_width();
-                wide_button(ui, &t!("http.history.open"), width).clicked()
+                ui.add(
+                    ActionButton::secondary(t!("http.history.open"))
+                        .toolbar()
+                        .min_width(width),
+                )
+                .clicked()
             })
             .inner;
         if history {
@@ -307,7 +302,10 @@ impl App {
                 .color(pal().muted),
         );
         ui.add_space(4.0);
-        if ui.button(t!("http.trust.button")).clicked() {
+        if ui
+            .add(ActionButton::secondary(t!("http.trust.button")).toolbar())
+            .clicked()
+        {
             if let Some(workspace) = &mut self.workspace {
                 workspace.trust.http_scripts = true;
             }
@@ -350,7 +348,14 @@ impl App {
         if !captured.is_empty() {
             ui.add_space(4.0);
             let width = ui.available_width();
-            if wide_button(ui, &t!("http.vars.clear"), width).clicked() {
+            if ui
+                .add(
+                    ActionButton::secondary(t!("http.vars.clear"))
+                        .toolbar()
+                        .min_width(width),
+                )
+                .clicked()
+            {
                 action = Some(Vars::ClearAll);
             }
         }
@@ -375,11 +380,11 @@ impl App {
                 .desired_width(ui.available_width()),
         );
         ui.add_space(8.0);
-        let save = egui::Button::new(RichText::new(t!("http.secret.save_keychain")).strong())
-            .corner_radius(7)
-            .min_size(vec2(ui.available_width(), 28.0));
+        let save = ActionButton::primary(t!("http.secret.save_keychain"))
+            .toolbar()
+            .min_width(ui.available_width());
         let mut action = None;
-        if ui.add(crate::theme::primary(save)).clicked() {
+        if ui.add(save).clicked() {
             action = Some(Vars::Save(draft.0.clone(), draft.1.clone()));
         }
         ui.add_space(6.0);
@@ -449,11 +454,17 @@ fn variable_row(
     }
     response.context_menu(|ui| {
         if secret {
-            if ui.button(t!("http.secret.forget")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("http.secret.forget")).toolbar())
+                .clicked()
+            {
                 action = Some(Vars::Forget(name.to_owned()));
                 ui.close();
             }
-        } else if ui.button(t!("http.secret.make")).clicked() {
+        } else if ui
+            .add(ActionButton::secondary(t!("http.secret.make")).toolbar())
+            .clicked()
+        {
             action = Some(Vars::Make(name.to_owned(), value.text.clone()));
             ui.close();
         }

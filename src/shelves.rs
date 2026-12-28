@@ -1,6 +1,7 @@
 use super::{
     App, Context, Frame, Path, PathBuf, RichText, Stroke, caption, fs, io, pal, workspace,
 };
+use crate::button::ActionButton;
 use crate::i18n::plural;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -347,10 +348,10 @@ impl App {
                     shelve = ui
                         .add_enabled(
                             files > 0,
-                            crate::theme::primary(egui::Button::new(t!(
+                            ActionButton::primary(t!(
                                 "shelves.shelve",
                                 count = plural("common.files", files)
-                            ))),
+                            )),
                         )
                         .on_hover_text(t!("shelves.shelve.tooltip"))
                         .clicked();
@@ -388,10 +389,21 @@ impl App {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui.button(t!("shelves.delete")).clicked() {
+                                        if ui
+                                            .add(
+                                                ActionButton::secondary(t!("shelves.delete")).row(),
+                                            )
+                                            .clicked()
+                                        {
                                             remove = Some(index);
                                         }
-                                        if ui.button(t!("shelves.unshelve")).clicked() {
+                                        if ui
+                                            .add(
+                                                ActionButton::secondary(t!("shelves.unshelve"))
+                                                    .row(),
+                                            )
+                                            .clicked()
+                                        {
                                             restore = Some(index);
                                         }
                                     },

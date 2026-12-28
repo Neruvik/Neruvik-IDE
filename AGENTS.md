@@ -9,4 +9,16 @@
 - Cover editor behavior a person can see with QA scenarios in `qa/scenarios` (see `docs/qa/README.md`): add one with each new feature and keep `docs/qa/catalog.md` current.
 - Keep functions under 120 lines (clippy enforces it): split egui panels into methods that draw one part and return what was clicked, and handle the click after drawing.
 
+## Interface components
+
+Build new or changed interface from the shared components and the values of `src/theme.rs`, not from an `egui::Button`, a painted control or literal sizes and colors. Before you add or change a control, read its page, and only that one:
+
+- [Buttons](docs/ui/buttons.md): with a text or an icon, and their icons
+- [Dialogs](docs/ui/dialogs.md): questions, forms and other modal windows
+- [Values](docs/ui/values.md): text sizes, roundings, heights, colors and the keyboard focus
+
+When a case is missing, extend the component and its design instead of making a variant in a module, and update its page in the same change. A new component gets a page of its own and a line here.
+
+## Language
+
 - Use English for project-facing documentation, issues, pull requests, code comments, and discussions, so contributors can follow them. Respect the requested language in direct conversations.

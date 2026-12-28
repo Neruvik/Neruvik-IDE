@@ -5,6 +5,7 @@ use super::driver::Row;
 use super::worker::Command;
 use super::{MAX_ROWS, Notice, PAGE_ROWS, Pending, Table, Wait, notify};
 use crate::App;
+use crate::button::ActionButton;
 use crate::theme::pal;
 use egui::{Align, Context, Layout, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
@@ -172,7 +173,7 @@ impl App {
                 if ui
                     .add_enabled(
                         self.db.cancellable(),
-                        egui::Button::new(t!("database.result.cancel")),
+                        ActionButton::secondary(t!("database.result.cancel")).toolbar(),
                     )
                     .on_hover_text(t!("database.result.cancel.tooltip"))
                     .clicked()
@@ -366,7 +367,7 @@ fn result_buttons(ui: &mut Ui, output: &Output, busy: bool) -> Option<Action> {
             if ui
                 .add_enabled(
                     !busy && next > 0,
-                    egui::Button::new(t!("database.result.more", count = next)),
+                    ActionButton::secondary(t!("database.result.more", count = next)).toolbar(),
                 )
                 .clicked()
             {
@@ -375,7 +376,7 @@ fn result_buttons(ui: &mut Ui, output: &Output, busy: bool) -> Option<Action> {
             if ui
                 .add_enabled(
                     !busy && room > 0,
-                    egui::Button::new(t!("database.result.all")),
+                    ActionButton::secondary(t!("database.result.all")).toolbar(),
                 )
                 .on_hover_text(t!("database.result.all.tooltip", max = MAX_ROWS))
                 .clicked()
@@ -398,7 +399,7 @@ fn result_buttons(ui: &mut Ui, output: &Output, busy: bool) -> Option<Action> {
             ),
         };
         if ui
-            .add_enabled(!busy, egui::Button::new(label))
+            .add_enabled(!busy, ActionButton::secondary(label).toolbar())
             .on_hover_text(hint)
             .clicked()
         {

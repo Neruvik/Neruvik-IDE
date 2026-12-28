@@ -1,74 +1,5 @@
 use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, fs, git, pal};
 
-pub fn icon_button(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    icon: usize,
-    label: &str,
-    active: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(31.0, 31.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if active || response.hovered() || response.has_focus() {
-        let border = if response.has_focus() {
-            Stroke::new(1.0_f32, pal().accent)
-        } else if active {
-            Stroke::new(1.0_f32, pal().accent_line)
-        } else {
-            Stroke::NONE
-        };
-        ui.painter().rect(
-            rect,
-            7,
-            if active { pal().active } else { pal().hover },
-            border,
-            egui::StrokeKind::Inside,
-        );
-    }
-    super::chrome::paint_icon(
-        ui,
-        atlas,
-        icon,
-        rect.center(),
-        15.0,
-        if active { pal().accent } else { pal().muted },
-    );
-    response.on_hover_text(label)
-}
-
-pub fn maximize_button(ui: &mut Ui, maximized: bool) -> egui::Response {
-    let label = if maximized {
-        t!("chrome.panel.restore")
-    } else {
-        t!("chrome.panel.maximize")
-    };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(31.0, 31.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, pal().hover);
-    }
-    let stroke = Stroke::new(1.3_f32, pal().muted);
-    let center = rect.center();
-    if maximized {
-        let back =
-            egui::Rect::from_center_size(center + egui::vec2(1.8, -1.8), egui::vec2(8.0, 8.0));
-        let front =
-            egui::Rect::from_center_size(center + egui::vec2(-1.8, 1.8), egui::vec2(8.0, 8.0));
-        ui.painter()
-            .rect_stroke(back, 1.0, stroke, egui::StrokeKind::Inside);
-        ui.painter().rect_filled(front, 1.0, pal().terminal);
-        ui.painter()
-            .rect_stroke(front, 1.0, stroke, egui::StrokeKind::Inside);
-    } else {
-        let frame = egui::Rect::from_center_size(center, egui::vec2(11.0, 11.0));
-        ui.painter()
-            .rect_stroke(frame, 1.5, stroke, egui::StrokeKind::Inside);
-        ui.painter()
-            .hline(frame.x_range(), frame.top() + 2.5, stroke);
-    }
-    response.on_hover_text(label)
-}
-
 pub fn picker(
     ui: &mut Ui,
     id: &str,
@@ -425,6 +356,11 @@ pub fn install_native_fonts(ctx: &Context) {
     ctx.set_fonts(fonts);
 }
 
+/// The height of the plain buttons of the title bar, which waits for a design of its own.
+pub const TITLE_BUTTON: f32 = 31.0;
+
+/// A button of the title bar. Its buttons get a design of their own; anywhere else use
+/// [`crate::button`].
 fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
     let sense = if enabled {
         egui::Sense::click()
@@ -447,20 +383,6 @@ fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
         );
     }
     response.on_hover_text(label)
-}
-
-pub(super) fn reveal_button(ui: &mut Ui, enabled: bool) -> egui::Response {
-    let response = toolbar_button(ui, &t!("sidebar.project.reveal"), enabled);
-    let center = response.rect.center();
-    let stroke = Stroke::new(1.4_f32, if enabled { pal().ink } else { pal().muted });
-    ui.painter().circle_stroke(center, 5.5, stroke);
-    for axis in [egui::Vec2::X, egui::Vec2::Y] {
-        for direction in [axis, -axis] {
-            ui.painter()
-                .line_segment([center + direction * 3.5, center + direction * 8.5], stroke);
-        }
-    }
-    response
 }
 
 pub fn run_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {

@@ -923,7 +923,12 @@ fn bar(fill: Color32) -> Frame {
 }
 
 fn caption(ui: &mut Ui, title: &str) {
-    ui.label(RichText::new(title).color(pal().muted).size(11.0).strong());
+    ui.label(
+        RichText::new(title)
+            .color(pal().muted)
+            .size(theme::text::CAPTION)
+            .strong(),
+    );
 }
 
 impl App {

@@ -1,5 +1,5 @@
-//! The small icons beside menu entries and in dialogs, drawn as lines so they take the color
-//! of the text and need no image files.
+//! The small icons beside menu entries, in buttons and in dialogs, drawn as lines so they take
+//! the color of the text and need no image files.
 
 use egui::{Color32, Pos2, Rect, Shape, Stroke, Ui, vec2};
 
@@ -34,6 +34,23 @@ pub(crate) enum MenuIcon {
     FileDiff,
     ClipboardCopy,
     Check,
+    Play,
+    PlayFailed,
+    Stop,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    Structure,
+    Directory,
+    OpenFile,
+    Sparkles,
+    Search,
+    Dots,
+    Locate,
+    Maximize,
+    Restore,
+    Plus,
+    PlayInBackground,
 }
 
 /// The icons are drawn on a 16 by 16 grid and scaled to the rectangle.
@@ -76,6 +93,33 @@ impl Canvas<'_> {
             radius * self.rect.width() / 16.0,
             self.stroke,
         );
+    }
+
+    fn dot(&self, center: (f32, f32), radius: f32) {
+        self.ui.painter().circle_filled(
+            self.point(center.0, center.1),
+            radius * self.rect.width() / 16.0,
+            self.stroke.color,
+        );
+    }
+
+    /// The triangle that stands for running.
+    fn triangle(&self, points: [(f32, f32); 3]) {
+        let points = points.map(|(x, y)| self.point(x, y)).to_vec();
+        let shape = Shape::convex_polygon(points, self.stroke.color, Stroke::NONE);
+        self.ui.painter().add(shape);
+    }
+
+    /// A star with four points.
+    fn star(&self, center: (f32, f32), size: f32) {
+        let points: Vec<_> = (0..8)
+            .map(|step| {
+                let radius = if step % 2 == 0 { size } else { size * 0.32 };
+                let at = radius * egui::Vec2::angled(step as f32 * std::f32::consts::FRAC_PI_4);
+                (center.0 + at.x, center.1 + at.y)
+            })
+            .collect();
+        self.closed(&points);
     }
 
     /// An arc of the circle at `center`, from `from` to `to` degrees.
@@ -241,6 +285,102 @@ fn paint_history(canvas: &Canvas<'_>, icon: MenuIcon) {
     }
 }
 
+/// The icons of buttons.
+fn paint_action(canvas: &Canvas<'_>, icon: MenuIcon) {
+    match icon {
+        MenuIcon::Play => canvas.triangle([(4.8, 3.0), (12.8, 8.0), (4.8, 13.0)]),
+        MenuIcon::PlayInBackground => {
+            canvas.triangle([(2.0, 4.0), (8.0, 8.0), (2.0, 12.0)]);
+            canvas.triangle([(8.0, 4.0), (14.0, 8.0), (8.0, 12.0)]);
+        }
+        MenuIcon::PlayFailed => {
+            canvas.arc((8.0, 8.0), 5.0, 216.0, 511.0);
+            canvas.line(&[(2.8, 2.8), (2.8, 6.2), (6.2, 6.2)]);
+        }
+        MenuIcon::Stop => {
+            let square = Rect::from_min_max(canvas.point(3.6, 3.6), canvas.point(12.4, 12.4));
+            let painter = canvas.ui.painter();
+            painter.rect_filled(square, 2.0, canvas.stroke.color);
+        }
+        MenuIcon::ArrowDown => {
+            canvas.line(&[(3.5, 9.0), (8.0, 13.5), (12.5, 9.0)]);
+            canvas.line(&[(8.0, 13.5), (8.0, 2.5)]);
+        }
+        MenuIcon::ArrowLeft => {
+            canvas.line(&[(7.0, 3.5), (2.5, 8.0), (7.0, 12.5)]);
+            canvas.line(&[(2.5, 8.0), (13.5, 8.0)]);
+        }
+        MenuIcon::ArrowRight => {
+            canvas.line(&[(9.0, 3.5), (13.5, 8.0), (9.0, 12.5)]);
+            canvas.line(&[(13.5, 8.0), (2.5, 8.0)]);
+        }
+        MenuIcon::OpenFile => {
+            file(canvas);
+            canvas.line(&[(7.2, 7.2), (5.6, 9.0), (7.2, 10.8)]);
+            canvas.line(&[(8.8, 7.2), (10.4, 9.0), (8.8, 10.8)]);
+        }
+        MenuIcon::Sparkles => {
+            canvas.star((7.0, 9.0), 5.5);
+            canvas.star((12.8, 3.4), 2.2);
+        }
+        MenuIcon::Search => {
+            canvas.circle((7.0, 7.0), 4.1);
+            canvas.line(&[(10.0, 10.0), (13.2, 13.2)]);
+        }
+        MenuIcon::Dots => {
+            for x in [4.0, 8.0, 12.0] {
+                canvas.dot((x, 8.0), 1.0);
+            }
+        }
+        MenuIcon::Plus => {
+            canvas.line(&[(8.0, 3.0), (8.0, 13.0)]);
+            canvas.line(&[(3.0, 8.0), (13.0, 8.0)]);
+        }
+        _ => paint_place(canvas, icon),
+    }
+}
+
+/// The icons of buttons for where something is, and how it is shown.
+fn paint_place(canvas: &Canvas<'_>, icon: MenuIcon) {
+    match icon {
+        MenuIcon::Structure => {
+            canvas.line(&[(2.0, 3.5), (14.0, 3.5)]);
+            canvas.line(&[(4.0, 3.5), (4.0, 12.5), (7.0, 12.5)]);
+            canvas.line(&[(4.0, 8.0), (7.0, 8.0)]);
+            canvas.line(&[(9.0, 8.0), (14.0, 8.0)]);
+            canvas.line(&[(9.0, 12.5), (14.0, 12.5)]);
+        }
+        MenuIcon::Directory => {
+            canvas.line(&[(2.5, 2.5), (2.5, 11.5), (6.5, 11.5)]);
+            canvas.line(&[(2.5, 5.0), (6.5, 5.0)]);
+            canvas.rect((7.5, 2.7), (13.5, 7.3), 1.0);
+            canvas.rect((7.5, 9.2), (13.5, 13.8), 1.0);
+        }
+        MenuIcon::Locate => {
+            canvas.circle((8.0, 8.0), 4.8);
+            canvas.line(&[(8.0, 1.0), (8.0, 5.0)]);
+            canvas.line(&[(8.0, 11.0), (8.0, 15.0)]);
+            canvas.line(&[(1.0, 8.0), (5.0, 8.0)]);
+            canvas.line(&[(11.0, 8.0), (15.0, 8.0)]);
+        }
+        MenuIcon::Maximize => {
+            canvas.rect((2.5, 2.5), (13.5, 13.5), 1.5);
+            canvas.line(&[(2.5, 5.0), (13.5, 5.0)]);
+        }
+        MenuIcon::Restore => {
+            canvas.rect((2.2, 5.8), (10.2, 13.8), 1.0);
+            canvas.line(&[
+                (5.8, 5.8),
+                (5.8, 2.2),
+                (13.8, 2.2),
+                (13.8, 10.2),
+                (10.2, 10.2),
+            ]);
+        }
+        _ => {}
+    }
+}
+
 /// Draw `icon` in `rect`.
 pub(crate) fn paint(ui: &Ui, rect: Rect, icon: MenuIcon, color: Color32) {
     let canvas = Canvas {
@@ -307,8 +447,8 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: MenuIcon, color: Color32) {
             canvas.line(&[(3.5, 14.5), (12.5, 14.5)]);
         }
         MenuIcon::X => {
-            canvas.line(&[(4.0, 4.0), (12.0, 12.0)]);
-            canvas.line(&[(12.0, 4.0), (4.0, 12.0)]);
+            canvas.line(&[(4.6, 4.6), (11.4, 11.4)]);
+            canvas.line(&[(11.4, 4.6), (4.6, 11.4)]);
         }
         MenuIcon::CircleAlert => {
             canvas.circle((8.0, 8.0), 6.5);
@@ -338,6 +478,23 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: MenuIcon, color: Color32) {
         | MenuIcon::GitMerge
         | MenuIcon::GitRebase
         | MenuIcon::ShieldCheck => paint_history(&canvas, icon),
+        MenuIcon::Play
+        | MenuIcon::PlayFailed
+        | MenuIcon::Stop
+        | MenuIcon::ArrowDown
+        | MenuIcon::ArrowLeft
+        | MenuIcon::ArrowRight
+        | MenuIcon::Structure
+        | MenuIcon::Directory
+        | MenuIcon::OpenFile
+        | MenuIcon::Sparkles
+        | MenuIcon::Search
+        | MenuIcon::Dots
+        | MenuIcon::Locate
+        | MenuIcon::Maximize
+        | MenuIcon::Restore
+        | MenuIcon::Plus
+        | MenuIcon::PlayInBackground => paint_action(&canvas, icon),
     }
 }
 
@@ -378,6 +535,23 @@ mod tests {
             MenuIcon::FileDiff,
             MenuIcon::ClipboardCopy,
             MenuIcon::Check,
+            MenuIcon::Play,
+            MenuIcon::PlayFailed,
+            MenuIcon::Stop,
+            MenuIcon::ArrowDown,
+            MenuIcon::ArrowLeft,
+            MenuIcon::ArrowRight,
+            MenuIcon::Structure,
+            MenuIcon::Directory,
+            MenuIcon::OpenFile,
+            MenuIcon::Sparkles,
+            MenuIcon::Search,
+            MenuIcon::Dots,
+            MenuIcon::Locate,
+            MenuIcon::Maximize,
+            MenuIcon::Restore,
+            MenuIcon::Plus,
+            MenuIcon::PlayInBackground,
         ];
         let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(16.0, 16.0));
         for icon in icons {

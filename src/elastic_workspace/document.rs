@@ -1,4 +1,5 @@
 use super::{App, Context, DocumentEdit, RichText, Stroke, Ui, Value, card, pal};
+use crate::button::ActionButton;
 use crate::ui::editor::{Highlight, Source, syntax_for};
 use egui::{Align, FontId, Frame, Label, Layout, Margin, ScrollArea, WidgetText};
 use std::path::Path;
@@ -97,7 +98,10 @@ impl Preview {
                 ui.label(RichText::new("_source").monospace().color(pal().muted));
                 if let Some(source) = &self.source {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button(t!("es.preview.copy_json")).clicked() {
+                        if ui
+                            .add(ActionButton::secondary(t!("es.preview.copy_json")).row())
+                            .clicked()
+                        {
                             ui.ctx().copy_text(source.text.clone());
                         }
                     });
@@ -203,7 +207,10 @@ impl App {
         let panel = &mut self.elastic_workspace;
         let busy = panel.job.is_some();
         if ui
-            .add_enabled(!busy, egui::Button::new(t!("es.preview.back")))
+            .add_enabled(
+                !busy,
+                ActionButton::secondary(t!("es.preview.back")).toolbar(),
+            )
             .clicked()
         {
             panel.close_document();
@@ -244,7 +251,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     let mut edit = ui.add_enabled(
                         panel.can_save_selected(),
-                        egui::Button::new(t!("es.document.edit")),
+                        ActionButton::secondary(t!("es.document.edit")).toolbar(),
                     );
                     if !panel.can_save_selected() {
                         edit = edit.on_disabled_hover_text(t!("es.document.incomplete_source"));
@@ -261,7 +268,8 @@ impl App {
                     if ui
                         .add_enabled(
                             panel.seq.is_some(),
-                            egui::Button::new(t!("es.document.delete_selected")),
+                            ActionButton::danger_outlined(t!("es.document.delete_selected"))
+                                .toolbar(),
                         )
                         .clicked()
                     {

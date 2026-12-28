@@ -130,7 +130,7 @@ pub(super) fn field(
     let font = if style == Field::Name {
         FontId::proportional(13.0)
     } else {
-        FontId::monospace(13.0)
+        FontId::monospace(crate::theme::text::CODE)
     };
     let edit = if style == Field::Lines {
         let rows = text.split('\n').count().clamp(1, 12);
@@ -169,7 +169,7 @@ pub(super) enum Field {
 
 /// The height of a field with this many lines of text.
 pub(super) fn lines_height(ui: &Ui, text: &str) -> f32 {
-    let font = FontId::monospace(13.0);
+    let font = FontId::monospace(crate::theme::text::CODE);
     let height = ui.fonts_mut(|fonts| fonts.row_height(&font));
     let rows = text.split('\n').count().clamp(1, 12) as f32;
     (rows * height + 16.0).max(CONTROL)
@@ -189,26 +189,6 @@ pub(super) fn link(ui: &mut Ui, text: &str) -> Response {
         ui.painter().hline(rect.x_range(), rect.bottom(), stroke);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// A small quiet button with one character.
-pub(crate) fn glyph(ui: &mut Ui, text: &str, name: &str, chosen: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, name));
-    if chosen {
-        ui.painter().rect_filled(rect, 6.0, pal().active);
-    } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(rect, 6.0, pal().hover);
-    }
-    let ink = if chosen {
-        pal().active_ink
-    } else {
-        pal().muted
-    };
-    let font = FontId::proportional(13.0);
-    ui.painter()
-        .text(rect.center(), Align2::CENTER_CENTER, text, font, ink);
-    response.on_hover_text(name)
 }
 
 /// The letters of a kind of target in a square.
@@ -244,14 +224,4 @@ pub(crate) fn group_caption(ui: &mut Ui, text: &str) {
 /// The colored dot of a state.
 pub(crate) fn dot(ui: &Ui, center: egui::Pos2, color: Color32) {
     ui.painter().circle_filled(center, 4.0, color);
-}
-
-/// The main button of a page.
-pub(crate) fn primary(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = vec2(14.0, 0.0);
-        let button = egui::Button::new(RichText::new(text).size(13.0)).min_size(vec2(0.0, CONTROL));
-        ui.add_enabled(enabled, crate::theme::primary(button))
-    })
-    .inner
 }

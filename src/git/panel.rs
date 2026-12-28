@@ -5,8 +5,10 @@ use super::{
     Action, App, Change, Color32, Context, FontId, Key, Path, PathBuf, Place, RichText, Side,
     Status, Stroke, Ui, chrome, export, mark_color, mpsc, name, pal, stash,
 };
+use crate::button::{ActionButton, IconButton};
 use crate::caption;
 use crate::dialog::{Answer, Confirm};
+use crate::theme::radius;
 use crate::ui::menu_icons::MenuIcon;
 use std::collections::{BTreeMap, HashSet};
 
@@ -16,7 +18,7 @@ use std::sync::Arc;
 
 /// Room the commit box takes under the file list.
 const COMMIT_HEIGHT: f32 = 156.0;
-const ROW: f32 = 26.0;
+const ROW: f32 = crate::theme::row::DENSE;
 const INDENT: f32 = 14.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -275,7 +277,8 @@ pub(in crate::git) fn paint_chevron(ui: &Ui, center: egui::Pos2, open: bool, col
 fn paint_checkbox(ui: &Ui, center: egui::Pos2, checked: bool, hovered: bool) {
     let rect = egui::Rect::from_center_size(center, egui::vec2(14.0, 14.0));
     if checked {
-        ui.painter().rect_filled(rect, 4.0, pal().accent);
+        ui.painter()
+            .rect_filled(rect, radius::CHECKBOX, pal().accent);
         let stroke = Stroke::new(1.6_f32, pal().on_accent);
         ui.painter().line(
             vec![
@@ -289,7 +292,7 @@ fn paint_checkbox(ui: &Ui, center: egui::Pos2, checked: bool, hovered: bool) {
         let line = if hovered { pal().accent } else { pal().muted };
         ui.painter().rect(
             rect,
-            4.0,
+            radius::CHECKBOX,
             pal().base,
             Stroke::new(1.0_f32, line),
             egui::StrokeKind::Inside,
@@ -1303,12 +1306,7 @@ impl App {
             );
             let can = !busy && status.count() > 0;
             if ui
-                .add_enabled(
-                    can,
-                    crate::theme::primary(
-                        egui::Button::new(t!("git.stash.save")).min_size(egui::vec2(64.0, 31.0)),
-                    ),
-                )
+                .add_enabled(can, ActionButton::primary(t!("git.stash.save")))
                 .on_disabled_hover_text(t!("git.stash.nothing"))
                 .clicked()
             {
@@ -1421,9 +1419,7 @@ impl App {
             if ui
                 .add_enabled(
                     !busy,
-                    crate::theme::primary(
-                        egui::Button::new(t!("git.stash.apply")).min_size(egui::vec2(width, 31.0)),
-                    ),
+                    ActionButton::primary(t!("git.stash.apply")).min_width(width),
                 )
                 .clicked()
             {
@@ -1432,21 +1428,23 @@ impl App {
             if ui
                 .add_enabled(
                     !busy,
-                    egui::Button::new(t!("git.stash.pop")).min_size(egui::vec2(width, 31.0)),
+                    ActionButton::secondary(t!("git.stash.pop")).min_width(width),
                 )
                 .clicked()
             {
                 action = Some(Action::StashApply { index, pop: true });
             }
-            if danger_button(ui, &t!("git.stash.drop"), !busy).clicked() {
+            let drop = IconButton::new(MenuIcon::Trash, t!("git.stash.drop"))
+                .normal()
+                .tint(pal().error);
+            if ui.add(drop.enabled(!busy)).clicked() {
                 action = Some(Action::StashDrop(index));
             }
         });
         if ui
             .add_enabled(
                 !busy,
-                egui::Button::new(t!("git.stash.branch"))
-                    .min_size(egui::vec2(ui.available_width(), 31.0)),
+                ActionButton::secondary(t!("git.stash.branch")).min_width(ui.available_width()),
             )
             .clicked()
         {
@@ -1694,48 +1692,6 @@ fn paint_archive(ui: &Ui, center: egui::Pos2, color: Color32) {
         ],
         stroke,
     );
-}
-
-/// An icon-only button for a destructive action: red outline, trash can.
-fn danger_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 31.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    let color = if enabled {
-        pal().error
-    } else {
-        pal().error.gamma_multiply(0.4)
-    };
-    ui.painter().rect(
-        rect,
-        8.0,
-        if response.hovered() && enabled {
-            color.gamma_multiply(0.15)
-        } else {
-            pal().card
-        },
-        Stroke::new(1.0_f32, color),
-        egui::StrokeKind::Inside,
-    );
-    let c = rect.center();
-    let stroke = Stroke::new(1.3_f32, color);
-    ui.painter().line_segment(
-        [c + egui::vec2(-6.0, -4.5), c + egui::vec2(6.0, -4.5)],
-        stroke,
-    );
-    ui.painter().line_segment(
-        [c + egui::vec2(-2.0, -6.5), c + egui::vec2(2.0, -6.5)],
-        stroke,
-    );
-    ui.painter().line(
-        vec![
-            c + egui::vec2(-4.5, -4.5),
-            c + egui::vec2(-3.8, 6.0),
-            c + egui::vec2(3.8, 6.0),
-            c + egui::vec2(4.5, -4.5),
-        ],
-        stroke,
-    );
-    response.on_hover_text(label)
 }
 
 /// A stash in the list: icon, message, branch and age, and its number.

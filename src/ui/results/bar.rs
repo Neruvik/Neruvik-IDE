@@ -1,9 +1,12 @@
 //! The row above the results: what can be done, what is shown, and how the run goes.
 
-use super::marks::{self, Icon, tool};
+use super::marks;
 use super::tree::{Counts, Grouping};
 use super::{Act, Facts, ResultsView, run_time, whole_time};
+use crate::button::IconButton;
 use crate::testing::{List, Page, Status};
+use crate::theme::control;
+use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{Color32, Stroke, Ui, pal};
 use egui::{Align, FontId, Layout, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 
@@ -241,7 +244,10 @@ impl ResultsView {
                 act = Self::runs(ui, list, facts);
                 if console {
                     line(ui);
-                    if tool(ui, Icon::Copy, &t!("common.copy"), (true, pal().ink)).clicked() {
+                    if ui
+                        .add(IconButton::new(MenuIcon::Copy, t!("common.copy")))
+                        .clicked()
+                    {
                         act = Some(Act::CopyConsole);
                     }
                     return;
@@ -279,22 +285,36 @@ impl ResultsView {
         let failed = list.counts().1;
         let free = !facts.busy;
         let run = t!("tests_panel.run_all");
-        if tool(ui, Icon::Run, &run, (free, pal().green)).clicked() {
+        if ui
+            .add(
+                IconButton::new(MenuIcon::Play, run)
+                    .tint(pal().green)
+                    .enabled(free),
+            )
+            .clicked()
+        {
             act = Some(Act::RunAll);
         }
         let again = t!("tests_panel.run_failed", count = failed);
-        if tool(
-            ui,
-            Icon::RunFailed,
-            &again,
-            (free && failed > 0, pal().error),
-        )
-        .clicked()
+        if ui
+            .add(
+                IconButton::new(MenuIcon::PlayFailed, again)
+                    .tint(pal().error)
+                    .enabled(free && failed > 0),
+            )
+            .clicked()
         {
             act = Some(Act::RunFailed);
         }
         let stops = facts.running && !facts.stopping;
-        if tool(ui, Icon::Stop, &t!("results.stop"), (stops, pal().error)).clicked() {
+        if ui
+            .add(
+                IconButton::new(MenuIcon::Stop, t!("results.stop"))
+                    .tint(pal().error)
+                    .enabled(stops),
+            )
+            .clicked()
+        {
             act = Some(Act::Stop);
         }
         act
@@ -302,11 +322,16 @@ impl ResultsView {
 
     fn steps(&mut self, ui: &mut Ui, list: &List) {
         let failed = self.laid.tree.counts.failed > 0;
-        let look = (failed, pal().ink);
-        if tool(ui, Icon::Up, &t!("results.previous_failure"), look).clicked() {
+        if ui
+            .add(IconButton::new(MenuIcon::ArrowUp, t!("results.previous_failure")).enabled(failed))
+            .clicked()
+        {
             self.step(list, false);
         }
-        if tool(ui, Icon::Down, &t!("results.next_failure"), look).clicked() {
+        if ui
+            .add(IconButton::new(MenuIcon::ArrowDown, t!("results.next_failure")).enabled(failed))
+            .clicked()
+        {
             self.step(list, true);
         }
     }
@@ -375,12 +400,12 @@ impl ResultsView {
             (
                 Grouping::Structure,
                 t!("results.group.structure"),
-                Icon::Structure,
+                MenuIcon::Structure,
             ),
             (
                 Grouping::Directory,
                 t!("results.group.directory"),
-                Icon::Directory,
+                MenuIcon::Directory,
             ),
         ];
         let shown = names
@@ -406,7 +431,12 @@ impl ResultsView {
             ui.painter().rect_filled(rect, 6.0, pal().hover);
         }
         let place = rect.left_center() + vec2(14.0, 0.0);
-        marks::icon(ui, place, *icon, pal().muted);
+        menu_icons::paint(
+            ui,
+            Rect::from_center_size(place, vec2(control::ICON, control::ICON)),
+            *icon,
+            pal().muted,
+        );
         let at = pos2(rect.left() + 27.0, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(at, galley, pal().ink);
         if in_words {
@@ -444,7 +474,12 @@ impl ResultsView {
             .desired_width(width.max(60.0));
         let response = ui.add(field);
         let place = response.rect.left_center() + vec2(14.0, 0.0);
-        marks::icon(ui, place, Icon::Search, pal().muted);
+        menu_icons::paint(
+            ui,
+            Rect::from_center_size(place, vec2(control::ICON, control::ICON)),
+            MenuIcon::Search,
+            pal().muted,
+        );
         if response.changed() {
             self.shown.search = self.search.trim().to_lowercase();
             self.changes += 1;

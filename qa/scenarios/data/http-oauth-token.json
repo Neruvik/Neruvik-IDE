@@ -30,7 +30,7 @@
     {"click": "dev"},
     {"caret": [2, 1]},
     {"frames": 5},
-    {"click": "▶  Send"},
+    {"click": "Send"},
     {"expect": {"visible": "Response tab: Authentication", "timeout_ms": 20000}},
     {"click": "Response tab: Authentication"},
     {"expect": {"visible": "example-api"}},

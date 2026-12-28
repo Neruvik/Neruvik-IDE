@@ -4,6 +4,7 @@ use super::{
     Access, App, Context, Key, Purpose, RichText, RunConfig, RunId, Ui, fix_prompt, fixes, pal,
     runs, specs,
 };
+use crate::button::ActionButton;
 use crate::execution::Start;
 
 pub const ATTEMPTS: usize = 3;
@@ -200,7 +201,9 @@ impl App {
                     t!("agent.fix.fixing", attempt = fix.attempt, max = ATTEMPTS).into_owned()
                 };
                 ui.label(RichText::new(text).color(pal().accent));
-                stop = ui.button(t!("agent.fix.stop")).clicked();
+                stop = ui
+                    .add(ActionButton::secondary(t!("agent.fix.stop")).toolbar())
+                    .clicked();
             });
         } else if tab.console.blames_project() {
             ui.horizontal(|ui| {
@@ -208,7 +211,7 @@ impl App {
                 start = ui
                     .add_enabled(
                         self.agent_job.is_none() && free,
-                        egui::Button::new(t!("agent.fix.button")),
+                        ActionButton::secondary(t!("agent.fix.button")).toolbar(),
                     )
                     .on_hover_text(t!("agent.fix.button.tooltip"))
                     .clicked();

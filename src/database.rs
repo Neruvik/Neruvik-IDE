@@ -1,3 +1,4 @@
+use crate::button::ActionButton;
 use neruvik_database::driver;
 #[cfg(all(test, feature = "sqlite"))]
 use neruvik_database::open;
@@ -796,7 +797,7 @@ impl App {
             run = ui
                 .add_enabled(
                     can_run && self.db.pending.is_none(),
-                    crate::theme::primary(egui::Button::new(t!("database.sql.run"))),
+                    ActionButton::primary(t!("database.sql.run")).toolbar(),
                 )
                 .on_hover_text(t!("database.sql.run.tooltip"))
                 .clicked();
@@ -805,7 +806,7 @@ impl App {
                 cancel = ui
                     .add_enabled(
                         self.db.cancellable(),
-                        egui::Button::new(t!("database.result.cancel")),
+                        ActionButton::secondary(t!("database.result.cancel")).toolbar(),
                     )
                     .on_hover_text(t!("database.result.cancel.tooltip"))
                     .clicked();
@@ -853,7 +854,10 @@ impl App {
                     .wrap(),
                 );
             }
-            if ui.button(t!("database.panel.new_file")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("database.panel.new_file")).toolbar())
+                .clicked()
+            {
                 action = Some(Action::NewFile);
             }
             ui.separator();
@@ -861,15 +865,15 @@ impl App {
             self.db.source_form(ui);
             ui.horizontal(|ui| {
                 if ui
-                    .add(crate::theme::primary(egui::Button::new(t!(
-                        "database.panel.save_source"
-                    ))))
+                    .add(ActionButton::primary(t!("database.panel.save_source")).toolbar())
                     .clicked()
                 {
                     action = Some(Action::Save);
                 }
                 if sources.iter().any(|s| s.name == self.db.draft.name)
-                    && ui.button(t!("database.panel.remove")).clicked()
+                    && ui
+                        .add(ActionButton::secondary(t!("database.panel.remove")).toolbar())
+                        .clicked()
                 {
                     action = Some(Action::Remove);
                 }
@@ -1020,7 +1024,7 @@ impl Panel {
             };
             ui.label(RichText::new(kind).size(11.5).color(pal().muted));
             if ui
-                .add(crate::theme::compact(t!("database.source.edit")))
+                .add(ActionButton::secondary(t!("database.source.edit")).row())
                 .clicked()
             {
                 action = Some(Action::Edit(source.clone()));

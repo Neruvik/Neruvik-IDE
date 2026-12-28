@@ -1,6 +1,7 @@
 //! The bar over a file that changed or went away outside the editor.
 
 use super::Outside;
+use crate::button::ActionButton;
 use crate::ui::editor::{FileClose, TabActions};
 use crate::{App, Context, Ui, pal};
 use egui::RichText;
@@ -67,7 +68,10 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(text).size(12.0).color(pal().ink));
                     for choice in choices {
-                        if ui.button(choice.label()).clicked() {
+                        if ui
+                            .add(ActionButton::secondary(choice.label()).toolbar())
+                            .clicked()
+                        {
                             chosen = Some(*choice);
                         }
                     }

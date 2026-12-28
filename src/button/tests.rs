@@ -1,0 +1,232 @@
+use super::*;
+use crate::theme;
+use egui::accesskit::Toggled;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+const LABEL: &str = "Same";
+
+type Make = fn(String) -> ActionButton;
+
+const KINDS: [Make; 5] = [
+    ActionButton::primary,
+    ActionButton::secondary,
+    ActionButton::quiet,
+    ActionButton::danger,
+    ActionButton::danger_outlined,
+];
+
+fn harness<'a>(mut page: impl FnMut(&mut Ui) + 'a) -> Harness<'a> {
+    let mut harness = Harness::new_ui(move |ui| {
+        theme::apply(ui.ctx(), "material");
+        page(ui);
+    });
+    harness.run_steps(3);
+    harness
+}
+
+fn sizes(harness: &Harness<'_>) -> Vec<Vec2> {
+    let nodes = harness.get_all_by_label(LABEL);
+    nodes.map(|node| node.rect().size()).collect()
+}
+
+#[test]
+fn every_kind_and_state_has_the_same_shape_whatever_is_around_it() {
+    for (size, height) in [
+        (Size::Normal, 32.0),
+        (Size::Toolbar, 28.0),
+        (Size::Row, 24.0),
+    ] {
+        let harness = harness(|ui| {
+            let buttons = |ui: &mut Ui| {
+                for kind in KINDS {
+                    for enabled in [true, false] {
+                        let mut button = kind(LABEL.into()).enabled(enabled);
+                        button.size = size;
+                        ui.add(button);
+                    }
+                }
+            };
+            buttons(ui);
+            ui.spacing_mut().button_padding = vec2(1.0, 0.0);
+            ui.spacing_mut().interact_size.y = 16.0;
+            buttons(ui);
+        });
+        let sizes = sizes(&harness);
+        assert_eq!(sizes.len(), 20);
+        assert!(sizes.iter().all(|size| *size == sizes[0]), "{sizes:?}");
+        assert_eq!(sizes[0].y, height);
+    }
+}
+
+#[test]
+fn an_icon_and_the_circle_of_a_busy_button_take_the_room_of_the_design() {
+    let harness = harness(|ui| {
+        ui.add(ActionButton::secondary(LABEL));
+        ui.add(ActionButton::secondary(LABEL).icon(MenuIcon::Plus));
+        ui.add(ActionButton::secondary(LABEL).busy(true));
+        ui.add(ActionButton::secondary(LABEL).min_width(200.0));
+    });
+    let widths: Vec<_> = sizes(&harness).iter().map(|size| size.x).collect();
+    assert!((widths[1] - widths[0] - 20.0).abs() < 0.1, "{widths:?}");
+    assert!((widths[2] - widths[0] - 20.0).abs() < 0.1, "{widths:?}");
+    assert_eq!(widths[3], 200.0);
+}
+
+#[test]
+fn a_long_label_is_cut_where_it_would_wrap_and_keeps_its_name() {
+    let label = "A label that is much longer than the room there is for it";
+    let harness = harness(|ui| {
+        ui.set_max_width(120.0);
+        ui.add(ActionButton::secondary(label));
+    });
+    let rect = harness.get_by_label(label).rect();
+    assert_eq!(rect.height(), control::HEIGHT);
+    assert!(rect.width() <= 120.5, "{rect:?}");
+}
+
+#[test]
+fn in_a_row_that_wraps_a_button_goes_to_the_next_row_whole() {
+    let harness = harness(|ui| {
+        ui.set_max_width(150.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.add(ActionButton::secondary("Something long"));
+            ui.add(ActionButton::secondary(LABEL));
+            ui.add(ActionButton::secondary(LABEL));
+        });
+    });
+    let nodes: Vec<_> = harness.get_all_by_label(LABEL).map(|n| n.rect()).collect();
+    let first = harness.get_by_label("Something long").rect();
+    assert!(nodes[0].top() > first.top(), "{nodes:?}");
+    assert_eq!(nodes[0].width(), nodes[1].width());
+}
+
+#[test]
+fn an_icon_button_is_a_square_with_a_name() {
+    let harness = harness(|ui| {
+        ui.add(IconButton::new(MenuIcon::Search, LABEL).normal());
+        ui.add(IconButton::new(MenuIcon::Search, LABEL));
+        ui.add(IconButton::new(MenuIcon::Search, LABEL).row());
+        ui.add(IconButton::close(LABEL).selected(true));
+        ui.add(IconButton::close(LABEL).enabled(false));
+    });
+    let heights = [32.0, 28.0, 24.0, 28.0, 28.0];
+    assert_eq!(sizes(&harness), heights.map(Vec2::splat));
+}
+
+#[test]
+fn the_tree_has_the_role_the_name_and_the_state() {
+    let harness = harness(|ui| {
+        ui.add(ActionButton::primary("Save"));
+        ui.add(ActionButton::primary("Off").enabled(false));
+        ui.add(ActionButton::primary("Saving").busy(true));
+        ui.add(ActionButton::secondary("Run").name("Run the chosen test"));
+        ui.add(IconButton::close("Close"));
+        ui.add(IconButton::close("Pressed").selected(true));
+        ui.add(IconButton::close("Not pressed").selected(false));
+    });
+    let state = |name: &str| {
+        let node = harness.get_by_label(name);
+        let node = node.accesskit_node();
+        assert_eq!(node.role(), Role::Button, "{name}");
+        let busy = node.data().is_busy();
+        (node.is_disabled(), busy, node.toggled())
+    };
+    assert_eq!(state("Save"), (false, false, None));
+    assert_eq!(state("Off"), (true, false, None));
+    assert_eq!(state("Saving"), (true, true, None));
+    assert_eq!(state("Run the chosen test"), (false, false, None));
+    assert_eq!(state("Close"), (false, false, None));
+    assert_eq!(state("Pressed"), (false, false, Some(Toggled::True)));
+    assert_eq!(state("Not pressed"), (false, false, Some(Toggled::False)));
+}
+
+/// The rings on the page: outlines without a fill, as wide as the design says.
+fn rings(harness: &Harness<'_>) -> Vec<(Rect, Color32)> {
+    let shapes = harness.output().shapes.iter();
+    let rings = shapes.filter_map(|clipped| match &clipped.shape {
+        Shape::Rect(rect)
+            if rect.stroke.width == control::RING && rect.fill == Color32::TRANSPARENT =>
+        {
+            Some((rect.rect, rect.stroke.color))
+        }
+        _ => None,
+    });
+    rings.collect()
+}
+
+#[test]
+fn the_keyboard_shows_a_ring_and_presses_but_not_what_is_busy() {
+    let pressed = std::cell::RefCell::new(Vec::new());
+    let mut harness = harness(|ui| {
+        for name in ["first", "busy", "off", "icon"] {
+            let response = match name {
+                "icon" => ui.add(IconButton::close(name)),
+                _ => ui.add(
+                    ActionButton::secondary(name)
+                        .busy(name == "busy")
+                        .enabled(name != "off"),
+                ),
+            };
+            if response.clicked() {
+                pressed.borrow_mut().push(name);
+            }
+        }
+    });
+    assert_eq!(rings(&harness), []);
+    // What is off is passed over.
+    for name in ["first", "busy", "icon"] {
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        let node = harness.get_by_label(name);
+        assert!(node.accesskit_node().is_focused(), "{name}");
+        let around = node.rect().expand(control::RING_GAP + control::RING);
+        let accent = theme::PALETTES[0].accent;
+        assert_eq!(rings(&harness), [(around, accent)], "{name}");
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(2);
+    }
+    harness.get_by_label("busy").click();
+    harness.run_steps(2);
+    drop(harness);
+    assert_eq!(*pressed.borrow(), ["first", "icon"]);
+}
+
+#[test]
+fn a_menu_opens_below_its_button() {
+    let mut harness = harness(|ui| {
+        ActionButton::secondary("More").menu(ui, |ui| {
+            ui.label("Entry");
+        });
+    });
+    assert!(harness.query_by_label("Entry").is_none());
+    harness.get_by_label("More").click();
+    harness.run_steps(3);
+    let entry = harness.get_by_label("Entry").rect();
+    assert!(entry.top() >= harness.get_by_label("More").rect().bottom());
+}
+
+#[test]
+fn the_ring_stands_out_in_every_theme() {
+    fn luminance(color: Color32) -> f32 {
+        let color = egui::Rgba::from(color);
+        0.2126 * color.r() + 0.7152 * color.g() + 0.0722 * color.b()
+    }
+    for palette in &theme::PALETTES {
+        for behind in [
+            palette.base,
+            palette.side,
+            palette.panel,
+            palette.chrome,
+            palette.card,
+        ] {
+            let (a, b) = (luminance(palette.accent), luminance(behind));
+            let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            assert!(
+                contrast >= 3.0,
+                "{}: {contrast} on {behind:?}",
+                palette.name
+            );
+        }
+    }
+}

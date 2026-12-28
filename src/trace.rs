@@ -2,6 +2,7 @@ use super::{
     App, Context, Frame, HashMap, Location, Path, PathBuf, RichText, Ui, Value, dataflow, git,
     json, language, pal, tools,
 };
+use crate::button::ActionButton;
 
 const MAX_DEPTH: usize = 16;
 
@@ -199,13 +200,19 @@ fn line_link(ui: &mut Ui, path: &Path, clicks: &mut Vec<Click>, label: &str, lin
         ui.label(RichText::new(label).size(11.5).color(pal().muted));
         for &line in lines {
             if ui
-                .add(crate::theme::compact((line + 1).to_string()))
+                .add(ActionButton::secondary((line + 1).to_string()).row())
                 .clicked()
             {
                 clicks.push(Click::Line(path.to_path_buf(), line));
             }
         }
     });
+}
+
+/// The button that reads what a page shows again.
+fn refresh_button(ui: &mut Ui) -> bool {
+    ui.add(ActionButton::secondary(t!("trace.refresh")).toolbar())
+        .clicked()
 }
 
 impl App {
@@ -247,7 +254,7 @@ impl App {
                             t!("trace.baseline.proposal"),
                         )
                     });
-                    if ui.add(crate::theme::compact(t!("trace.refresh"))).clicked() {
+                    if refresh_button(ui) {
                         clicks.push(Click::Refresh);
                     }
                 });
@@ -411,7 +418,7 @@ impl App {
     }
 
     fn data_page(&self, ui: &mut Ui, clicks: &mut Vec<Click>) {
-        if ui.add(crate::theme::compact(t!("trace.refresh"))).clicked() {
+        if refresh_button(ui) {
             clicks.push(Click::Refresh);
         }
         let (path, flow) = match &self.trace.data {
@@ -672,7 +679,7 @@ impl App {
                 }
                 if let Some(call) = node.calls.first()
                     && ui
-                        .add(crate::theme::compact(t!("trace.node.call_site")))
+                        .add(ActionButton::secondary(t!("trace.node.call_site")).row())
                         .on_hover_text(t!("trace.node.call_site.tooltip"))
                         .clicked()
                 {

@@ -12,6 +12,7 @@ impl App {
             .exact_size(chrome::TITLE_BAR_HEIGHT)
             .frame(bar(pal().chrome))
             .show(root, |ui| {
+                ui.spacing_mut().interact_size.y = chrome::TITLE_BUTTON;
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.add_space(6.0);

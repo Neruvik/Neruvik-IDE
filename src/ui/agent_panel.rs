@@ -1,6 +1,8 @@
 use super::editor::{editor_selection, view_id};
+use crate::button::{ActionButton, IconButton};
 use crate::chrome::paint_icon;
 use crate::tool_windows::Panel;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{
     AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stroke, Ui, agent, byte_at, chrome,
     language, name, pal, proposal, recipes, usage,
@@ -61,7 +63,8 @@ impl App {
                         if !self.preferences.agent_in_tab {
                             self.panel_buttons(ui, Panel::Agent, &t!("agent_panel.hide"));
                         }
-                        if chrome::icon_button(ui, atlas, 9, &t!("agent_panel.new_chat"), false)
+                        if ui
+                            .add(IconButton::new(MenuIcon::Plus, t!("agent_panel.new_chat")))
                             .clicked()
                         {
                             self.agent_session += 1;
@@ -117,7 +120,7 @@ impl App {
                 if ui
                     .add_enabled(
                         self.agent_job.is_none(),
-                        egui::Button::new(t!("agent_panel.generate_map")),
+                        ActionButton::secondary(t!("agent_panel.generate_map")).toolbar(),
                     )
                     .on_hover_text(t!("agent_panel.generate_map.tooltip"))
                     .clicked()
@@ -253,8 +256,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(summary).color(pal().accent).size(12.0));
                 if ui
-                    .add(crate::theme::compact("×"))
-                    .on_hover_text(t!("agent_panel.detach"))
+                    .add(IconButton::close(t!("agent_panel.detach")).row())
                     .clicked()
                 {
                     self.attachment = None;
@@ -295,12 +297,8 @@ impl App {
         }
         let mut chosen = None;
         for (name, title, mode) in &matches {
-            let response = ui.add(
-                egui::Button::new(
-                    RichText::new(format!("/{name}  {title}  · {}", mode.title())).size(12.0),
-                )
-                .frame(false),
-            );
+            let response =
+                ui.add(ActionButton::quiet(format!("/{name}  {title}  · {}", mode.title())).row());
             if response.clicked() {
                 chosen = Some(name.clone());
             }
@@ -326,7 +324,8 @@ impl App {
             .collect();
         let mut chosen = None;
         let mut create = false;
-        ui.menu_button(t!("agent_panel.recipes"), |ui| {
+        let recipes_menu = ActionButton::secondary(t!("agent_panel.recipes")).toolbar();
+        let opener = recipes_menu.menu(ui, |ui| {
             for (name, title) in &recipes {
                 if ui.button(format!("/{name} · {title}")).clicked() {
                     chosen = Some(name.clone());
@@ -342,9 +341,8 @@ impl App {
                 create = true;
                 ui.close();
             }
-        })
-        .response
-        .on_hover_text(t!("agent_panel.recipes.tooltip"));
+        });
+        opener.on_hover_text(t!("agent_panel.recipes.tooltip"));
         if let Some(name) = chosen {
             self.prompt = format!("/{name} ");
             ui.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
@@ -384,56 +382,61 @@ impl App {
             .map(|tab| (tab.id, tab.title()))
             .collect();
         ui.add_enabled_ui(self.workspace.is_some(), |ui| {
-            ui.menu_button(t!("agent_panel.context"), |ui| {
-                if ui
-                    .button(t!("agent_panel.paste_image"))
-                    .on_hover_text(t!("agent_panel.paste_image.tooltip"))
-                    .clicked()
-                {
-                    self.paste_image();
-                    ui.close();
-                }
-                if ui.button(t!("agent_panel.attach_image")).clicked() {
-                    self.pick_images();
-                    ui.close();
-                }
-                if let Some(index) = self.active {
-                    if ui.button(t!("agent_panel.attach_selection")).clicked() {
-                        self.attach_editor(ctx, index);
-                        ui.close();
-                    }
-                    let file = agent::Chip::File(self.tabs[index].relative.clone());
-                    if !self.agent_chips.contains(&file)
-                        && ui.button(t!("agent_panel.attach_file")).clicked()
+            ActionButton::secondary(t!("agent_panel.context"))
+                .toolbar()
+                .menu(ui, |ui| {
+                    if ui
+                        .button(t!("agent_panel.paste_image"))
+                        .on_hover_text(t!("agent_panel.paste_image.tooltip"))
+                        .clicked()
                     {
-                        self.agent_chips.push(file);
+                        self.paste_image();
                         ui.close();
                     }
-                }
-                for (run, name) in outputs {
-                    let label = t!("agent_panel.attach_output", name = name);
-                    if ui.button(label).clicked() {
-                        self.agent_chips.push(agent::Chip::Output {
-                            run,
-                            name,
-                            kept: None,
-                        });
+                    if ui.button(t!("agent_panel.attach_image")).clicked() {
+                        self.pick_images();
                         ui.close();
                     }
-                }
-            });
+                    if let Some(index) = self.active {
+                        if ui.button(t!("agent_panel.attach_selection")).clicked() {
+                            self.attach_editor(ctx, index);
+                            ui.close();
+                        }
+                        let file = agent::Chip::File(self.tabs[index].relative.clone());
+                        if !self.agent_chips.contains(&file)
+                            && ui.button(t!("agent_panel.attach_file")).clicked()
+                        {
+                            self.agent_chips.push(file);
+                            ui.close();
+                        }
+                    }
+                    for (run, name) in outputs {
+                        let label = t!("agent_panel.attach_output", name = name);
+                        if ui.button(label).clicked() {
+                            self.agent_chips.push(agent::Chip::Output {
+                                run,
+                                name,
+                                kept: None,
+                            });
+                            ui.close();
+                        }
+                    }
+                });
         });
     }
 
     fn composer_submit(&mut self, ui: &mut Ui, ctx: &Context) {
         if self.agent_job.is_some() {
-            if ui.button(t!("agent_panel.stop")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("agent_panel.stop")).toolbar())
+                .clicked()
+            {
                 self.stop_agent(ctx);
             }
             if ui
                 .add_enabled(
                     !self.prompt.trim().is_empty(),
-                    egui::Button::new(t!("agent_panel.queue")),
+                    ActionButton::secondary(t!("agent_panel.queue")).toolbar(),
                 )
                 .on_hover_text(t!("agent_panel.queue.tooltip"))
                 .clicked()
@@ -838,12 +841,7 @@ fn context_chip(ui: &mut Ui, chip: &agent::Chip) -> bool {
         .show(ui, |ui| {
             ui.label(RichText::new(label).size(12.0).color(pal().ink));
             remove = ui
-                .add(
-                    egui::Button::new(RichText::new("×").size(12.0))
-                        .small()
-                        .frame(false),
-                )
-                .on_hover_text(t!("agent_panel.remove_context"))
+                .add(IconButton::close(t!("agent_panel.remove_context")).row())
                 .clicked();
         });
     remove

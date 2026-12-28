@@ -6,7 +6,10 @@ use super::{
     sent::Sent,
     stream,
 };
+use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
+use crate::theme::{control, radius};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
     completion::Local,
@@ -1455,19 +1458,20 @@ fn request_controls(
     let send = ui
         .add_enabled(
             !busy,
-            crate::theme::primary(
-                egui::Button::new(RichText::new(format!("▶  {}", t!("editor.http.send"))).strong())
-                    .corner_radius(6)
-                    .min_size(egui::vec2(104.0, 26.0)),
-            ),
+            ActionButton::primary(t!("editor.http.send"))
+                .toolbar()
+                .icon(MenuIcon::Play)
+                .min_width(104.0),
         )
         .on_hover_text(t!("editor.http.send.tooltip"));
     if send.clicked() {
         action = Some(Bar::Send);
     }
     if streaming {
-        let stop = crate::theme::compact(format!("■  {}", t!("http.stream.stop")))
-            .min_size(egui::vec2(0.0, 26.0));
+        let stop = ActionButton::secondary(t!("http.stream.stop"))
+            .name(t!("http.stream.stop.access"))
+            .toolbar()
+            .icon(MenuIcon::Stop);
         if ui
             .add(stop)
             .on_hover_text(t!("http.stream.stop.tooltip"))
@@ -1487,17 +1491,21 @@ fn request_controls(
     let run_all = ui
         .add_enabled(
             !busy,
-            crate::theme::compact(format!("⏭  {}", t!("http.bar.run_all")))
-                .min_size(egui::vec2(0.0, 26.0)),
+            ActionButton::secondary(t!("http.bar.run_all"))
+                .toolbar()
+                .icon(MenuIcon::PlayInBackground),
         )
         .on_hover_text(t!("http.bar.run_all.tooltip"));
     if run_all.clicked() {
         action = Some(Bar::RunAll);
     }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let panel = crate::theme::compact(format!("◧  {}", t!("http.bar.panel")))
+        // The components have no button with a text that stays selected.
+        let panel = egui::Button::new(format!("◧  {}", t!("http.bar.panel")))
+            .small()
+            .corner_radius(radius::SMALL)
             .selected(panel_open)
-            .min_size(egui::vec2(0.0, 26.0));
+            .min_size(egui::vec2(0.0, control::TOOLBAR));
         if ui
             .add(panel)
             .on_hover_text(t!("http.bar.panel.tooltip"))
@@ -1544,10 +1552,16 @@ fn ignore_question(ui: &mut Ui, lines: &[&'static str]) -> Option<Bar> {
     ui.spacing_mut().interact_size.y = 22.0;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(t!("http.ignore.ask", lines = lines.join(", "))).size(11.5));
-        if ui.small_button(t!("http.ignore.add")).clicked() {
+        if ui
+            .add(ActionButton::secondary(t!("http.ignore.add")).row())
+            .clicked()
+        {
             action = Some(Bar::AddIgnore);
         }
-        if ui.small_button(t!("http.ignore.cancel")).clicked() {
+        if ui
+            .add(ActionButton::secondary(t!("http.ignore.cancel")).row())
+            .clicked()
+        {
             action = Some(Bar::CancelIgnore);
         }
     });

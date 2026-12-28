@@ -2,6 +2,8 @@ use super::{
     App, Context, Key, Path, PathBuf, RichText, RunConfig, Ui, agent, caption, chrome, fs, name,
     pal, workspace,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::ui::menu_icons::MenuIcon;
 use std::time::SystemTime;
 
 const DIR: &str = ".neruvik/specs";
@@ -296,11 +298,14 @@ impl App {
         let idle = self.agent_job.is_none() && self.fix.is_none();
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button(t!("specs.edit")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("specs.edit")).toolbar())
+                .clicked()
+            {
                 self.open_tab(&spec);
             }
             if ui
-                .add_enabled(idle, egui::Button::new(t!("specs.plan")))
+                .add_enabled(idle, ActionButton::secondary(t!("specs.plan")).toolbar())
                 .on_hover_text(t!("specs.plan.tooltip"))
                 .clicked()
             {
@@ -314,7 +319,10 @@ impl App {
             }
             let open = list.iter().filter(|task| !task.done).count();
             if ui
-                .add_enabled(open > 0, egui::Button::new(t!("specs.all_background")))
+                .add_enabled(
+                    open > 0,
+                    ActionButton::secondary(t!("specs.all_background")).toolbar(),
+                )
                 .on_hover_text(t!("specs.all_background.tooltip"))
                 .clicked()
             {
@@ -403,7 +411,7 @@ impl App {
         if (ui
             .add_enabled(
                 named,
-                crate::theme::primary(egui::Button::new(t!("specs.new.button"))),
+                ActionButton::primary(t!("specs.new.button")).toolbar(),
             )
             .clicked()
             || submit)
@@ -515,8 +523,11 @@ fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskC
                 ui.spinner();
             } else if !task.done
                 && ui
-                    .add_enabled(idle, egui::Button::new("▶").small())
-                    .on_hover_text(t!("specs.task.execute.tooltip"))
+                    .add(
+                        IconButton::run(t!("specs.task.execute.tooltip"))
+                            .row()
+                            .enabled(idle),
+                    )
                     .clicked()
             {
                 click = Some(TaskClick::Execute);
@@ -524,8 +535,13 @@ fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskC
             if !working
                 && !task.done
                 && ui
-                    .add(egui::Button::new("⇉").small())
-                    .on_hover_text(t!("specs.task.background.tooltip"))
+                    .add(
+                        IconButton::new(
+                            MenuIcon::PlayInBackground,
+                            t!("specs.task.background.tooltip"),
+                        )
+                        .row(),
+                    )
                     .clicked()
             {
                 click = Some(TaskClick::Background);

@@ -2,6 +2,7 @@
 //! problem from a language server. The agent works in the Execute mode, so its changes
 //! come back as a reviewable, undoable piece of work.
 
+use crate::button::{ActionButton, IconButton};
 use crate::{App, Context, Path, PathBuf, RichText, Ui, pal};
 
 const OUTPUT_TAIL: usize = 6000;
@@ -98,13 +99,12 @@ impl App {
             fix = ui
                 .add_enabled(
                     self.agent_job.is_none(),
-                    egui::Button::new(t!("fixes.bar.fix")),
+                    ActionButton::secondary(t!("fixes.bar.fix")).toolbar(),
                 )
                 .on_hover_text(t!("fixes.bar.fix.tooltip"))
                 .clicked();
             if ui
-                .small_button("×")
-                .on_hover_text(t!("fixes.bar.hide.tooltip"))
+                .add(IconButton::close(t!("fixes.bar.hide.tooltip")))
                 .clicked()
             {
                 self.views.failed_command = None;

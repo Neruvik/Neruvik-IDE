@@ -7,6 +7,7 @@ use super::{
     response_body,
     tabs::Tab,
 };
+use crate::button::ActionButton;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{FontId, TextFormat, text::LayoutJob};
 
@@ -466,7 +467,7 @@ impl App {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     for (kind, label, enabled) in buttons.iter().rev() {
                         if ui
-                            .add_enabled(*enabled, crate::theme::compact(label.as_ref()))
+                            .add_enabled(*enabled, ActionButton::secondary(label.as_ref()).row())
                             .clicked()
                         {
                             action = Some(*kind);

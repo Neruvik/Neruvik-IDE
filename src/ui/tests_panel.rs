@@ -2,6 +2,7 @@
 //! person asks for in the results of a run configuration, which the Output tab shows.
 
 use super::results::{Act, Facts, fold};
+use crate::button::ActionButton;
 use crate::testing::{List, Page, Pick, Place, Runner, Source};
 use crate::{App, Context, RichText, Ui, pal};
 use egui::{Role, WidgetInfo};
@@ -135,7 +136,10 @@ impl App {
                     click = self.runner_choice(ui);
                     click = self.place_choice(ui).or(click.take());
                     if ui
-                        .add_enabled(!busy, egui::Button::new(t!("tests_panel.refresh")))
+                        .add_enabled(
+                            !busy,
+                            ActionButton::secondary(t!("tests_panel.refresh")).toolbar(),
+                        )
                         .clicked()
                     {
                         click = Some(Click::Discover);
@@ -161,7 +165,10 @@ impl App {
                             let text = RichText::new(t!("tests_panel.stopping"));
                             ui.label(text.color(pal().muted));
                         }
-                        if ui.button(t!("common.stop")).clicked() {
+                        if ui
+                            .add(ActionButton::secondary(t!("common.stop")).toolbar())
+                            .clicked()
+                        {
                             click = Some(Click::Stop);
                         }
                     }
