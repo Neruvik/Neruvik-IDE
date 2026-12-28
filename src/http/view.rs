@@ -8,6 +8,7 @@ use super::{
     tabs::Tab,
 };
 use crate::button::ActionButton;
+use crate::tabs;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{FontId, TextFormat, text::LayoutJob};
 
@@ -283,10 +284,14 @@ impl App {
         let tabs = self.http.has_tabs();
         let Some(status) = &parsed.status else {
             if tabs {
-                self.tab_strip(ui);
-            }
-            if tabs && self.http.tab != Tab::Response {
-                self.http_tab_content(ui);
+                let tab = self.tab_strip(ui);
+                tabs::panel(ui, tab, |ui| {
+                    if self.http.tab == Tab::Response {
+                        self.http_message(ui, &parsed);
+                    } else {
+                        self.http_tab_content(ui);
+                    }
+                });
             } else {
                 self.http_message(ui, &parsed);
             }
@@ -301,19 +306,28 @@ impl App {
         let action = Self::status_row(ui, &parsed, status, state, self.http.low);
         self.apply_row_action(ui.ctx(), action, &parsed);
         if tabs {
-            self.tab_strip(ui);
+            let tab = self.tab_strip(ui);
+            tabs::panel(ui, tab, |ui| {
+                if self.http.tab == Tab::Response {
+                    self.response_page(ui, &parsed);
+                } else {
+                    self.http_tab_content(ui);
+                }
+            });
+        } else {
+            self.response_page(ui, &parsed);
         }
-        if tabs && self.http.tab != Tab::Response {
-            self.http_tab_content(ui);
-            return;
-        }
-        Self::header_rows(ui, &parsed, self.http.low);
+    }
+
+    /// The headers and the body of the response.
+    fn response_page(&mut self, ui: &mut Ui, parsed: &Parsed<'_>) {
+        Self::header_rows(ui, parsed, self.http.low);
         self.response_foot(ui);
         let errors = self.http.graphql_errors.take();
         if let Some(errors) = &errors {
             Self::error_banner(ui, errors);
         }
-        self.response_body_section(ui, &parsed, errors.as_ref());
+        self.response_body_section(ui, parsed, errors.as_ref());
         self.http.graphql_errors = errors;
     }
 

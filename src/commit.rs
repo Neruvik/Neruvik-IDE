@@ -1,3 +1,4 @@
+use crate::segmented::Segmented;
 use std::sync::Arc;
 
 use super::{
@@ -681,17 +682,13 @@ fn file_diff(ui: &mut Ui, file: &FileDiff, split: bool, clicks: &mut Vec<Click>)
                     clicks.push(Click::Open(file.path.clone(), first));
                 }
             }
-            if ui
-                .selectable_label(split, t!("commit.view.split"))
-                .clicked()
-            {
-                clicks.push(Click::Split(true));
-            }
-            if ui
-                .selectable_label(!split, t!("commit.view.unified"))
-                .clicked()
-            {
-                clicks.push(Click::Split(false));
+            let mut shown = split;
+            let options = [
+                (false, t!("commit.view.unified")),
+                (true, t!("commit.view.split")),
+            ];
+            if Segmented::new(t!("commit.view"), options).show(ui, &mut shown) {
+                clicks.push(Click::Split(shown));
             }
             // What the buttons leave: a long path is cut off at its end.
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

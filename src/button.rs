@@ -76,7 +76,7 @@ impl Size {
     /// button and would cut it off.
     fn ring(self, ui: &Ui, response: &Response) {
         if response.rect.height() < self.height() {
-            focus_ring_inside(ui, response, self.radius());
+            focus_ring_in(ui, response, response.rect, self.radius());
         } else {
             focus_ring(ui, response, self.radius());
         }
@@ -530,12 +530,12 @@ pub(crate) fn focus_ring(ui: &Ui, response: &Response, radius: u8) {
     }
 }
 
-/// The same ring on the edge of a control that has no room around it, such as one in a row.
-fn focus_ring_inside(ui: &Ui, response: &Response, radius: u8) {
+/// The same ring on the edge of `rect`, for a control that has no room around it.
+pub(crate) fn focus_ring_in(ui: &Ui, response: &Response, rect: Rect, radius: u8) {
     if response.has_focus() {
         let stroke = Stroke::new(control::RING, pal().accent);
         ui.painter()
-            .rect_stroke(response.rect, radius, stroke, StrokeKind::Inside);
+            .rect_stroke(rect, radius, stroke, StrokeKind::Inside);
     }
 }
 

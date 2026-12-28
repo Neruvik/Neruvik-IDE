@@ -7,8 +7,10 @@ use super::{
     tabs::Tab,
 };
 use crate::button::ActionButton;
+use crate::tabs::{self, TabStrip};
+use crate::theme::tab;
 use crate::{App, Color32, Frame, RichText, Ui, language, pal};
-use egui::{FontId, Rect, Sense, Stroke, vec2};
+use egui::{FontId, Sense, Stroke, vec2};
 use std::path::PathBuf;
 
 /// How far the content is set in from the dock's edge, as in the design.
@@ -99,77 +101,42 @@ fn failure_text(test: &TestResult) -> String {
 }
 
 impl App {
-    /// The strip of tabs under the status line.
-    pub(super) fn tab_strip(&mut self, ui: &mut Ui) {
-        // A low dock leaves the room to the response.
-        let height = if self.http.low { 25.0 } else { 31.0 };
-        let mut items = vec![(Tab::Response, t!("http.tab.response").into_owned(), None)];
+    /// The strip of tabs under the status line, and the ID of the selected one.
+    pub(super) fn tab_strip(&mut self, ui: &mut Ui) -> egui::Id {
+        // Other panels have a "History" and "Tests" too.
+        let new = |tab, title: std::borrow::Cow<'_, str>| {
+            let name = t!("http.tab.access", name = title);
+            tabs::Tab::new(tab, title).name(name)
+        };
+        let mut items = vec![new(Tab::Response, t!("http.tab.response"))];
         if self.http.sent.is_some() {
-            items.push((Tab::Request, t!("http.tab.request").into_owned(), None));
-            items.push((Tab::History, t!("http.tab.history").into_owned(), None));
+            items.push(new(Tab::Request, t!("http.tab.request")));
+            items.push(new(Tab::History, t!("http.tab.history")));
         }
         if self.http.has_script_tabs() {
+            let title = t!("http.tab.tests");
             let badge = test_badge(&self.http.scripts);
-            items.push((Tab::Tests, t!("http.tab.tests").into_owned(), badge));
-            items.push((Tab::Pre, t!("http.tab.pre").into_owned(), None));
-            items.push((Tab::Post, t!("http.tab.post").into_owned(), None));
-            items.push((Tab::Auth, t!("http.tab.auth").into_owned(), None));
-        }
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-        let line = Stroke::new(1.0_f32, pal().soft_line);
-        ui.painter().hline(rect.x_range(), rect.top(), line);
-        ui.painter()
-            .hline(rect.x_range(), rect.bottom() - 1.0, line);
-        let mut x = rect.left() + f32::from(SIDE);
-        for (index, (tab, label, badge)) in items.into_iter().enumerate() {
-            let active = self.http.tab == tab;
-            let color = if active { pal().ink } else { pal().muted };
-            let label_text = t!("http.tab.access", name = label).into_owned();
-            let galley = ui
-                .painter()
-                .layout_no_wrap(label, FontId::proportional(13.0), color);
-            let width = galley.size().x;
-            let mut total = width;
-            let badge_galley = badge.map(|(text, passed)| {
-                let color = if passed { pal().green } else { pal().error };
-                let galley = ui
-                    .painter()
-                    .layout_no_wrap(text, FontId::proportional(11.0), color);
-                total += 5.0 + galley.size().x;
-                galley
+            items.push(match badge {
+                Some((text, passed)) => {
+                    let name = t!("http.tab.tests.access", passed = text);
+                    new(Tab::Tests, title).badge(text, !passed).name(name)
+                }
+                None => new(Tab::Tests, title),
             });
-            let item = Rect::from_min_size(egui::pos2(x, rect.top()), vec2(total, height - 1.0));
-            let response = ui.interact(
-                item,
-                ui.scope_id().with(("http-tab", index)),
-                Sense::click(),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, label_text.as_str())
-            });
-            if response.clicked() {
-                self.http.tab = tab;
-                // Other windows and tools can add to the history too.
-                self.http.past.expire();
-            }
-            let top = rect.top() + height / 2.0 - 7.5;
-            ui.painter().galley(egui::pos2(x, top), galley, color);
-            if let Some(galley) = badge_galley {
-                ui.painter()
-                    .galley(egui::pos2(x + width + 5.0, top + 1.0), galley, color);
-            }
-            if active {
-                let underline =
-                    Rect::from_min_size(egui::pos2(x, rect.bottom() - 4.0), vec2(total, 2.0));
-                ui.painter().rect_filled(underline, 1.0, pal().accent);
-            }
-            x += total + 24.0;
+            items.push(new(Tab::Pre, t!("http.tab.pre")));
+            items.push(new(Tab::Post, t!("http.tab.post")));
+            items.push(new(Tab::Auth, t!("http.tab.auth")));
         }
-        let room = Rect::from_min_max(
-            egui::pos2(x, rect.top()),
-            egui::pos2(rect.right() - f32::from(SIDE), rect.bottom()),
-        );
+        let strip = TabStrip::new(t!("http.tabs"), items).inset(f32::from(SIDE) - tab::PADDING);
+        let shown = strip.show(ui, &mut self.http.tab);
+        if shown.changed {
+            // Other windows and tools can add to the history too.
+            self.http.past.expire();
+        }
+        let rest = shown.rest.with_min_x(shown.rest.left() + tab::PADDING);
+        let room = rest.with_max_x(shown.rest.right() - f32::from(SIDE));
         self.request_on_strip(ui, room);
+        shown.selected
     }
 
     /// The tab that `self.http.tab` names, below the strip.

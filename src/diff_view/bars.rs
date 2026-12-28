@@ -3,6 +3,7 @@
 use super::{Caps, Event, Layout, Move, State, Whitespace, crumbs, double_chevron, mode_label};
 use crate::button::{ActionButton, IconButton, focus_ring};
 use crate::git::Diff;
+use crate::segmented::Segmented;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Stroke, Ui, chrome, pal};
@@ -135,9 +136,16 @@ pub(super) fn options(ui: &mut Ui, state: &mut State, caps: Caps, events: &mut V
     let mut x = bar.left() + 14.0;
     let top = bar.center().y - 15.0;
     let looked = state.look;
-    if let Some(layout) = segmented(ui, &mut x, top, state.look.layout) {
-        state.look.layout = layout;
-    }
+    let options = [
+        (Layout::Inline, t!("diff.inline")),
+        (Layout::Split, t!("diff.side_by_side")),
+    ];
+    let layout = Segmented::new(t!("diff.layout"), options);
+    let size = vec2(layout.width(ui), control::HEIGHT);
+    let place = Rect::from_min_size(pos2(x, bar.center().y - size.y / 2.0), size);
+    let place = egui::UiBuilder::new().max_rect(place);
+    layout.show(&mut ui.new_child(place), &mut state.look.layout);
+    x += size.x;
     x += 10.0;
     let mut right = bar.right() - 14.0;
     if let Some((at, total)) = caps.file {
@@ -213,69 +221,6 @@ pub(crate) fn from_right(
     let place = Rect::from_min_size(pos2(*right - size.x, y - size.y / 2.0), size);
     *right = place.left() - control::GAP;
     button.show_at(ui, id, place)
-}
-
-/// The Inline | Side by side switch.
-fn segmented(ui: &mut Ui, x: &mut f32, top: f32, current: Layout) -> Option<Layout> {
-    let labels = [
-        (Layout::Inline, t!("diff.inline")),
-        (Layout::Split, t!("diff.side_by_side")),
-    ];
-    let font = FontId::proportional(12.5);
-    let widths: Vec<f32> = labels
-        .iter()
-        .map(|(_, label)| {
-            ui.painter()
-                .layout_no_wrap(label.to_string(), font.clone(), pal().ink)
-                .size()
-                .x
-                + 26.0
-        })
-        .collect();
-    let whole = Rect::from_min_size(pos2(*x, top), vec2(widths.iter().sum::<f32>() + 4.0, 30.0));
-    ui.painter().rect(
-        whole,
-        8,
-        pal().card,
-        Stroke::new(1.0_f32, pal().line),
-        egui::StrokeKind::Inside,
-    );
-    let mut chosen = None;
-    let mut at = whole.left() + 2.0;
-    for ((layout, label), width) in labels.iter().zip(&widths) {
-        let rect = Rect::from_min_size(pos2(at, whole.top() + 2.0), vec2(*width, 26.0));
-        let selected = current == *layout;
-        let response = ui.interact(
-            rect,
-            ui.make_persistent_id(("diff-layout", label.to_string())),
-            Sense::click(),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Button, true, selected, label.to_string())
-        });
-        if selected {
-            ui.painter().rect_filled(rect, 6, pal().active);
-        } else if response.hovered() {
-            ui.painter().rect_filled(rect, 6, pal().hover);
-        }
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            font.clone(),
-            if selected {
-                pal().active_ink
-            } else {
-                pal().muted
-            },
-        );
-        if response.clicked() {
-            chosen = Some(*layout);
-        }
-        at += width;
-    }
-    *x = whole.right();
-    chosen
 }
 
 fn whitespace(ui: &mut Ui, state: &mut State, at: egui::Pos2, room: f32, events: &mut Vec<Event>) {

@@ -8,6 +8,7 @@ use super::{
 use crate::button::{ActionButton, IconButton, focus_ring};
 use crate::caption;
 use crate::dialog::{Answer, Confirm};
+use crate::tabs::{self, TabStrip};
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use std::collections::{BTreeMap, HashSet};
@@ -631,67 +632,14 @@ fn section_header(
     )
 }
 
-/// Draw the tabs; returns the one clicked.
-fn tab_bar(ui: &mut Ui, current: Tab, counts: [usize; 3]) -> Option<Tab> {
-    let mut picked = None;
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
-    ui.painter().line_segment(
-        [rect.left_bottom(), rect.right_bottom()],
-        Stroke::new(1.0_f32, pal().line),
-    );
-    let mut x = rect.left();
-    for (tab, title, count) in [
-        (Tab::Changes, t!("git.tab.changes"), counts[0]),
-        (Tab::Stash, t!("git.tab.stash"), counts[1]),
-        (Tab::Compare, t!("git.tab.compare"), counts[2]),
-    ] {
-        let selected = tab == current;
-        let color = if selected { pal().accent } else { pal().muted };
-        let font = FontId::proportional(13.0);
-        let galley = clipped(ui, &title, font, color, 120.0);
-        let badge = (count > 0).then(|| {
-            clipped(
-                ui,
-                &count.to_string(),
-                FontId::proportional(11.0),
-                pal().muted,
-                40.0,
-            )
-        });
-        let width = galley.size().x + badge.as_ref().map_or(0.0, |b| b.size().x + 5.0) + 12.0;
-        let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(width, 30.0));
-        let response = ui.interact(
-            cell,
-            ui.scope_id().with(("git-tab", title.as_ref())),
-            egui::Sense::click(),
-        );
-        response
-            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, &title));
-        if response.hovered() && !selected {
-            ui.painter()
-                .rect_filled(cell.shrink2(egui::vec2(0.0, 3.0)), 6.0, pal().card);
-        }
-        let center_y = cell.center().y - 1.0;
-        let end = paint_text(ui, galley, cell.left() + 6.0, center_y);
-        if let Some(badge) = badge {
-            paint_text(ui, badge, end + 5.0, center_y + 1.0);
-        }
-        if selected {
-            ui.painter().line_segment(
-                [
-                    egui::pos2(cell.left() + 4.0, rect.bottom() - 1.0),
-                    egui::pos2(cell.right() - 4.0, rect.bottom() - 1.0),
-                ],
-                Stroke::new(2.0_f32, pal().accent),
-            );
-        }
-        if response.clicked() {
-            picked = Some(tab);
-        }
-        x += width + 2.0;
-    }
-    picked
+/// Draw the tabs.
+fn tab_bar(ui: &mut Ui, current: &mut Tab, counts: [usize; 3]) -> tabs::Shown {
+    let tabs = [
+        tabs::Tab::new(Tab::Changes, t!("git.tab.changes")).count(counts[0]),
+        tabs::Tab::new(Tab::Stash, t!("git.tab.stash")).count(counts[1]),
+        tabs::Tab::new(Tab::Compare, t!("git.tab.compare")).count(counts[2]),
+    ];
+    TabStrip::new("Git", tabs).show(ui, current)
 }
 
 /// What the branch menu asks for besides switching.
@@ -900,15 +848,13 @@ impl App {
         }
         ui.add_space(4.0);
         let counts = [status.count(), self.git.stashes.len(), 0];
-        if let Some(tab) = tab_bar(ui, self.git.tab, counts) {
-            self.git.tab = tab;
-        }
+        let tabs = tab_bar(ui, &mut self.git.tab, counts);
         ui.add_space(4.0);
-        let picked = match self.git.tab {
+        let picked = tabs::panel(ui, tabs.selected, |ui| match self.git.tab {
             Tab::Changes => self.changes_tab(ui, ctx, status, busy),
             Tab::Stash => self.stash_tab(ui, ctx, status, busy),
             Tab::Compare => self.compare_tab(ui, ctx, status, busy),
-        };
+        });
         action = picked.or(action);
         if busy {
             ui.spinner();

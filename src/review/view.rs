@@ -5,13 +5,18 @@ use super::{
     Frame, Kind, Page, Review, RichText, Target, Ui, Verdict, ci, decision, gitlab, pal, threads,
 };
 use crate::button::ActionButton;
+use crate::tabs::{Tab, TabStrip};
 
 /// A request to the forge CLI and what to report when it succeeds.
 pub(super) type Post = (Kind, Vec<String>);
 
 /// Title, author, branch and CI, then the Changes and Comments pages; true to open the
-/// pull request in the browser.
-pub(super) fn review_header(ui: &mut Ui, review: &mut Review, forge: gitlab::Forge) -> bool {
+/// pull request in the browser, and the ID of the selected tab.
+pub(super) fn review_header(
+    ui: &mut Ui,
+    review: &mut Review,
+    forge: gitlab::Forge,
+) -> (bool, egui::Id) {
     let sign = if forge == gitlab::Forge::GitLab {
         "!"
     } else {
@@ -41,23 +46,20 @@ pub(super) fn review_header(ui: &mut Ui, review: &mut Review, forge: gitlab::For
                 .clicked();
         });
     });
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut review.page, Page::Changes, t!("review.page.changes"));
-        let count = review.comments.len()
-            + review.conversation.comments.len()
-            + review
-                .conversation
-                .reviews
-                .iter()
-                .filter(|r| !r.body.is_empty())
-                .count();
-        ui.selectable_value(
-            &mut review.page,
-            Page::Comments,
-            t!("review.page.comments", count = count),
-        );
-    });
-    open_url
+    let count = review.comments.len()
+        + review.conversation.comments.len()
+        + review
+            .conversation
+            .reviews
+            .iter()
+            .filter(|r| !r.body.is_empty())
+            .count();
+    let tabs = [
+        Tab::new(Page::Changes, t!("review.page.changes")),
+        Tab::new(Page::Comments, t!("review.page.comments")).count(count),
+    ];
+    let shown = TabStrip::new(t!("review.pages"), tabs).show(ui, &mut review.page);
+    (open_url, shown.selected)
 }
 
 pub(super) fn resolve_post(lab: bool, number: u64, thread: &str, resolve: bool) -> Post {

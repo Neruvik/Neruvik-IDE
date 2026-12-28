@@ -1,5 +1,6 @@
 use super::{App, Context, DocumentEdit, RichText, Stroke, Ui, Value, card, pal};
 use crate::button::ActionButton;
+use crate::tabs::{self, TabStrip};
 use crate::ui::editor::{Highlight, Source, syntax_for};
 use egui::{Align, FontId, Frame, Label, Layout, Margin, ScrollArea, WidgetText};
 use std::path::Path;
@@ -57,7 +58,7 @@ impl Preview {
             .title
             .as_deref()
             .map_or_else(|| t!("es.preview.document", id = self.id), Into::into);
-        ui.label(RichText::new(title).strong().size(24.0));
+        ui.label(RichText::new(&*title).strong().size(24.0));
         ui.label(
             RichText::new(format!("{} / {}", self.index, self.id))
                 .monospace()
@@ -66,15 +67,15 @@ impl Preview {
         ui.add_space(12.0);
         let width = ui.available_width();
         if compact {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.metadata, false, "_source");
-                ui.selectable_value(&mut self.metadata, true, t!("es.preview.metadata"));
+            let tabs = [(false, "_source".into()), (true, t!("es.preview.metadata"))];
+            let tab = TabStrip::new(title, tabs).show(ui, &mut self.metadata);
+            tabs::panel(ui, tab.selected, |ui| {
+                if self.metadata {
+                    self.metadata_card(ui);
+                } else {
+                    self.source_card(ui, highlighting);
+                }
             });
-            if self.metadata {
-                self.metadata_card(ui);
-            } else {
-                self.source_card(ui, highlighting);
-            }
         } else if width >= 740.0 {
             ui.horizontal_top(|ui| {
                 let source_width = (width - ui.spacing().item_spacing.x) * 0.67;

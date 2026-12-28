@@ -2,6 +2,7 @@
 //! other, as a list and a diagram, kept in `.neruvik/map.json` with the commit it describes.
 
 use crate::button::ActionButton;
+use crate::segmented::Segmented;
 use crate::{
     App, Context, Frame, Path, PathBuf, RichText, Sidebar, Ui, agent, fs, git, history, map_graph,
     pal, workspace,
@@ -294,8 +295,8 @@ impl App {
                 ui.label(RichText::new(note).size(12.0).color(color));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.selectable_value(&mut self.views.map_list, true, t!("map.view.list"));
-                ui.selectable_value(&mut self.views.map_list, false, t!("map.view.graph"));
+                let options = [(false, t!("map.view.graph")), (true, t!("map.view.list"))];
+                Segmented::new(t!("map.view"), options).show(ui, &mut self.views.map_list);
             });
         });
         // Right to left: the buttons take their own width and the field the rest, so

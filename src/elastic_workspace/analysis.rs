@@ -1,6 +1,8 @@
 use super::queries::{ResultView, hits, pretty, query_clause, scalar};
 use super::{App, card, copyable_text, field, plugin_view::Region, primary, section_title, table};
 use crate::pal;
+use crate::segmented::Segmented;
+use crate::tabs::{self, TabStrip};
 use egui::{Context, RichText, Ui};
 use neruvik_plugin_api::ui::Event;
 use serde_json::{Value, json};
@@ -192,15 +194,13 @@ impl Analysis {
         if !tabs().any(|(tab, _)| tab == self.tab) {
             self.tab = tabs().next()?.0;
         }
-        ui.horizontal_wrapped(|ui| {
-            for (tab, label) in tabs() {
-                ui.selectable_value(&mut self.tab, tab, label);
-            }
-        });
+        let shown = TabStrip::new(t!("es.analysis.details"), tabs()).show(ui, &mut self.tab);
         if self.tab == Tab::Explain && region.label("run-explain").is_none() {
             return None;
         }
-        card(ui, |ui| self.detail(ui, result, shards, region))
+        tabs::panel(ui, shown.selected, |ui| {
+            card(ui, |ui| self.detail(ui, result, shards, region))
+        })
     }
 
     fn dsl(&mut self, ui: &mut Ui, editor: egui::Id, declared: &[neruvik_plugin_api::ui::Tab]) {
@@ -231,9 +231,7 @@ impl Analysis {
             let title = ui
                 .horizontal_wrapped(|ui| {
                     let title = ui.label(RichText::new("Query DSL").strong());
-                    for (mode, label) in modes() {
-                        ui.selectable_value(&mut self.simplified, mode, label);
-                    }
+                    Segmented::new("Query DSL", modes()).show(ui, &mut self.simplified);
                     title
                 })
                 .inner;

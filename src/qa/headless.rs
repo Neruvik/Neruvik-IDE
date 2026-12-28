@@ -258,7 +258,8 @@ impl runner::Screen for Harness<'_, Option<App>> {
 }
 
 /// Click the only widget with this label with `button`. A heading or a caption may share the text of the
-/// button it belongs to, so plain text gives way to other widgets.
+/// button it belongs to, and a group of tabs the one of the panel it is in, so plain text and
+/// groups give way to other widgets.
 ///
 /// Scrolls the widget into view first, as a person does. Returns `false` while it still moves,
 /// also when a list above it loads. `seen_at` keeps where it was, and for how many frames.
@@ -274,7 +275,13 @@ fn click(
 ) -> Result<bool, String> {
     let mut nodes: Vec<_> = named(harness, label).collect();
     if nodes.len() > 1 {
-        nodes.retain(|node| node.accesskit_node().role() != Role::Label);
+        nodes.retain(|node| {
+            let role = node.accesskit_node().role();
+            !matches!(
+                role,
+                Role::Label | Role::TabList | Role::TabPanel | Role::RadioGroup
+            )
+        });
     }
     match nodes.as_slice() {
         [node] if node.accesskit_node().is_disabled() => Err(format!(

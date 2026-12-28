@@ -78,6 +78,21 @@ pub mod control {
     pub const RING_GAP: f32 = 2.0;
 }
 
+/// The measures of [`crate::tabs`].
+pub mod tab {
+    pub const HEIGHT: f32 = 36.0;
+    /// At the sides of a tab.
+    pub const PADDING: f32 = 12.0;
+    /// At the sides where all tabs do not fit otherwise.
+    pub const TIGHT: f32 = 6.0;
+    /// The line below the selected tab, and how far it stays from the sides of the tab.
+    pub const LINE: f32 = 2.0;
+    pub const LINE_INSET: f32 = 8.0;
+    /// The height and the least width of the number beside a title.
+    pub const BADGE: f32 = 18.0;
+    pub const BADGE_GAP: f32 = 8.0;
+}
+
 #[derive(Clone, Copy)]
 pub struct Palette {
     /// The name in English; show [`Palette::title`].

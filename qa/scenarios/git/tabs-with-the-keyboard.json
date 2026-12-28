@@ -1,0 +1,26 @@
+{
+  "name": "Arrows move between the tabs of the Git panel and Enter selects one",
+  "feature": "interface.tabs",
+  "fixture": "rust-basic",
+  "git": true,
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {"keys": "Mod+J"},
+    {"click": "Git"},
+    {"click": "Stash"},
+    {"click": "New stash message"},
+    {"keys": "Shift+Tab"},
+    {"frames": 3},
+    {"keys": "ArrowRight"},
+    {"frames": 3},
+    {"expect": {"visible": "New stash message"}},
+    {"keys": "Enter"},
+    {"expect": {"visible": "Base commit", "hidden": "New stash message"}},
+    {"keys": "Home"},
+    {"frames": 3},
+    {"keys": "Space"},
+    {"expect": {"visible": "Commit message", "hidden": "Base commit"}}
+  ]
+}

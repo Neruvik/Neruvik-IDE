@@ -2,6 +2,7 @@
 //! once, and a card per task with its state, questions and answers.
 
 use crate::button::ActionButton;
+use crate::segmented::{Choice, Segmented};
 use crate::{
     App, Context, Frame, RichText, Stroke, Ui, caption, guard, pal, permission,
     tasks::{self, Action, Outcome, State, Task},
@@ -122,10 +123,13 @@ impl App {
 }
 
 fn outcome_choice(ui: &mut Ui, outcome: &mut Outcome) {
-    ui.selectable_value(outcome, Outcome::Merge, t!("tasks_panel.outcome.merge"))
-        .on_hover_text(t!("tasks_panel.outcome.merge.tooltip"));
-    ui.selectable_value(outcome, Outcome::PullRequest, t!("tasks_panel.outcome.pr"))
-        .on_hover_text(t!("tasks_panel.outcome.pr.tooltip"));
+    let options = [
+        Choice::new(Outcome::Merge, t!("tasks_panel.outcome.merge"))
+            .hint(t!("tasks_panel.outcome.merge.tooltip")),
+        Choice::new(Outcome::PullRequest, t!("tasks_panel.outcome.pr"))
+            .hint(t!("tasks_panel.outcome.pr.tooltip")),
+    ];
+    Segmented::new(t!("tasks_panel.outcome.caption"), options).show(ui, outcome);
 }
 
 /// What the task is doing, in words, and its color.

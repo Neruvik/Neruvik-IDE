@@ -4,6 +4,7 @@ pub(crate) mod fields;
 pub(crate) mod panel;
 
 use crate::button::ActionButton;
+use crate::tabs::TabStrip;
 use egui::{RichText, Ui};
 use fields::{Edit, Labels, Rows, TYPING};
 use neruvik_plugin_api::ui::{Control, ControlKind, Event, OutputTab, Pick, Section, View};
@@ -236,25 +237,21 @@ impl Form {
         self.changed.pop_front()
     }
 
+    /// The tabs of what a plugin gives out: the selected one, and the ID it has for
+    /// [`crate::tabs::panel`].
     pub(super) fn output<'view>(
         &mut self,
         ui: &mut Ui,
+        name: &str,
         view: &'view View,
-    ) -> Option<&'view OutputTab> {
+    ) -> Option<(&'view OutputTab, egui::Id)> {
         if !view.outputs.iter().any(|tab| tab.id == self.output) {
             self.output.clone_from(&view.outputs.first()?.id);
         }
-        ui.horizontal_wrapped(|ui| {
-            for tab in &view.outputs {
-                if ui
-                    .selectable_label(tab.id == self.output, &tab.label)
-                    .clicked()
-                {
-                    self.output.clone_from(&tab.id);
-                }
-            }
-        });
-        view.outputs.iter().find(|tab| tab.id == self.output)
+        let tabs = view.outputs.iter().map(|tab| (tab.id.clone(), &tab.label));
+        let shown = TabStrip::new(name, tabs).show(ui, &mut self.output);
+        let tab = view.outputs.iter().find(|tab| tab.id == self.output)?;
+        Some((tab, shown.selected))
     }
 
     fn control(&mut self, ui: &mut Ui, widget: egui::Id, control: &Control, enabled: bool) -> bool {

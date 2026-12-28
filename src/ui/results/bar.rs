@@ -4,6 +4,7 @@ use super::marks;
 use super::tree::{Counts, Grouping};
 use super::{Act, Facts, ResultsView, run_time, whole_time};
 use crate::button::IconButton;
+use crate::segmented::{Choice, Segmented};
 use crate::testing::{List, Page, Status};
 use crate::theme::control;
 use crate::ui::menu_icons::{self, MenuIcon};
@@ -16,6 +17,8 @@ const HEIGHT: f32 = 42.0;
 const ROOMY: f32 = 860.0;
 /// Below this the choice of groups is only an icon, and nothing is said in words.
 const NARROW: f32 = 520.0;
+/// The width of the choice of pages below that, and in one row with all the rest.
+const PAGES: f32 = 122.0;
 /// A panel that is lower has all in one row, with less said in words.
 const LOW: f32 = 260.0;
 
@@ -155,53 +158,19 @@ fn line(ui: &mut Ui) {
 }
 
 /// The two pages of a run that runs tests.
-fn pages(ui: &mut Ui, shown: Page) -> Option<Page> {
-    let mut chosen = None;
-    let font = FontId::proportional(12.5);
-    let names = [
+fn pages(ui: &mut Ui, shown: &mut Page, narrow: bool) {
+    let pages = [
         (Page::Tests, t!("results.page.tests")),
         (Page::Console, t!("results.page.console")),
     ];
-    let texts = names.map(|(page, name)| {
-        let ink = if page == shown {
-            pal().active_ink
-        } else {
-            pal().muted
-        };
-        let galley = ui
-            .painter()
-            .layout_no_wrap(name.to_string(), font.clone(), ink);
-        (page, name, galley, ink)
-    });
-    let widths = texts.iter().map(|(_, _, galley, _)| galley.size().x + 20.0);
-    let size = vec2(widths.sum::<f32>() + 4.0, 28.0);
-    let (whole, _) = ui.allocate_exact_size(size, Sense::hover());
-    let stroke = Stroke::new(1.0_f32, pal().line);
-    let inside = egui::StrokeKind::Inside;
-    ui.painter().rect(whole, 6.0, pal().rail, stroke, inside);
-    let mut left = whole.left() + 2.0;
-    for (page, name, galley, ink) in texts {
-        let size = vec2(galley.size().x + 20.0, 24.0);
-        let rect = Rect::from_min_size(pos2(left, whole.top() + 2.0), size);
-        left = rect.right();
-        let id = ui.scope_id().with(("page", name.as_ref()));
-        let response = ui.interact(rect, id, Sense::click());
-        let label = t!("results.page", page = name);
-        response.widget_info(|| WidgetInfo::selected(Role::Button, true, page == shown, &*label));
-        if page == shown {
-            ui.painter().rect_filled(rect, 5.0, pal().active);
-        }
-        if response.has_focus() || response.hovered() && page != shown {
-            let stroke = Stroke::new(1.0_f32, pal().accent_line);
-            ui.painter().rect_stroke(rect, 5.0, stroke, inside);
-        }
-        let at = rect.center() - galley.size() / 2.0;
-        ui.painter().galley(at, galley, ink);
-        if response.clicked() {
-            chosen = Some(page);
-        }
+    // The panel beside it is named "Tests" too.
+    let pages =
+        pages.map(|(page, name)| Choice::new(page, &*name).name(t!("results.page", page = name)));
+    let mut pages = Segmented::new(t!("results.pages"), pages);
+    if narrow {
+        pages = pages.wide(PAGES);
     }
-    chosen
+    pages.show(ui, shown);
 }
 
 impl ResultsView {
@@ -222,10 +191,8 @@ impl ResultsView {
         let summary = Summary::of(list, counts, facts);
         let mut act = None;
         row(ui, Layout::right_to_left(Align::Center), |ui| {
-            if let Some(page) = &mut page
-                && let Some(chosen) = pages(ui, **page)
-            {
-                **page = chosen;
+            if let Some(page) = &mut page {
+                pages(ui, page, tight || width < NARROW);
             }
             ui.add_space(8.0);
             // What the buttons on the left need.

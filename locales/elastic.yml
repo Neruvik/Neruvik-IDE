@@ -404,6 +404,15 @@ es.indices.name:
 es.indices.create:
   en: "Create"
   pl: "Utwórz"
+es.library:
+  en: "Query library"
+  pl: "Biblioteka zapytań"
+es.analysis.details:
+  en: "Analysis details"
+  pl: "Szczegóły analizy"
+es.indices.details:
+  en: "Index details"
+  pl: "Szczegóły indeksu"
 es.indices.mapping:
   en: "Mapping"
   pl: "Mapowanie"

@@ -1,10 +1,11 @@
 use super::editor::{editor_selection, view_id};
 use crate::button::{ActionButton, IconButton};
 use crate::chrome::paint_icon;
+use crate::tabs::{self, TabStrip};
 use crate::tool_windows::Panel;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
-    AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stroke, Ui, agent, byte_at, chrome,
+    AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stroke, Ui, agent, byte_at,
     language, name, pal, proposal, recipes, usage,
 };
 
@@ -19,34 +20,37 @@ fn plan_request() -> String {
 impl App {
     pub(super) fn agent_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         ui.spacing_mut().item_spacing.y = 0.0;
-        self.agent_header(ui);
-        if !self.agent_activity {
-            self.agent_composer(ui, ctx);
-        }
-        Frame::new().inner_margin(14.0).show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt(if self.agent_activity {
-                    "agent-activity"
-                } else {
-                    "agent-chat"
-                })
-                .stick_to_bottom(!self.agent_activity)
-                .show(ui, |ui| {
-                    if self.agent_activity {
-                        activity(ui, &self.agent_turns, &self.usage_today);
+        let tab = self.agent_header(ui);
+        tabs::panel(ui, tab, |ui| {
+            if !self.agent_activity {
+                self.agent_composer(ui, ctx);
+            }
+            Frame::new().inner_margin(14.0).show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(if self.agent_activity {
+                        "agent-activity"
                     } else {
-                        self.chat(ui, ctx);
-                    }
-                });
+                        "agent-chat"
+                    })
+                    .stick_to_bottom(!self.agent_activity)
+                    .show(ui, |ui| {
+                        if self.agent_activity {
+                            activity(ui, &self.agent_turns, &self.usage_today);
+                        } else {
+                            self.chat(ui, ctx);
+                        }
+                    });
+            });
         });
     }
 
-    /// Title, agent picker, new conversation and hide, then the Chat and Activity tabs.
-    fn agent_header(&mut self, ui: &mut Ui) {
+    /// Title, agent picker, new conversation and hide, then the Chat and Activity tabs. The ID
+    /// of the selected one.
+    fn agent_header(&mut self, ui: &mut Ui) -> egui::Id {
         // A cheap handle clone, so the closures below can borrow self mutably.
         let atlas = self.icon_atlas.clone();
         let atlas = atlas.as_ref();
-        let header = Frame::new()
+        Frame::new()
             .inner_margin(egui::Margin::symmetric(15, 9))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -74,37 +78,15 @@ impl App {
                         }
                     });
                 });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    if chrome::tab(
-                        ui,
-                        None,
-                        None,
-                        &t!("agent_panel.tab_chat"),
-                        !self.agent_activity,
-                        None,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        self.agent_activity = false;
-                    }
-                    if chrome::tab(
-                        ui,
-                        None,
-                        None,
-                        &t!("agent_panel.tab_activity"),
-                        self.agent_activity,
-                        None,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        self.agent_activity = true;
-                    }
-                });
             });
-        chrome::bottom_border(ui, header.response.rect, pal().line);
+        let tabs = [
+            (false, t!("agent_panel.tab_chat")),
+            (true, t!("agent_panel.tab_activity")),
+        ];
+        TabStrip::new("Agent", tabs)
+            .inset(6.0)
+            .show(ui, &mut self.agent_activity)
+            .selected
     }
 
     /// The turns of the current conversation, then the agent's work and proposal to review.

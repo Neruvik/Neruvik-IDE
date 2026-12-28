@@ -5,6 +5,7 @@ use super::{
 use crate::button::{ActionButton, IconButton};
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
+use crate::segmented::Segmented;
 use crate::ui::commit_menu::{Target, commit_menu};
 use crate::ui::menu_icons::MenuIcon;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1167,7 +1168,7 @@ fn detail_pane(
             });
     }
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let compare = ActionButton::secondary(t!("history.compare_work")).toolbar();
         if ui.add(compare).clicked() {
             clicks.push(DetailClick::Work);
@@ -1184,6 +1185,14 @@ fn detail_pane(
                 clicks.push(DetailClick::Menu(choice));
             }
         });
+        let mut shown = tree;
+        let options = [
+            (false, t!("history.view.list")),
+            (true, t!("history.view.tree")),
+        ];
+        if Segmented::new(t!("history.view"), options).show(ui, &mut shown) {
+            clicks.push(DetailClick::Tree(shown));
+        }
     });
     ui.add_space(8.0);
     ui.horizontal(|ui| {
@@ -1195,17 +1204,6 @@ fn detail_pane(
             .strong()
             .color(pal().muted),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.selectable_label(tree, t!("history.view.tree")).clicked() {
-                clicks.push(DetailClick::Tree(true));
-            }
-            if ui
-                .selectable_label(!tree, t!("history.view.list"))
-                .clicked()
-            {
-                clicks.push(DetailClick::Tree(false));
-            }
-        });
     });
     if detail.files.files.is_empty() {
         ui.label(RichText::new(t!("commit.no_files")).color(pal().muted));

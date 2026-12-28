@@ -232,8 +232,8 @@ impl PluginView {
         action
     }
 
-    pub(crate) fn output(&mut self, ui: &mut Ui) -> Option<&OutputTab> {
-        self.form.output(ui, self.view.as_ref()?)
+    pub(crate) fn output(&mut self, ui: &mut Ui, name: &str) -> Option<(&OutputTab, egui::Id)> {
+        self.form.output(ui, name, self.view.as_ref()?)
     }
 
     pub(crate) fn close(&mut self, client: Client) {

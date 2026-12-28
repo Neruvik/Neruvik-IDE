@@ -58,6 +58,9 @@ enum Click {
     All,
 }
 
+/// The least width the request needs beside the tabs.
+const ROOM: f32 = 160.0;
+
 impl App {
     /// Whether the request has no line of its own: a low dock shows it beside the tabs, which
     /// leaves the room to the response.
@@ -91,7 +94,9 @@ impl App {
 
     /// The request in what the tabs leave of their strip, in a low dock.
     pub(super) fn request_on_strip(&self, ui: &mut Ui, room: Rect) {
-        if let Some(sent) = self.http.sent.as_ref().filter(|_| self.http.low) {
+        // Between a method and a status there has to be something of the address.
+        let fits = self.http.low && room.width() >= ROOM;
+        if let Some(sent) = self.http.sent.as_ref().filter(|_| fits) {
             request_cells(ui, room, sent);
         }
     }

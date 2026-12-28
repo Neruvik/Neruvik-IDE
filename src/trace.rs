@@ -3,6 +3,8 @@ use super::{
     json, language, pal, tools,
 };
 use crate::button::ActionButton;
+use crate::segmented::{Choice, Segmented};
+use crate::tabs::{self, TabStrip};
 
 const MAX_DEPTH: usize = 16;
 
@@ -234,59 +236,55 @@ impl App {
         let has_proposal = self.proposal.is_some();
         window.show(ctx, |ui| {
             ui.heading(title);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut page, Page::Calls, t!("trace.page.calls"));
-                ui.selectable_value(&mut page, Page::Data, t!("trace.page.data"));
-                ui.selectable_value(&mut page, Page::Compare, t!("trace.page.compare"));
-            });
-            ui.separator();
-            if page == Page::Data {
-                self.data_page(ui, &mut clicks);
-                return;
-            }
-            if page == Page::Compare {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut baseline, Baseline::Head, t!("trace.baseline.head"));
-                    ui.add_enabled_ui(has_proposal, |ui| {
-                        ui.selectable_value(
-                            &mut baseline,
-                            Baseline::Proposal,
-                            t!("trace.baseline.proposal"),
-                        )
+            let tabs = [
+                (Page::Calls, t!("trace.page.calls")),
+                (Page::Data, t!("trace.page.data")),
+                (Page::Compare, t!("trace.page.compare")),
+            ];
+            let tab = TabStrip::new(t!("trace.title"), tabs).show(ui, &mut page);
+            ui.add_space(6.0);
+            tabs::panel(ui, tab.selected, |ui| {
+                if page == Page::Data {
+                    self.data_page(ui, &mut clicks);
+                    return;
+                }
+                if page == Page::Compare {
+                    ui.horizontal(|ui| {
+                        let options = [
+                            Choice::new(Baseline::Head, t!("trace.baseline.head")),
+                            Choice::new(Baseline::Proposal, t!("trace.baseline.proposal"))
+                                .enabled(has_proposal),
+                        ];
+                        Segmented::new(t!("trace.baseline"), options).show(ui, &mut baseline);
+                        if refresh_button(ui) {
+                            clicks.push(Click::Refresh);
+                        }
                     });
-                    if refresh_button(ui) {
-                        clicks.push(Click::Refresh);
-                    }
+                    ui.separator();
+                    self.compare_page(ui);
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    let options = [
+                        (Direction::Incoming, t!("trace.direction.incoming")),
+                        (Direction::Outgoing, t!("trace.direction.outgoing")),
+                    ];
+                    Segmented::new(t!("trace.direction"), options).show(ui, &mut direction);
+                    ui.label(RichText::new(format!("· {}", self.trace.server)).color(pal().muted));
                 });
                 ui.separator();
-                self.compare_page(ui);
-                return;
-            }
-            ui.horizontal(|ui| {
-                ui.selectable_value(
-                    &mut direction,
-                    Direction::Incoming,
-                    t!("trace.direction.incoming"),
-                );
-                ui.selectable_value(
-                    &mut direction,
-                    Direction::Outgoing,
-                    t!("trace.direction.outgoing"),
-                );
-                ui.label(RichText::new(format!("· {}", self.trace.server)).color(pal().muted));
+                if let Some(error) = &self.trace.error {
+                    ui.label(RichText::new(error).color(pal().amber));
+                }
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+                        for &index in &self.trace.roots {
+                            self.trace_node(ui, index, 0, root.as_deref(), &mut clicks);
+                        }
+                    });
             });
-            ui.separator();
-            if let Some(error) = &self.trace.error {
-                ui.label(RichText::new(error).color(pal().amber));
-            }
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
-                    for &index in &self.trace.roots {
-                        self.trace_node(ui, index, 0, root.as_deref(), &mut clicks);
-                    }
-                });
         });
         self.trace.set_direction(direction);
         if baseline != self.trace.baseline {

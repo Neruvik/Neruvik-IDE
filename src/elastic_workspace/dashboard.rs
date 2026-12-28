@@ -1,10 +1,12 @@
 use super::{
     card, copyable_text, field, health_color, indices,
-    layout::{ROW_HEIGHT, TableColumn, badge, cell, column, grid, tab},
+    layout::{ROW_HEIGHT, TableColumn, badge, cell, column, grid},
     plugin_view::Region,
     section_title, shards_view,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::segmented::Segmented;
+use crate::tabs::{self, TabStrip};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{elasticsearch, pal};
 use egui::{Align2, Color32, Context, FontId, Pos2, RichText, Sense, Shape, Stroke, Ui};
@@ -443,7 +445,7 @@ impl Dashboard {
                 });
             }
             OverviewTab::Nodes => {
-                ui.horizontal_wrapped(|ui| self.shard_tabs(ui, region));
+                self.shard_tabs(ui, region);
             }
             _ => {
                 self.shard_card(ui, region);
@@ -454,7 +456,7 @@ impl Dashboard {
         }
     }
 
-    fn shard_tabs(&mut self, ui: &mut Ui, region: &Region<'_>) {
+    fn shard_tabs(&mut self, ui: &mut Ui, region: &Region<'_>) -> egui::Id {
         let declared = region.tabs();
         let legacy = declared.is_empty().then(|| {
             [
@@ -463,7 +465,7 @@ impl Dashboard {
                 (OverviewTab::Nodes, t!("es_dashboard.nodes")),
             ]
         });
-        for (page, label) in declared
+        let tabs = declared
             .iter()
             .filter_map(|tab| Some((OverviewTab::from_id(&tab.id)?, tab.label.as_str())))
             .chain(
@@ -471,28 +473,26 @@ impl Dashboard {
                     .iter()
                     .flatten()
                     .map(|(page, label)| (*page, label.as_ref())),
-            )
-        {
-            if tab(ui, label, self.overview_tab == page).clicked() {
-                self.overview_tab = page;
-            }
-        }
+            );
+        TabStrip::new(t!("es.indices.allocation"), tabs)
+            .show(ui, &mut self.overview_tab)
+            .selected
     }
 
     fn shard_card(&mut self, ui: &mut Ui, region: &Region<'_>) {
         card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(t!("es.indices.allocation")).strong());
-                self.shard_tabs(ui, region);
+            ui.label(RichText::new(t!("es.indices.allocation")).strong());
+            let tab = self.shard_tabs(ui, region);
+            tabs::panel(ui, tab, |ui| {
+                if let Some(error) = &self.shard_error {
+                    ui.colored_label(pal().error, error);
+                }
+                match self.overview_tab {
+                    OverviewTab::Matrix => self.shard_matrix(ui),
+                    OverviewTab::List => shards_view(ui, &self.shards, &mut self.shard_filter),
+                    OverviewTab::Nodes => {}
+                }
             });
-            if let Some(error) = &self.shard_error {
-                ui.colored_label(pal().error, error);
-            }
-            match self.overview_tab {
-                OverviewTab::Matrix => self.shard_matrix(ui),
-                OverviewTab::List => shards_view(ui, &self.shards, &mut self.shard_filter),
-                OverviewTab::Nodes => {}
-            }
         });
     }
 
@@ -522,11 +522,8 @@ impl Dashboard {
             self.response_curl = first;
         }
         egui::CollapsingHeader::new(t!("es_dashboard.raw_response")).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (curl, label) in tabs() {
-                    ui.selectable_value(&mut self.response_curl, curl, label);
-                }
-            });
+            Segmented::new(t!("es_dashboard.raw_response"), tabs())
+                .show(ui, &mut self.response_curl);
             if self.response_curl {
                 if let Ok(command) =
                     elasticsearch::curl(config, &reqwest::Method::GET, &self.health_path, "")
