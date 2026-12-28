@@ -385,3 +385,69 @@ fn a_drag_is_told_to_whoever_draws_the_strip() {
     harness.step();
     assert_eq!(harness.state().dragged, Some(2));
 }
+
+#[test]
+fn a_square_shows_that_a_click_closes_the_tab() {
+    let mut harness = files(800.0, &FILES);
+    let ink = theme::PALETTES[0].ink;
+    let squares = |harness: &Harness<'_, Files>, part: f32| {
+        let fill = ink.gamma_multiply(part);
+        let shapes = harness.output().shapes.iter();
+        let rects = shapes.filter_map(|shape| match &shape.shape {
+            Shape::Rect(rect) if rect.fill == fill => Some(rect.rect),
+            _ => None,
+        });
+        rects.collect::<Vec<_>>()
+    };
+    harness.get_by_label("main.rs").hover();
+    harness.run_steps(3);
+    assert_eq!(squares(&harness, tab::CLOSE_HOVER), []);
+
+    // Also in place of the dot of unsaved changes.
+    for name in ["Close main.rs", "Close lib.rs"] {
+        let button = harness.get_by_label(name);
+        let center = button.rect().center();
+        button.hover();
+        harness.run_steps(3);
+        let square = Rect::from_center_size(center, vec2(20.0, 20.0));
+        assert_eq!(squares(&harness, tab::CLOSE_HOVER), [square], "{name}");
+    }
+    let pos = harness.get_by_label("Close lib.rs").rect().center();
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(2);
+    assert_eq!(squares(&harness, tab::CLOSE_PRESSED).len(), 1);
+}
+
+#[test]
+fn a_click_beside_the_square_selects_the_tab() {
+    let mut harness = files(800.0, &FILES);
+    let tab = harness.get_by_label("tabs.rs").rect();
+    let button = harness.get_by_label("Close tabs.rs").rect();
+    for pos in [
+        pos2(button.center().x, tab.top() + 2.0),
+        pos2(button.left() - 3.0, tab.center().y),
+    ] {
+        harness.state_mut().selected = "main.rs";
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(2);
+        assert_eq!(harness.state().selected, "tabs.rs", "{pos:?}");
+        assert_eq!(harness.state().names, FILES);
+    }
+}

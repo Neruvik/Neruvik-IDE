@@ -414,7 +414,18 @@ impl<T: Clone + PartialEq> TabStrip<T> {
         let end = laid.end(rect);
         if tab.unsaved && !closing {
             ui.painter().circle_filled(end.center(), 4.0, pal().amber);
-        } else if close.is_some() {
+        } else if let Some(close) = close {
+            if closing {
+                // It says that a click here closes the tab, and does not select it.
+                let part = if close.is_pointer_button_down_on() {
+                    tab::CLOSE_PRESSED
+                } else {
+                    tab::CLOSE_HOVER
+                };
+                let square = Rect::from_center_size(end.center(), Vec2::splat(tab::CLOSE));
+                let fill = pal().ink.gamma_multiply(part);
+                ui.painter().rect_filled(square, tab::CLOSE_RADIUS, fill);
+            }
             let ink = if closing { pal().ink } else { pal().muted };
             menu_icons::paint(ui, end, MenuIcon::X, ink);
         }
@@ -475,8 +486,8 @@ fn settle_focus(ui: &Ui, strip: Id, ids: &[Id]) {
 
 /// The button that closes a tab. The keyboard has Delete, so the Tab key passes over it.
 fn close_button(ui: &Ui, tab: &Response, laid: &Laid, name: &str) -> Response {
-    let end = laid.end(tab.rect);
-    let rect = Rect::from_x_y_ranges(end.left() - 4.0..=tab.rect.right(), tab.rect.y_range());
+    let center = laid.end(tab.rect).center();
+    let rect = Rect::from_center_size(center, Vec2::splat(tab::CLOSE_TARGET));
     let response = ui.interact(rect, tab.id.with("close"), Sense::CLICK);
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));

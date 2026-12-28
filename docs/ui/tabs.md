@@ -20,7 +20,7 @@ Tabs switch what one place shows, and exactly one is selected. To choose a value
 
 ## Tabs that can be closed
 
-- `closable` with the name of the button, such as "Close main.rs" (`tabs.close`). The button is beside the tab for a screen reader, and the Tab key passes over it. The middle button of the mouse and Delete close too.
+- `closable` with the name of the button, such as "Close main.rs" (`tabs.close`). The button is beside the tab for a screen reader, and the Tab key passes over it. The middle button of the mouse and Delete close too. A square appears behind the button while the pointer is on it; a click beside the square selects the tab.
 - `unsaved` shows a dot in place of the button until the pointer is there, and the name becomes "lib.rs, unsaved".
 - `closed` of the `Shown` strip is the tab to close. Ask first if something would be lost: the focus goes to the next tab once the tab is gone.
 - `movable` lets tabs be dragged. `show_with` gives the responses of the tabs, for what a drag does and for context menus.
