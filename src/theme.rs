@@ -257,17 +257,26 @@ pub fn compact(text: impl Into<egui::WidgetText>) -> Button<'static> {
 }
 
 pub fn primary(button: Button<'_>) -> impl Widget + '_ {
+    filled(button, pal().accent)
+}
+
+/// The button that destroys something.
+pub fn danger(button: Button<'_>) -> impl Widget + '_ {
+    filled(button, pal().error)
+}
+
+fn filled(button: Button<'_>, fill: Color32) -> impl Widget + '_ {
     move |ui: &mut Ui| {
         ui.scope(|ui| {
             let p = pal();
             let widgets = &mut ui.visuals_mut().widgets;
-            widgets.inactive.weak_bg_fill = p.accent;
+            widgets.inactive.weak_bg_fill = fill;
             widgets.inactive.bg_stroke = Stroke::NONE;
-            widgets.hovered.weak_bg_fill = p.accent.lerp_to_gamma(Color32::WHITE, 0.16);
+            widgets.hovered.weak_bg_fill = fill.lerp_to_gamma(Color32::WHITE, 0.16);
             widgets.hovered.bg_stroke = Stroke::NONE;
-            widgets.active.weak_bg_fill = p.accent.lerp_to_gamma(p.on_accent, 0.12);
+            widgets.active.weak_bg_fill = fill.lerp_to_gamma(p.on_accent, 0.12);
             widgets.active.bg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-            widgets.noninteractive.weak_bg_fill = p.accent;
+            widgets.noninteractive.weak_bg_fill = fill;
             widgets.noninteractive.bg_stroke = Stroke::NONE;
             for widget in [
                 &mut widgets.inactive,

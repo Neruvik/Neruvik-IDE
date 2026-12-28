@@ -1,0 +1,21 @@
+{
+  "name": "A question before deleting is answered from the keyboard, and Enter does not delete",
+  "feature": "project.confirm",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"click": "src"},
+    {"right_click": "lib.rs"},
+    {"click": "Delete…"},
+    {"expect": {"visible": "Move the file “lib.rs” to the trash?"}},
+    {"keys": "Escape"},
+    {"expect": {"hidden": "Move the file “lib.rs” to the trash?"}},
+    {"right_click": "lib.rs"},
+    {"click": "Delete…"},
+    {"expect": {"visible": "Move the file “lib.rs” to the trash?"}},
+    {"frames": 3},
+    {"keys": "Enter"},
+    {"expect": {"hidden": "Move the file “lib.rs” to the trash?"}},
+    {"expect": {"visible": "lib.rs"}}
+  ]
+}

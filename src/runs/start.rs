@@ -1,15 +1,13 @@
 //! Starts runs beside each other. What runs already is started again only after a question, and
 //! only once it has ended completely.
 
-use super::card::primary;
 use super::{Chosen, launch, quote, script, steps};
+use crate::confirm::{Answer, Confirm};
 use crate::execution::{Console, Finished, Key, Restart, RunId, Start, Started, Tab};
-use crate::preferences::widgets::button;
 use crate::run_targets::Launcher;
 use crate::testing::Pick;
 use crate::workspace::RunConfig;
 use crate::{App, Closing, Context, Dock, RichText, RunTarget, Stream};
-use egui::{Align, Layout};
 use std::collections::BTreeMap;
 
 impl Start {
@@ -271,33 +269,19 @@ impl App {
             return;
         };
         let name = &start.config.name;
-        let mut answer = None;
-        let dialog = egui::Modal::new(egui::Id::unique("run-restart")).show(ctx, |ui| {
-            ui.set_width(388.0);
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.add_space(6.0);
-            let title = RichText::new(t!("runs.restart.title", name = name));
-            ui.label(title.size(15.0).strong());
-            ui.add_space(6.0);
+        let question = Confirm::new(
+            "run-restart",
+            t!("runs.restart.title", name = name),
+            t!("runs.restart.confirm"),
+        );
+        let answer = question.show(ctx, |ui| {
             ui.label(t!("runs.restart.text"));
             if matches!(start.key, Key::Config(_)) {
                 ui.label(RichText::new(t!("runs.restart.hint")).color(crate::pal().muted));
             }
-            ui.add_space(12.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if primary(ui, &t!("runs.restart.confirm"), true).clicked() {
-                    answer = Some(true);
-                }
-                if button(ui, &t!("common.cancel")).clicked() {
-                    answer = Some(false);
-                }
-            });
         });
-        if dialog.should_close() {
-            answer = answer.or(Some(false));
-        }
         if let Some(answer) = answer {
-            self.answer_restart(answer, ctx);
+            self.answer_restart(answer == Answer::Confirm, ctx);
         }
     }
 }

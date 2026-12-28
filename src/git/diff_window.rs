@@ -1,9 +1,9 @@
 //! The diff tab, the hunk window, and moving changes from a diff into the working directory.
 
 use super::{
-    Action, App, Change, Context, HunkAction, Moved, Place, RichText, Source, Ui, diff_view, pal,
-    stash, workspace,
+    Action, App, Change, Context, HunkAction, Moved, Place, Source, Ui, diff_view, stash, workspace,
 };
+use crate::confirm::{Answer, Confirm};
 
 impl App {
     /// The diff in the editor area.
@@ -352,42 +352,30 @@ impl App {
         let Some((_, change)) = self.git.confirm_hunk.clone() else {
             return;
         };
-        let mut decision = None;
-        egui::Window::new(t!("diff.revert_title"))
-            .id(egui::Id::unique("revert_hunk"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(t!("diff.revert_body", path = change.path.display()));
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(RichText::new(t!("diff.revert_confirm")).color(pal().error))
-                        .clicked()
-                    {
-                        decision = Some(true);
-                    }
-                    if ui.button(t!("common.cancel")).clicked() {
-                        decision = Some(false);
-                    }
-                });
-            });
-        match decision {
-            Some(true) => {
-                if let Some((patch, change)) = self.git.confirm_hunk.take() {
-                    self.git.reload.push(change.path.clone());
-                    self.git.reopen = Some((change, Place::Work));
-                    self.run_git(
-                        Action::Hunk {
-                            patch,
-                            action: HunkAction::Revert,
-                        },
-                        ctx,
-                    );
-                }
-            }
-            Some(false) => self.git.confirm_hunk = None,
-            None => {}
+        let answer = Confirm::new(
+            "revert_hunk",
+            t!("diff.revert_title"),
+            t!("diff.revert_confirm"),
+        )
+        .danger()
+        .show(ctx, |ui| {
+            ui.label(t!("diff.revert_body", path = change.path.display()));
+        });
+        let Some(answer) = answer else {
+            return;
+        };
+        if let Some((patch, change)) = self.git.confirm_hunk.take()
+            && answer == Answer::Confirm
+        {
+            self.git.reload.push(change.path.clone());
+            self.git.reopen = Some((change, Place::Work));
+            self.run_git(
+                Action::Hunk {
+                    patch,
+                    action: HunkAction::Revert,
+                },
+                ctx,
+            );
         }
     }
 }

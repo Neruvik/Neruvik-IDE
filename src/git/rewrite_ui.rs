@@ -3,6 +3,7 @@
 
 use super::rewrite::{self, Impact, Job, Kind, Mode, Plan, Verb};
 use super::{Action, App, Context, Key, RichText, Ui, pal};
+use crate::confirm;
 use crate::history::CommitChoice;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Color32, Margin, Rect, Sense, vec2};
@@ -282,22 +283,13 @@ impl App {
 
 type Answer = (Option<Pending>, Option<Job>);
 
-fn dialog_frame(ctx: &Context) -> egui::Frame {
-    egui::Frame::new()
-        .fill(pal().card)
-        .stroke(egui::Stroke::new(1.0, pal().line))
-        .corner_radius(12)
-        .inner_margin(Margin::same(18))
-        .shadow(ctx.global_style().visuals.window_shadow)
-}
-
 pub(super) fn dialog(ctx: &Context, id: &'static str) -> egui::Window<'static> {
     egui::Window::new(id)
         .id(egui::Id::unique(id))
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
-        .frame(dialog_frame(ctx))
+        .frame(confirm::frame(ctx))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
 }
 
@@ -340,23 +332,12 @@ fn warning(ui: &mut Ui, text: &str) {
     });
 }
 
-pub(super) fn buttons(ui: &mut Ui, label: &str, danger: bool, ready: bool) -> Option<bool> {
+pub(super) fn buttons(ui: &mut Ui, label: &str, ready: bool) -> Option<bool> {
     let mut answer = None;
     ui.add_space(12.0);
     ui.horizontal(|ui| {
-        let text = if danger {
-            RichText::new(label).color(pal().error)
-        } else {
-            RichText::new(label)
-        };
-        let button = egui::Button::new(text);
-        let clicked = if danger {
-            ui.add_enabled(ready, button).clicked()
-        } else {
-            ui.add_enabled(ready, crate::theme::primary(button))
-                .clicked()
-        };
-        if clicked {
+        let button = crate::theme::primary(egui::Button::new(label));
+        if ui.add_enabled(ready, button).clicked() {
             answer = Some(true);
         }
         if ui.button(t!("common.cancel")).clicked() {
@@ -387,10 +368,8 @@ fn confirm_window(ctx: &Context, confirm: Confirm) -> Answer {
             t!("git.rewrite.noun.leave"),
         ),
     };
-    let mut answer = None;
-    dialog(ctx, "git-rewrite-confirm").show(ctx, |ui| {
-        ui.set_width(430.0);
-        ui.label(RichText::new(title).size(15.0).strong().color(pal().ink));
+    let question = confirm::Confirm::new("git-rewrite-confirm", title, button).danger();
+    let answer = question.show(ctx, |ui| {
         ui.label(
             RichText::new(format!("{}  {}", confirm.short, confirm.subject))
                 .monospace()
@@ -411,11 +390,10 @@ fn confirm_window(ctx: &Context, confirm: Confirm) -> Answer {
             ui.add_space(4.0);
             ui.label(RichText::new(t!("git.rewrite.backup_note")).color(pal().muted));
         }
-        answer = buttons(ui, &button, true, true);
     });
     match answer {
-        Some(true) => (None, Some(confirm.job)),
-        Some(false) => (None, None),
+        Some(confirm::Answer::Confirm) => (None, Some(confirm.job)),
+        Some(_) => (None, None),
         None => (Some(Pending::Confirm(confirm)), None),
     }
 }
@@ -446,7 +424,7 @@ fn reword_window(ctx: &Context, mut reword: Reword, root: Option<std::path::Path
         edit.request_focus();
         ui.add_space(6.0);
         impact_lines(ui, &reword.impact, &t!("git.rewrite.noun.rewritten"));
-        answer = buttons(ui, &t!("git.rewrite.reword.confirm"), false, ready);
+        answer = buttons(ui, &t!("git.rewrite.reword.confirm"), ready);
     });
     match answer {
         Some(true) => {
@@ -498,7 +476,7 @@ fn name_window(ctx: &Context, mut named: Name) -> Answer {
         if !enter {
             input.request_focus();
         }
-        let create = buttons(ui, &t!("git.rewrite.create"), false, ready);
+        let create = buttons(ui, &t!("git.rewrite.create"), ready);
         answer = create.or((ready && enter).then_some(true));
     });
     match answer {
@@ -743,7 +721,7 @@ impl Rebase {
 fn rebase_window(ctx: &Context, mut dialog_state: Rebase) -> Answer {
     dialog_state.keys(ctx);
     let mut answer = None;
-    let frame = dialog_frame(ctx).inner_margin(Margin::ZERO);
+    let frame = confirm::frame(ctx).inner_margin(Margin::ZERO);
     egui::Window::new("git-rebase")
         .id(egui::Id::unique("git-rebase-dialog"))
         .title_bar(false)

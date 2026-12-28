@@ -7,6 +7,7 @@ use super::rewrite_ui::{buttons, dialog};
 use super::stash::Rev;
 use super::{Action, App, Change, Color32, Context, FontId, Key, Receiver, RichText, Stroke, Ui};
 use super::{chrome, history, mpsc, pal};
+use crate::confirm::{self, Confirm};
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Rect, Sense, pos2, vec2};
 use std::collections::HashSet;
@@ -1500,8 +1501,7 @@ fn create_window(ctx: &Context, start: String, mut name: String) -> Outcome {
         );
         ui.add_space(8.0);
         let enter = name_field(ui, &mut name);
-        answer = buttons(ui, &t!("git.rewrite.create"), false, ready)
-            .or((ready && enter).then_some(true));
+        answer = buttons(ui, &t!("git.rewrite.create"), ready).or((ready && enter).then_some(true));
     });
     match answer {
         Some(true) => (
@@ -1535,7 +1535,7 @@ fn rename_window(ctx: &Context, old: String, mut name: String) -> Outcome {
         );
         ui.add_space(8.0);
         let enter = name_field(ui, &mut name);
-        answer = buttons(ui, &t!("git.branches.rename.confirm"), false, ready)
+        answer = buttons(ui, &t!("git.branches.rename.confirm"), ready)
             .or((ready && enter).then_some(true));
     });
     match answer {
@@ -1552,15 +1552,17 @@ fn rename_window(ctx: &Context, old: String, mut name: String) -> Outcome {
 }
 
 fn delete_window(ctx: &Context, name: String, kind: Kind, mut force: bool) -> Outcome {
-    let mut answer = None;
-    dialog(ctx, "git-branches-delete").show(ctx, |ui| {
-        ui.set_width(340.0);
-        let title = match kind {
-            Kind::Local => t!("git.branches.delete.title_branch"),
-            Kind::Remote => t!("git.branches.delete.title_remote"),
-            Kind::Tag => t!("git.branches.delete.title_tag"),
-        };
-        ui.label(RichText::new(title).size(15.0).strong().color(pal().ink));
+    let title = match kind {
+        Kind::Local => t!("git.branches.delete.title_branch"),
+        Kind::Remote => t!("git.branches.delete.title_remote"),
+        Kind::Tag => t!("git.branches.delete.title_tag"),
+    };
+    let question = Confirm::new(
+        "git-branches-delete",
+        title,
+        t!("git.branches.delete.confirm"),
+    );
+    let answer = question.danger().show(ctx, |ui| {
         ui.label(
             RichText::new(name.clone())
                 .monospace()
@@ -1579,11 +1581,10 @@ fn delete_window(ctx: &Context, name: String, kind: Kind, mut force: bool) -> Ou
             ui.add_space(8.0);
             ui.checkbox(&mut force, t!("git.branches.delete.force"));
         }
-        answer = buttons(ui, &t!("git.branches.delete.confirm"), true, true);
     });
     match answer {
-        Some(true) => (None, Some(Job::Delete { name, kind, force })),
-        Some(false) => (None, None),
+        Some(confirm::Answer::Confirm) => (None, Some(Job::Delete { name, kind, force })),
+        Some(_) => (None, None),
         None => (Some(Dialog::Delete { name, kind, force }), None),
     }
 }

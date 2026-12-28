@@ -6,6 +6,7 @@ use egui::{Button, Key, Sense, Stroke, TextEdit, Ui, vec2};
 
 use super::menu_icons::{self, MenuIcon};
 
+use crate::confirm::{Answer, Confirm};
 use crate::shortcuts::{CommandId, Scope, tree};
 use crate::tree_ops::{NameError, PathStyle};
 use crate::{FontId, TreeAction, chrome, pal};
@@ -603,37 +604,26 @@ pub(crate) fn delete_dialog(
     directory: bool,
 ) -> Option<MenuAction> {
     let name = crate::name(path);
-    let mut choice = None;
-    egui::Window::new(t!("tree.delete.title"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
-            ui.set_max_width(340.0);
-            let message = if directory {
-                t!("tree.delete.directory", name = name)
-            } else {
-                t!("tree.delete.file", name = name)
-            };
-            ui.label(message);
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                let delete = egui::Button::new(
-                    egui::RichText::new(t!("tree.delete.confirm")).color(pal().on_accent),
-                )
-                .fill(pal().error);
-                if ui.add(delete).clicked() {
-                    choice = Some(MenuAction::ConfirmDelete(path.to_path_buf()));
-                }
-                if ui.button(t!("tree.delete.cancel")).clicked() {
-                    choice = Some(MenuAction::Cancel);
-                }
-            });
-        });
-    if ctx.input(|input| input.key_pressed(Key::Escape)) {
-        choice = Some(MenuAction::Cancel);
-    }
-    choice
+    let message = if directory {
+        t!("tree.delete.directory", name = name)
+    } else {
+        t!("tree.delete.file", name = name)
+    };
+    let answer = Confirm::new(
+        "tree-delete",
+        t!("tree.delete.title"),
+        t!("tree.delete.confirm"),
+    )
+    .danger()
+    .cancel(t!("tree.delete.cancel"))
+    .show(ctx, |ui| {
+        ui.label(message);
+    })?;
+    Some(if answer == Answer::Confirm {
+        MenuAction::ConfirmDelete(path.to_path_buf())
+    } else {
+        MenuAction::Cancel
+    })
 }
 
 /// The explanation of a name that cannot be used.
