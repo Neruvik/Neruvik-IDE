@@ -10,6 +10,7 @@ mod agent;
 mod app;
 mod autosave;
 mod blame;
+mod button;
 use neruvik_editor::brackets;
 mod carets;
 mod chrome;

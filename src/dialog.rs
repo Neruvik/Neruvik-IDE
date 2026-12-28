@@ -9,11 +9,17 @@ use egui::{
     Ui, vec2,
 };
 
+use crate::button::ActionButton;
 use crate::pal;
+use crate::theme::control;
 use crate::ui::menu_icons::{self, MenuIcon};
 
 const WIDTH: f32 = 420.0;
 const ICON: f32 = 22.0;
+/// The room between the edge of a dialog and its content.
+pub(crate) const PADDING: i8 = 18;
+/// The room above the buttons.
+const ABOVE_BUTTONS: i8 = 14;
 /// What stays free beside the dialog in a narrow window.
 const MARGIN: f32 = 48.0;
 
@@ -64,7 +70,7 @@ impl Surface {
         Self {
             id: Id::unique(id),
             width,
-            margin: Margin::same(18),
+            margin: Margin::same(PADDING),
             sticky: false,
         }
     }
@@ -290,7 +296,7 @@ impl Confirm {
                     content(ui, form);
                 });
             });
-            ui.add_space(14.0);
+            ui.add_space(f32::from(ABOVE_BUTTONS));
             let clicked = self.buttons(ui, form);
             clicked.or((form.submitted && self.enabled).then_some(Answer::Confirm))
         })
@@ -321,8 +327,7 @@ impl Confirm {
         };
         let mut answer = None;
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.spacing_mut().button_padding.x = 14.0;
+            ui.spacing_mut().item_spacing.x = control::GAP;
             for choice in from_right(ui.ctx(), order) {
                 let Some(response) = self.button(ui, choice) else {
                     continue;
@@ -330,7 +335,6 @@ impl Confirm {
                 if choice == first && !claimed {
                     form.first(&response);
                 }
-                focus_ring(ui, &response);
                 if response.clicked() {
                     answer = Some(choice);
                 }
@@ -340,19 +344,15 @@ impl Confirm {
     }
 
     fn button(&self, ui: &mut Ui, choice: Answer) -> Option<Response> {
-        let response = match choice {
-            Answer::Cancel => ui.button(&self.cancel),
-            Answer::Alternative => ui.button(self.alternative.as_deref()?),
-            Answer::Confirm => {
-                let button = egui::Button::new(&self.action);
-                if self.tone == Tone::Danger {
-                    ui.add_enabled(self.enabled, crate::theme::danger(button))
-                } else {
-                    ui.add_enabled(self.enabled, crate::theme::primary(button))
-                }
+        let button = match choice {
+            Answer::Cancel => ActionButton::secondary(&self.cancel),
+            Answer::Alternative => ActionButton::secondary(self.alternative.as_deref()?),
+            Answer::Confirm if self.tone == Tone::Danger => {
+                ActionButton::danger(&self.action).enabled(self.enabled)
             }
+            Answer::Confirm => ActionButton::primary(&self.action).enabled(self.enabled),
         };
-        Some(response)
+        Some(ui.add(button))
     }
 }
 
@@ -365,16 +365,20 @@ pub(crate) fn from_right<T, const N: usize>(ctx: &Context, mut buttons: [T; N]) 
     buttons
 }
 
-/// Shows that Enter presses this button.
-pub(crate) fn focus_ring(ui: &Ui, response: &Response) {
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            response.rect.expand(2.0),
-            10.0,
-            Stroke::new(2.0_f32, pal().accent_line),
-            egui::StrokeKind::Outside,
-        );
-    }
+/// The bottom row of a [`Surface::flush`] dialog, with the room around it that [`Confirm`] has.
+/// Lay the buttons out from the right, in the order of [`from_right`].
+pub(crate) fn footer<R>(ui: &mut Ui, row: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(Margin {
+            top: ABOVE_BUTTONS,
+            ..Margin::same(PADDING)
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.x = control::GAP;
+            ui.horizontal(row).inner
+        })
+        .inner
 }
 
 /// Who had the keyboard before the first dialog opened, and gets it back after the last one.

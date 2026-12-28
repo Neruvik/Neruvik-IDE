@@ -3,6 +3,7 @@
 
 use super::rewrite::{self, Impact, Job, Kind, Mode, Plan, Verb};
 use super::{Action, App, Context, Key, RichText, Ui, pal};
+use crate::button::ActionButton;
 use crate::dialog;
 use crate::history::CommitChoice;
 use crate::ui::menu_icons::{self, MenuIcon};
@@ -1086,35 +1087,28 @@ fn rebase_footer(ui: &mut Ui, state: &mut Rebase) -> Option<bool> {
                 ui.label(RichText::new(text).color(ink));
             });
         });
-    egui::Frame::new()
-        .inner_margin(Margin::symmetric(18, 12))
-        .show(ui, |ui| {
-            ui.set_width(REBASE_WIDTH - 36.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 18.0;
-                ui.checkbox(&mut state.plan.backup, t!("git.rewrite.rebase.backup"));
-                ui.checkbox(
-                    &mut state.plan.autostash,
-                    t!("git.rewrite.rebase.autostash"),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let ready = state.plan.steps.iter().any(|step| step.verb != Verb::Drop);
-                    for start in dialog::from_right(ui.ctx(), [true, false]) {
-                        let response = if start {
-                            let button = egui::Button::new(t!("git.rewrite.rebase.start"));
-                            ui.add_enabled(ready, crate::theme::primary(button))
-                        } else {
-                            ui.button(t!("common.cancel"))
-                        };
-                        dialog::focus_ring(ui, &response);
-                        if response.clicked() {
-                            answer = Some(start);
-                        }
-                    }
-                });
-            });
+    dialog::footer(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        ui.checkbox(&mut state.plan.backup, t!("git.rewrite.rebase.backup"));
+        ui.checkbox(
+            &mut state.plan.autostash,
+            t!("git.rewrite.rebase.autostash"),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = crate::theme::control::GAP;
+            let ready = state.plan.steps.iter().any(|step| step.verb != Verb::Drop);
+            for start in dialog::from_right(ui.ctx(), [true, false]) {
+                let button = if start {
+                    ActionButton::primary(t!("git.rewrite.rebase.start")).enabled(ready)
+                } else {
+                    ActionButton::secondary(t!("common.cancel"))
+                };
+                if ui.add(button).clicked() {
+                    answer = Some(start);
+                }
+            }
         });
+    });
     answer
 }
 
