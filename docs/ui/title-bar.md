@@ -20,6 +20,7 @@ The bar is 44 high, its controls are 28 high. From the left: the project, the br
 
 - `Row` is 32 high, or 44 with a second line (`below`). It can have an icon or another `Part` before the title, a note after it, a text, link, command or key at the end, and `IconButton`s after that.
 - `about` says what a row stands for. Use it where rows can come or go while the menu is open, or a click can go to the row that takes its place.
+- Rows do not move while a menu is open: a run that ends keeps its row, with its result, until the menu closes.
 - `caption` names a group, `separator` divides groups, `filter` is a field for the rows below it.
 - A menu with a field closes on a click outside (`CloseOnClickOutside`), and the choice closes it. Others close on any click.
 - A list that can be long scrolls inside the menu, so that the actions below it stay visible.

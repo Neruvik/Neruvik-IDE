@@ -572,4 +572,86 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn the_rows_of_an_open_run_menu_stay_when_a_run_ends() -> std::io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.language_servers = false;
+        app.open_project(project.path(), &ctx);
+        let (program, args) = if cfg!(windows) {
+            ("cmd.exe", "/C ping -n 60 127.0.0.1")
+        } else {
+            ("sleep", "60")
+        };
+        let config = |name: &str| crate::RunConfig {
+            name: name.into(),
+            program: program.into(),
+            args: args.into(),
+            directory: ".".into(),
+            ..Default::default()
+        };
+        if let Some(workspace) = &mut app.workspace {
+            workspace.settings.run_configurations = vec![config("Server"), config("Suite")];
+        }
+        app.recompose_runs();
+        app.launch_config(RunTarget::Configured(0), &ctx);
+        let id = app.execution.runs.tabs()[0].id;
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui_quiet(input, |ui| app.titlebar(ui))
+        };
+        // Only the menu names the second configuration.
+        let suite = |output: &egui::FullOutput| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Suite" => Some(text.pos),
+                _ => None,
+            })
+        };
+        let press = |app: &mut App, pos| {
+            for pressed in [true, false] {
+                let button = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let _ = frame(app, vec![egui::Event::PointerMoved(pos), button]);
+            }
+            let _ = frame(app, Vec::new());
+            frame(app, Vec::new())
+        };
+        let idle = frame(&mut app, Vec::new());
+        let control = idle.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Server" => {
+                Some(text.pos + vec2(4.0, 4.0))
+            }
+            _ => None,
+        });
+        let control = control.expect("the run control");
+        let before = suite(&press(&mut app, control)).expect("the open menu");
+
+        app.execution.runs.stop_for_good(id);
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.execution.runs.going().next().is_some() {
+            assert!(std::time::Instant::now() < limit);
+            app.poll(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let shown = frame(&mut app, Vec::new());
+            assert_eq!(suite(&shown), Some(before));
+        }
+        let shown = frame(&mut app, Vec::new());
+        assert_eq!(suite(&shown), Some(before));
+        // Opened again, it has no more what ended.
+        let closed = press(&mut app, control);
+        assert_eq!(suite(&closed), None);
+        let again = suite(&press(&mut app, control)).expect("the open menu");
+        assert!(again.y < before.y, "{again:?} {before:?}");
+        Ok(())
+    }
 }
