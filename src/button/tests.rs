@@ -1,6 +1,7 @@
 use super::*;
 use crate::theme;
 use egui::accesskit::Toggled;
+use egui::pos2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
@@ -229,4 +230,59 @@ fn the_ring_stands_out_in_every_theme() {
             );
         }
     }
+}
+
+/// Both buttons in rows laid out by hand: one as high as they are, and one as low as a line.
+fn placed(ui: &mut Ui, height: f32) {
+    let row = Rect::from_min_size(pos2(20.0, 20.0), vec2(60.0, height));
+    let button = ActionButton::secondary("Unstage the whole hunk").row();
+    let _ = button.show_at(ui, Id::unique("text"), row);
+    let place = row.translate(vec2(0.0, 60.0)).with_max_x(20.0 + height);
+    let button = IconButton::new(MenuIcon::Filter, "Filter").row();
+    let _ = button.show_at(ui, Id::unique("icon"), place);
+}
+
+#[test]
+fn in_a_row_laid_out_by_hand_buttons_keep_their_place_name_and_state() {
+    let harness = harness(|ui| {
+        placed(ui, 24.0);
+        let place = Rect::from_min_size(pos2(20.0, 140.0), vec2(28.0, 28.0));
+        let next = IconButton::new(MenuIcon::ChevronDown, "Next change").enabled(false);
+        let _ = next.show_at(ui, Id::unique("next"), place);
+        let place = Rect::from_min_size(pos2(20.0, 180.0), vec2(90.0, 32.0));
+        let apply = ActionButton::primary("Apply").enabled(false);
+        let _ = apply.show_at(ui, Id::unique("apply"), place);
+    });
+    let text = harness.get_by_label("Unstage the whole hunk");
+    assert_eq!(text.rect().size(), vec2(60.0, 24.0));
+    assert!(!text.accesskit_node().is_disabled());
+    for name in ["Next change", "Apply"] {
+        let node = harness.get_by_label(name);
+        assert_eq!(node.accesskit_node().role(), Role::Button);
+        assert!(node.accesskit_node().is_disabled(), "{name}");
+    }
+}
+
+#[test]
+fn a_row_as_low_as_a_line_has_the_ring_inside() {
+    for (height, out) in [(24.0, 4.0), (20.0, 0.0)] {
+        let mut harness = harness(move |ui| placed(ui, height));
+        for name in ["Unstage the whole hunk", "Filter"] {
+            harness.key_press(egui::Key::Tab);
+            harness.run_steps(3);
+            let place = harness.get_by_label(name).rect();
+            let rings = rings(&harness);
+            assert_eq!(rings.len(), 1, "{name}");
+            assert_eq!(rings[0].0, place.expand(out), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_hint_leaves_the_name_as_it_is() {
+    let harness = harness(|ui| {
+        ui.add(IconButton::new(MenuIcon::CollapseAll, "Collapse").hint("Folds what is the same"));
+    });
+    assert!(harness.query_by_label("Collapse").is_some());
+    assert!(harness.query_by_label("Folds what is the same").is_none());
 }

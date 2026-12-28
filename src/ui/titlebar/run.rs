@@ -657,7 +657,7 @@ impl App {
             .strong()
             .below(&line)
             .name(output.clone())
-            .button(IconButton::new(MenuIcon::ShowThere, output))
+            .button(IconButton::new(MenuIcon::OpenElsewhere, output))
             .button(IconButton::stop(t!("dock.run.stop", name = title)))
             .show(ui);
         Some(match pressed? {

@@ -2,10 +2,13 @@
 
 use super::model::{Cell, Kind, Row, Shown};
 use super::{
-    Built, Caps, Colors, Entry, Event, Icon, Layout, Line, Move, ROW, State, double_chevron,
-    enter_arrow, pill, pill_width, pull_arrow,
+    Built, Caps, Colors, Entry, Event, Layout, Line, Move, ROW, State, double_chevron, enter_arrow,
+    pull_arrow,
 };
+use crate::button::{ActionButton, focus_ring};
 use crate::git::Diff;
+use crate::theme::{control, radius};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Stroke, Ui, pal};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align2, Rect, Sense, pos2, vec2};
@@ -198,10 +201,10 @@ fn apply_clicks(
 }
 
 impl Move {
-    fn icon(self) -> Icon {
+    fn icon(self) -> MenuIcon {
         match self {
-            Self::ToWork { .. } => Icon::Pull,
-            Self::Apply => Icon::Enter,
+            Self::ToWork { .. } => MenuIcon::PullLeft,
+            Self::Apply => MenuIcon::Enter,
         }
     }
 
@@ -337,6 +340,7 @@ fn gutter_arrow(
             egui::StrokeKind::Outside,
         );
     }
+    focus_ring(ui, &response, radius::CHECKBOX);
     let stroke = Stroke::new(1.5_f32, pal().on_accent);
     match (kind, paint.state_look.layout) {
         (Move::ToWork { work_left }, Layout::Split) => {
@@ -435,39 +439,25 @@ fn hunk_header(
     let mut right = rect.right() - 14.0;
     if whitespace_only {
         let label = t!("diff.show");
-        let response = ui.interact(
-            Rect::from_min_max(pos2(right - 50.0, rect.top()), pos2(right, rect.bottom())),
-            ui.make_persistent_id(("diff-show", paint.diff_serial, hunk)),
-            Sense::click(),
-        );
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_string()));
-        ui.painter().text(
-            pos2(right, rect.center().y),
-            Align2::RIGHT_CENTER,
-            label,
-            FontId::proportional(12.5),
-            pal().accent,
-        );
-        if response.clicked() {
+        let show = ActionButton::quiet(label).row();
+        let place = rect
+            .with_min_x(right - show.width(ui).ceil())
+            .with_max_x(right);
+        let id = ui.make_persistent_id(("diff-show", paint.diff_serial, hunk));
+        if show.show_at(ui, id, place).clicked() {
             result = Some(hunk);
         }
         return result;
     }
-    let mut button = |ui: &mut Ui, label: String, icon: Icon, key: &str| {
-        let width = pill_width(ui, &label);
-        let at = Rect::from_min_size(
-            pos2(right - width, rect.center().y - 10.0),
-            vec2(width, 20.0),
-        );
-        right -= width + 8.0;
-        pill(
-            ui,
-            ui.make_persistent_id(("diff-hunk", key, paint.diff_serial, hunk)),
-            at,
-            &label,
-            icon,
-        )
+    // The header is a line of the diff, so its buttons are as low as the lines are.
+    let mut button = |ui: &mut Ui, label: String, icon: MenuIcon, key: &str| {
+        let button = ActionButton::secondary(label).row().icon(icon);
+        let place = rect
+            .with_min_x(right - button.width(ui).ceil())
+            .with_max_x(right);
+        right = place.left() - control::GAP;
+        let id = ui.make_persistent_id(("diff-hunk", key, paint.diff_serial, hunk));
+        button.show_at(ui, id, place).clicked()
     };
     if let Some(kind) = paint.moves
         && button(ui, kind.hunk_label(), kind.icon(), "move")
@@ -478,13 +468,19 @@ fn hunk_header(
         && button(
             ui,
             t!("diff.revert_hunk").into_owned(),
-            Icon::Undo,
+            MenuIcon::Undo,
             "revert",
         )
     {
         events.push(Event::RevertHunk(hunk));
     }
-    if paint.caps.stage_hunk && button(ui, t!("diff.stage_hunk").into_owned(), Icon::Plus, "stage")
+    if paint.caps.stage_hunk
+        && button(
+            ui,
+            t!("diff.stage_hunk").into_owned(),
+            MenuIcon::Plus,
+            "stage",
+        )
     {
         events.push(Event::StageHunk(hunk));
     }
@@ -492,7 +488,7 @@ fn hunk_header(
         && button(
             ui,
             t!("diff.unstage_hunk").into_owned(),
-            Icon::Minus,
+            MenuIcon::Minus,
             "unstage",
         )
     {

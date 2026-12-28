@@ -2,15 +2,17 @@
 
 use super::sides::{Button, Shown, Sides, TAKE};
 use super::{Compare, Side, Version};
+use crate::button::{ActionButton, IconButton};
 use crate::carets::Caret;
 use crate::diff_view::bars::{self, menu_row, whitespace_picker};
-use crate::diff_view::{Icon, pill, pill_width};
+use crate::theme::control;
 use crate::ui::editor::{
     Edit, Place, Ready, carried, outline_match, refresh_folds, set_editor_selection, view_id,
 };
+use crate::ui::menu_icons::MenuIcon;
 use crate::undo::Snapshot;
 use crate::{App, Context, FontId, RichText, Stroke, Ui, chrome, git, pal};
-use egui::{Align2, Rect, Sense, pos2, vec2};
+use egui::{Align2, Rect, Sense, Vec2, pos2, vec2};
 use neruvik_editor::gutter::ColorRole;
 
 /// The branch or commit list opened from a side's menu.
@@ -222,7 +224,10 @@ impl App {
                         }
                     }
                 });
-            if ui.button(t!("common.cancel")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("common.cancel")))
+                .clicked()
+            {
                 close = true;
             }
         });
@@ -244,22 +249,15 @@ fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Ou
     let top = bar.center().y - 15.0;
     let mut right = bar.right() - 14.0;
     for (label, icon, key) in [
-        (t!("git.diff.open_file"), Icon::Open, "open"),
-        (t!("diff.stage_file"), Icon::Plus, "stage"),
+        (t!("git.diff.open_file"), MenuIcon::OpenElsewhere, "open"),
+        (t!("diff.stage_file"), MenuIcon::Plus, "stage"),
     ] {
         if key == "stage" && !stageable {
             continue;
         }
-        let width = pill_width(ui, &label) + 6.0;
-        let rect = Rect::from_min_size(pos2(right - width, top + 1.0), vec2(width, 28.0));
-        right -= width + 8.0;
-        if pill(
-            ui,
-            ui.make_persistent_id(("compare", key)),
-            rect,
-            &label,
-            icon,
-        ) {
+        let id = ui.make_persistent_id(("compare", key));
+        let button = bars::tool(label, icon);
+        if bars::from_right(ui, &mut right, bar.center().y, button, id).clicked() {
             if key == "open" {
                 outcome.open_file = true;
             } else {
@@ -276,21 +274,11 @@ fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Ou
     let mut x = start;
     for side in [Side::Left, Side::Right] {
         if side == Side::Right {
-            let swap = Rect::from_min_size(pos2(x, top), vec2(26.0, 30.0));
-            let response = ui.interact(swap, ui.make_persistent_id("compare-swap"), Sense::click());
-            let tone = if response.hovered() {
-                pal().ink
-            } else {
-                pal().muted
-            };
-            ui.painter().text(
-                swap.center(),
-                Align2::CENTER_CENTER,
-                "\u{21c4}",
-                FontId::proportional(15.0),
-                tone,
-            );
-            if response.clicked() {
+            let center = pos2(x + 13.0, bar.center().y);
+            let place = Rect::from_center_size(center, Vec2::splat(control::TOOLBAR));
+            let swap = IconButton::new(MenuIcon::SwapHorizontal, t!("git.compare.swap"));
+            let id = ui.make_persistent_id("compare-swap");
+            if swap.show_at(ui, id, place).clicked() {
                 outcome.swap = true;
             }
             x += 32.0;
@@ -417,58 +405,11 @@ fn counter(ui: &mut Ui, compare: &Compare, right: &mut f32, top: f32, outcome: &
     if total == 0 {
         return;
     }
-    for (direction, up) in [(1_isize, false), (-1, true)] {
-        let rect = Rect::from_min_size(pos2(*right - 30.0, top), vec2(30.0, 30.0));
-        *right -= 36.0;
-        let enabled = if up { current > 0 } else { current + 1 < total };
-        let response = ui.interact(
-            rect,
-            ui.make_persistent_id(("compare-step", up)),
-            Sense::click(),
-        );
-        let fill = if response.hovered() && enabled {
-            pal().hover
-        } else {
-            pal().card
-        };
-        ui.painter().rect(
-            rect,
-            8,
-            fill,
-            Stroke::new(1.0_f32, pal().line),
-            egui::StrokeKind::Inside,
-        );
-        let color = if enabled {
-            pal().ink
-        } else {
-            pal().muted.gamma_multiply(0.5)
-        };
-        let c = rect.center();
-        let points = if up {
-            vec![c + vec2(-4.0, 2.0), c + vec2(0.0, -2.0), c + vec2(4.0, 2.0)]
-        } else {
-            vec![
-                c + vec2(-4.0, -2.0),
-                c + vec2(0.0, 2.0),
-                c + vec2(4.0, -2.0),
-            ]
-        };
-        ui.painter()
-            .add(egui::Shape::line(points, Stroke::new(1.5_f32, color)));
-        if response.clicked() && enabled {
-            outcome.step = Some(direction);
-        }
-    }
     let label = format!("{} {} / {total}", t!("diff.change"), current + 1);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label, FontId::proportional(12.5), pal().muted);
-    *right -= galley.size().x + 2.0;
-    ui.painter().galley(
-        pos2(*right, top + 15.0 - galley.size().y / 2.0),
-        galley,
-        pal().muted,
-    );
+    let enabled = [current > 0, current + 1 < total];
+    if let Some(step) = bars::counter(ui, right, top, &label, "change", enabled, true) {
+        outcome.step = Some(step);
+    }
 }
 
 fn labels(ui: &mut Ui, compare: &Compare, dirty: bool) {

@@ -192,7 +192,7 @@ impl App {
             }
         }
         let panel = t!("titlebar.branch.panel");
-        let row = Row::new(&panel).icon(MenuIcon::ShowThere);
+        let row = Row::new(&panel).icon(MenuIcon::OpenElsewhere);
         if row.show(ui).1.is_some() {
             action = Some(Action::ShowGit);
         }

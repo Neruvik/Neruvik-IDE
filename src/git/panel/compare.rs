@@ -1,12 +1,15 @@
 //! The Compare tab: the two sides to compare, the files that differ and the diff of each.
 
 use super::{
-    Action, App, Change, Click, Context, FontId, Glyph, Look, Path, RichText, Side, Status, Stroke,
-    Ui, ago, caption, file_list, mpsc, paint_folder, paint_glyph, pal, stash,
+    Action, App, Change, Click, Context, FontId, Look, Path, RichText, Side, Status, Stroke, Ui,
+    ago, caption, file_list, mpsc, paint_folder, pal, stash,
 };
+use crate::button::{ActionButton, IconButton};
 use crate::diff_view::bars::menu_row;
 use crate::git::Diff;
 use crate::history;
+use crate::theme::control;
+use crate::ui::menu_icons::MenuIcon;
 use stash::Rev;
 
 /// Height of the card that shows one side of the comparison.
@@ -252,10 +255,10 @@ impl App {
         ui.add_space(4.0);
         let mut export = None;
         ui.horizontal(|ui| {
-            ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
-            let wide = (ui.available_width() - 34.0 - ui.spacing().item_spacing.x - 1.0).max(80.0);
-            let button = ui.add_sized([wide, 30.0], egui::Button::new(t!("git.compare.export")));
-            egui::Popup::menu(&button).show(|ui| {
+            let beside = control::HEIGHT + ui.spacing().item_spacing.x + 1.0;
+            let wide = (ui.available_width() - beside).max(80.0);
+            let button = ActionButton::secondary(t!("git.compare.export")).min_width(wide);
+            button.menu(ui, |ui| {
                 if ui.button(t!("git.compare.copy_patch")).clicked() {
                     export = Some(false);
                     ui.close();
@@ -265,7 +268,8 @@ impl App {
                     ui.close();
                 }
             });
-            if copy_button(ui).clicked() {
+            let copy = IconButton::new(MenuIcon::Copy, t!("git.compare.copy_patch")).normal();
+            if ui.add(copy).clicked() {
                 export = Some(false);
             }
         });
@@ -543,27 +547,6 @@ fn card(ui: &mut Ui, id: &str, rev: &Rev, title: &str, subtitle: &str) -> egui::
     response
 }
 
-/// The square button that copies the patch.
-fn copy_button(ui: &mut Ui) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(34.0, 30.0), egui::Sense::click());
-    let label = t!("git.compare.copy_patch");
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
-    let line = if response.hovered() {
-        pal().accent_line
-    } else {
-        pal().line
-    };
-    ui.painter().rect(
-        rect,
-        8.0,
-        pal().side,
-        Stroke::new(1.0_f32, line),
-        egui::StrokeKind::Inside,
-    );
-    paint_glyph(ui, Glyph::Copy, rect.center(), pal().muted);
-    response.on_hover_text(label)
-}
-
 /// A commit: a ring with a short line through it.
 fn paint_commit(ui: &Ui, center: egui::Pos2) {
     let stroke = Stroke::new(1.3_f32, pal().accent);
@@ -579,18 +562,12 @@ fn paint_commit(ui: &Ui, center: egui::Pos2) {
     }
 }
 
-/// The round button between the two cards, with a rule on each side.
+/// The button between the two cards, with a rule on each side.
 fn swap_button(ui: &mut Ui) -> egui::Response {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
-    let button = egui::Rect::from_center_size(rect.center(), egui::vec2(26.0, 26.0));
-    let response = ui.interact(
-        button,
-        ui.scope_id().with("git-compare-swap"),
-        egui::Sense::click(),
-    );
-    let label = t!("git.compare.swap");
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
+    let size = egui::Vec2::splat(control::TOOLBAR);
+    let button = egui::Rect::from_center_size(rect.center(), size);
     let rule = Stroke::new(1.0_f32, pal().line);
     for (from, to) in [
         (rect.left() + 4.0, button.left() - 12.0),
@@ -604,33 +581,8 @@ fn swap_button(ui: &mut Ui) -> egui::Response {
             rule,
         );
     }
-    let hovered = response.hovered();
-    ui.painter().circle(
-        button.center(),
-        13.0,
-        if hovered { pal().hover } else { pal().side },
-        Stroke::new(
-            1.0_f32,
-            if hovered {
-                pal().accent_line
-            } else {
-                pal().line
-            },
-        ),
-    );
-    let ink = Stroke::new(1.3_f32, if hovered { pal().accent } else { pal().muted });
-    for (x, up) in [(-3.0_f32, true), (3.0, false)] {
-        let at = button.center() + egui::vec2(x, 0.0);
-        let sign = if up { -1.0 } else { 1.0 };
-        let tip = at + egui::vec2(0.0, sign * 5.0);
-        let tail = at - egui::vec2(0.0, sign * 5.0);
-        ui.painter().line_segment([tail, tip], ink);
-        ui.painter()
-            .line_segment([tip, tip + egui::vec2(-2.5, -sign * 2.5)], ink);
-        ui.painter()
-            .line_segment([tip, tip + egui::vec2(2.5, -sign * 2.5)], ink);
-    }
-    response.on_hover_text(label)
+    let id = ui.scope_id().with("git-compare-swap");
+    IconButton::new(MenuIcon::SwapVertical, t!("git.compare.swap")).show_at(ui, id, button)
 }
 
 /// The menu of a picker: the working directory, HEAD, branches and tags, and recent commits,

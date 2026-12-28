@@ -470,17 +470,16 @@ fn hunk_card(ui: &mut Ui, index: usize, hunk: &Hunk) -> Option<Click> {
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| match hunk.state {
                         State::Open => {
+                            let revert = ActionButton::secondary(t!("hunks.revert"));
                             if ui
-                                .button(RichText::new(t!("hunks.revert")).color(pal().error))
+                                .add(revert.row())
                                 .on_hover_text(t!("hunks.revert.tooltip"))
                                 .clicked()
                             {
                                 click = Some(Click::Revert(index));
                             }
-                            if ui
-                                .button(RichText::new(t!("hunks.keep")).color(pal().green))
-                                .clicked()
-                            {
+                            let keep = ActionButton::secondary(t!("hunks.keep")).row();
+                            if ui.add(keep).clicked() {
                                 click = Some(Click::Keep(index));
                             }
                         }

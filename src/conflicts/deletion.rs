@@ -4,11 +4,13 @@
 
 use super::editor::{bar_start, chip, footer_buttons};
 use super::{Click, Info, Labels, fit, shorten};
-use crate::diff_view::Icon;
+use crate::button::ActionButton;
 use crate::diff_view::bars::counter;
 use crate::git::ago;
 use crate::git::operation::{self, Conflict, Conflicted, Versions};
 use crate::proposal;
+use crate::theme::control;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Path, Stroke, Ui, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
 
@@ -516,62 +518,15 @@ fn modified_body(ui: &Ui, body: Rect, card: &Card) {
 
 /// The button at the foot of a card: delete or keep.
 fn button(ui: &mut Ui, card: Rect, keep: bool) -> bool {
-    let rect = Rect::from_min_size(
-        pos2(card.left() + 14.0, card.bottom() - 50.0),
-        vec2(card.width() - 28.0, 38.0),
-    );
-    let label = if keep {
-        t!("conflicts.deletion.keep")
+    let center = pos2(card.center().x, card.bottom() - 31.0);
+    let rect = Rect::from_center_size(center, vec2(card.width() - 28.0, control::HEIGHT));
+    let button = if keep {
+        ActionButton::primary(t!("conflicts.deletion.keep")).icon(MenuIcon::Check)
     } else {
-        t!("conflicts.deletion.delete")
+        ActionButton::danger_outlined(t!("conflicts.deletion.delete")).icon(MenuIcon::Trash)
     };
-    let response = ui.interact(
-        rect,
-        ui.make_persistent_id(("conflict-choice", keep)),
-        Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_string()));
-    if keep {
-        let fill = if response.hovered() {
-            pal().accent.gamma_multiply(0.9)
-        } else {
-            pal().accent
-        };
-        ui.painter().rect_filled(rect, 8, fill);
-    } else {
-        let fill = if response.hovered() {
-            pal().error.gamma_multiply(0.15)
-        } else {
-            Color32::TRANSPARENT
-        };
-        ui.painter().rect(
-            rect,
-            8,
-            fill,
-            Stroke::new(1.0_f32, pal().error),
-            egui::StrokeKind::Inside,
-        );
-    }
-    let ink = if keep { pal().on_accent } else { pal().error };
-    let width = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), FontId::proportional(13.0), ink)
-        .size()
-        .x;
-    let x = rect.center().x - f32::midpoint(width, 22.0);
-    if keep {
-        file_icon(ui, pos2(x + 6.0, rect.center().y), ink, true);
-    } else {
-        Icon::Trash.paint(ui, pos2(x + 6.0, rect.center().y), ink);
-    }
-    ui.painter().text(
-        pos2(x + 22.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        &label,
-        FontId::proportional(13.0),
-        ink,
-    );
-    response.clicked()
+    let id = ui.make_persistent_id(("conflict-choice", keep));
+    button.show_at(ui, id, rect).clicked()
 }
 
 fn links(
