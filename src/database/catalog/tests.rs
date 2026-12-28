@@ -98,7 +98,7 @@ fn server_catalog(kind: Kind, variable: &str) {
     let mut reader = open(plugin::SessionUse::Catalog).expect("test catalog session");
     let table = TableName {
         schema: (kind == Kind::Postgres).then(|| "public".into()),
-        name: "neruvik'148 żółć".into(),
+        name: "neruvik'148 東京".into(),
     };
     let table_sql = table.quoted(kind);
     let column = "Who’s there?";

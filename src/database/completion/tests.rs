@@ -65,7 +65,7 @@ fn tables_and_aliased_columns_use_the_catalog_and_replace_only_the_identifier() 
     let kind = Some(Kind::Postgres);
     let mut schema = Schema::default();
     let request = at(
-        "SELECT c.żó|ź FROM travel.\"Cities\" AS c JOIN travel.places p ON true",
+        "SELECT c.東京|駅 FROM travel.\"Cities\" AS c JOIN travel.places p ON true",
         kind,
     )
     .unwrap();
@@ -74,13 +74,13 @@ fn tables_and_aliased_columns_use_the_catalog_and_replace_only_the_identifier() 
     assert_eq!(request.fetch(&schema), Some(Fetch::Columns(cities.clone())));
     schema
         .columns
-        .insert(cities, vec!["żółć".into(), "Name".into()]);
-    schema.columns.insert(places, vec!["żółwie".into()]);
+        .insert(cities, vec!["東京都".into(), "Name".into()]);
+    schema.columns.insert(places, vec!["東京湾".into()]);
     assert_eq!(request.fetch(&schema), None);
     let items = request.items(&schema);
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].replace, 9..12);
-    assert_eq!(items[0].insert, "\"żółć\"");
+    assert_eq!(items[0].insert, "\"東京都\"");
     assert_eq!(
         inserts("SELECT * FROM Ci|", kind, &schema),
         ["\"travel\".\"Cities\""]
