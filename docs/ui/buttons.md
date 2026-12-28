@@ -25,7 +25,11 @@ Code: `src/button.rs`. Icons: `src/ui/menu_icons.rs`. Design: boards "Buttons" o
 - `close` for everything that closes, removes or clears, never the text `×`. `run` and `stop` for programs.
 - `selected` makes it a switch between two states.
 - `tint` only for a color with a meaning.
-- `show_at` draws it in a row that is laid out by hand.
+- `hint` when the tooltip has to say more than the name.
+
+## In a bar laid out by hand
+
+`show_at` of both draws the button in a given place. Take its size from `width` and the table below. Where a line of a diff is lower than the button, give it that line: the ring then goes inside.
 
 ## Heights
 
@@ -51,4 +55,5 @@ if ui.add(IconButton::close(t!("common.close")).row()).clicked() {
 
 - Entries of menus stay plain `ui.button`: a menu has a look of its own.
 - The title bar keeps its own buttons in `src/chrome.rs` until it has a design.
-- The design has no text button that stays selected and no primary button with only an icon. Ask for a design before you add one.
+- The design has no text button that stays selected and no primary button with only an icon. It has no button joined with an arrow for more choices either; the one that commits, in `src/git/panel.rs`, is the only one. Ask for a design before you add one.
+- Marks in the gutter of a diff or of conflicts belong to the editor and keep its measures.

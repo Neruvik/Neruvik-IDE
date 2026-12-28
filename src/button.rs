@@ -5,9 +5,10 @@
 //! control of its own; the measures are in [`crate::theme`].
 
 use egui::{
-    Color32, FontId, Id, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, TextWrapMode, Ui,
-    Vec2, Widget, WidgetInfo, WidgetText, vec2,
+    Color32, FontId, Galley, Id, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind,
+    TextWrapMode, Ui, Vec2, Widget, WidgetInfo, WidgetText, vec2,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::pal;
@@ -68,6 +69,16 @@ impl Size {
         match self {
             Self::Normal => radius::CONTROL,
             Self::Toolbar | Self::Row => radius::SMALL,
+        }
+    }
+
+    /// The ring of the focus: around the button, or inside it in a row that is lower than the
+    /// button and would cut it off.
+    fn ring(self, ui: &Ui, response: &Response) {
+        if response.rect.height() < self.height() {
+            focus_ring_inside(ui, response, self.radius());
+        } else {
+            focus_ring(ui, response, self.radius());
         }
     }
 }
@@ -286,8 +297,33 @@ impl ActionButton {
         }
     }
 
+    /// Draws it in `rect` of a bar that is laid out by hand; [`ActionButton::width`] says how wide
+    /// that has to be. In a narrower one the text ends with "…".
+    pub(crate) fn show_at(self, ui: &mut Ui, id: Id, rect: Rect) -> Response {
+        if !self.enabled && ui.is_enabled() {
+            let place = |ui: &mut Ui| self.enabled(true).show_at(ui, id, rect);
+            return ui.add_enabled(false, place);
+        }
+        let room = (rect.width() - self.around()).max(0.0);
+        let galley = self.galley(ui, TextWrapMode::Truncate, room);
+        let response = ui.interact(rect, id, self.sense());
+        self.dress(ui, response, galley)
+    }
+
+    fn galley(&self, ui: &Ui, wrap: TextWrapMode, room: f32) -> Arc<Galley> {
+        let font = FontId::proportional(self.size.text());
+        WidgetText::from(self.label.as_str()).into_galley(ui, Some(wrap), room, font)
+    }
+
+    fn sense(&self) -> Sense {
+        if self.busy {
+            Sense::focusable_noninteractive()
+        } else {
+            Sense::click()
+        }
+    }
+
     fn draw(&self, ui: &mut Ui) -> Response {
-        let (lead, closer) = self.lead();
         let around = self.around();
         let wrap = match ui.wrap_mode() {
             TextWrapMode::Extend => TextWrapMode::Extend,
@@ -300,15 +336,17 @@ impl ActionButton {
             ui.available_width()
         };
         let room = (width - around).max(0.0);
-        let font = FontId::proportional(self.size.text());
-        let galley = WidgetText::from(self.label.as_str()).into_galley(ui, Some(wrap), room, font);
+        let galley = self.galley(ui, wrap, room);
         let width = (galley.size().x + around).max(self.min_width);
-        let sense = if self.busy {
-            Sense::focusable_noninteractive()
-        } else {
-            Sense::click()
-        };
-        let (rect, response) = ui.allocate_at_least(vec2(width, self.size.height()), sense);
+        let size = vec2(width, self.size.height());
+        let (_, response) = ui.allocate_at_least(size, self.sense());
+        self.dress(ui, response, galley)
+    }
+
+    /// Everything but the place: the role, the look, and the whole text of a cut one.
+    fn dress(&self, ui: &Ui, response: Response, galley: Arc<Galley>) -> Response {
+        let (lead, closer) = self.lead();
+        let rect = response.rect;
         let enabled = ui.is_enabled() && !self.busy;
         let name = self.name.as_ref().unwrap_or(&self.label);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
@@ -335,7 +373,7 @@ impl ActionButton {
             let at = content.right_center() - vec2(galley.size().x, galley.size().y / 2.0);
             let elided = galley.elided;
             ui.painter().galley(at, galley, look.ink);
-            focus_ring(ui, &response, self.size.radius());
+            self.size.ring(ui, &response);
             if elided {
                 return response.on_hover_text(&self.label);
             }
@@ -365,6 +403,7 @@ pub(crate) struct IconButton {
     tint: Option<Color32>,
     selected: Option<bool>,
     enabled: bool,
+    hint: Option<String>,
 }
 
 impl IconButton {
@@ -377,6 +416,7 @@ impl IconButton {
             tint: None,
             selected: None,
             enabled: true,
+            hint: None,
         }
     }
 
@@ -413,6 +453,12 @@ impl IconButton {
         self
     }
 
+    /// A longer tooltip than the name, which a screen reader still says.
+    pub(crate) fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
     /// Makes it a switch between two states, which a screen reader says too.
     pub(crate) fn selected(mut self, selected: bool) -> Self {
         self.selected = Some(selected);
@@ -425,7 +471,11 @@ impl IconButton {
     }
 
     /// Draws it in `rect` of a row that is laid out by hand.
-    pub(crate) fn show_at(self, ui: &Ui, id: Id, rect: Rect) -> Response {
+    pub(crate) fn show_at(self, ui: &mut Ui, id: Id, rect: Rect) -> Response {
+        if !self.enabled && ui.is_enabled() {
+            let place = |ui: &mut Ui| self.enabled(true).show_at(ui, id, rect);
+            return ui.add_enabled(false, place);
+        }
         let response = ui.interact(rect, id, Sense::click());
         self.dress(ui, response)
     }
@@ -449,11 +499,10 @@ impl IconButton {
             look.paint(ui, response.rect, self.size.radius());
             let square = Rect::from_center_size(response.rect.center(), Vec2::splat(control::ICON));
             menu_icons::paint(ui, square, self.icon, self.tint.unwrap_or(look.ink));
-            focus_ring(ui, &response, self.size.radius());
+            self.size.ring(ui, &response);
         }
-        response
-            .on_hover_text(&self.name)
-            .on_disabled_hover_text(&self.name)
+        let hint = self.hint.as_ref().unwrap_or(&self.name);
+        response.on_hover_text(hint).on_disabled_hover_text(hint)
     }
 }
 
@@ -478,6 +527,15 @@ pub(crate) fn focus_ring(ui: &Ui, response: &Response, radius: u8) {
             Stroke::new(control::RING, pal().accent),
             StrokeKind::Inside,
         );
+    }
+}
+
+/// The same ring on the edge of a control that has no room around it, such as one in a row.
+fn focus_ring_inside(ui: &Ui, response: &Response, radius: u8) {
+    if response.has_focus() {
+        let stroke = Stroke::new(control::RING, pal().accent);
+        ui.painter()
+            .rect_stroke(response.rect, radius, stroke, StrokeKind::Inside);
     }
 }
 

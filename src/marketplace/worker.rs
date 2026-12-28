@@ -77,12 +77,8 @@ fn run(directory: &Path, inbox: &Receiver<Task>, emit: &impl Fn(Event)) -> Resul
                     Task::ChangeToken(..) => manual = true,
                     _ => {}
                 }
-                match apply(&store, directory, &client, task) {
-                    Ok(Some(event)) => emit(event),
-                    Ok(None) => {}
-                    Err(error) => emit(Event::Error(error)),
-                }
-                publish(&store, emit);
+                let result = apply(&store, directory, &client, task);
+                report(&store, result, emit);
             }
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
@@ -132,6 +128,17 @@ fn refresh_background(
 fn publish(store: &Store, emit: &impl Fn(Event)) {
     match store.snapshot() {
         Ok(snapshot) => emit(Event::Snapshot(snapshot)),
+        Err(error) => emit(Event::Error(error)),
+    }
+}
+
+/// Tells what became of a task. The new list goes first: the page goes to a plugin that was just
+/// installed, and would choose another one while the list does not have it.
+pub(super) fn report(store: &Store, result: Result<Option<Event>, String>, emit: &impl Fn(Event)) {
+    publish(store, emit);
+    match result {
+        Ok(Some(event)) => emit(event),
+        Ok(None) => {}
         Err(error) => emit(Event::Error(error)),
     }
 }

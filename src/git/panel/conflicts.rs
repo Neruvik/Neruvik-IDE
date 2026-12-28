@@ -5,8 +5,10 @@ use super::{
     Action, App, Change, Color32, Context, FontId, Place, Status, Stroke, Ui, clipped, mark_color,
     name, paint_chevron, paint_text, pal,
 };
+use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
 use crate::git::operation::{Conflict, Conflicted, Kind, Operation, Step};
+use crate::theme::control;
 use egui::{Align2, Rect, Sense, pos2, vec2};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -93,8 +95,16 @@ impl App {
         let progress_height = progress
             .as_ref()
             .map_or(0.0, |galley| galley.size().y + 2.0);
+        let buttons = operation_buttons(
+            ui,
+            width - 28.0,
+            operation.kind,
+            status.conflicts.is_empty() && !busy,
+            !busy,
+        );
+        let foot = buttons.last().map_or(0.0, |(place, ..)| place.bottom());
         let height =
-            14.0 + heading.size().y + 4.0 + progress_height + body.size().y + 10.0 + 28.0 + 14.0;
+            14.0 + heading.size().y + 4.0 + progress_height + body.size().y + 10.0 + foot + 14.0;
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         ui.painter()
             .rect_filled(rect, 0.0, pal().amber.gamma_multiply(0.14));
@@ -118,13 +128,15 @@ impl App {
         ui.painter()
             .galley(pos2(rect.left() + 14.0, y), body, pal().muted);
         y += body_height + 10.0;
-        let step = operation_buttons(
-            ui,
-            pos2(rect.left() + 14.0, y),
-            operation.kind,
-            status.conflicts.is_empty() && !busy,
-            !busy,
-        )?;
+        let corner = vec2(rect.left() + 14.0, y);
+        let mut pressed = None;
+        for (place, button, step) in buttons {
+            let id = ui.make_persistent_id(("git-operation", step));
+            if button.show_at(ui, id, place.translate(corner)).clicked() {
+                pressed = Some(step);
+            }
+        }
+        let step = pressed?;
         if step == Step::Abort {
             self.git.confirm_abort = true;
             None
@@ -388,88 +400,38 @@ fn banner_texts(status: &Status, operation: &Operation) -> (String, String) {
     (title, text.into_owned())
 }
 
-/// Continue, Skip and Abort from `at`. Gives the one pressed.
+/// Continue, Skip and Abort with their places from the top left, in as many rows as it takes to
+/// show their texts whole in `room`.
 fn operation_buttons(
-    ui: &mut Ui,
-    at: egui::Pos2,
+    ui: &Ui,
+    room: f32,
     kind: Kind,
     can_continue: bool,
     enabled: bool,
-) -> Option<Step> {
-    let mut pressed = None;
-    let mut x = at.x;
-    let room = ui.max_rect().right() - 14.0 - at.x;
-    let buttons = [
-        (
-            t!("git.operation.continue"),
-            Some(Step::Continue),
-            can_continue,
-            true,
-        ),
-        (
-            t!("git.operation.skip"),
-            kind.can_skip().then_some(Step::Skip),
-            enabled,
-            false,
-        ),
-        (t!("git.operation.abort"), Some(Step::Abort), enabled, false),
-    ];
-    let shown: Vec<_> = buttons
-        .into_iter()
-        .filter_map(|(label, step, enabled, primary)| Some((label, step?, enabled, primary)))
-        .collect();
-    let widths: Vec<f32> = shown
-        .iter()
-        .map(|(label, ..)| {
-            ui.painter()
-                .layout_no_wrap(label.to_string(), FontId::proportional(12.5), pal().ink)
-                .size()
-                .x
-        })
-        .collect();
-    // Narrow panels squeeze the padding so that all the buttons stay inside.
-    let gaps = 6.0 * (shown.len() as f32 - 1.0);
-    let padding =
-        ((room - gaps - widths.iter().sum::<f32>()) / shown.len() as f32).clamp(10.0, 24.0);
-    for ((label, step, enabled, primary), text_width) in shown.into_iter().zip(widths) {
-        let button = Rect::from_min_size(pos2(x, at.y), vec2(text_width + padding, 28.0));
-        x = button.right() + 6.0;
-        let response = ui.interact(
-            button,
-            ui.make_persistent_id(("git-operation", label.to_string())),
-            Sense::click(),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_string())
-        });
-        let (fill, ink, border) = if primary && enabled {
-            (pal().accent, pal().on_accent, pal().accent)
-        } else if primary {
-            (pal().active, pal().muted, pal().active)
-        } else if response.hovered() && enabled {
-            (pal().hover, pal().ink, pal().line)
-        } else {
-            (pal().card, pal().ink, pal().line)
-        };
-        ui.painter().rect(
-            button,
-            6,
-            fill,
-            Stroke::new(1.0_f32, border),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().text(
-            button.center(),
-            Align2::CENTER_CENTER,
-            &label,
-            FontId::proportional(12.5),
-            ink,
-        );
-        if response.clicked() && enabled {
-            pressed = Some(step);
-        }
+) -> Vec<(Rect, ActionButton, Step)> {
+    const GAP: f32 = 6.0;
+    let mut buttons = vec![(
+        ActionButton::primary(t!("git.operation.continue")).enabled(can_continue),
+        Step::Continue,
+    )];
+    if kind.can_skip() {
+        let skip = ActionButton::secondary(t!("git.operation.skip")).enabled(enabled);
+        buttons.push((skip, Step::Skip));
     }
-    pressed
+    let abort = ActionButton::secondary(t!("git.operation.abort")).enabled(enabled);
+    buttons.push((abort, Step::Abort));
+    let mut at = pos2(0.0, 0.0);
+    let places = buttons.into_iter().map(|(button, step)| {
+        let button = button.toolbar();
+        let width = button.width(ui).ceil().min(room);
+        if at.x + width > room {
+            at = pos2(0.0, at.y + control::TOOLBAR + GAP);
+        }
+        let place = Rect::from_min_size(at, vec2(width, control::TOOLBAR));
+        at.x = place.right() + GAP;
+        (place, button, step)
+    });
+    places.collect()
 }
 
 /// A section's title with its count. Gives whether it was clicked, to fold it.
@@ -582,4 +544,27 @@ fn file_row(
         );
     }
     response.on_hover_text(path.display().to_string()).clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RunUiQuiet as _;
+
+    #[test]
+    fn buttons_of_a_stopped_operation_stay_whole_and_inside_a_narrow_panel() {
+        for room in [100.0_f32, 146.0, 400.0] {
+            let _ = Context::default().run_ui_quiet(egui::RawInput::default(), |ui| {
+                let buttons = operation_buttons(ui, room, Kind::Rebase, true, true);
+                assert_eq!(buttons.len(), 3);
+                for (place, button, step) in &buttons {
+                    assert!(place.width() >= button.width(ui), "{step:?}");
+                    assert!(place.right() <= room, "{step:?}");
+                }
+                for pair in buttons.windows(2) {
+                    assert!(!pair[0].0.intersects(pair[1].0));
+                }
+            });
+        }
+    }
 }

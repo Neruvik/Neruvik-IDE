@@ -6,7 +6,9 @@ use super::panel::{clipped, paint_chevron, paint_text};
 use super::stash::Rev;
 use super::{Action, App, Change, Color32, Context, FontId, Receiver, RichText, Stroke, Ui};
 use super::{chrome, history, mpsc, pal};
+use crate::button::{ActionButton, IconButton};
 use crate::dialog::{self, Confirm, Form};
+use crate::theme::control;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Rect, Sense, pos2, vec2};
 use std::collections::HashSet;
@@ -306,34 +308,17 @@ impl App {
             ui.horizontal_centered(|ui| {
                 ui.add_space(10.0);
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let field = ui.available_width() - 35.0 - 10.0 - 6.0;
+                let field = ui.available_width() - control::TOOLBAR - 10.0 - 6.0;
                 chrome::search_field(
                     ui,
                     atlas.as_ref(),
                     egui::TextEdit::singleline(&mut self.git.branch_tab.filter)
                         .hint_text(t!("git.branches.filter"))
                         .font(FontId::proportional(12.5)),
-                    vec2(field, 26.0),
+                    vec2(field, control::TOOLBAR),
                 );
-                let (rect, response) = ui.allocate_exact_size(vec2(35.0, 26.0), Sense::click());
-                square_button(ui, rect, &response);
-                menu_icons::paint(
-                    ui,
-                    Rect::from_center_size(rect.center(), vec2(15.0, 15.0)),
-                    MenuIcon::GitBranchPlus,
-                    pal().ink,
-                );
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::Role::Button,
-                        true,
-                        t!("git.branches.new_tooltip"),
-                    )
-                });
-                if response
-                    .on_hover_text(t!("git.branches.new_tooltip"))
-                    .clicked()
-                {
+                let new = IconButton::new(MenuIcon::GitBranchPlus, t!("git.branches.new_tooltip"));
+                if ui.add(new).clicked() {
                     clicks.push(Click::NewBranch);
                 }
             });
@@ -536,15 +521,16 @@ impl App {
         // Labels give way to bare icons, last button first, until the row fits.
         let widths: Vec<f32> = buttons
             .iter()
-            .map(|button| button_width(ui, &button.1))
+            .map(|(icon, label, _, _, lit, _)| tool(label, *icon, *lit).width(ui))
             .collect();
-        let room = ui.available_width() - 12.0 - 12.0 - 35.0 - 6.0 * buttons.len() as f32;
+        let room =
+            ui.available_width() - 12.0 - 12.0 - control::TOOLBAR - 6.0 * buttons.len() as f32;
         let mut compact = 0;
         let mut needed: f32 = widths.iter().sum();
         while needed > room && compact < buttons.len() {
             compact += 1;
             let index = buttons.len() - compact;
-            needed += ICON_BUTTON - widths[index];
+            needed += control::TOOLBAR - widths[index];
         }
         let shown_from = buttons.len() - compact;
         ui.allocate_ui(vec2(ui.available_width(), 36.0), |ui| {
@@ -554,20 +540,19 @@ impl App {
                 for (index, (icon, label, request, enabled, lit, tooltip)) in
                     buttons.iter().enumerate()
                 {
-                    let response =
-                        tool_button(ui, *icon, label, *enabled, *lit, index >= shown_from)
-                            .on_hover_text(tooltip);
+                    let response = if index >= shown_from {
+                        let button = IconButton::new(*icon, label).hint(tooltip);
+                        ui.add(button.enabled(*enabled))
+                    } else {
+                        ui.add(tool(label, *icon, *lit).enabled(*enabled))
+                            .on_hover_text(tooltip)
+                            .on_disabled_hover_text(tooltip)
+                    };
                     if response.clicked() {
                         clicks.push(Click::Ask(*request, selected.kind, selected.name.clone()));
                     }
                 }
-                let (rect, response) = ui.allocate_exact_size(vec2(35.0, 26.0), Sense::click());
-                square_button(ui, rect, &response);
-                paint_ellipsis(ui, rect.center(), pal().ink);
-                let response = response.on_hover_text(t!("git.branches.more"));
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, t!("git.branches.more"))
-                });
+                let response = ui.add(IconButton::new(MenuIcon::Dots, t!("git.branches.more")));
                 egui::Popup::menu(&response).show(|ui| {
                     branch_menu(ui, selected, busy, clicks);
                 });
@@ -733,116 +718,14 @@ impl App {
 
 // --- Drawing the pieces ------------------------------------------------------------------------
 
-fn square_button(ui: &Ui, rect: Rect, response: &egui::Response) {
-    let fill = if response.hovered() {
-        pal().hover
+/// A button of the action row; the `lit` one is the main step.
+fn tool(label: &str, icon: MenuIcon, lit: bool) -> ActionButton {
+    let button = if lit {
+        ActionButton::primary(label)
     } else {
-        pal().card
+        ActionButton::secondary(label)
     };
-    ui.painter().rect(
-        rect,
-        6.0,
-        fill,
-        Stroke::new(1.0_f32, pal().line),
-        egui::StrokeKind::Inside,
-    );
-}
-
-fn paint_ellipsis(ui: &Ui, center: egui::Pos2, color: Color32) {
-    for dx in [-4.5_f32, 0.0, 4.5] {
-        ui.painter()
-            .circle_filled(center + vec2(dx, 0.0), 1.2, color);
-    }
-}
-
-/// A button of the action row: an icon and a label. The `lit` one fills with the accent under
-/// the pointer, as in the mockup.
-/// The width of a button with its label.
-fn button_width(ui: &Ui, label: &str) -> f32 {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), pal().ink);
-    galley.size().x + 8.0 + 16.0 + 6.0 + 10.0
-}
-
-/// The width of a button that shows only its icon.
-const ICON_BUTTON: f32 = 35.0;
-
-/// A button of the action row: an icon and a label, or the icon alone when the row is narrow.
-/// The `lit` one is the main step and is filled with the accent, as in the mockup.
-fn tool_button(
-    ui: &mut Ui,
-    icon: MenuIcon,
-    label: &str,
-    enabled: bool,
-    lit: bool,
-    compact: bool,
-) -> egui::Response {
-    let width = if compact {
-        ICON_BUTTON
-    } else {
-        button_width(ui, label)
-    };
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(width, 26.0),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    let hot = enabled && response.hovered();
-    let (fill, stroke, ink) = if lit && enabled {
-        let fill = if hot {
-            pal().accent.lerp_to_gamma(pal().ink, 0.2)
-        } else {
-            pal().accent
-        };
-        (fill, pal().accent, pal().on_accent)
-    } else if hot {
-        (pal().hover, pal().line, pal().ink)
-    } else {
-        (pal().card, pal().line, pal().ink)
-    };
-    let ink = if enabled {
-        ink
-    } else {
-        pal().muted.gamma_multiply(0.55)
-    };
-    let galley = (!compact).then(|| {
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), ink)
-    });
-    ui.painter().rect(
-        rect,
-        6.0,
-        fill,
-        Stroke::new(1.0_f32, stroke),
-        egui::StrokeKind::Inside,
-    );
-    let icon_x = if compact {
-        rect.center().x
-    } else {
-        rect.left() + 16.0
-    };
-    menu_icons::paint(
-        ui,
-        Rect::from_center_size(pos2(icon_x, rect.center().y), vec2(14.0, 14.0)),
-        icon,
-        ink,
-    );
-    if let Some(galley) = galley {
-        ui.painter().galley(
-            pos2(
-                rect.left() + 8.0 + 16.0 + 6.0,
-                rect.center().y - galley.size().y / 2.0,
-            ),
-            galley,
-            ink,
-        );
-    }
-    response
+    button.toolbar().icon(icon)
 }
 
 fn header(ui: &mut Ui, title: &str, count: usize, open: bool) -> bool {

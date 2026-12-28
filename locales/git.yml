@@ -395,9 +395,15 @@ git.push.hint:
 git.push.hint_first:
   en: "git push -u origin HEAD (first push of the branch)"
   pl: "git push -u origin HEAD (pierwsze wypchnięcie gałęzi)"
+git.push.name:
+  en: "Push, commits ahead: %{count}"
+  pl: "Wypchnij, commity do wypchnięcia: %{count}"
 git.push.tooltip:
   en: "Push · %{hint}"
   pl: "Wypchnij · %{hint}"
+git.pull.name:
+  en: "Pull, commits behind: %{count}"
+  pl: "Pobierz, commity do pobrania: %{count}"
 git.pull.tooltip:
   en: "Pull · git pull %{flags} (%{strategy}) · right-click to change the strategy"
   pl: "Pobierz · git pull %{flags} (%{strategy}) · prawy przycisk zmienia strategię"

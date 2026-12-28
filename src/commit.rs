@@ -4,6 +4,7 @@ use super::{
     App, Color32, Context, FontId, Frame, Path, Receiver, RichText, Stroke, Ui, git, history,
     language, mpsc, pal, tools,
 };
+use crate::button::ActionButton;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -675,7 +676,8 @@ fn file_diff(ui: &mut Ui, file: &FileDiff, split: bool, clicks: &mut Vec<Click>)
                     .or_else(|| file.lines.iter().find(|line| line.new.is_some()))
                     .and_then(|line| line.new)
                     .unwrap_or(1);
-                if ui.button(t!("commit.open_file")).clicked() {
+                let open = ActionButton::secondary(t!("commit.open_file")).toolbar();
+                if ui.add(open).clicked() {
                     clicks.push(Click::Open(file.path.clone(), first));
                 }
             }

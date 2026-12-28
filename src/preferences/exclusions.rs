@@ -138,7 +138,7 @@ impl App {
     }
 
     /// One line of a list. True when its button was clicked.
-    fn exclusion_row(&self, ui: &Ui, rect: Rect, row: &Row) -> bool {
+    fn exclusion_row(&self, ui: &mut Ui, rect: Rect, row: &Row) -> bool {
         let middle = rect.center().y;
         let remove = Rect::from_center_size(
             pos2(rect.right() - 21.0, middle),

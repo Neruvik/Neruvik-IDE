@@ -594,3 +594,20 @@ fn a_signed_elasticsearch_package_mounts_through_the_native_host() -> Result<(),
     assert_eq!(view.id, neruvik_plugin_api::elastic::NAVIGATION_VIEW);
     Ok(())
 }
+
+#[test]
+fn the_list_has_an_installed_plugin_before_the_page_goes_to_it() -> Result<(), String> {
+    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let store = Store::open(&directory.path().join("catalog.sqlite3"))?;
+    let seen = std::cell::RefCell::new(Vec::new());
+    let installed = worker::Event::Installed("example.plugin".into());
+    worker::report(&store, Ok(Some(installed)), &|event| {
+        seen.borrow_mut().push(match event {
+            worker::Event::Snapshot(_) => "list",
+            worker::Event::Installed(_) => "installed",
+            worker::Event::Error(_) | worker::Event::Prepared { .. } => "other",
+        });
+    });
+    assert_eq!(*seen.borrow(), ["list", "installed"]);
+    Ok(())
+}
