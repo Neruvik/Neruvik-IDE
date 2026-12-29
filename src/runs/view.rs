@@ -5,6 +5,7 @@ use super::card::{self, Field, badge, card, control_width, field, group_caption,
 use super::editor::{Action, Editor, Page};
 use super::{TEMPLATES, command_line, invocation, split_args, template_name};
 use crate::button::{ActionButton, IconButton};
+use crate::card::Card;
 use crate::checkbox::switch;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::DropDown;
@@ -885,13 +886,7 @@ fn grid(ui: &mut Ui, cards: &[KindCard]) -> Option<Action> {
 
 impl KindCard {
     fn show(&self, ui: &mut Ui, rect: Rect) -> Option<Action> {
-        ui.painter().rect(
-            rect,
-            card::RADIUS,
-            pal().rail,
-            card::line(),
-            egui::StrokeKind::Inside,
-        );
+        ui.painter().add(Card::new().shape(rect, false));
         let square = Rect::from_min_size(rect.min + vec2(14.0, 15.0), vec2(40.0, 40.0));
         badge(ui, square, &self.letters, self.bright);
         let mut right = ui.new_child(

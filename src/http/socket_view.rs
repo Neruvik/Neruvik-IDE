@@ -132,19 +132,14 @@ impl App {
         let Some(response) = view.response.as_ref().filter(|r| !r.headers.is_empty()) else {
             return;
         };
-        let section = Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, 4))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                egui::CollapsingHeader::new(view::headers_title(response.headers.len()))
-                    .id_salt("http-socket-headers")
-                    .show(ui, |ui| {
-                        for (name, value) in &response.headers {
-                            ui.add(egui::Label::new(view::header_line(name, value)).extend());
-                        }
-                    });
-            });
-        crate::chrome::bottom_border(ui, section.response.rect, pal().soft_line);
+        view::headers_section(response.headers.len()).fold(
+            ui,
+            "http-socket-headers",
+            false,
+            |ui| {
+                view::header_lines(ui, &response.headers);
+            },
+        );
     }
 
     /// The rows of the messages, the newest at the bottom.

@@ -510,30 +510,21 @@ pub(super) fn large_card(ui: &mut Ui, info: &Info, shown: u64, low: bool) -> Opt
     Frame::new()
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            Frame::new()
-                .fill(pal().card)
-                .stroke(egui::Stroke::new(1.0, pal().soft_line))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(14, 8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let wide = ui.available_width() > NARROW_CARD;
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| large_text(ui, info, shown, low));
-                        if wide {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    card = large_buttons(ui, true);
-                                },
-                            );
-                        }
-                    });
-                    if !wide {
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| card = large_buttons(ui, false));
+            crate::card::Card::new().dense().show(ui, |ui| {
+                let wide = ui.available_width() > NARROW_CARD;
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| large_text(ui, info, shown, low));
+                    if wide {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            card = large_buttons(ui, true);
+                        });
                     }
                 });
+                if !wide {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| card = large_buttons(ui, false));
+                }
+            });
         });
     card
 }

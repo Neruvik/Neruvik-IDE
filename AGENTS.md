@@ -22,6 +22,8 @@ Build new or changed interface from the shared components and the values of `src
 - [Checkbox and switch](docs/ui/checkbox.md): turn an option or a setting on or off
 - [Messages](docs/ui/messages.md): say what went wrong, what is done or what to know
 - [Badges and chips](docs/ui/badges.md): a count or a state on a pill, and something added that can be removed
+- [Section headers](docs/ui/section-headers.md): a part of a panel that folds, with a count
+- [Cards](docs/ui/cards.md): one thing among others on a surface of its own, which can be pressed
 - [Dialogs](docs/ui/dialogs.md): questions, forms and other modal windows
 - [Title bar and its menus](docs/ui/title-bar.md): the controls of the bar, menus with captions and rows, the search
 - [Values](docs/ui/values.md): text sizes, roundings, heights, colors and the keyboard focus

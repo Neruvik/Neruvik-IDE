@@ -10,6 +10,7 @@ use super::{
 use crate::badge::{Badge, Tone};
 use crate::button::ActionButton;
 use crate::message::Message;
+use crate::section::SectionHeader;
 use crate::tabs;
 use crate::theme::text;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
@@ -170,18 +171,20 @@ fn brief(ui: &mut Ui, badge: Badge, text: &str) {
         });
 }
 
-pub(super) fn headers_title(count: usize) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    let name = format!("{} ", t!("http.response.headers"));
-    for (text, color) in [(name, pal().ink), (count.to_string(), pal().muted)] {
-        let format = TextFormat {
-            font_id: FontId::proportional(12.0),
-            color,
-            ..TextFormat::default()
-        };
-        job.append(&text, 0.0, format);
-    }
-    job
+/// The headers of a response, one below the other.
+pub(super) fn header_lines(ui: &mut Ui, headers: &[(impl AsRef<str>, impl AsRef<str>)]) {
+    Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 0))
+        .show(ui, |ui| {
+            for (name, value) in headers {
+                ui.add(egui::Label::new(header_line(name.as_ref(), value.as_ref())).extend());
+            }
+        });
+}
+
+/// The section of the headers of a response, with their count.
+pub(super) fn headers_section(count: usize) -> SectionHeader {
+    SectionHeader::new(t!("http.response.headers")).count(count)
 }
 
 /// A header as one label: its name in blue, then its value.
@@ -636,27 +639,17 @@ impl App {
         if parsed.headers.is_empty() {
             return;
         }
-        let title = headers_title(parsed.headers.len());
-        let section = Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, if low { 1 } else { 4 }))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                egui::CollapsingHeader::new(title)
-                    .id_salt("http-response-headers")
-                    .show(ui, |ui| {
-                        egui::ScrollArea::both()
-                            .id_salt("http-response-header-list")
-                            .min_scrolled_height(24.0)
-                            .max_height(ui.available_height() * if low { 0.3 } else { 0.5 })
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                for (name, value) in &parsed.headers {
-                                    ui.add(egui::Label::new(header_line(name, value)).extend());
-                                }
-                            });
-                    });
-            });
-        crate::chrome::bottom_border(ui, section.response.rect, pal().soft_line);
+        let most = ui.available_height() * if low { 0.3 } else { 0.5 };
+        headers_section(parsed.headers.len()).fold(ui, "http-response-headers", false, |ui| {
+            egui::ScrollArea::both()
+                .id_salt("http-response-header-list")
+                .min_scrolled_height(24.0)
+                .max_height(most)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    header_lines(ui, &parsed.headers);
+                });
+        });
     }
 
     /// The body in rows: only the ones in view are laid out.

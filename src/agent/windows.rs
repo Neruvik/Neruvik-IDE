@@ -1,9 +1,10 @@
 //! Search by meaning and explaining a selection, with the windows that show the answers.
 
 use super::{
-    Access, App, Context, Frame, Location, Purpose, Range, RichText, byte_at, language,
-    meaning_prompt, name, pal, ui,
+    Access, App, Context, Location, Purpose, Range, RichText, byte_at, language, meaning_prompt,
+    name, pal, ui,
 };
+use crate::card::Card;
 use crate::message::Message;
 use serde::Deserialize;
 
@@ -128,25 +129,13 @@ then the most important details and any pitfalls. You may look at other project 
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for place in places {
-                        let response = Frame::new()
-                            .fill(pal().card)
-                            .corner_radius(8.0)
-                            .inner_margin(9.0)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.label(
-                                    RichText::new(format!("{}:{}", place.path, place.line))
-                                        .monospace()
-                                        .color(pal().accent),
-                                );
-                                ui.add(egui::Label::new(&place.reason).wrap());
-                            })
-                            .response
-                            .interact(egui::Sense::click());
-                        if response
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
+                        let name = format!("{}:{}", place.path, place.line);
+                        let card = Card::new().dense().press(ui, &name, |ui| {
+                            ui.label(RichText::new(&name).monospace().color(pal().accent));
+                            ui.add(egui::Label::new(&place.reason).wrap());
+                        });
+                        let hand = egui::CursorIcon::PointingHand;
+                        if card.response.on_hover_cursor(hand).clicked() {
                             target = Some((place.path.clone(), place.line));
                         }
                         ui.add_space(5.0);

@@ -3,10 +3,11 @@
 //! to insert or drop, and the file changes only in the editor, as an unsaved edit.
 
 use crate::button::ActionButton;
+use crate::card::Card;
 use crate::message::Message;
 use crate::text_field::TextField;
 use crate::{
-    App, Context, Frame, Key, RichText, Stroke,
+    App, Context, Key, RichText,
     agent::{self, Access, Engine},
     execution::{self, AgentTurn},
     images, language, name, pal, proposal, ui, usage,
@@ -363,24 +364,18 @@ fn line_at(text: &str, cursor: usize) -> (usize, usize) {
 
 /// Old and new code, line by line.
 fn diff_view(ui: &mut egui::Ui, old: &str, new: &str) {
-    Frame::new()
-        .fill(pal().card)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .corner_radius(6.0)
-        .inner_margin(6.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            egui::ScrollArea::both().max_height(320.0).show(ui, |ui| {
-                for line in proposal::unified(old, new) {
-                    let color = match line.chars().next() {
-                        Some('+') => pal().green,
-                        Some('-') => pal().error,
-                        _ => pal().muted,
-                    };
-                    ui.label(RichText::new(line).monospace().size(12.0).color(color));
-                }
-            });
+    Card::new().dense().show(ui, |ui| {
+        egui::ScrollArea::both().max_height(320.0).show(ui, |ui| {
+            for line in proposal::unified(old, new) {
+                let color = match line.chars().next() {
+                    Some('+') => pal().green,
+                    Some('-') => pal().error,
+                    _ => pal().muted,
+                };
+                ui.label(RichText::new(line).monospace().size(12.0).color(color));
+            }
         });
+    });
 }
 
 #[cfg(test)]

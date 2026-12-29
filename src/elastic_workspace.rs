@@ -20,6 +20,7 @@ use crate::drop_down::DropDown;
 use crate::elasticsearch::{self, Auth};
 use crate::message::Message;
 use crate::plugin_ui::panel as plugin_view;
+use crate::section::SectionHeader;
 use crate::tabs::{self, TabStrip};
 
 use edit::DocumentEdit;
@@ -477,11 +478,14 @@ impl App {
                             if panel.status.starts_with("HTTP 4")
                                 || panel.status.starts_with("HTTP 5")
                             {
-                                egui::CollapsingHeader::new(t!("es.error_details"))
-                                    .id_salt("es_error_details")
-                                    .show(ui, |ui| {
+                                SectionHeader::new(t!("es.error_details")).fold(
+                                    ui,
+                                    "es_error_details",
+                                    false,
+                                    |ui| {
                                         ui.add(egui::Label::new(&panel.response).selectable(true));
-                                    });
+                                    },
+                                );
                             }
                         }
                         match panel.page {

@@ -12,6 +12,7 @@ use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::MenuField;
 use crate::message::Message;
+use crate::section::{self, SectionHeader};
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
 use crate::theme::{control, radius};
@@ -262,24 +263,6 @@ pub(in crate::git) fn paint_text(
     left + width
 }
 
-pub(in crate::git) fn paint_chevron(ui: &Ui, center: egui::Pos2, open: bool, color: Color32) {
-    let stroke = Stroke::new(1.4_f32, color);
-    let points = if open {
-        [
-            center + egui::vec2(-3.5, -1.8),
-            center + egui::vec2(0.0, 1.8),
-            center + egui::vec2(3.5, -1.8),
-        ]
-    } else {
-        [
-            center + egui::vec2(-1.8, -3.5),
-            center + egui::vec2(1.8, 0.0),
-            center + egui::vec2(-1.8, 3.5),
-        ]
-    };
-    ui.painter().line(points.to_vec(), stroke);
-}
-
 fn paint_badge(ui: &Ui, center: egui::Pos2, mark: char) {
     let rect = egui::Rect::from_center_size(center, egui::vec2(17.0, 17.0));
     let color = if mark == 'U' {
@@ -486,7 +469,9 @@ fn dir_row(
     let _ = look;
     let mut x = rect.left() + 6.0 + depth as f32 * INDENT;
     let center_y = rect.center().y;
-    paint_chevron(ui, egui::pos2(x + 5.0, center_y), expanded, pal().muted);
+    let center = egui::pos2(x + 5.0, center_y);
+    ui.painter()
+        .add(section::chevron(center, expanded, pal().muted));
     x += INDENT;
     paint_folder(ui, egui::pos2(x + 8.0, center_y));
     x += 24.0;
@@ -531,81 +516,6 @@ fn file_list(
         }
     }
     click
-}
-
-/// The header of a section of the Changes tab: fold arrow, title, count, and its bulk action.
-fn section_header(
-    ui: &mut Ui,
-    section: Section,
-    count: usize,
-    folded: bool,
-    busy: bool,
-) -> (bool, bool) {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), ROW + 2.0),
-        egui::Sense::click(),
-    );
-    let title = section.title();
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, !folded, &title));
-    let center_y = rect.center().y;
-    ui.painter().rect_filled(rect, 0.0, pal().chrome);
-    paint_chevron(
-        ui,
-        egui::pos2(rect.left() + 10.0, center_y),
-        !folded,
-        pal().muted,
-    );
-    let galley = clipped(
-        ui,
-        &title,
-        FontId::proportional(11.0),
-        pal().muted,
-        rect.width(),
-    );
-    let after = paint_text(ui, galley, rect.left() + 22.0, center_y);
-    let pill = clipped(
-        ui,
-        &count.to_string(),
-        FontId::proportional(10.5),
-        pal().ink,
-        30.0,
-    );
-    let pill_rect = egui::Rect::from_min_size(
-        egui::pos2(after + 7.0, center_y - 8.0),
-        egui::vec2(pill.size().x + 10.0, 16.0),
-    );
-    ui.painter().rect_filled(pill_rect, 8.0, pal().soft_line);
-    paint_text(ui, pill, pill_rect.left() + 5.0, center_y);
-    let label = section.action();
-    let action_galley = clipped(ui, &label, FontId::proportional(11.5), pal().accent, 120.0);
-    let width = action_galley.size().x;
-    let action_rect = egui::Rect::from_min_max(
-        egui::pos2(rect.right() - width - 12.0, rect.top()),
-        rect.max,
-    );
-    let action = ui.interact(
-        action_rect,
-        ui.scope_id().with(("git-section-action", section.key())),
-        egui::Sense::click(),
-    );
-    action.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            !busy,
-            format!("{label} · {title}").as_str(),
-        )
-    });
-    let color = if action.hovered() && !busy {
-        pal().ink
-    } else {
-        pal().accent
-    };
-    let action_galley = clipped(ui, &label, FontId::proportional(11.5), color, 120.0);
-    paint_text(ui, action_galley, rect.right() - width - 6.0, center_y);
-    (
-        response.clicked() && !action.clicked(),
-        action.clicked() && !busy,
-    )
 }
 
 /// Draw the tabs.
@@ -953,11 +863,18 @@ impl App {
                     any = true;
                     let key = format!("section:{}", section.key());
                     let folded = self.git.collapsed.contains(&key);
-                    let (fold, all) = section_header(ui, *section, changes.len(), folded, busy);
-                    if fold {
+                    let (title, all) = (section.title(), section.action());
+                    let button = ActionButton::quiet(&*all)
+                        .name(format!("{all} · {title}"))
+                        .enabled(!busy);
+                    let header = SectionHeader::new(title)
+                        .count(changes.len())
+                        .action(button);
+                    let pressed = header.show(ui, !folded);
+                    if pressed.fold {
                         click = Some(Click::Fold(key));
                     }
-                    if all {
+                    if pressed.action {
                         action = Some(if *section == Section::Staged {
                             Action::UnstageMany(changes.clone())
                         } else {
@@ -1454,7 +1371,8 @@ fn split_button(
         Stroke::new(1.6_f32, ink),
     );
     paint_text(ui, galley, left + 20.0, main_rect.center().y);
-    paint_chevron(ui, arrow_rect.center(), true, pal().on_accent);
+    ui.painter()
+        .add(section::chevron(arrow_rect.center(), true, pal().on_accent));
     focus_ring(ui, &main, radius);
     focus_ring(ui, &arrow, radius);
     (main, arrow.on_hover_text(more))

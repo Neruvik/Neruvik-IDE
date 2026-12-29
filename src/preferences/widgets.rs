@@ -1,9 +1,10 @@
 //! The pieces of the settings view, sized as in the design: rows with a label on the left and a
 //! control on the right, toggles, segmented choices, drop-downs, fields and notes.
 
+use crate::card::Card;
 use crate::message::Message;
 use crate::text_field::TextField;
-use crate::{Color32, FontId, Frame, RichText, Stroke, Ui, pal};
+use crate::{Color32, FontId, RichText, Stroke, Ui, pal};
 use egui::{Align, Layout, Rect, Response, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
 /// The width of the settings column: rows, previews and notes all end there.
@@ -17,11 +18,6 @@ const GAP: f32 = 24.0;
 /// The tint a pointer over a flat item leaves on it.
 pub(crate) fn hover_fill() -> Color32 {
     pal().hover
-}
-
-/// The stroke of the outline of a field, a button or a note.
-fn outline() -> Stroke {
-    Stroke::new(1.0_f32, pal().line)
 }
 
 /// The breadcrumbs, the title and the subtitle on top of a page.
@@ -287,15 +283,10 @@ pub(crate) fn note(ui: &mut Ui, text: &str) {
     });
 }
 
-/// A block on the inset color with an outline, such as the path of the project.
+/// A value that is only shown, such as the path of the project.
 pub(crate) fn inset_block(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    Frame::new()
-        .fill(pal().rail)
-        .stroke(outline())
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(14, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width().min(COLUMN - 28.0));
-            add(ui);
-        });
+    ui.scope(|ui| {
+        ui.set_max_width(ui.available_width().min(COLUMN));
+        Card::new().dense().show(ui, add);
+    });
 }

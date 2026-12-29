@@ -143,19 +143,9 @@ impl App {
         if headers.is_empty() {
             return;
         }
-        let section = Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, 4))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                egui::CollapsingHeader::new(view::headers_title(headers.len()))
-                    .id_salt("http-stream-headers")
-                    .show(ui, |ui| {
-                        for (name, value) in headers {
-                            ui.add(egui::Label::new(view::header_line(name, value)).extend());
-                        }
-                    });
-            });
-        crate::chrome::bottom_border(ui, section.response.rect, pal().soft_line);
+        view::headers_section(headers.len()).fold(ui, "http-stream-headers", false, |ui| {
+            view::header_lines(ui, headers);
+        });
     }
 
     /// The rows of the events, the newest at the bottom, or what to say when there are none.

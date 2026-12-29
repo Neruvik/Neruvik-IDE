@@ -2,7 +2,7 @@
 //! the selected one has that the checked-out branch lacks, and the other way round.
 
 use super::branches::{self, Branch, Comparison, Done, Job, Kind};
-use super::panel::{clipped, paint_chevron, paint_text};
+use super::panel::{clipped, paint_text};
 use super::stash::Rev;
 use super::{Action, App, Change, Color32, Context, FontId, Receiver, RichText, Stroke, Ui};
 use super::{history, mpsc, pal};
@@ -10,6 +10,7 @@ use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog::{self, Confirm, Form};
 use crate::message::Message;
+use crate::section::SectionHeader;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::theme::control;
@@ -364,7 +365,8 @@ impl App {
                             Kind::Remote => remote_label.clone(),
                             Kind::Tag => t!("git.branches.section.tags").into_owned(),
                         };
-                        if header(ui, &title, *count, open) {
+                        let header = SectionHeader::new(title).count(*count);
+                        if header.show(ui, open).fold {
                             clicks.push(Click::Toggle(*kind));
                         }
                     }
@@ -728,38 +730,6 @@ fn tool(label: &str, icon: MenuIcon, lit: bool) -> ActionButton {
         ActionButton::secondary(label)
     };
     button.toolbar().icon(icon)
-}
-
-fn header(ui: &mut Ui, title: &str, count: usize, open: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, title));
-    ui.painter().rect_filled(rect, 0.0, pal().rail);
-    let y = rect.center().y;
-    paint_chevron(ui, pos2(rect.left() + 18.0, y), open, pal().muted);
-    // The mockup sets the section names in capitals on the dark theme and in sentence case on
-    // the light one.
-    let (title, size) = if pal().is_light() {
-        (title.to_owned(), 11.5)
-    } else {
-        (title.to_uppercase(), 10.5)
-    };
-    let galley = clipped(
-        ui,
-        &title,
-        FontId::proportional(size),
-        pal().muted,
-        rect.width() - 60.0,
-    );
-    let end = paint_text(ui, galley, rect.left() + 32.0, y);
-    let number =
-        ui.painter()
-            .layout_no_wrap(count.to_string(), FontId::proportional(10.5), pal().muted);
-    ui.painter().galley(
-        pos2(end + 8.0, y - number.size().y / 2.0),
-        number,
-        pal().muted,
-    );
-    response.clicked()
 }
 
 fn branch_row(ui: &mut Ui, branch: &Branch, selected: bool) -> egui::Response {

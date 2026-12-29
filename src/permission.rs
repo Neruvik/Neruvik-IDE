@@ -3,7 +3,8 @@
 //! page. Neruvik shows what the agent wants to do and sends back the person's answer.
 
 use crate::button::ActionButton;
-use crate::{App, Context, Frame, RichText, Ui, git, guard, pal, trust};
+use crate::card::Card;
+use crate::{App, Context, RichText, Ui, git, guard, pal, trust};
 use serde_json::{Value, json};
 use std::{io, path::Path};
 
@@ -303,19 +304,14 @@ pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
     if !ask.description.is_empty() {
         ui.label(RichText::new(&ask.description).color(pal().muted));
     }
-    Frame::new()
-        .fill(pal().card)
-        .corner_radius(6.0)
-        .inner_margin(8.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            egui::ScrollArea::vertical()
-                .id_salt(("ask", &ask.id))
-                .max_height(subject_height)
-                .show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(ask.subject()).monospace()).wrap());
-                });
-        });
+    Card::new().dense().show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt(("ask", &ask.id))
+            .max_height(subject_height)
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(ask.subject()).monospace()).wrap());
+            });
+    });
     if !ask.findings.is_empty() {
         ui.add_space(6.0);
         ui.label(RichText::new(t!("permission.guard_found")).color(pal().amber));

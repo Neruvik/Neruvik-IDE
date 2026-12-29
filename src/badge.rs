@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
+use egui::epaint::RectShape;
 use egui::text::LayoutJob;
 use egui::{
-    Color32, Galley, Painter, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Widget,
-    WidgetInfo, pos2, vec2,
+    Color32, Galley, Painter, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui,
+    Widget, WidgetInfo, pos2, vec2,
 };
 
 use crate::pal;
@@ -108,14 +109,24 @@ impl Laid {
 
     /// Paints it from `left`, with its middle at the height `y`.
     pub(crate) fn paint(&self, painter: &Painter, left: f32, y: f32) -> Rect {
+        painter.extend(self.shapes(left, y));
+        self.place(left, y)
+    }
+
+    fn place(&self, left: f32, y: f32) -> Rect {
         let size = vec2(self.width(), badge::HEIGHT);
-        let rect = Rect::from_min_size(pos2(left, y - size.y / 2.0), size);
+        Rect::from_min_size(pos2(left, y - size.y / 2.0), size)
+    }
+
+    /// The pill and its text, for a component that paints them later.
+    pub(crate) fn shapes(&self, left: f32, y: f32) -> [Shape; 2] {
+        let rect = self.place(left, y);
         let (fill, line, ink) = self.tone.colors();
         let line = line.map_or(Stroke::NONE, |line| Stroke::new(1.0_f32, line));
-        painter.rect(rect, size.y / 2.0, fill, line, StrokeKind::Inside);
+        let radius = badge::HEIGHT / 2.0;
+        let pill = RectShape::new(rect, radius, fill, line, StrokeKind::Inside);
         let at: Pos2 = rect.center() - self.text.size() / 2.0;
-        painter.galley(at, Arc::clone(&self.text), ink);
-        rect
+        [pill.into(), Shape::galley(at, Arc::clone(&self.text), ink)]
     }
 }
 
