@@ -241,7 +241,7 @@ impl View {
             if button(ui, "New SQL file") {
                 action = Some(Action::NewFile);
             }
-            if !self.ddl.is_empty() && button(ui, "Add to agent…") {
+            if !self.console.trim().is_empty() && button(ui, "Add to agent…") {
                 self.modal = Some(Modal::Agent {
                     structure: false,
                     selection: false,
@@ -310,7 +310,7 @@ impl View {
                 if !self.contains_cell(row, column) {
                     self.selection = Some(((row, column), (row, column)));
                 }
-                self.modal = Some(Modal::Copy(self.copy.clone()));
+                self.modal = Some(Modal::Copy(self.copy.clone(), None));
             }
             None => {}
         }
@@ -350,7 +350,7 @@ impl View {
                 }
             });
             if self.selection.is_some() && button(ui, "Copy…") {
-                self.modal = Some(Modal::Copy(self.copy.clone()));
+                self.modal = Some(Modal::Copy(self.copy.clone(), None));
             }
             if button(ui, "Add to agent…") {
                 self.modal = Some(Modal::Agent {

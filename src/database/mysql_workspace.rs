@@ -36,6 +36,7 @@ enum Target {
 }
 
 struct Job {
+    key: String,
     target: Target,
     result: Receiver<Result<MysqlReply, String>>,
     start: Instant,
@@ -143,6 +144,7 @@ impl App {
         let (sender, result) = mpsc::channel();
         self.db.mysql.message.clear();
         self.db.mysql.job = Some(Job {
+            key: format!("{environment}/{}", source.name),
             result,
             target,
             start: Instant::now(),
@@ -177,16 +179,20 @@ impl App {
             }
             Err(TryRecvError::Empty) => return,
         };
+        let Some(job) = self.db.mysql.job.take() else {
+            return;
+        };
         let target = job.target;
         let elapsed = job.start.elapsed();
-        self.db.mysql.job = None;
         if matches!(target, Target::Console) {
-            self.mysql_console_result(reply, elapsed);
+            self.mysql_console_result(&job.key, reply, elapsed);
             return;
         }
+        let load_page =
+            matches!(target, Target::Table) && matches!(reply, Ok(MysqlReply::Results(_)));
         let refresh = self.db.mysql.receive(target, reply, elapsed);
-        if refresh {
-            self.mysql_load_table(true, ctx);
+        if refresh || load_page {
+            self.mysql_load_table(refresh, ctx);
         }
     }
 
@@ -199,7 +205,12 @@ impl App {
         );
     }
 
-    fn mysql_console_result(&mut self, reply: Result<MysqlReply, String>, elapsed: Duration) {
+    fn mysql_console_result(
+        &mut self,
+        key: &str,
+        reply: Result<MysqlReply, String>,
+        elapsed: Duration,
+    ) {
         let result = match reply {
             Ok(MysqlReply::Results(tables)) => tables
                 .into_iter()
@@ -210,14 +221,16 @@ impl App {
         };
         match result {
             Ok(result) => {
-                let key = self.selected_source().map_or_else(String::new, |source| {
-                    format!("{}/{}", self.environment, source.name)
-                });
+                if let Some(Ok(previous)) = &self.db.result
+                    && previous.rest == super::Rest::Open
+                {
+                    self.db.stop(&previous.key);
+                }
                 let table = super::Table {
                     columns: result.columns,
                     rows: result.rows,
                 };
-                let mut output = super::Output::new(&key, 0, table, super::Rest::Complete, elapsed);
+                let mut output = super::Output::new(key, 0, table, super::Rest::Complete, elapsed);
                 if result.truncated {
                     output.close(
                         Some("Result truncated at the read session limit.".into()),
@@ -238,8 +251,7 @@ impl App {
         let (Some(source), Some(table)) = (view.source.clone(), &view.table) else {
             return;
         };
-        let mut queries = vec![view.data_sql(table)];
-        if structure {
+        let (target, queries) = if structure {
             let is_view = view.objects.as_ref().is_some_and(|objects| {
                 objects.rows.iter().any(|row| {
                     field(row, 0) == table.schema.as_deref()
@@ -247,12 +259,9 @@ impl App {
                         && field(row, 2) == Some("VIEW")
                 })
             });
-            queries.extend(structure_sql(table, is_view));
-        }
-        let target = if structure {
-            Target::Table
+            (Target::Table, structure_sql(table, is_view))
         } else {
-            Target::Page
+            (Target::Page, vec![view.data_sql(table)])
         };
         self.mysql_request(&source, target, MysqlOperation::Read(queries), ctx);
     }
@@ -308,6 +317,19 @@ impl App {
                     })
             });
         if show_result {
+            if let Some(Ok(output)) = &self.db.result
+                && !output.table.rows.is_empty()
+                && actions::button(ui, "Copy first page…")
+            {
+                let selection = actions::CopySelection {
+                    columns: output.table.columns.clone(),
+                    rows: output.table.rows.iter().take(PAGE).cloned().collect(),
+                };
+                self.db.mysql.modal = Some(actions::Modal::Copy(
+                    self.db.mysql.copy.clone(),
+                    Some(selection),
+                ));
+            }
             self.sql_view(ui);
         }
         if let Some(action) = content_action.or(action) {
@@ -376,21 +398,21 @@ impl View {
         let mut results = results.into_iter();
         match target {
             Target::Objects => self.objects = results.next(),
-            Target::Table | Target::Page => {
+            Target::Page => {
                 self.data = results.next();
                 self.selection = None;
                 self.elapsed = elapsed;
-                if matches!(target, Target::Table) {
-                    self.columns = results.next();
-                    self.indexes = results.next().map(index_details);
-                    self.relations = results.next();
-                    self.checks = results.next();
-                    self.ddl = results
-                        .next()
-                        .and_then(|table| table.rows.into_iter().next())
-                        .and_then(|row| row.into_iter().nth(1).flatten())
-                        .unwrap_or_default();
-                }
+            }
+            Target::Table => {
+                self.columns = results.next();
+                self.indexes = results.next().map(index_details);
+                self.relations = results.next();
+                self.checks = results.next();
+                self.ddl = results
+                    .next()
+                    .and_then(|table| table.rows.into_iter().next())
+                    .and_then(|row| row.into_iter().nth(1).flatten())
+                    .unwrap_or_default();
             }
             Target::Test => {
                 self.message = format!(
@@ -489,26 +511,29 @@ fn objects_sql() -> String {
 }
 
 fn index_details(raw: MysqlResult) -> MysqlResult {
+    let MysqlResult {
+        columns,
+        rows,
+        truncated,
+    } = raw;
     let get = |row: &[Option<String>], name: &str| {
-        let index = raw
-            .columns
+        let index = columns
             .iter()
             .position(|column| column.eq_ignore_ascii_case(name))?;
         field(row, index).map(str::to_owned)
     };
-    let mut rows: Vec<_> = raw
-        .rows
-        .iter()
+    let mut rows: Vec<_> = rows
+        .into_iter()
         .map(|row| {
-            let unique = get(row, "Non_unique").map(|value| {
+            let unique = get(&row, "Non_unique").map(|value| {
                 if value == "0" {
                     "YES".into()
                 } else {
                     "NO".into()
                 }
             });
-            let visible = get(row, "Visible").or_else(|| {
-                get(row, "Ignored").map(|value| {
+            let visible = get(&row, "Visible").or_else(|| {
+                get(&row, "Ignored").map(|value| {
                     if value == "YES" {
                         "NO".into()
                     } else {
@@ -517,16 +542,16 @@ fn index_details(raw: MysqlResult) -> MysqlResult {
                 })
             });
             vec![
-                get(row, "Key_name"),
+                get(&row, "Key_name"),
                 unique,
-                get(row, "Seq_in_index"),
-                get(row, "Column_name"),
-                get(row, "Collation"),
-                get(row, "Index_type"),
-                get(row, "Sub_part"),
+                get(&row, "Seq_in_index"),
+                get(&row, "Column_name"),
+                get(&row, "Collation"),
+                get(&row, "Index_type"),
+                get(&row, "Sub_part"),
                 visible,
-                get(row, "Expression"),
-                get(row, "Index_comment"),
+                get(&row, "Expression"),
+                get(&row, "Index_comment"),
             ]
         })
         .collect();
@@ -553,7 +578,7 @@ fn index_details(raw: MysqlResult) -> MysqlResult {
         .map(str::to_owned)
         .to_vec(),
         rows,
-        truncated: raw.truncated,
+        truncated,
     }
 }
 

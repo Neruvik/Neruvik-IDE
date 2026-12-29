@@ -24,7 +24,7 @@ pub(super) enum Modal {
     Edit(CellChange, bool),
     Review,
     Conflict(usize, Option<String>),
-    Copy(CopyOptions),
+    Copy(CopyOptions, Option<CopySelection>),
     Agent {
         structure: bool,
         selection: bool,
@@ -50,6 +50,11 @@ enum Format {
     Tsv,
     Json,
     SqlIn,
+}
+
+pub(super) struct CopySelection {
+    pub columns: Vec<String>,
+    pub rows: Vec<super::super::Row>,
 }
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -227,7 +232,7 @@ impl App {
                 self.mysql_save(ctx);
             }
             (Modal::Review, Apply::Save) => self.mysql_save(ctx),
-            (Modal::Copy(options), Apply::Copy(text)) => {
+            (Modal::Copy(options, _), Apply::Copy(text)) => {
                 if options.remember {
                     self.mysql_save_copy_options(&options);
                 }
@@ -286,6 +291,7 @@ impl App {
         let client = self.db.engine_host(Kind::Mysql).client();
         let (sender, result) = mpsc::channel();
         self.db.mysql.job = Some(Job {
+            key: format!("{env}/{}", source.name),
             result,
             target: Target::Test,
             start: Instant::now(),
@@ -318,15 +324,22 @@ impl App {
     }
 
     fn mysql_attach(&mut self, text: String) {
-        let Some(table) = self.db.mysql.table.as_ref() else {
-            return;
-        };
+        let view = &self.db.mysql;
+        let label = view.table.as_ref().map_or_else(
+            || {
+                view.source
+                    .as_ref()
+                    .map_or_default(|source| source.name.clone())
+            },
+            TableName::display,
+        );
         let last_line = text.lines().count().max(1);
         self.attachment = Some(Attachment {
-            path: PathBuf::from(table.display()),
+            path: PathBuf::from(label),
             text,
             first_line: 1,
             last_line,
+            database: true,
         });
         self.panels.show(crate::tool_windows::Panel::Agent);
         self.agent_activity = false;
@@ -421,7 +434,7 @@ impl Modal {
                 })
                 .inner
             }
-            Self::Copy(options) => options.draw(ui, view),
+            Self::Copy(options, result) => options.draw(ui, view, result.as_ref()),
             Self::Agent {
                 structure,
                 selection,
@@ -579,7 +592,7 @@ impl IndexDraft {
 }
 
 impl CopyOptions {
-    fn draw(&mut self, ui: &mut Ui, view: &View) -> Option<Apply> {
+    fn draw(&mut self, ui: &mut Ui, view: &View, result: Option<&CopySelection>) -> Option<Apply> {
         ui.heading("Copy selection");
         ui.horizontal(|ui| {
             for (name, format) in [
@@ -606,7 +619,11 @@ impl CopyOptions {
         if matches!(self.format, Format::List | Format::Csv | Format::Tsv) {
             ui.checkbox(&mut self.headers, "Include column names");
         }
-        let text = self.output(view);
+        let text = if let Some(result) = result {
+            self.format_cells(&result.columns, &result.rows)
+        } else {
+            self.output(view)
+        };
         preview(ui, &text);
         ui.checkbox(&mut self.remember, "Remember copy settings");
         confirm(ui, "Copy", Apply::Copy(text))
@@ -614,6 +631,10 @@ impl CopyOptions {
 
     fn output(&self, view: &View) -> String {
         let (columns, rows) = view.selected_cells();
+        self.format_cells(&columns, &rows)
+    }
+
+    fn format_cells(&self, columns: &[String], rows: &[super::super::Row]) -> String {
         let record = |row: &[Option<String>]| -> String {
             match self.format {
                 Format::List => row
@@ -676,7 +697,7 @@ impl CopyOptions {
                 if self.headers {
                     lines.insert(
                         0,
-                        record(&columns.into_iter().map(Some).collect::<Vec<_>>()),
+                        record(&columns.iter().cloned().map(Some).collect::<Vec<_>>()),
                     );
                 }
                 lines.join("\n")

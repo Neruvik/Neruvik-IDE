@@ -34,6 +34,11 @@
     {"click": "Relations & constraints"},
     {"expect": {"visible": "chk_workspace_label"}},
     {"click": "DDL"},
-    {"expect": {"visible": "Copy DDL"}}
+    {"expect": {"visible": "Copy DDL"}},
+    {"click": "Data"},
+    {"click": "Add to agent…"},
+    {"expect": {"visible": "Add context to agent"}},
+    {"click": "Add to conversation"},
+    {"expect": {"visible": "MySQL · qa.mysql_workspace_qa"}}
   ]
 }

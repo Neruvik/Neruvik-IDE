@@ -230,21 +230,29 @@ impl App {
     /// The attached fragment and the context chips above the prompt, each removable.
     fn composer_context(&mut self, ui: &mut Ui) {
         if let Some(attachment) = &self.attachment {
-            let summary = format!(
-                "{} · {}–{}",
-                name(&attachment.path),
-                attachment.first_line,
-                attachment.last_line
-            );
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(summary).color(pal().accent).size(12.0));
-                if ui
-                    .add(IconButton::close(t!("agent_panel.detach")).row())
-                    .clicked()
-                {
-                    self.attachment = None;
-                }
-            });
+            let summary = if attachment.database {
+                format!("MySQL · {}", attachment.path.display())
+            } else {
+                format!(
+                    "{} · {}–{}",
+                    name(&attachment.path),
+                    attachment.first_line,
+                    attachment.last_line
+                )
+            };
+            let detach = ui
+                .horizontal(|ui| {
+                    let label = ui.label(RichText::new(summary).color(pal().accent).size(12.0));
+                    if attachment.database {
+                        label.on_hover_text(attachment.text.chars().take(350).collect::<String>());
+                    }
+                    ui.add(IconButton::close(t!("agent_panel.detach")).row())
+                        .clicked()
+                })
+                .inner;
+            if detach {
+                self.attachment = None;
+            }
         }
         let mut remove = None;
         if !self.agent_chips.is_empty() {
@@ -473,6 +481,7 @@ impl App {
             text,
             first_line,
             last_line,
+            database: false,
         });
         self.panels.show(crate::tool_windows::Panel::Agent);
         self.agent_activity = false;
@@ -577,13 +586,21 @@ impl App {
         let request = item.attachment.as_ref().map_or_else(
             || body.clone(),
             |attachment| {
-                format!(
-                    "{body}\n\nSelection from {} (lines {}-{}):\n{}",
-                    attachment.path.display(),
-                    attachment.first_line,
-                    attachment.last_line,
-                    attachment.text
-                )
+                if attachment.database {
+                    format!(
+                        "{body}\n\nMySQL context for {}:\n{}",
+                        attachment.path.display(),
+                        attachment.text
+                    )
+                } else {
+                    format!(
+                        "{body}\n\nSelection from {} (lines {}-{}):\n{}",
+                        attachment.path.display(),
+                        attachment.first_line,
+                        attachment.last_line,
+                        attachment.text
+                    )
+                }
             },
         );
         let request = format!("{history}{request}{context}");

@@ -154,6 +154,7 @@ pub struct Attachment {
     pub text: String,
     pub first_line: usize,
     pub last_line: usize,
+    pub database: bool,
 }
 pub struct AgentTurn {
     pub session: u32,
