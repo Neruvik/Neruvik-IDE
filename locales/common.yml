@@ -9,6 +9,9 @@ common.open_ellipsis:
 common.cancel:
   en: "Cancel"
   pl: "Anuluj"
+common.clear:
+  en: "Clear"
+  pl: "Wyczyść"
 common.close:
   en: "Close"
   pl: "Zamknij"

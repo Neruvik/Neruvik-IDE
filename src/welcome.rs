@@ -3,6 +3,7 @@ use super::{
     workspace,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::text_field::TextField;
 use crate::theme::control;
 
 /// Permanent invite to the IDE's Discord community.
@@ -200,9 +201,9 @@ impl App {
             let open_width = 96.0;
             let input_width = ui.available_width() - open_width - ui.spacing().item_spacing.x;
             let input = ui.add(
-                crate::theme::input(&mut self.welcome.query)
-                    .hint_text(t!("welcome.search_hint"))
-                    .desired_width(input_width - 18.0),
+                TextField::search(&mut self.welcome.query)
+                    .hint(t!("welcome.search_hint"))
+                    .width(input_width),
             );
             if !std::mem::replace(&mut self.welcome.focused, true) {
                 input.request_focus();

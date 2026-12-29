@@ -3,6 +3,7 @@
 //! to insert or drop, and the file changes only in the editor, as an unsaved edit.
 
 use crate::button::ActionButton;
+use crate::text_field::TextField;
 use crate::{
     App, Context, Frame, Key, RichText, Stroke,
     agent::{self, Access, Engine},
@@ -294,9 +295,7 @@ impl App {
         );
         let input = ui.add_enabled(
             !self.inline.busy(),
-            egui::TextEdit::singleline(&mut self.inline.prompt)
-                .hint_text(t!("inline_agent.prompt.hint"))
-                .desired_width(f32::INFINITY),
+            TextField::new(&mut self.inline.prompt).hint(t!("inline_agent.prompt.hint")),
         );
         if std::mem::take(&mut self.inline.focus) {
             input.request_focus();

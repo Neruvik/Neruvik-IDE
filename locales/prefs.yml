@@ -443,9 +443,6 @@ prefs.spacing.relaxed:
 prefs.search:
   en: "Search settings and shortcuts"
   pl: "Szukaj ustawień i skrótów"
-prefs.clear:
-  en: "Clear search"
-  pl: "Wyczyść"
 prefs.no_matches:
   en: "No settings or shortcuts found."
   pl: "Nie znaleziono ustawień ani skrótów."

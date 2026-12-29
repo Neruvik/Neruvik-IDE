@@ -3,11 +3,12 @@
 //!
 //! Offsets are char indices, as in the editor; a selection is an anchor and a head.
 use super::{
-    App, Context, FileText, Format, Key, Operation, Path, PathBuf, RichText, Value, Workspace,
-    language, name, pal, tools, ui, workspace,
+    App, Context, FileText, Format, Key, Operation, Path, PathBuf, Value, Workspace, language,
+    name, tools, ui, workspace,
 };
 use crate::button::ActionButton;
 use crate::language::Range;
+use crate::text_field::{TextField, problem};
 use std::io;
 
 /// The text after an edit and the selection to restore.
@@ -550,14 +551,16 @@ impl App {
                             memory.request_focus(egui::Id::unique("neruvik-goto"));
                         });
                     }
-                    let input = ui.add(
-                        crate::theme::input(&mut self.goto.text)
-                            .id(egui::Id::unique("neruvik-goto"))
-                            .desired_width(220.0),
-                    );
                     let target = parse_line(&self.goto.text);
-                    if !self.goto.text.trim().is_empty() && target.is_none() {
-                        ui.label(RichText::new(t!("editing.goto.invalid")).color(pal().error));
+                    let wrong = !self.goto.text.trim().is_empty() && target.is_none();
+                    let input = ui.add(
+                        TextField::new(&mut self.goto.text)
+                            .id(egui::Id::unique("neruvik-goto"))
+                            .width(220.0)
+                            .invalid(wrong),
+                    );
+                    if wrong {
+                        problem(ui, &input, &t!("editing.goto.invalid"));
                     }
                     if input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
                         go = Some(target);
@@ -608,9 +611,9 @@ impl App {
                         });
                     }
                     let input = ui.add(
-                        crate::theme::input(&mut self.rename.text)
+                        TextField::new(&mut self.rename.text)
                             .id(egui::Id::unique("neruvik-rename"))
-                            .desired_width(280.0),
+                            .width(280.0),
                     );
                     let enter =
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));

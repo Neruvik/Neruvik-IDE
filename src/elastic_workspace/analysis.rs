@@ -3,6 +3,7 @@ use super::{App, card, copyable_text, field, plugin_view::Region, primary, secti
 use crate::pal;
 use crate::segmented::Segmented;
 use crate::tabs::{self, TabStrip};
+use crate::text_field::TextField;
 use egui::{Context, RichText, Ui};
 use neruvik_plugin_api::ui::Event;
 use serde_json::{Value, json};
@@ -243,14 +244,8 @@ impl Analysis {
                     }
                 }
             } else {
-                ui.add(
-                    crate::theme::textarea(&mut self.body)
-                        .id(editor)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_rows(11)
-                        .desired_width(f32::INFINITY),
-                )
-                .labelled_by(title.id);
+                ui.add(TextField::new(&mut self.body).id(editor).code().rows(11))
+                    .labelled_by(title.id);
             }
         });
     }

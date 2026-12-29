@@ -5,6 +5,7 @@ pub(crate) mod panel;
 
 use crate::button::ActionButton;
 use crate::tabs::TabStrip;
+use crate::text_field::TextField;
 use egui::{RichText, Ui};
 use fields::{Edit, Labels, Rows, TYPING};
 use neruvik_plugin_api::ui::{Control, ControlKind, Event, OutputTab, Pick, Section, View};
@@ -259,22 +260,13 @@ impl Form {
         match &control.kind {
             ControlKind::Text { hint, rows, .. } => {
                 let value = self.fields.entry(id.clone()).or_default();
+                let input = TextField::new(value).id(widget).hint(hint).code();
                 let input = if *rows == 1 {
-                    crate::theme::input(value).desired_width(200.0)
+                    input.width(200.0)
                 } else {
-                    crate::theme::textarea(value)
-                        .desired_rows(usize::from(*rows))
-                        .desired_width(f32::INFINITY)
+                    input.rows(usize::from(*rows))
                 };
-                if ui
-                    .add(
-                        input
-                            .id(widget)
-                            .hint_text(hint)
-                            .font(egui::TextStyle::Monospace),
-                    )
-                    .changed()
-                {
+                if ui.add(input).changed() {
                     self.edited.insert(id.clone());
                 }
             }

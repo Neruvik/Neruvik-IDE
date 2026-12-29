@@ -1,6 +1,7 @@
 //! The pieces of the settings view, sized as in the design: rows with a label on the left and a
 //! control on the right, toggles, segmented choices, drop-downs, fields and notes.
 
+use crate::text_field::TextField;
 use crate::{Color32, FontId, Frame, RichText, Stroke, Ui, pal};
 use egui::{Align, Layout, Rect, Response, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
@@ -232,39 +233,6 @@ pub(crate) fn paint_chevron(ui: &Ui, center: egui::Pos2, color: Color32) {
         .line_segment([center + vec2(0.0, 2.0), center + vec2(3.5, -1.5)], stroke);
 }
 
-/// A one-line text field 32 high and `width` wide.
-pub(crate) fn text_field(ui: &mut Ui, text: &mut String, width: f32, hint: &str) -> Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = CONTROL;
-        ui.add(
-            egui::TextEdit::singleline(text)
-                .font(FontId::proportional(13.0))
-                .margin(egui::Margin::symmetric(12, 8))
-                .min_size(vec2(width, CONTROL))
-                .desired_width(width)
-                .hint_text(RichText::new(hint).color(pal().muted)),
-        )
-    })
-    .inner
-}
-
-/// A password field like [`text_field`].
-pub(crate) fn password_field(ui: &mut Ui, text: &mut String, width: f32, hint: &str) -> Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = CONTROL;
-        ui.add(
-            egui::TextEdit::singleline(text)
-                .password(true)
-                .font(FontId::proportional(13.0))
-                .margin(egui::Margin::symmetric(12, 8))
-                .min_size(vec2(width, CONTROL))
-                .desired_width(width)
-                .hint_text(RichText::new(hint).color(pal().muted)),
-        )
-    })
-    .inner
-}
-
 /// How a number field looks and what it accepts.
 pub(crate) struct Number<'a, T> {
     pub id: &'a str,
@@ -275,8 +243,6 @@ pub(crate) struct Number<'a, T> {
     /// Shown after the number while the field is not being typed in.
     pub suffix: &'a str,
     pub width: f32,
-    /// The space between the edge of the field and its text.
-    pub pad: i8,
 }
 
 /// A number in a field. Returns the response of the field, and whether the value changed by
@@ -295,19 +261,7 @@ where
     } else {
         format!("{value:.digits$}{}", spec.suffix)
     };
-    let response = ui
-        .scope(|ui| {
-            ui.spacing_mut().interact_size.y = CONTROL;
-            ui.add(
-                egui::TextEdit::singleline(&mut text)
-                    .id(key)
-                    .font(FontId::proportional(13.0))
-                    .margin(egui::Margin::symmetric(spec.pad, 8))
-                    .min_size(vec2(spec.width, CONTROL))
-                    .desired_width(spec.width),
-            )
-        })
-        .inner;
+    let response = ui.add(TextField::new(&mut text).id(key).width(spec.width));
     let mut changed = false;
     if response.changed()
         && let Ok(mut parsed) = text.trim().replace(',', ".").parse::<T>()

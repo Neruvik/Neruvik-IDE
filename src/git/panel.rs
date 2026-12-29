@@ -11,6 +11,7 @@ use crate::checkbox;
 use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
 use crate::tabs::{self, TabStrip};
+use crate::text_field::TextField;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use std::collections::{BTreeMap, HashSet};
@@ -917,11 +918,7 @@ impl App {
             });
         });
         if self.git.filter_open {
-            ui.add(
-                crate::theme::input(&mut self.git.filter)
-                    .hint_text(t!("git.filter.hint"))
-                    .desired_width(f32::INFINITY),
-            );
+            ui.add(TextField::search(&mut self.git.filter).hint(t!("git.filter.hint")));
         }
         ui.add_space(2.0);
         request
@@ -1035,10 +1032,9 @@ impl App {
         let staged = status.staged.len();
         let staged_files = status.count_staged();
         let input = ui.add(
-            crate::theme::textarea(&mut self.git.message)
-                .hint_text(t!("git.commit.hint"))
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
+            TextField::new(&mut self.git.message)
+                .hint(t!("git.commit.hint"))
+                .rows(3),
         );
         let message = self.git.message.trim().to_owned();
         let submit = input.has_focus()
@@ -1114,9 +1110,9 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.add(
-                crate::theme::input(&mut self.git.stash_message)
-                    .hint_text(t!("git.stash.hint"))
-                    .desired_width((ui.available_width() - 72.0).max(60.0)),
+                TextField::new(&mut self.git.stash_message)
+                    .hint(t!("git.stash.hint"))
+                    .width((ui.available_width() - 72.0).max(60.0)),
             );
             let can = !busy && status.count() > 0;
             if ui
@@ -1283,10 +1279,7 @@ impl App {
         let answer = question.show_form(ctx, |ui, form| {
             ui.label(t!("git.stash.branch_name"));
             ui.add_space(4.0);
-            form.line(
-                ui,
-                crate::theme::input(name).hint_text(t!("git.stash.branch_hint")),
-            );
+            form.line(ui, TextField::new(name).hint(t!("git.stash.branch_hint")));
         });
         let Some(answer) = answer else {
             return;

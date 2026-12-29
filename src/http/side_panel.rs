@@ -4,6 +4,7 @@
 use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
 use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
+use crate::text_field::TextField;
 use crate::{
     App, Color32, Frame, PathBuf, RichText, Ui,
     chrome::{cut_text, text_cell},
@@ -365,17 +366,12 @@ impl App {
         let choice = self.http.choice(relative);
         let mut draft = self.http.secret_draft.clone();
         ui.add_space(6.0);
-        ui.add(
-            crate::theme::input(&mut draft.0)
-                .hint_text(t!("http.secret.name"))
-                .desired_width(ui.available_width()),
-        );
+        ui.add(TextField::new(&mut draft.0).hint(t!("http.secret.name")));
         ui.add_space(6.0);
         ui.add(
-            crate::theme::input(&mut draft.1)
-                .password(true)
-                .hint_text(t!("http.secret.value"))
-                .desired_width(ui.available_width()),
+            TextField::new(&mut draft.1)
+                .secret(true)
+                .hint(t!("http.secret.value")),
         );
         ui.add_space(8.0);
         let save = ActionButton::primary(t!("http.secret.save_keychain"))

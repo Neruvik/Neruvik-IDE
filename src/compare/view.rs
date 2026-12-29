@@ -5,6 +5,7 @@ use super::{Compare, Side, Version};
 use crate::button::{ActionButton, IconButton};
 use crate::carets::Caret;
 use crate::diff_view::bars::{self, menu_row, whitespace_picker};
+use crate::text_field::TextField;
 use crate::theme::control;
 use crate::ui::editor::{
     Edit, Place, Ready, carried, outline_match, refresh_folds, set_editor_selection, view_id,
@@ -191,11 +192,7 @@ impl App {
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.add(
-                crate::theme::input(&mut chooser.filter)
-                    .hint_text(t!("compare.filter"))
-                    .desired_width(f32::INFINITY),
-            );
+            ui.add(TextField::search(&mut chooser.filter).hint(t!("compare.filter")));
             let needle = chooser.filter.to_lowercase();
             egui::ScrollArea::vertical()
                 .max_height(280.0)

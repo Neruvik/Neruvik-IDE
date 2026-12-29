@@ -1,11 +1,12 @@
 //! The settings page with what the project leaves out: a field to add a path or a pattern, and
 //! the lists of both with a button to remove each.
 
-use super::widgets::{COLUMN, inset_block, note, text_field};
+use super::widgets::{COLUMN, inset_block, note};
 use crate::button::{ActionButton, IconButton};
 use crate::chrome::paint_icon;
 use crate::exclusions::{Change, Exclusion, Kind};
 use crate::file_kind::{self, FileKind};
+use crate::text_field::TextField;
 use crate::theme::control;
 use crate::{App, Color32, Context, FontId, RichText, Stroke, Ui, Workspace, caption, pal};
 use egui::{Rect, Role, Sense, Vec2, WidgetInfo, pos2, vec2};
@@ -89,14 +90,14 @@ impl App {
                 .painter()
                 .layout_no_wrap(label.clone().into_owned(), font, pal().ink);
             let width = ui.available_width().min(COLUMN) - text.size().x - 28.0 - 10.0;
-            let field = text_field(ui, &mut form.text, width, &t!("exclusions.hint"));
+            let field = ui.add(
+                TextField::new(&mut form.text)
+                    .width(width)
+                    .hint(t!("exclusions.hint"))
+                    .invalid(form.refusal.is_some()),
+            );
             if field.changed() {
                 form.refusal = None;
-            }
-            if form.refusal.is_some() {
-                let stroke = Stroke::new(1.0_f32, pal().error);
-                ui.painter()
-                    .rect_stroke(field.rect, 8.0, stroke, egui::StrokeKind::Inside);
             }
             let entered =
                 field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));

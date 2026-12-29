@@ -17,6 +17,7 @@ pub(crate) enum MenuIcon {
     ArrowUpFromLine,
     X,
     CircleAlert,
+    CircleX,
     Cloud,
     GitBranch,
     GitMerge,
@@ -608,6 +609,11 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: MenuIcon, color: Color32) {
             canvas.line(&[(8.0, 4.8), (8.0, 8.5)]);
             canvas.line(&[(8.0, 11.0), (8.0, 11.1)]);
         }
+        MenuIcon::CircleX => {
+            canvas.circle((8.0, 8.0), 6.0);
+            canvas.line(&[(6.0, 6.0), (10.0, 10.0)]);
+            canvas.line(&[(10.0, 6.0), (6.0, 10.0)]);
+        }
         MenuIcon::GitBranch => {
             canvas.circle((4.5, 3.5), 1.7);
             canvas.circle((4.5, 12.5), 1.7);
@@ -655,6 +661,7 @@ mod tests {
             MenuIcon::ArrowUpFromLine,
             MenuIcon::X,
             MenuIcon::CircleAlert,
+            MenuIcon::CircleX,
             MenuIcon::Cloud,
             MenuIcon::GitBranch,
             MenuIcon::GitMerge,

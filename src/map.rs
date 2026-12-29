@@ -3,6 +3,7 @@
 
 use crate::button::ActionButton;
 use crate::segmented::Segmented;
+use crate::text_field::TextField;
 use crate::{
     App, Context, Frame, Path, PathBuf, RichText, Sidebar, Ui, agent, fs, git, history, map_graph,
     pal, workspace,
@@ -321,9 +322,9 @@ impl App {
                     .on_hover_text(t!("map.find.tooltip"))
                     .clicked();
                 let input = ui.add(
-                    egui::TextEdit::singleline(&mut self.views.map_question)
-                        .hint_text(t!("map.question.hint"))
-                        .desired_width(ui.available_width()),
+                    TextField::new(&mut self.views.map_question)
+                        .hint(t!("map.question.hint"))
+                        .toolbar(),
                 );
                 let enter =
                     input.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));

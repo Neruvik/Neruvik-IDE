@@ -14,6 +14,7 @@ use super::{
     websocket::{self, Close, Direction, Item, Kind, State, View},
 };
 use crate::button::ActionButton;
+use crate::text_field::TextField;
 use crate::{App, Color32, Context, Frame, RichText, Ui, pal};
 use egui::{FontId, text::LayoutJob};
 use std::time::Duration;
@@ -176,12 +177,13 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 80.0).max(60.0);
+                    let id = ui.make_persistent_id("http-socket-draft");
                     let field = ui.add_enabled(
                         open,
-                        egui::TextEdit::singleline(&mut view.draft)
-                            .id_salt("http-socket-draft")
-                            .hint_text(t!("http.ws.draft"))
-                            .desired_width(width),
+                        TextField::new(&mut view.draft)
+                            .id(id)
+                            .hint(t!("http.ws.draft"))
+                            .width(width),
                     );
                     let entered =
                         field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));

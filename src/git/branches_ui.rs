@@ -5,11 +5,12 @@ use super::branches::{self, Branch, Comparison, Done, Job, Kind};
 use super::panel::{clipped, paint_chevron, paint_text};
 use super::stash::Rev;
 use super::{Action, App, Change, Color32, Context, FontId, Receiver, RichText, Stroke, Ui};
-use super::{chrome, history, mpsc, pal};
+use super::{history, mpsc, pal};
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog::{self, Confirm, Form};
 use crate::segmented::Segmented;
+use crate::text_field::TextField;
 use crate::theme::control;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Rect, Sense, pos2, vec2};
@@ -313,20 +314,14 @@ impl App {
     // --- The list ------------------------------------------------------------------------------
 
     fn branch_list(&mut self, ui: &mut Ui, clicks: &mut Vec<Click>) {
-        let atlas = self.icon_atlas.clone();
         ui.allocate_ui(vec2(ui.available_width(), 40.0), |ui| {
             ui.horizontal_centered(|ui| {
                 ui.add_space(10.0);
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let field = ui.available_width() - control::TOOLBAR - 10.0 - 6.0;
-                chrome::search_field(
-                    ui,
-                    atlas.as_ref(),
-                    egui::TextEdit::singleline(&mut self.git.branch_tab.filter)
-                        .hint_text(t!("git.branches.filter"))
-                        .font(FontId::proportional(12.5)),
-                    vec2(field, control::TOOLBAR),
-                );
+                let filter = TextField::search(&mut self.git.branch_tab.filter);
+                let filter = filter.hint(t!("git.branches.filter")).toolbar();
+                ui.add(filter.width(field));
                 let new = IconButton::new(MenuIcon::GitBranchPlus, t!("git.branches.new_tooltip"));
                 if ui.add(new).clicked() {
                     clicks.push(Click::NewBranch);
@@ -1313,7 +1308,7 @@ fn file_list(ui: &mut Ui, result: &Comparison, clicks: &mut Vec<Click>) {
 type Outcome = (Option<Dialog>, Option<Job>);
 
 fn name_field(ui: &mut Ui, form: &mut Form, text: &mut String) {
-    let field = crate::theme::input(text).hint_text(t!("git.rewrite.name_hint"));
+    let field = TextField::new(text).hint(t!("git.rewrite.name_hint"));
     form.line(ui, field);
 }
 

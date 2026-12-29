@@ -1,4 +1,5 @@
 use crate::button::ActionButton;
+use crate::text_field::TextField;
 use neruvik_database::driver;
 #[cfg(all(test, feature = "sqlite"))]
 use neruvik_database::open;
@@ -1060,7 +1061,7 @@ impl Panel {
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
                 ui.label(t!("database.form.name"));
-                ui.add(crate::theme::input(&mut draft.name));
+                ui.add(TextField::new(&mut draft.name).width(280.0));
                 ui.end_row();
                 ui.label(t!("database.form.kind"));
                 egui::ComboBox::from_id_salt("db-kind")
@@ -1078,7 +1079,11 @@ impl Panel {
                 ui.end_row();
                 if draft.kind == Kind::Sqlite {
                     ui.label(t!("database.form.file"));
-                    ui.add(crate::theme::input(&mut draft.path).hint_text("data/app.db"));
+                    ui.add(
+                        TextField::new(&mut draft.path)
+                            .width(280.0)
+                            .hint("data/app.db"),
+                    );
                     ui.end_row();
                     return;
                 }
@@ -1089,7 +1094,7 @@ impl Panel {
                     (t!("database.form.database"), &mut draft.database, ""),
                 ] {
                     ui.label(label);
-                    ui.add(crate::theme::input(value).hint_text(hint));
+                    ui.add(TextField::new(value).width(280.0).hint(hint));
                     ui.end_row();
                 }
                 ui.label(t!("database.form.tls"));
@@ -1107,9 +1112,10 @@ impl Panel {
                 ui.end_row();
                 ui.label(t!("database.form.password"));
                 ui.add(
-                    crate::theme::input(&mut self.secret)
-                        .password(true)
-                        .hint_text(t!("database.form.password.hint")),
+                    TextField::new(&mut self.secret)
+                        .width(280.0)
+                        .secret(true)
+                        .hint(t!("database.form.password.hint")),
                 );
                 ui.end_row();
             });

@@ -125,7 +125,7 @@ fn naming() -> Harness<'static, (String, String, bool, Option<Answer>)> {
                     let ready = !name.is_empty();
                     let question = Confirm::new("test-name", "Name?", "Create").enabled(ready);
                     *answer = question.show_form(ui.ctx(), |ui, form| {
-                        form.line(ui, TextEdit::singleline(name).hint_text("name"));
+                        form.line(ui, TextField::new(name).hint("name"));
                     });
                     *open = answer.is_none();
                 }

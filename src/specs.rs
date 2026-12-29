@@ -4,6 +4,7 @@ use super::{
 };
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
+use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 use std::time::SystemTime;
 
@@ -402,11 +403,7 @@ impl App {
                 .size(12.0),
         );
         ui.add_space(6.0);
-        let input = ui.add(
-            crate::theme::input(&mut self.specs.title)
-                .hint_text(t!("specs.new.hint"))
-                .desired_width(f32::INFINITY),
-        );
+        let input = ui.add(TextField::new(&mut self.specs.title).hint(t!("specs.new.hint")));
         let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
         let named = !self.specs.title.trim().is_empty();
         if (ui

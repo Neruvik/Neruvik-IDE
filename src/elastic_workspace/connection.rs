@@ -171,7 +171,7 @@ impl Panel {
                         &t!("es.connection.secret_hint"),
                         f32::INFINITY,
                     )
-                    .password(true),
+                    .secret(true),
                 )
                 .changed();
         }
