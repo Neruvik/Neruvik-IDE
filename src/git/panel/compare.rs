@@ -5,6 +5,7 @@ use super::{
     ago, caption, file_list, mpsc, paint_folder, pal, stash,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::checkbox::Checkbox;
 use crate::diff_view::bars::menu_row;
 use crate::git::Diff;
 use crate::history;
@@ -86,7 +87,10 @@ impl App {
         }
         if (from == Rev::Work || to == Rev::Work)
             && ui
-                .checkbox(&mut self.git.compare_untracked, t!("git.compare.untracked"))
+                .add(Checkbox::new(
+                    &mut self.git.compare_untracked,
+                    t!("git.compare.untracked"),
+                ))
                 .changed()
         {
             changed = true;

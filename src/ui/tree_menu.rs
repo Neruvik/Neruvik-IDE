@@ -6,6 +6,7 @@ use egui::{Button, Key, Sense, Stroke, TextEdit, Ui, vec2};
 
 use super::menu_icons::{self, MenuIcon};
 
+use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
 use crate::shortcuts::{CommandId, Scope, tree};
 use crate::tree_ops::{NameError, PathStyle};
@@ -466,7 +467,10 @@ pub(crate) fn context_menu(ui: &mut Ui, target: &Target<'_>) -> Option<MenuActio
         submenu(ui, label.into_owned(), None, |ui| {
             let mut excluded = target.excluded;
             if ui
-                .checkbox(&mut excluded, t!("tree.menu.mark_as.excluded"))
+                .add(Checkbox::new(
+                    &mut excluded,
+                    t!("tree.menu.mark_as.excluded"),
+                ))
                 .changed()
             {
                 action = Some(MenuAction::SetExcluded(target.path.to_path_buf(), excluded));

@@ -4,6 +4,7 @@
 use super::rewrite::{self, Impact, Job, Kind, Mode, Plan, Verb};
 use super::{Action, App, Context, Key, RichText, Ui, pal};
 use crate::button::{ActionButton, IconButton};
+use crate::checkbox::Checkbox;
 use crate::dialog;
 use crate::history::CommitChoice;
 use crate::ui::menu_icons::{self, MenuIcon};
@@ -1036,11 +1037,17 @@ fn rebase_message(ui: &mut Ui, state: &mut Rebase) {
             ui.add_space(6.0);
             if kind == "squash" {
                 let before = state.combine;
-                ui.checkbox(&mut state.combine, t!("git.rewrite.rebase.combine"));
+                ui.add(Checkbox::new(
+                    &mut state.combine,
+                    t!("git.rewrite.rebase.combine"),
+                ));
                 if before != state.combine {
                     state.edits.clear();
                 }
-                ui.checkbox(&mut state.keep_author, t!("git.rewrite.rebase.keep_author"));
+                ui.add(Checkbox::new(
+                    &mut state.keep_author,
+                    t!("git.rewrite.rebase.keep_author"),
+                ));
             }
         });
 }
@@ -1074,11 +1081,14 @@ fn rebase_footer(ui: &mut Ui, state: &mut Rebase) -> Option<bool> {
         });
     dialog::footer(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
-        ui.checkbox(&mut state.plan.backup, t!("git.rewrite.rebase.backup"));
-        ui.checkbox(
+        ui.add(Checkbox::new(
+            &mut state.plan.backup,
+            t!("git.rewrite.rebase.backup"),
+        ));
+        ui.add(Checkbox::new(
             &mut state.plan.autostash,
             t!("git.rewrite.rebase.autostash"),
-        );
+        ));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = crate::theme::control::GAP;
             let ready = state.plan.steps.iter().any(|step| step.verb != Verb::Drop);

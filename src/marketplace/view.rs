@@ -605,7 +605,7 @@ impl Draft {
         }
         let label = t!("marketplace.private");
         hint_row(ui, &label, None, 22.0, |ui| {
-            crate::preferences::widgets::toggle(ui, &mut source.authenticated, &label);
+            crate::checkbox::switch(ui, &mut source.authenticated, &label);
         });
         if source.authenticated {
             let label = t!("marketplace.token");

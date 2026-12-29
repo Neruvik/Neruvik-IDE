@@ -2,6 +2,7 @@
 //! file that `git apply` takes, or to a plain `.diff` text file.
 
 use super::{Change, Path, PathBuf, Status, git, run};
+use crate::checkbox::Checkbox;
 use std::collections::HashSet;
 
 /// Which pending changes go into the export.
@@ -285,7 +286,10 @@ impl super::App {
                 state.scope = scope;
             }
         }
-        ui.checkbox(&mut state.untracked, t!("git.export.untracked"));
+        ui.add(Checkbox::new(
+            &mut state.untracked,
+            t!("git.export.untracked"),
+        ));
         ui.separator();
         let empty = totals.as_ref().is_ok_and(|t| t.files == 0);
         let mut request = None;

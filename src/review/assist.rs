@@ -4,6 +4,7 @@
 
 use super::{DiffLine, Kind, Target, comment_args, gh, glab};
 use crate::button::ActionButton;
+use crate::checkbox::Checkbox;
 use crate::{
     App, Context, RichText, Ui,
     agent::{self, Access, Engine},
@@ -188,9 +189,11 @@ pub fn assist_box(ui: &mut Ui, assist: &mut Assist, diff_ready: bool) -> Option<
             for (index, draft) in assist.drafts.iter_mut().enumerate() {
                 let location = ui
                     .horizontal(|ui| {
-                        let keep = ui.checkbox(&mut draft.keep, "");
+                        let place = format!("{}:{}", draft.path, draft.line);
+                        let keep = Checkbox::without_text(&mut draft.keep, &place);
+                        let keep = ui.add(keep);
                         let label = ui.label(
-                            RichText::new(format!("{}:{}", draft.path, draft.line))
+                            RichText::new(place)
                                 .monospace()
                                 .size(12.0)
                                 .color(pal().accent),

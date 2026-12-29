@@ -186,30 +186,6 @@ pub(crate) fn hint_row(
     );
 }
 
-/// A switch, 40 by 22: the accent when on, the line color when off.
-pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
-    }
-    response.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), *on, label));
-    let (track, knob, x) = if *on {
-        (pal().accent, pal().on_accent, rect.right() - 11.0)
-    } else {
-        (pal().line, pal().muted, rect.left() + 11.0)
-    };
-    ui.painter().rect_filled(rect, 11.0, track);
-    ui.painter()
-        .circle_filled(pos2(x, rect.center().y), 8.0, knob);
-    if response.has_focus() {
-        let stroke = Stroke::new(1.0_f32, pal().accent);
-        ui.painter()
-            .rect_stroke(rect.expand(2.0), 13.0, stroke, egui::StrokeKind::Outside);
-    }
-    response
-}
-
 /// A drop-down: a field with the chosen text and a chevron.
 pub(crate) fn dropdown<R>(
     ui: &mut Ui,

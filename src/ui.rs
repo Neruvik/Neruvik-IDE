@@ -32,6 +32,7 @@ pub(crate) mod tree_menu;
 
 use super::{App, Closing, Context, Dock, Key, Operation, Workspace, preferences};
 use crate::button::ActionButton;
+use crate::checkbox::Checkbox;
 
 use crate::dialog::{Answer, Confirm};
 use crate::panes::Direction;
@@ -190,7 +191,7 @@ impl App {
         ui.add_space(4.0);
         let mut silent = !self.preferences.confirm_quit;
         if ui
-            .checkbox(&mut silent, t!("shell.closing.dont_ask"))
+            .add(Checkbox::new(&mut silent, t!("shell.closing.dont_ask")))
             .changed()
         {
             self.preferences.confirm_quit = !silent;

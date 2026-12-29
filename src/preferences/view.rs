@@ -3,13 +3,14 @@
 
 use super::widgets::{
     self, COLUMN, Number, dropdown, hover_fill, inset_block, note, number_field, page_header,
-    password_field, setting_row, slider, text_field, toggle,
+    password_field, setting_row, slider, text_field,
 };
 use super::{
     AutoSave, FONT_SIZES, INDENTS, LineSpacing, Preferences, matches_search, shortcut_label,
     shortcuts,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::checkbox::switch;
 use crate::chrome::paint_icon;
 use crate::segmented::{Choice, Segmented};
 use crate::theme::control;
@@ -603,20 +604,20 @@ impl App {
         let prefs = &mut self.preferences;
         let label = t!("prefs.navigation_icons_only");
         setting_row(ui, &label, None, 22.0, |ui| {
-            toggle(ui, &mut prefs.navigation_icons_only, &label);
+            switch(ui, &mut prefs.navigation_icons_only, &label);
         });
         let label = t!("prefs.agent_in_tab");
         setting_row(ui, &label, None, 22.0, |ui| {
-            toggle(ui, &mut prefs.agent_in_tab, &label);
+            switch(ui, &mut prefs.agent_in_tab, &label);
         });
         let label = t!("prefs.wide_bottom_panel");
         let hint = t!("prefs.wide_bottom_panel.hint");
         setting_row(ui, &label, Some(&hint), 22.0, |ui| {
-            toggle(ui, &mut prefs.wide_bottom_panel, &label);
+            switch(ui, &mut prefs.wide_bottom_panel, &label);
         });
         let label = t!("prefs.confirm_quit");
         setting_row(ui, &label, None, 22.0, |ui| {
-            toggle(ui, &mut prefs.confirm_quit, &label);
+            switch(ui, &mut prefs.confirm_quit, &label);
         });
         setting_row(
             ui,
@@ -638,7 +639,7 @@ impl App {
         );
         let label = t!("prefs.highlight_current_line");
         setting_row(ui, &label, None, 22.0, |ui| {
-            toggle(ui, &mut prefs.highlight_current_line, &label);
+            switch(ui, &mut prefs.highlight_current_line, &label);
         });
         setting_row(ui, &t!("prefs.spacing"), None, 32.0, |ui| {
             let options = [
@@ -749,7 +750,7 @@ impl App {
             (t!("prefs.wrap"), &mut prefs.wrap),
         ] {
             setting_row(ui, &label, None, 22.0, |ui| {
-                toggle(ui, value, &label);
+                switch(ui, value, &label);
             });
         }
         setting_row(
@@ -770,7 +771,7 @@ impl App {
             Some(&t!("prefs.suggestions.tooltip")),
             22.0,
             |ui| {
-                toggle(ui, &mut prefs.suggestions, &label);
+                switch(ui, &mut prefs.suggestions, &label);
             },
         );
         setting_row(ui, &t!("prefs.suggestion_model"), None, 32.0, |ui| {
@@ -797,7 +798,7 @@ impl App {
             Some(&t!("prefs.format_on_save.tooltip")),
             22.0,
             |ui| {
-                toggle(ui, &mut prefs.format_on_save, &label);
+                switch(ui, &mut prefs.format_on_save, &label);
             },
         );
         let current = prefs.auto_save.label();
@@ -904,7 +905,7 @@ impl App {
             let hint = t!("prefs.allow_lsp.hint");
             let mut changed = false;
             setting_row(ui, &label, Some(&hint), 22.0, |ui| {
-                changed = toggle(ui, &mut self.custom_lsp, &label).changed();
+                changed = switch(ui, &mut self.custom_lsp, &label).changed();
             });
             if changed {
                 self.servers_changed();

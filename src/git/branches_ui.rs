@@ -7,6 +7,7 @@ use super::stash::Rev;
 use super::{Action, App, Change, Color32, Context, FontId, Receiver, RichText, Stroke, Ui};
 use super::{chrome, history, mpsc, pal};
 use crate::button::{ActionButton, IconButton};
+use crate::checkbox::Checkbox;
 use crate::dialog::{self, Confirm, Form};
 use crate::segmented::Segmented;
 use crate::theme::control;
@@ -1409,7 +1410,7 @@ fn delete_window(ctx: &Context, name: String, kind: Kind, mut force: bool) -> Ou
         }
         if kind == Kind::Local {
             ui.add_space(8.0);
-            ui.checkbox(&mut force, t!("git.branches.delete.force"));
+            ui.add(Checkbox::new(&mut force, t!("git.branches.delete.force")));
         }
     });
     match answer {
