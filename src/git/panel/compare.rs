@@ -5,6 +5,7 @@ use super::{
     ago, caption, file_list, mpsc, paint_folder, pal, stash,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::card::Card;
 use crate::checkbox::Checkbox;
 use crate::diff_view::bars::menu_row;
 use crate::git::Diff;
@@ -500,19 +501,12 @@ fn card(ui: &mut Ui, id: &str, rev: &Rev, title: &str, subtitle: &str) -> egui::
         ui.allocate_exact_size(egui::vec2(ui.available_width(), CARD), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, title));
     let open = egui::Popup::is_id_open(ui.ctx(), ui.make_persistent_id(("git-compare-menu", id)));
-    let border = if open || response.hovered() {
-        pal().accent_line
+    let look = if open {
+        Card::new().selected(true)
     } else {
-        pal().line
+        Card::new()
     };
-    let fill = if open { pal().active } else { pal().side };
-    ui.painter().rect(
-        rect,
-        9.0,
-        fill,
-        Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
-    );
+    look.paint(ui, &response);
     let icon = egui::pos2(rect.left() + 20.0, rect.center().y);
     match rev {
         Rev::Work => paint_folder(ui, icon),

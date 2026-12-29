@@ -2,9 +2,10 @@
 //! write them.
 
 use super::{
-    Frame, Kind, Page, Review, RichText, Target, Ui, Verdict, ci, decision, gitlab, pal, threads,
+    Kind, Page, Review, RichText, Target, Ui, Verdict, ci, decision, gitlab, pal, threads,
 };
 use crate::button::ActionButton;
+use crate::card::Card;
 use crate::message::Message;
 use crate::tabs::{Tab, TabStrip};
 use crate::text_field::TextField;
@@ -467,67 +468,62 @@ pub(super) fn comments_page(
                 ui.label(RichText::new(t!("review.comments.empty")).color(pal().muted));
             }
             for (root, replies) in threads {
-                Frame::new()
-                    .fill(pal().card)
-                    .corner_radius(8.0)
-                    .inner_margin(8.0)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let line = root
-                            .line
-                            .or(root.original_line)
-                            .map_or(String::new(), |n| format!(":{n}"));
+                Card::new().dense().show(ui, |ui| {
+                    let line = root
+                        .line
+                        .or(root.original_line)
+                        .map_or(String::new(), |n| format!(":{n}"));
+                    ui.label(
+                        RichText::new(format!("{}{line}", root.path))
+                            .monospace()
+                            .size(12.0)
+                            .color(pal().accent),
+                    );
+                    for comment in std::iter::once(root).chain(replies.iter().copied()) {
+                        ui.label(RichText::new(&comment.user.login).strong());
+                        ui.add(egui::Label::new(&comment.body).wrap().selectable(true));
+                    }
+                    if root.line.is_none() {
                         ui.label(
-                            RichText::new(format!("{}{line}", root.path))
-                                .monospace()
-                                .size(12.0)
-                                .color(pal().accent),
+                            RichText::new(t!("review.comments.outdated"))
+                                .size(11.5)
+                                .color(pal().muted),
                         );
-                        for comment in std::iter::once(root).chain(replies.iter().copied()) {
-                            ui.label(RichText::new(&comment.user.login).strong());
-                            ui.add(egui::Label::new(&comment.body).wrap().selectable(true));
+                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(ActionButton::secondary(t!("review.comments.reply")).row())
+                            .clicked()
+                        {
+                            reply = Some(root.id);
                         }
-                        if root.line.is_none() {
-                            ui.label(
-                                RichText::new(t!("review.comments.outdated"))
-                                    .size(11.5)
-                                    .color(pal().muted),
-                            );
-                        }
-                        ui.horizontal(|ui| {
+                        if let Some(line) = root.line {
                             if ui
-                                .add(ActionButton::secondary(t!("review.comments.reply")).row())
+                                .add(ActionButton::secondary(t!("review.comments.fix")).row())
+                                .on_hover_text(t!("review.comments.fix.tooltip"))
                                 .clicked()
                             {
-                                reply = Some(root.id);
+                                *action = Some(LineAction::Propose {
+                                    path: root.path.clone(),
+                                    line,
+                                    notes: std::iter::once(root)
+                                        .chain(replies.iter().copied())
+                                        .map(|c| format!("{}: {}", c.user.login, c.body))
+                                        .collect(),
+                                });
                             }
-                            if let Some(line) = root.line {
-                                if ui
-                                    .add(ActionButton::secondary(t!("review.comments.fix")).row())
-                                    .on_hover_text(t!("review.comments.fix.tooltip"))
-                                    .clicked()
-                                {
-                                    *action = Some(LineAction::Propose {
-                                        path: root.path.clone(),
-                                        line,
-                                        notes: std::iter::once(root)
-                                            .chain(replies.iter().copied())
-                                            .map(|c| format!("{}: {}", c.user.login, c.body))
-                                            .collect(),
-                                    });
-                                }
-                                if ui
-                                    .add(ActionButton::secondary(t!("review.comments.trace")).row())
-                                    .clicked()
-                                {
-                                    *action = Some(LineAction::Trace(root.path.clone(), line));
-                                }
+                            if ui
+                                .add(ActionButton::secondary(t!("review.comments.trace")).row())
+                                .clicked()
+                            {
+                                *action = Some(LineAction::Trace(root.path.clone(), line));
                             }
-                            if let Some(entry) = review.resolved.get(&root.id) {
-                                toggle = resolve_buttons(ui, entry).or(toggle.take());
-                            }
-                        });
+                        }
+                        if let Some(entry) = review.resolved.get(&root.id) {
+                            toggle = resolve_buttons(ui, entry).or(toggle.take());
+                        }
                     });
+                });
                 ui.add_space(6.0);
             }
             for note in review

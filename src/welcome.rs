@@ -3,6 +3,7 @@ use super::{
     workspace,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::card::Card;
 use crate::message::Message;
 use crate::text_field::TextField;
 use crate::theme::control;
@@ -10,7 +11,7 @@ use crate::theme::control;
 /// Permanent invite to the IDE's Discord community.
 pub(crate) const COMMUNITY_URL: &str = "https://discord.gg/TZbCuDYDuZ";
 
-const ROW: f32 = 56.0;
+const CARD: f32 = 66.0;
 const BADGES: [Color32; 6] = [
     Color32::from_rgb(94, 129, 232),
     Color32::from_rgb(160, 110, 220),
@@ -249,31 +250,38 @@ impl App {
         if enter {
             choice = Some(Choice::Open(visible[self.welcome.selected].clone()));
         }
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .max_height(ui.available_height() - 30.0)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for (index, path) in visible.iter().enumerate() {
-                    if let Some(picked) = project_row(ui, path, index == self.welcome.selected) {
-                        choice = Some(picked);
-                    }
-                }
-            });
+        // Room for the ring around the card with the focus.
+        let ring = control::RING_GAP + control::RING;
+        let area = ui.available_rect_before_wrap().expand(ring);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(ui.available_height() - 30.0)
+                .show(ui, |ui| {
+                    egui::Frame::new().inner_margin(ring).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        for (index, path) in visible.iter().enumerate() {
+                            let selected = index == self.welcome.selected;
+                            if let Some(picked) = project_card(ui, path, selected) {
+                                choice = Some(picked);
+                            }
+                        }
+                    });
+                });
+        });
         choice
     }
 }
 
-fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
+fn project_card(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), CARD), egui::Sense::click());
     let label = name(path);
     let shown = display_path(path);
     let exists = path.is_dir();
-    if selected || response.hovered() {
-        ui.painter()
-            .rect_filled(rect, 8.0, if selected { pal().active } else { pal().card });
-    }
+    let card = Card::new().selected(selected).problem(!exists);
+    card.describe(ui, &response, &label);
+    card.paint(ui, &response);
     let badge = egui::Rect::from_center_size(
         egui::pos2(rect.left() + 30.0, rect.center().y),
         egui::vec2(34.0, 34.0),
@@ -303,14 +311,14 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
         .painter()
         .with_clip_rect(rect.shrink2(egui::vec2(40.0, 0.0)));
     text.text(
-        egui::pos2(rect.left() + 60.0, rect.top() + 19.0),
+        egui::pos2(rect.left() + 60.0, rect.top() + 23.0),
         egui::Align2::LEFT_CENTER,
         &label,
         FontId::proportional(14.5),
         if exists { pal().ink } else { pal().muted },
     );
     text.text(
-        egui::pos2(rect.left() + 60.0, rect.top() + 38.0),
+        egui::pos2(rect.left() + 60.0, rect.top() + 44.0),
         egui::Align2::LEFT_CENTER,
         if exists {
             shown.clone()

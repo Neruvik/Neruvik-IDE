@@ -5,12 +5,9 @@ use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
 use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
 use crate::message::Message;
+use crate::section::SectionHeader;
 use crate::text_field::TextField;
-use crate::{
-    App, Color32, Frame, PathBuf, RichText, Ui,
-    chrome::{cut_text, text_cell},
-    language, pal,
-};
+use crate::{App, Color32, Frame, PathBuf, RichText, Ui, chrome::text_cell, language, pal};
 use egui::{FontId, Rect, Sense, Stroke, vec2};
 
 /// The room at the right end of a variable for its lock or its ✕.
@@ -23,39 +20,11 @@ enum Footer {
     Import,
 }
 
-/// A section's header: the arrow, the title and something muted on the right. Returns
-/// whether the section is open.
-pub(super) fn section_header(ui: &mut Ui, folded: &mut bool, title: &str, right: &str) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
-    if response.clicked() {
+/// The header of a section of the panel. True while the section is open.
+fn section(ui: &mut Ui, folded: &mut bool, header: SectionHeader) -> bool {
+    if header.show(ui, !*folded).fold {
         *folded = !*folded;
     }
-    let painter = ui.painter();
-    let arrow = if *folded { "▸" } else { "▾" };
-    painter.text(
-        egui::pos2(rect.left() + 4.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        arrow,
-        FontId::proportional(10.0),
-        pal().muted,
-    );
-    let shown = painter.text(
-        egui::pos2(rect.left() + 18.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        title,
-        FontId::proportional(11.0),
-        pal().muted,
-    );
-    let room = rect.right() - 6.0 - shown.right() - 8.0;
-    let right_text = cut_text(ui, right, room, FontId::proportional(11.0), pal().muted);
-    let at = egui::Align2::RIGHT_CENTER.anchor_size(
-        egui::pos2(rect.right() - 6.0, rect.center().y),
-        right_text.size(),
-    );
-    ui.painter().galley(at.min, right_text, pal().muted);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{title} {right}"))
-    });
     !*folded
 }
 
@@ -224,11 +193,10 @@ impl App {
         let mut open_file = None;
         let requests = summaries(&text);
         let selected = requests.iter().rposition(|summary| summary.line <= cursor);
-        if section_header(
+        if section(
             ui,
             &mut folded[0],
-            &t!("http.panel.requests"),
-            &requests.len().to_string(),
+            SectionHeader::new(t!("http.panel.requests")).count(requests.len()),
         ) {
             for (index, summary) in requests.iter().enumerate() {
                 if request_row(ui, summary, selected == Some(index)) {
@@ -246,11 +214,10 @@ impl App {
         });
         if !others.is_empty() {
             separator(ui);
-            if section_header(
+            if section(
                 ui,
                 &mut folded[4],
-                &t!("http.panel.files"),
-                &others.len().to_string(),
+                SectionHeader::new(t!("http.panel.files")).count(others.len()),
             ) {
                 for path in &others {
                     if file_row(ui, path) {
@@ -263,20 +230,27 @@ impl App {
         let name = relative
             .file_name()
             .map_or_default(|name| name.to_string_lossy().into_owned());
-        if section_header(ui, &mut folded[1], &t!("http.panel.variables"), &name) {
+        if section(
+            ui,
+            &mut folded[1],
+            SectionHeader::new(t!("http.panel.variables")).note(name),
+        ) {
             self.variables_rows(ui, &relative, &text);
         }
         separator(ui);
-        if section_header(ui, &mut folded[2], &t!("http.panel.secrets"), "") {
+        if section(
+            ui,
+            &mut folded[2],
+            SectionHeader::new(t!("http.panel.secrets")),
+        ) {
             self.secrets_form(ui, &relative);
         }
         separator(ui);
         let count = self.token_count(&ui.ctx().clone());
-        if section_header(
+        if section(
             ui,
             &mut folded[3],
-            &t!("http.tokens.title"),
-            &count.to_string(),
+            SectionHeader::new(t!("http.tokens.title")).count(count),
         ) {
             self.http_tokens_section(ui);
         }

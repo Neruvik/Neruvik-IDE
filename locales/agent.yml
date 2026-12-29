@@ -318,8 +318,8 @@ agent_panel.claude_login:
   en: "%{engine} is not logged in. Open a terminal, run “claude” and type /login, then send the question again."
   pl: "%{engine} nie jest zalogowany. Otwórz terminal, uruchom „claude” i wpisz /login, potem wyślij pytanie jeszcze raz."
 agent_panel.steps:
-  en: "Steps · %{n}"
-  pl: "Kroki · %{n}"
+  en: "Steps"
+  pl: "Kroki"
 agent_panel.output:
   en: "Output: %{name}"
   pl: "Wynik: %{name}"

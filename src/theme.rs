@@ -141,6 +141,27 @@ pub mod chip {
     pub const RING: f32 = 20.0;
 }
 
+/// The measures of [`crate::section`].
+pub mod section {
+    /// From the edge to the middle of the arrow, and to the title.
+    pub const CHEVRON: f32 = 13.0;
+    pub const TITLE: f32 = 26.0;
+    /// Between the title, the count and what is at the right.
+    pub const GAP: f32 = 8.0;
+    pub const END: f32 = 8.0;
+    /// With less room than this a note is left out.
+    pub const LEAST_NOTE: f32 = 24.0;
+    /// Above and below what is in a section.
+    pub const BELOW: f32 = 4.0;
+}
+
+/// The measures of [`crate::card`].
+pub mod card {
+    /// Around the content, and the same in a panel.
+    pub const PADDING: i8 = 16;
+    pub const DENSE: i8 = 10;
+}
+
 /// The measures of [`crate::message`].
 pub mod message {
     /// The strip with the color of the tone.

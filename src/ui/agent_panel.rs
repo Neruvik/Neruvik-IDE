@@ -1,9 +1,11 @@
 use super::editor::{editor_selection, view_id};
 use crate::button::{ActionButton, IconButton};
+use crate::card::Card;
 use crate::chip::Chip;
 use crate::chrome::paint_icon;
 use crate::drop_down::DropDown;
 use crate::message::Message;
+use crate::section::SectionHeader;
 use crate::tabs::{self, TabStrip};
 use crate::tool_windows::Panel;
 use crate::ui::menu_icons::MenuIcon;
@@ -126,10 +128,8 @@ impl App {
                 // Older turns are only laid out when opened.
                 let title = turn.prompt.lines().next().unwrap_or_default();
                 let title: String = title.chars().take(90).collect();
-                egui::CollapsingHeader::new(RichText::new(title).color(pal().muted))
-                    .id_salt(("older-turn", session, at))
-                    .default_open(false)
-                    .show(ui, |ui| chat_turn(ui, turn));
+                let older = ("older-turn", session, at);
+                SectionHeader::new(title).fold(ui, older, false, |ui| chat_turn(ui, turn));
             } else {
                 chat_turn(ui, turn);
             }
@@ -703,21 +703,16 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
         agent::Purpose::Propose(_) | agent::Purpose::Annotate
     );
     ui.add_space(7.0);
-    Frame::new()
-        .fill(pal().card)
-        .corner_radius(10.0)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .inner_margin(10.0)
-        .show(ui, |ui| {
-            ui.add(egui::Label::new(&turn.prompt).selectable(true).wrap());
-            if turn.images > 0 {
-                ui.label(
-                    RichText::new(t!("agent_panel.images", n = turn.images))
-                        .size(11.5)
-                        .color(pal().muted),
-                );
-            }
-        });
+    Card::new().dense().frame().show(ui, |ui| {
+        ui.add(egui::Label::new(&turn.prompt).selectable(true).wrap());
+        if turn.images > 0 {
+            ui.label(
+                RichText::new(t!("agent_panel.images", n = turn.images))
+                    .size(11.5)
+                    .color(pal().muted),
+            );
+        }
+    });
     ui.add_space(15.0);
     ui.label(RichText::new(turn.engine).strong());
     ui.add_space(5.0);
@@ -778,16 +773,10 @@ fn steps(ui: &mut Ui, turn: &AgentTurn) {
     } else {
         &turn.steps[..]
     };
-    let id = ui.make_persistent_id(("agent-steps", turn.prompt.as_str(), turn.steps.len().min(1)));
-    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, running)
-        .show_header(ui, |ui| {
-            ui.label(
-                RichText::new(t!("agent_panel.steps", n = turn.steps.len()))
-                    .size(12.0)
-                    .color(pal().muted),
-            );
-        })
-        .body(|ui| {
+    let id = ("agent-steps", turn.prompt.as_str(), turn.steps.len().min(1));
+    SectionHeader::new(t!("agent_panel.steps"))
+        .count(turn.steps.len())
+        .fold(ui, id, running, |ui| {
             for step in shown {
                 ui.add(
                     egui::Label::new(

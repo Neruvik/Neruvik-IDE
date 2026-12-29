@@ -4,6 +4,7 @@
 use super::remote::{self, Failure, Outgoing, PullStrategy, PushOptions, Rejection};
 use super::{Action, App, Context, Path, RichText, Status, pal};
 use crate::button::{ActionButton, IconButton};
+use crate::card::Card;
 use crate::checkbox::Checkbox;
 use crate::dialog;
 use crate::drop_down::DropDown;
@@ -319,86 +320,75 @@ impl Dialog {
     }
 
     fn commit_list(&self, ui: &mut egui::Ui) {
-        egui::Frame::new()
-            .stroke(egui::Stroke::new(1.0, pal().line))
-            .corner_radius(8)
-            .show(ui, |ui| {
-                ui.set_width(INNER - 2.0);
-                ui.spacing_mut().item_spacing.y = 0.0;
+        Card::new().flush().show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            egui::Frame::new()
+                .fill(pal().rail)
+                .corner_radius(egui::CornerRadius {
+                    nw: 7,
+                    ne: 7,
+                    sw: 0,
+                    se: 0,
+                })
+                .inner_margin(egui::Margin::symmetric(12, 7))
+                .show(ui, |ui| {
+                    ui.set_width(INNER - 26.0);
+                    ui.label(
+                        RichText::new(t!("git.push.to_push"))
+                            .size(11.0)
+                            .strong()
+                            .color(pal().muted),
+                    );
+                });
+            if let Some(error) = &self.outgoing_error {
                 egui::Frame::new()
-                    .fill(pal().rail)
-                    .corner_radius(egui::CornerRadius {
-                        nw: 7,
-                        ne: 7,
-                        sw: 0,
-                        se: 0,
-                    })
-                    .inner_margin(egui::Margin::symmetric(12, 7))
-                    .show(ui, |ui| {
-                        ui.set_width(INNER - 26.0);
-                        ui.label(
-                            RichText::new(t!("git.push.to_push"))
-                                .size(11.0)
-                                .strong()
-                                .color(pal().muted),
+                    .inner_margin(8.0)
+                    .show(ui, |ui| Message::error(error).show(ui));
+            } else if self.outgoing.is_empty() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(t!("git.push.nothing")).color(pal().muted));
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("git-push-commits")
+                .max_height(150.0)
+                .show(ui, |ui| {
+                    for commit in &self.outgoing {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(INNER - 2.0, 32.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.add_space(12.0);
+                                ui.label(RichText::new(&commit.when).size(11.0).color(pal().muted));
+                                ui.with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.add_space(12.0);
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(12.0, 12.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        menu_icons::paint(ui, rect, MenuIcon::ArrowUp, pal().green);
+                                        ui.label(
+                                            RichText::new(&commit.hash)
+                                                .monospace()
+                                                .size(11.5)
+                                                .color(pal().accent),
+                                        );
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&commit.subject)
+                                                    .size(12.0)
+                                                    .color(pal().ink),
+                                            )
+                                            .truncate(),
+                                        );
+                                    },
+                                );
+                            },
                         );
-                    });
-                if let Some(error) = &self.outgoing_error {
-                    egui::Frame::new()
-                        .inner_margin(8.0)
-                        .show(ui, |ui| Message::error(error).show(ui));
-                } else if self.outgoing.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(t!("git.push.nothing")).color(pal().muted));
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt("git-push-commits")
-                    .max_height(150.0)
-                    .show(ui, |ui| {
-                        for commit in &self.outgoing {
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(INNER - 2.0, 32.0),
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.add_space(12.0);
-                                    ui.label(
-                                        RichText::new(&commit.when).size(11.0).color(pal().muted),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.add_space(12.0);
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                egui::vec2(12.0, 12.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            menu_icons::paint(
-                                                ui,
-                                                rect,
-                                                MenuIcon::ArrowUp,
-                                                pal().green,
-                                            );
-                                            ui.label(
-                                                RichText::new(&commit.hash)
-                                                    .monospace()
-                                                    .size(11.5)
-                                                    .color(pal().accent),
-                                            );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&commit.subject)
-                                                        .size(12.0)
-                                                        .color(pal().ink),
-                                                )
-                                                .truncate(),
-                                            );
-                                        },
-                                    );
-                                },
-                            );
-                        }
-                    });
-            });
+                    }
+                });
+        });
     }
 
     fn options_block(&mut self, ui: &mut egui::Ui) {

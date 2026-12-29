@@ -2,11 +2,13 @@
 //! once, and a card per task with its state, questions and answers.
 
 use crate::button::ActionButton;
+use crate::card::Card;
 use crate::message::Message;
+use crate::section::SectionHeader;
 use crate::segmented::{Choice, Segmented};
 use crate::text_field::TextField;
 use crate::{
-    App, Context, Frame, RichText, Stroke, Ui, caption, guard, pal, permission,
+    App, Context, RichText, Ui, caption, guard, pal, permission,
     tasks::{self, Action, Outcome, State, Task},
     workspace,
 };
@@ -21,41 +23,38 @@ impl App {
             t!("tasks_panel.title.total", n = self.tasks.tasks.len())
         };
         let mut clicks = Vec::new();
-        egui::CollapsingHeader::new(RichText::new(title).size(11.0).strong().color(pal().muted))
-            .id_salt("background-tasks")
-            .default_open(true)
-            .show(ui, |ui| {
-                self.paste_form(ui);
-                if let Some(notice) = &self.tasks.notice {
-                    Message::warning(notice).show(ui);
-                }
-                if self.tasks.tasks.iter().any(|task| task.state.finished())
-                    && button(
-                        ui,
-                        &t!("tasks_panel.clear_finished"),
-                        &t!("tasks_panel.clear_finished.tooltip"),
-                    )
-                {
-                    clicks.extend(
-                        self.tasks
-                            .tasks
-                            .iter()
-                            .filter(|task| task.state.finished())
-                            .map(|task| (task.id, Action::Remove)),
-                    );
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt("background-cards")
-                    .max_height(ui.ctx().content_rect().height() * 0.45)
-                    .show(ui, |ui| {
-                        for task in &mut self.tasks.tasks {
-                            if let Some(action) = card(ui, task) {
-                                clicks.push((task.id, action));
-                            }
-                            ui.add_space(6.0);
+        SectionHeader::new(title).fold(ui, "background-tasks", true, |ui| {
+            self.paste_form(ui);
+            if let Some(notice) = &self.tasks.notice {
+                Message::warning(notice).show(ui);
+            }
+            if self.tasks.tasks.iter().any(|task| task.state.finished())
+                && button(
+                    ui,
+                    &t!("tasks_panel.clear_finished"),
+                    &t!("tasks_panel.clear_finished.tooltip"),
+                )
+            {
+                clicks.extend(
+                    self.tasks
+                        .tasks
+                        .iter()
+                        .filter(|task| task.state.finished())
+                        .map(|task| (task.id, Action::Remove)),
+                );
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("background-cards")
+                .max_height(ui.ctx().content_rect().height() * 0.45)
+                .show(ui, |ui| {
+                    for task in &mut self.tasks.tasks {
+                        if let Some(action) = card(ui, task) {
+                            clicks.push((task.id, action));
                         }
-                    });
-            });
+                        ui.add_space(6.0);
+                    }
+                });
+        });
         for (id, action) in clicks {
             self.task_action(id, action, ctx);
         }
@@ -204,76 +203,64 @@ fn button(ui: &mut Ui, label: &str, hint: &str) -> bool {
 /// One task: its state, the agent's question, what went wrong, and the actions.
 fn card(ui: &mut Ui, task: &mut Task) -> Option<Action> {
     let mut action = None;
-    Frame::new()
-        .fill(pal().card)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .corner_radius(6.0)
-        .inner_margin(8.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_top(|ui| {
-                if task.state.running() {
-                    ui.spinner();
-                }
-                ui.add(egui::Label::new(RichText::new(&task.title).strong().size(12.5)).wrap());
-            });
-            let (state, color) = state_label(task);
-            let state = RichText::new(state).color(color).size(11.5).strong();
-            let label = ui.add(egui::Label::new(state).wrap());
-            if let Some(hint) = state_hint(task) {
-                label.on_hover_text(hint);
+    Card::new().dense().show(ui, |ui| {
+        ui.horizontal_top(|ui| {
+            if task.state.running() {
+                ui.spinner();
             }
-            if let Some(line) = place_and_cost(task) {
-                ui.add(
-                    egui::Label::new(RichText::new(line).color(pal().muted).size(11.0)).truncate(),
-                );
-            }
-            if task.state == State::Working
-                && let Some(step) = task.last_step()
-            {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(step)
-                            .monospace()
-                            .size(11.0)
-                            .color(pal().muted),
-                    )
-                    .truncate(),
-                );
-            }
-            if let Some(ask) = &task.ask {
-                ui.add_space(4.0);
-                action = permission::view(ui, ask, 120.0).map(Action::Answer);
-            }
-            if let Some(error) = &task.error {
-                Message::error(error).show(ui);
-            }
-            details(ui, task);
-            ui.add_space(4.0);
-            if let Some(clicked) = buttons(ui, task) {
-                action = Some(clicked);
-            }
+            ui.add(egui::Label::new(RichText::new(&task.title).strong().size(12.5)).wrap());
         });
+        let (state, color) = state_label(task);
+        let state = RichText::new(state).color(color).size(11.5).strong();
+        let label = ui.add(egui::Label::new(state).wrap());
+        if let Some(hint) = state_hint(task) {
+            label.on_hover_text(hint);
+        }
+        if let Some(line) = place_and_cost(task) {
+            ui.add(egui::Label::new(RichText::new(line).color(pal().muted).size(11.0)).truncate());
+        }
+        if task.state == State::Working
+            && let Some(step) = task.last_step()
+        {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(step)
+                        .monospace()
+                        .size(11.0)
+                        .color(pal().muted),
+                )
+                .truncate(),
+            );
+        }
+        if let Some(ask) = &task.ask {
+            ui.add_space(4.0);
+            action = permission::view(ui, ask, 120.0).map(Action::Answer);
+        }
+        if let Some(error) = &task.error {
+            Message::error(error).show(ui);
+        }
+        details(ui, task);
+        ui.add_space(4.0);
+        if let Some(clicked) = buttons(ui, task) {
+            action = Some(clicked);
+        }
+    });
     action
 }
 
 /// The guard's findings and the agent's answer, folded.
 fn details(ui: &mut Ui, task: &Task) {
     if !task.findings.is_empty() && !task.state.running() {
-        egui::CollapsingHeader::new(
-            RichText::new(t!("tasks_panel.findings", n = task.findings.len()))
-                .color(pal().amber)
-                .size(11.5),
-        )
-        .id_salt(("task-findings", task.id))
-        .show(ui, |ui| guard::list(ui, &task.findings));
+        let header = SectionHeader::new(t!("tasks_panel.findings", n = task.findings.len()));
+        header.fold(ui, ("task-findings", task.id), false, |ui| {
+            guard::list(ui, &task.findings);
+        });
     }
     if !task.answer.is_empty() && !task.state.running() {
-        egui::CollapsingHeader::new(RichText::new(t!("tasks_panel.answer")).size(11.5))
-            .id_salt(("task-answer", task.id))
-            .show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(&task.answer).size(12.0)).wrap());
-            });
+        let header = SectionHeader::new(t!("tasks_panel.answer"));
+        header.fold(ui, ("task-answer", task.id), false, |ui| {
+            ui.add(egui::Label::new(RichText::new(&task.answer).size(12.0)).wrap());
+        });
     }
     if let State::Proposed(address) = &task.state
         && address.contains("://")

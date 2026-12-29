@@ -8,6 +8,7 @@ use crate::badge::Badge;
 use crate::button::{ActionButton, IconButton};
 use crate::drop_down::DropDown;
 use crate::message::Message;
+use crate::section::SectionHeader;
 use crate::segmented::Segmented;
 use crate::tabs::{self, TabStrip};
 use crate::ui::menu_icons::MenuIcon;
@@ -510,19 +511,24 @@ impl Dashboard {
             };
             self.response_curl = first;
         }
-        egui::CollapsingHeader::new(t!("es_dashboard.raw_response")).show(ui, |ui| {
-            Segmented::new(t!("es_dashboard.raw_response"), tabs())
-                .show(ui, &mut self.response_curl);
-            if self.response_curl {
-                if let Ok(command) =
-                    elasticsearch::curl(config, &reqwest::Method::GET, &self.health_path, "")
-                {
-                    copyable_text(ui, "es-health-curl", &command);
+        SectionHeader::new(t!("es_dashboard.raw_response")).fold(
+            ui,
+            "es_dashboard.raw_response",
+            false,
+            |ui| {
+                Segmented::new(t!("es_dashboard.raw_response"), tabs())
+                    .show(ui, &mut self.response_curl);
+                if self.response_curl {
+                    if let Ok(command) =
+                        elasticsearch::curl(config, &reqwest::Method::GET, &self.health_path, "")
+                    {
+                        copyable_text(ui, "es-health-curl", &command);
+                    }
+                } else if !self.health.is_null() {
+                    copyable_text(ui, "es-health-json", &super::queries::pretty(&self.health));
                 }
-            } else if !self.health.is_null() {
-                copyable_text(ui, "es-health-json", &super::queries::pretty(&self.health));
-            }
-        });
+            },
+        );
     }
 
     fn shard_matrix(&mut self, ui: &mut Ui) {

@@ -5,6 +5,7 @@ use super::results::{Act, Facts, fold};
 use crate::button::ActionButton;
 use crate::drop_down::{Choice, DropDown};
 use crate::message::Message;
+use crate::section::SectionHeader;
 use crate::testing::{List, Page, Pick, Place, Runner, Source};
 use crate::{App, Context, RichText, Ui, pal};
 
@@ -253,11 +254,10 @@ impl App {
         // What the list does not have stays said after runs too. In a low panel only its
         // heading shows at first, so that the tests can be seen.
         if let Some(note) = list.and_then(|list| list.note.as_ref()) {
-            egui::CollapsingHeader::new(t!("tests_panel.note"))
-                .default_open(ui.available_height() > 300.0)
-                .show(ui, |ui| {
-                    Message::warning(note).code().highest(HIGHEST).show(ui)
-                });
+            let open = ui.available_height() > 300.0;
+            SectionHeader::new(t!("tests_panel.note")).fold(ui, "tests-note", open, |ui| {
+                Message::warning(note).code().highest(HIGHEST).show(ui)
+            });
         }
         if let Some(said) = self.said_by_runner().filter(|_| self.tests.said) {
             padded(ui, |ui| {

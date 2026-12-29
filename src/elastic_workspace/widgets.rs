@@ -1,8 +1,9 @@
 //! Small building blocks the pages of the workspace share.
 
-use super::{Color32, Frame, RichText, Stroke, Ui, Value, pal};
+use super::{Color32, RichText, Ui, Value, pal};
 use crate::badge::Tone;
 use crate::button::ActionButton;
+use crate::card::Card;
 use crate::drop_down::{Choice, Suggestions};
 use crate::text_field::TextField;
 use crate::theme;
@@ -37,16 +38,11 @@ pub(super) fn section_title(ui: &mut Ui, title: &str) {
 }
 
 pub(super) fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
-    Frame::new()
-        .fill(pal().panel)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .corner_radius(6)
-        .inner_margin(8)
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            content(ui)
-        })
-        .inner
+    Card::new().dense().show(ui, |ui| {
+        // Every other row of a table stands out from the card.
+        ui.visuals_mut().faint_bg_color = pal().panel;
+        content(ui)
+    })
 }
 
 pub(super) fn health_color(status: &str) -> Color32 {

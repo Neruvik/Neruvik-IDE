@@ -2,12 +2,13 @@
 //! other, as a list and a diagram, kept in `.neruvik/map.json` with the commit it describes.
 
 use crate::button::ActionButton;
+use crate::card::Card;
 use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::{
-    App, Context, Frame, Path, PathBuf, RichText, Sidebar, Ui, agent, fs, git, history, map_graph,
-    pal, workspace,
+    App, Context, Path, PathBuf, RichText, Sidebar, Ui, agent, fs, git, history, map_graph, pal,
+    workspace,
 };
 use serde::{Deserialize, Serialize};
 
@@ -356,28 +357,23 @@ fn module_list(ui: &mut Ui, modules: &[Module]) -> Option<String> {
     let mut target = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
         for module in modules {
-            Frame::new()
-                .fill(pal().card)
-                .corner_radius(8.0)
-                .inner_margin(10.0)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&module.name).strong());
-                        let link = ui.link(RichText::new(&module.path).monospace().size(11.5));
-                        if link.on_hover_text(t!("common.open")).clicked() {
-                            target = Some(module.path.clone());
-                        }
-                    });
-                    ui.add(egui::Label::new(&module.summary).wrap());
-                    if !module.depends.is_empty() {
-                        ui.label(
-                            RichText::new(t!("map.uses", names = module.depends.join(", ")))
-                                .size(11.5)
-                                .color(pal().muted),
-                        );
+            Card::new().dense().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&module.name).strong());
+                    let link = ui.link(RichText::new(&module.path).monospace().size(11.5));
+                    if link.on_hover_text(t!("common.open")).clicked() {
+                        target = Some(module.path.clone());
                     }
                 });
+                ui.add(egui::Label::new(&module.summary).wrap());
+                if !module.depends.is_empty() {
+                    ui.label(
+                        RichText::new(t!("map.uses", names = module.depends.join(", ")))
+                            .size(11.5)
+                            .color(pal().muted),
+                    );
+                }
+            });
             ui.add_space(6.0);
         }
     });

@@ -2,6 +2,7 @@
 //! on the right.
 
 use crate::button::ActionButton;
+use crate::card::Card;
 use crate::checkbox::switch;
 use crate::chrome::cut_text;
 use crate::message::Message;
@@ -127,13 +128,7 @@ pub(crate) fn pane<R>(ui: &mut Ui, rect: Rect, id: &str, add: impl FnOnce(&mut U
 /// The details of an item: they scroll when there are more than the pane holds.
 pub(crate) fn details<R>(ui: &mut Ui, rect: Option<Rect>, add: impl FnOnce(&mut Ui) -> R) -> R {
     let Some(rect) = rect else {
-        return Frame::new()
-            .fill(pal().rail)
-            .stroke(egui::Stroke::new(1.0_f32, pal().line))
-            .corner_radius(8.0)
-            .inner_margin(16.0)
-            .show(ui, add)
-            .inner;
+        return Card::new().show(ui, add);
     };
     pane(ui, rect, "details", |ui| {
         egui::ScrollArea::vertical()

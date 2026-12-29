@@ -284,14 +284,8 @@ fn card(
     card: &Card,
     selected: bool,
 ) -> bool {
-    let border = if selected { pal().accent } else { pal().line };
-    ui.painter().rect(
-        rect,
-        10,
-        pal().chrome,
-        Stroke::new(if selected { 2.0 } else { 1.0 }, border),
-        egui::StrokeKind::Inside,
-    );
+    let look = crate::card::Card::new().selected(selected);
+    ui.painter().add(look.shape(rect, false));
     // The header.
     let tone = if card.present {
         pal().green

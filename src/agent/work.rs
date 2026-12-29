@@ -1,11 +1,13 @@
 //! Work in the Execute mode: the snapshot before it, and the review and undo after it.
 
 use super::{
-    Access, App, Context, Followup, Frame, Path, PendingStart, Purpose, RichText, Stroke, Ui, Work,
-    WorkJob, execute_prompt, git, guard, hunks, pal, tools,
+    Access, App, Context, Followup, Path, PendingStart, Purpose, RichText, Ui, Work, WorkJob,
+    execute_prompt, git, guard, hunks, pal, tools,
 };
 use crate::button::ActionButton;
+use crate::card::Card;
 use crate::message::Message;
+use crate::section::SectionHeader;
 
 enum WorkAction {
     Keep,
@@ -44,12 +46,8 @@ fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
     }
     if !work.findings.is_empty() {
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(
-            RichText::new(t!("agent.work.guard", n = work.findings.len())).color(pal().amber),
-        )
-        .id_salt("work-guard")
-        .default_open(true)
-        .show(ui, |ui| guard::list(ui, &work.findings));
+        let header = SectionHeader::new(t!("agent.work.guard", n = work.findings.len()));
+        header.fold(ui, "work-guard", true, |ui| guard::list(ui, &work.findings));
     }
     let mut action = None;
     ui.horizontal_wrapped(|ui| {
@@ -379,15 +377,9 @@ impl App {
             return;
         };
         let mut action = None;
-        Frame::new()
-            .fill(pal().card)
-            .corner_radius(10.0)
-            .stroke(Stroke::new(1.0_f32, pal().accent))
-            .inner_margin(10.0)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                action = work_summary(ui, work);
-            });
+        Card::new().dense().show(ui, |ui| {
+            action = work_summary(ui, work);
+        });
         ui.add_space(10.0);
         match action {
             Some(WorkAction::Keep) => self.work = None,
