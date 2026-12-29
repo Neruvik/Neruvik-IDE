@@ -1,5 +1,6 @@
 use crate::button::ActionButton;
 use crate::drop_down::DropDown;
+use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::text_field::TextField;
 use neruvik_database::driver;
@@ -1033,16 +1034,12 @@ impl Panel {
             .into_iter()
             .flatten()
         {
-            ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                if ui
-                    .link(RichText::new(table.display()).monospace().size(12.0))
-                    .on_hover_text(t!("database.source.preview.tooltip"))
-                    .clicked()
-                {
-                    action = Some(Action::Preview(source.clone(), table.clone()));
-                }
-            });
+            let font = egui::FontId::monospace(12.0);
+            let row = ListRow::new().line(ui, &table.display(), font, 24.0);
+            let row = row.on_hover_text(t!("database.source.preview.tooltip"));
+            if row.clicked() {
+                action = Some(Action::Preview(source.clone(), table.clone()));
+            }
         }
         action
     }

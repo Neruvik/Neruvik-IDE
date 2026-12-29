@@ -650,7 +650,10 @@ pub(crate) fn edit_row(
     directory: bool,
     edit: &mut Edit,
 ) -> Option<MenuAction> {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), crate::theme::row::DENSE),
+        Sense::hover(),
+    );
     let x = rect.left() + 14.0 + depth.min(12) as f32 * 15.0;
     if directory {
         chrome::paint_icon(

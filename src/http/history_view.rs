@@ -11,6 +11,7 @@ use super::{
 use crate::badge::{self, Badge};
 use crate::button::ActionButton;
 use crate::drop_down::{Choice, DropDown};
+use crate::list_row::ListRow;
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
 use crate::theme::tab;
@@ -932,22 +933,11 @@ fn entry_row(
     selected: Option<&PathBuf>,
     action: &mut Option<Action>,
 ) {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), Sense::click());
-    // What a screen reader says and a QA scenario clicks: `WS /chat`.
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            true,
-            format!("{} {}", entry.label(), entry.target()),
-        )
-    });
     let is_selected = selected == Some(&entry.path);
-    if is_selected {
-        ui.painter().rect_filled(rect, 0.0, pal().active);
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().hover);
-    }
+    let row = ListRow::new().height(ROW).selected(is_selected);
+    // What a screen reader says and a QA scenario clicks: `WS /chat`.
+    let said = format!("{} {}", entry.label(), entry.target());
+    let (rect, response) = row.show(ui, &said);
     entry_cells(ui, rect, entry, is_selected);
     ui.painter().hline(
         rect.x_range(),

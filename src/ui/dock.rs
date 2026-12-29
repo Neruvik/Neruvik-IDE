@@ -1,4 +1,5 @@
 use crate::button::{ActionButton, IconButton};
+use crate::list_row::ListRow;
 use crate::segmented::{Choice, Segmented};
 use crate::ui::menu_icons::MenuIcon;
 use std::borrow::Cow;
@@ -548,15 +549,14 @@ impl App {
             .as_ref()
             .and_then(|workspace| path.strip_prefix(workspace.root()).ok())
             .unwrap_or(&path);
-        ui.selectable_label(
-            false,
-            format!(
-                "{}:{}:{}  {detail}",
-                display.display(),
-                location.range.start.line + 1,
-                location.range.start.character + 1
-            ),
-        )
+        let text = format!(
+            "{}:{}:{}  {detail}",
+            display.display(),
+            location.range.start.line + 1,
+            location.range.start.character + 1
+        );
+        let font = egui::FontId::proportional(theme::text::BODY);
+        ListRow::new().line(ui, &text, font, theme::row::PADDING)
     }
 }
 

@@ -4,6 +4,7 @@
 use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
 use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
+use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::text_field::TextField;
@@ -381,7 +382,7 @@ fn variable_row(
         &value.text
     };
     let mut action = None;
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+    let (rect, response) = ListRow::new().show(ui, name);
     let left = rect.left() + 10.0;
     let names = name_width(longest, rect.width());
     let font = FontId::proportional(12.0);
@@ -439,29 +440,20 @@ fn variable_row(
 
 /// Another `.http` file of the project; whether it was clicked.
 fn file_row(ui: &mut Ui, path: &std::path::Path) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 5.0, pal().hover);
-    }
     let shown = path.to_string_lossy();
+    let (rect, response) = ListRow::new().show(ui, &format!("Open file: {shown}"));
     let font = FontId::proportional(12.0);
     let place = (rect.left() + 10.0, rect.width() - 16.0);
     text_cell(ui, rect, place, (&shown, font, pal().ink));
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open file: {shown}"))
-    });
     response.on_hover_text(shown.as_ref()).clicked()
 }
 
 /// One request of the list; whether it was clicked.
 fn request_row(ui: &mut Ui, summary: &super::Summary, selected: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    let row = ListRow::new().selected(selected);
+    let said = format!("{} {}", summary.method, summary.name);
+    let (rect, response) = row.show(ui, &said);
     let painter = ui.painter();
-    if selected {
-        painter.rect_filled(rect, 5.0, pal().active);
-    } else if response.hovered() {
-        painter.rect_filled(rect, 5.0, pal().hover);
-    }
     // The word is too long for the column, and the history and the results say `WS` too.
     let method = if summary.method == super::syntax::WEBSOCKET {
         "WS"
@@ -475,17 +467,9 @@ fn request_row(ui: &mut Ui, summary: &super::Summary, selected: bool) -> bool {
         FontId::proportional(10.0),
         method_color(&summary.method),
     );
-    let color = if selected { pal().accent } else { pal().ink };
     let font = FontId::proportional(12.0);
     let place = (rect.left() + 76.0, rect.width() - 82.0);
-    let elided = text_cell(ui, rect, place, (&summary.name, font, color));
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            true,
-            format!("{} {}", summary.method, summary.name),
-        )
-    });
+    let elided = text_cell(ui, rect, place, (&summary.name, font, row.ink()));
     if elided {
         response.on_hover_text(&summary.name).clicked()
     } else {

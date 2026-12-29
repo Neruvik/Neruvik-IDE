@@ -9,6 +9,7 @@ use super::{
     view::{LOW_DOCK, header_line, json_line_indented, mono, status_color},
 };
 use crate::button::ActionButton;
+use crate::list_row::ListRow;
 use crate::theme::control;
 use crate::{
     App, Color32, Frame, PathBuf, RichText, Ui,
@@ -17,7 +18,7 @@ use crate::{
 };
 use egui::{FontId, Rect, Sense, Stroke, vec2};
 
-const ROW: f32 = 28.0;
+const ROW: f32 = crate::theme::row::DENSE;
 
 /// How far the texts are set in from the edges of the dock.
 const SIDE: f32 = 16.0;
@@ -284,12 +285,6 @@ fn past_rows(ui: &mut Ui, entries: &[&Summary], shown: Option<&std::path::Path>)
 
 /// One exchange: when, where, what came of it and the address; whether it was clicked.
 fn past_row(ui: &mut Ui, entry: &Summary, current: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().hover);
-    } else if current {
-        ui.painter().rect_filled(rect, 0.0, pal().active);
-    }
     let started = format!("{} {}", date_text(entry.started), clock_text(entry.started));
     let environment = entry.origin.environment.as_deref().unwrap_or("—");
     let (status, status_ink) = if entry.status == 0 {
@@ -297,10 +292,8 @@ fn past_row(ui: &mut Ui, entry: &Summary, current: bool) -> bool {
     } else {
         (entry.status.to_string(), status_color(entry.status))
     };
-    response.widget_info(|| {
-        let name = format!("{status} {environment} {}", entry.target());
-        egui::WidgetInfo::labeled(egui::Role::Button, true, name)
-    });
+    let name = format!("{status} {environment} {}", entry.target());
+    let (rect, response) = ListRow::new().selected(current).show(ui, &name);
     let (elapsed, size) = if entry.status == 0 {
         ("—".to_owned(), "—".to_owned())
     } else {

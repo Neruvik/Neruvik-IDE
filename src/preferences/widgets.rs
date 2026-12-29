@@ -15,11 +15,6 @@ pub(crate) const NARROWEST: f32 = 460.0;
 /// The space between the label of a row and its control.
 const GAP: f32 = 24.0;
 
-/// The tint a pointer over a flat item leaves on it.
-pub(crate) fn hover_fill() -> Color32 {
-    pal().hover
-}
-
 /// The breadcrumbs, the title and the subtitle on top of a page.
 pub(crate) fn page_header(ui: &mut Ui, crumbs: &[String], title: &str, subtitle: &str) {
     ui.scope(|ui| {

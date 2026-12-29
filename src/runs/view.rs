@@ -9,10 +9,12 @@ use crate::card::Card;
 use crate::checkbox::switch;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::DropDown;
+use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::preferences::widgets::paint_semibold;
 use crate::run_targets::plugins::{Absence, Plugin};
 use crate::run_targets::{Launcher, Target};
+use crate::theme;
 use crate::ui::menu_icons::MenuIcon;
 use crate::workspace::RunConfig;
 use crate::{Context, FontId, Frame, RichText, Ui, pal};
@@ -147,16 +149,14 @@ struct Entry<'a> {
 
 impl Entry<'_> {
     fn show(&self, ui: &mut Ui) -> Response {
-        let height = if self.letters.is_some() { 44.0 } else { 30.0 };
-        let full = vec2(ui.available_width(), height);
-        let (rect, response) = ui.allocate_exact_size(full, Sense::click());
+        let height = if self.letters.is_some() {
+            theme::row::TALL
+        } else {
+            theme::row::NORMAL
+        };
+        let look = ListRow::new().height(height).selected(self.chosen);
         let label = format!("{} ({})", self.name, self.detail);
-        response.widget_info(|| WidgetInfo::selected(Role::Button, true, self.chosen, &label));
-        if self.chosen {
-            ui.painter().rect_filled(rect, 6.0, pal().active);
-        } else if response.hovered() || response.has_focus() {
-            ui.painter().rect_filled(rect, 6.0, pal().hover);
-        }
+        let (rect, response) = look.show(ui, &label);
         let (ink, quiet) = if self.chosen {
             (pal().active_ink, pal().active_ink)
         } else {

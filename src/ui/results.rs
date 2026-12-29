@@ -7,6 +7,7 @@ mod marks;
 mod tree;
 
 use crate::chrome;
+use crate::list_row::ListRow;
 use crate::output_links::{Link, Links};
 use crate::testing::{List, Pick, Runner, Status};
 use crate::theme::control;
@@ -570,10 +571,8 @@ impl ResultsView {
         let name = self.row_name(list, row);
         response.widget_info(|| WidgetInfo::selected(Role::TreeItem, true, chosen, &name));
         let hovered = ui.rect_contains_pointer(rect);
-        if chosen || hovered {
-            let fill = if chosen { pal().active } else { pal().hover };
-            ui.painter().rect_filled(rect, 0.0, fill);
-        }
+        let look_of_row = ListRow::new().selected(chosen);
+        look_of_row.fill(ui, rect, hovered);
         let mut clicked = None;
         let look = self.look(list, row.item)?;
         let mut left = rect.left() + 8.0 + f32::from(row.depth) * INDENT;
@@ -618,7 +617,7 @@ impl ResultsView {
         if hovered {
             right = place.left() - 2.0;
         }
-        let ink = if chosen { pal().active_ink } else { pal().ink };
+        let ink = look_of_row.ink();
         let text = look.label.replace('\n', "⏎");
         let font = FontId::proportional(13.0);
         if chrome::text_cell(ui, rect, (left, right - left), (&text, font, ink)) {

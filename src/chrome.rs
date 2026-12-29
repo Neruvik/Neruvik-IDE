@@ -1,5 +1,8 @@
 use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, fs, git, pal};
 use crate::badge::{Badge, Tone};
+use crate::button::focus_ring_in;
+use crate::list_row::ListRow;
+use crate::theme::{radius, row};
 
 pub fn bottom_border(ui: &Ui, rect: egui::Rect, color: Color32) {
     ui.painter()
@@ -504,17 +507,10 @@ impl RowLook {
 }
 
 impl TreeStyle<'_> {
-    pub fn row(ui: &mut Ui, selected: bool, label: &str) -> (egui::Rect, egui::Response) {
-        let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 29.0),
-            egui::Sense::click_and_drag(),
-        );
-        response
-            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
-        if selected || response.hovered() {
-            ui.painter()
-                .rect_filled(rect, 7.0, if selected { pal().active } else { pal().card });
-        }
+    fn row(ui: &mut Ui, selected: bool, marked: bool, label: &str) -> (egui::Rect, egui::Response) {
+        let row = ListRow::new().selected(selected).marked(marked);
+        let row = row.sense(egui::Sense::click_and_drag());
+        let (rect, response) = row.show(ui, label);
         (rect, response.on_hover_text(label))
     }
 
@@ -527,30 +523,25 @@ impl TreeStyle<'_> {
         expanded: bool,
         look: RowLook,
     ) -> FolderRow {
-        let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 29.0));
-        let split = (rect.right() - 29.0).max(rect.left());
+        let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row::DENSE));
+        let split = (rect.right() - row::DENSE).max(rect.left());
         let body = egui::Rect::from_min_max(rect.min, egui::pos2(split, rect.bottom()));
         let action = egui::Rect::from_min_max(egui::pos2(split, rect.top()), rect.max);
         let row = ui
             .interact(body, id, egui::Sense::click_and_drag())
             .on_hover_text(label);
-        row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, expanded, label));
+        let state = ListRow::new().expanded(expanded).marked(look.picked);
+        state.describe(ui, &row, label);
         let search = ui.interact(action, id.with("search"), egui::Sense::click());
         let search_label = t!("sidebar.search_folder");
         search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &search_label));
-        if look.picked {
-            ui.painter().rect_filled(rect, 7.0, pal().hover);
-        } else if row.hovered()
-            || search.contains_pointer()
-            || row.has_focus()
-            || search.has_focus()
-        {
-            ui.painter().rect_filled(rect, 7.0, pal().card);
-        }
+        state.fill(ui, rect, row.hovered() || search.contains_pointer());
+        focus_ring_in(ui, &row, body.shrink(1.0), radius::SMALL);
+        focus_ring_in(ui, &search, action.shrink(1.0), radius::SMALL);
         if row.hovered() || search.contains_pointer() || row.has_focus() || search.has_focus() {
             let color = if search.hovered() || search.has_focus() {
                 ui.painter()
-                    .rect_filled(action.shrink(2.0), 5.0, pal().hover);
+                    .rect_filled(action.shrink(2.0), radius::SMALL, pal().active);
                 pal().ink
             } else {
                 pal().muted
@@ -633,10 +624,7 @@ impl TreeStyle<'_> {
         mark: Option<char>,
         look: RowLook,
     ) -> egui::Response {
-        let (mut rect, response) = Self::row(ui, selected, label);
-        if look.picked && !selected {
-            ui.painter().rect_filled(rect, 7.0, pal().hover);
-        }
+        let (mut rect, response) = Self::row(ui, selected, look.picked, label);
         if let Some(mark) = mark {
             ui.painter().text(
                 egui::pos2(rect.right() - 12.0, rect.center().y),
@@ -660,6 +648,7 @@ impl TreeStyle<'_> {
             crate::file_kind::FileKind::of(path),
             look.tint(),
         );
+        let ink = ListRow::new().selected(selected).ink();
         // Where a folder's name starts, so files and folders read as one column.
         paint_clipped(
             ui,
@@ -667,7 +656,7 @@ impl TreeStyle<'_> {
             x + 31.0,
             label,
             FontId::proportional(13.0),
-            pal().ink.gamma_multiply(look.tint()),
+            ink.gamma_multiply(look.tint()),
         );
         response
     }

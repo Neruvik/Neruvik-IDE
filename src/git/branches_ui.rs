@@ -9,6 +9,7 @@ use super::{history, mpsc, pal};
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog::{self, Confirm, Form};
+use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::segmented::Segmented;
@@ -733,15 +734,8 @@ fn tool(label: &str, icon: MenuIcon, lit: bool) -> ActionButton {
 }
 
 fn branch_row(ui: &mut Ui, branch: &Branch, selected: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, true, selected, &branch.name)
-    });
-    if selected {
-        ui.painter().rect_filled(rect, 0.0, pal().active);
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().hover);
-    }
+    let row = ListRow::new().selected(selected);
+    let (rect, response) = row.show(ui, &branch.name);
     let y = rect.center().y;
     let ink = if selected {
         pal().active_ink
@@ -1160,9 +1154,7 @@ fn column(ui: &mut Ui, side: &Side<'_>, now: i64, index: usize) {
 fn commit_line(ui: &mut Ui, line: &branches::Line, now: i64) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &line.subject));
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().hover);
-    }
+    ListRow::new().surface(ui, &response);
     let y = rect.center().y;
     let hash =
         ui.painter()
@@ -1213,11 +1205,8 @@ fn file_list(ui: &mut Ui, result: &Comparison, clicks: &mut Vec<Click>) {
         .auto_shrink([false, false]);
     crate::chrome::show_rows(ui, area, ROW, result.files.files.len(), |ui, range| {
         for change in &result.files.files[range] {
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-            if response.hovered() {
-                ui.painter().rect_filled(rect, 0.0, pal().hover);
-            }
+            let path = change.path.to_string_lossy();
+            let (rect, response) = ListRow::new().show(ui, &path);
             let y = rect.center().y;
             let mark = change.mark.to_string();
             let letter = ui.painter().layout_no_wrap(
@@ -1245,7 +1234,6 @@ fn file_list(ui: &mut Ui, result: &Comparison, clicks: &mut Vec<Click>) {
                     right -= 8.0;
                 }
             }
-            let path = change.path.to_string_lossy();
             let galley = clipped(
                 ui,
                 &path,

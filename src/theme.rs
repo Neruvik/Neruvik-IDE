@@ -51,6 +51,8 @@ pub mod row {
     pub const NORMAL: f32 = 32.0;
     /// A name with a description below it.
     pub const TALL: f32 = 44.0;
+    /// At the sides of what is on a row.
+    pub const PADDING: f32 = 10.0;
 }
 
 /// The measures of what a person clicks and types in, shared by the style and the components.
