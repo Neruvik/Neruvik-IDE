@@ -1,4 +1,5 @@
 //! Suggestions for a quoted token in an unfinished search request.
+use crate::button::ActionButton;
 use egui::{
     Ui,
     text::{CCursor, CCursorRange},
@@ -176,7 +177,7 @@ pub(super) fn show(ui: &mut Ui, mut edit: TextEditOutput, body: &mut String, fie
             token
                 .choices
                 .into_iter()
-                .find(|name| ui.small_button(*name).clicked())
+                .find(|name| ui.add(ActionButton::secondary(*name).row()).clicked())
         })
         .inner;
     if let Some(name) = selected {

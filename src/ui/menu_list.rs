@@ -318,6 +318,10 @@ impl<'a> Row<'a> {
 }
 
 /// The text of a field in a menu, without a frame, in the middle of `rect`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the menu draws the frame of its fields"
+)]
 pub(super) fn edit(ui: &mut Ui, rect: Rect, query: &mut String, hint: &str) -> Response {
     // A field as high as its line has the text where the painted ones beside it are.
     let line = parts::plain(ui, "x", text::BODY, pal().ink).size().y;

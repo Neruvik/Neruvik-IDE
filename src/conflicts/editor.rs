@@ -5,6 +5,7 @@ use super::{Click, Info, Labels, shorten};
 use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, focus_ring};
 use crate::diff_view::bars::{counter, whitespace_picker};
+use crate::menu;
 use crate::merge::{Column, Look, Side, Which};
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
@@ -183,7 +184,7 @@ fn options_bar(ui: &mut Ui, editor: &mut Editor, clicks: &mut Vec<Click>) {
             for (which, title) in entries {
                 let count = editor.merge.open_plain_count(which);
                 let text = format!("{title} ({count})");
-                if ui.add_enabled(count > 0, egui::Button::new(text)).clicked() {
+                if menu::item_if(ui, count > 0, text).clicked() {
                     clicks.push(Click::ApplyPlain(which));
                 }
             }

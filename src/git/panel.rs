@@ -12,6 +12,7 @@ use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::MenuField;
 use crate::list_row::ListRow;
+use crate::menu;
 use crate::message::Message;
 use crate::section::{self, SectionHeader};
 use crate::tabs::{self, TabStrip};
@@ -435,7 +436,7 @@ fn file_row(
     }
     if look.can_discard && !matches!(change.mark, 'U' | '!') {
         row.context_menu(|ui| {
-            if ui.button(t!("git.discard.menu")).clicked() {
+            if menu::item(ui, t!("git.discard.menu")).clicked() {
                 click = Some(Click::Discard(change.clone()));
                 ui.close();
             }
@@ -578,10 +579,7 @@ fn branch_row(
             pull.context_menu(|ui| {
                 ui.label(RichText::new(t!("git.pull.strategy")).size(11.5).weak());
                 for choice in super::PullStrategy::ALL {
-                    if ui
-                        .selectable_label(*strategy == choice, choice.label())
-                        .clicked()
-                    {
+                    if menu::choice(ui, *strategy == choice, choice.label()).clicked() {
                         *strategy = choice;
                         ui.close();
                     }
@@ -601,7 +599,7 @@ fn branch_row(
                         for branch in branches {
                             let here = status.branch.as_deref() == Some(branch.as_str());
                             ui.horizontal(|ui| {
-                                if ui.selectable_label(here, branch).clicked() && !here && !busy {
+                                if menu::choice(ui, here, branch).clicked() && !here && !busy {
                                     action = Some(Action::Checkout(branch.clone()));
                                 }
                                 ui.with_layout(
@@ -620,7 +618,7 @@ fn branch_row(
                             });
                         }
                         ui.separator();
-                        if ui.button(t!("git.branches.manage")).clicked() {
+                        if menu::item(ui, t!("git.branches.manage")).clicked() {
                             *compare = Some(BranchPick::Manage);
                             ui.close();
                         }
@@ -986,7 +984,7 @@ impl App {
                 ),
             ];
             for (label, enabled, (stage, pull, push)) in items {
-                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                if menu::item_if(ui, enabled, label).clicked() {
                     action = Some(make(stage, pull, push));
                     ui.close();
                 }

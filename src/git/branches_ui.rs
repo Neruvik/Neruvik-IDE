@@ -10,6 +10,7 @@ use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog::{self, Confirm, Form};
 use crate::list_row::ListRow;
+use crate::menu;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::segmented::Segmented;
@@ -848,7 +849,7 @@ fn paint_arrow(ui: &Ui, center: egui::Pos2, up: bool, color: Color32) {
 fn branch_menu(ui: &mut Ui, branch: &Branch, busy: bool, clicks: &mut Vec<Click>) {
     let here = branch.current;
     let mut ask = |ui: &mut Ui, request: Request, label: String, enabled: bool| {
-        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+        if menu::item_if(ui, enabled, label).clicked() {
             clicks.push(Click::Ask(request, branch.kind, branch.name.clone()));
             ui.close();
         }

@@ -3,6 +3,7 @@ use super::{
     CellChange, Kind, MysqlResult, PAGE, RichText, Source, Tab, TableName, Ui, View, field, value,
 };
 use crate::list_row::ListRow;
+use crate::section::SectionHeader;
 use crate::{
     badge::{Badge, Tone},
     button::ActionButton,
@@ -16,6 +17,15 @@ use crate::{
 use egui::{Align, Align2, FontId, Layout, ScrollArea, pos2};
 use egui_extras::{Column, TableBuilder};
 use std::path::PathBuf;
+
+/// A cell of the result, which can be selected with others.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the shared components have no cell of a table"
+)]
+fn grid_cell(ui: &mut Ui, selected: bool, text: RichText) -> egui::Response {
+    ui.selectable_label(selected, text)
+}
 
 impl View {
     pub(super) fn navigation(&mut self, ui: &mut Ui, sources: &[Source]) -> Option<Action> {
@@ -119,46 +129,41 @@ impl View {
             .max_height((ui.available_height() - 65.0).max(100.0))
             .show(ui, |ui| {
                 for (kind, title) in [("BASE TABLE", "Tables"), ("VIEW", "Views")] {
-                    egui::CollapsingHeader::new(title)
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            for row in &objects.rows {
-                                let (Some(schema), Some(name)) = (field(row, 0), field(row, 1))
-                                else {
-                                    continue;
-                                };
-                                if field(row, 2) != Some(kind)
-                                    || !name.to_lowercase().contains(&needle)
-                                {
-                                    continue;
-                                }
-                                let table = TableName {
-                                    schema: Some(schema.into()),
-                                    name: name.into(),
-                                };
-                                let bytes = field(row, 3).and_then(|bytes| bytes.parse().ok());
-                                let bytes = bytes.map_or_default(size);
-                                let look =
-                                    ListRow::new().selected(self.table.as_ref() == Some(&table));
-                                let (rect, response) = look.show(ui, name);
-                                let at = pos2(rect.right() - theme::row::PADDING, rect.center().y);
-                                let font = FontId::proportional(text::SMALL);
-                                let end = ui.painter().text(
-                                    at,
-                                    Align2::RIGHT_CENTER,
-                                    bytes,
-                                    font,
-                                    pal().muted,
-                                );
-                                let left = rect.left() + theme::row::PADDING;
-                                let font = FontId::proportional(text::BODY);
-                                let room = (left, end.left() - left - theme::row::PADDING);
-                                text_cell(ui, rect, room, (name, font, look.ink()));
-                                if response.clicked() {
-                                    action = Some(Action::Table(table));
-                                }
+                    SectionHeader::new(title).fold(ui, title, true, |ui| {
+                        for row in &objects.rows {
+                            let (Some(schema), Some(name)) = (field(row, 0), field(row, 1)) else {
+                                continue;
+                            };
+                            if field(row, 2) != Some(kind) || !name.to_lowercase().contains(&needle)
+                            {
+                                continue;
                             }
-                        });
+                            let table = TableName {
+                                schema: Some(schema.into()),
+                                name: name.into(),
+                            };
+                            let bytes = field(row, 3).and_then(|bytes| bytes.parse().ok());
+                            let bytes = bytes.map_or_default(size);
+                            let look = ListRow::new().selected(self.table.as_ref() == Some(&table));
+                            let (rect, response) = look.show(ui, name);
+                            let at = pos2(rect.right() - theme::row::PADDING, rect.center().y);
+                            let font = FontId::proportional(text::SMALL);
+                            let end = ui.painter().text(
+                                at,
+                                Align2::RIGHT_CENTER,
+                                bytes,
+                                font,
+                                pal().muted,
+                            );
+                            let left = rect.left() + theme::row::PADDING;
+                            let font = FontId::proportional(text::BODY);
+                            let room = (left, end.left() - left - theme::row::PADDING);
+                            text_cell(ui, rect, room, (name, font, look.ink()));
+                            if response.clicked() {
+                                action = Some(Action::Table(table));
+                            }
+                        }
+                    });
                 }
             });
         action
@@ -271,7 +276,7 @@ impl View {
                 });
             }
         });
-        egui::CollapsingHeader::new("History").show(ui, |ui| {
+        SectionHeader::new("History").fold(ui, "mysql-query-history", false, |ui| {
             ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
                 for sql in self.history.iter().rev() {
                     if ui.link(sql.lines().next().unwrap_or_default()).clicked() {
@@ -540,7 +545,7 @@ impl View {
                     let selection = self.contains_cell(row, col);
                     let value = self.display_cell(data, row, col);
                     let label = RichText::new(value.as_deref().unwrap_or("NULL")).monospace();
-                    let response = ui.selectable_label(selection, label);
+                    let response = grid_cell(ui, selection, label);
                     crate::button::focus_ring(ui, &response, crate::theme::radius::SMALL);
                     if editable && response.double_clicked() {
                         action = Some(GridAction::Edit(row, col, false));

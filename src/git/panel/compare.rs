@@ -10,6 +10,7 @@ use crate::checkbox::Checkbox;
 use crate::diff_view::bars::menu_row;
 use crate::git::Diff;
 use crate::history;
+use crate::menu;
 use crate::message::Message;
 use crate::text_field::TextField;
 use crate::theme::control;
@@ -266,11 +267,11 @@ impl App {
             let wide = (ui.available_width() - beside).max(80.0);
             let button = ActionButton::secondary(t!("git.compare.export")).min_width(wide);
             button.menu(ui, |ui| {
-                if ui.button(t!("git.compare.copy_patch")).clicked() {
+                if menu::item(ui, t!("git.compare.copy_patch")).clicked() {
                     export = Some(false);
                     ui.close();
                 }
-                if ui.button(t!("git.compare.save_patch")).clicked() {
+                if menu::item(ui, t!("git.compare.save_patch")).clicked() {
                     export = Some(true);
                     ui.close();
                 }
@@ -634,7 +635,7 @@ fn rev_menu(
             }
             for name in refs {
                 let here = *current == Rev::Ref(name.clone());
-                if ui.selectable_label(here, name).clicked() {
+                if menu::choice(ui, here, name).clicked() {
                     picked = Some(Rev::Ref(name.clone()));
                 }
             }

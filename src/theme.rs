@@ -524,6 +524,10 @@ pub fn primary(button: Button<'_>) -> impl Widget + '_ {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the shared components have no text button that stays selected"
+)]
 pub fn toggle(text: RichText, selected: bool, radius: u8) -> Button<'static> {
     let p = pal();
     let button = Button::new(text.color(if selected { p.accent } else { p.muted }))

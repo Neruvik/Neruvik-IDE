@@ -4,6 +4,7 @@ use super::{
 };
 use crate::button::{ActionButton, IconButton};
 use crate::card::Card;
+use crate::menu;
 use crate::message::Message;
 use crate::text_field::TextField;
 use crate::theme::control;
@@ -345,11 +346,11 @@ fn project_card(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
         choice = Some(Choice::Open(path.to_path_buf()));
     }
     response.context_menu(|ui| {
-        if ui.button(t!("common.open")).clicked() {
+        if menu::item(ui, t!("common.open")).clicked() {
             choice = Some(Choice::Open(path.to_path_buf()));
             ui.close();
         }
-        if ui.button(t!("welcome.remove")).clicked() {
+        if menu::item(ui, t!("welcome.remove")).clicked() {
             choice = Some(Choice::Remove(path.to_path_buf()));
             ui.close();
         }

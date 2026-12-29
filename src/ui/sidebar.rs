@@ -1,4 +1,5 @@
 use crate::button::{ActionButton, IconButton};
+use crate::menu;
 use crate::ui::menu_icons::MenuIcon;
 use crate::ui::menu_list::{self, Row};
 use crate::ui::parts::{self, Part};
@@ -34,7 +35,7 @@ fn project_entries(ui: &mut Ui) -> Option<ProjectAction> {
         (ProjectAction::Scratches, t!("sidebar.project.go_scratches")),
         (ProjectAction::Close, t!("titlebar.project.close")),
     ] {
-        if ui.button(label).clicked() {
+        if menu::item(ui, label).clicked() {
             action = Some(item);
             ui.close();
         }

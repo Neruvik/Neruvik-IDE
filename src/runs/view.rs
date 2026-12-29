@@ -10,6 +10,7 @@ use crate::checkbox::switch;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::DropDown;
 use crate::list_row::ListRow;
+use crate::menu;
 use crate::message::Message;
 use crate::preferences::widgets::paint_semibold;
 use crate::run_targets::plugins::{Absence, Plugin};
@@ -321,7 +322,7 @@ impl Editor {
         let add = list_header(ui, &t!("runs.editor.caption"), &t!("runs.add"), false);
         Popup::menu(&add).show(|ui| {
             for (index, (name, ..)) in TEMPLATES.iter().enumerate() {
-                if ui.button(template_name(name)).clicked() {
+                if menu::item(ui, template_name(name)).clicked() {
                     action = Some(Action::Template(index));
                 }
             }
@@ -742,13 +743,13 @@ impl Editor {
 
 /// A detected configuration is hidden instead of deleted: it would be found again.
 fn config_menu(ui: &mut Ui, index: usize, detected: bool) -> Option<Action> {
-    let duplicate = ui.button(t!("runs.editor.duplicate")).clicked();
+    let duplicate = menu::item(ui, t!("runs.editor.duplicate")).clicked();
     let (label, remove) = if detected {
         (t!("runs.editor.hide"), Action::Hide(index))
     } else {
         (t!("runs.editor.delete"), Action::DeleteConfig(index))
     };
-    if ui.button(label).clicked() {
+    if menu::item(ui, label).clicked() {
         Some(remove)
     } else {
         duplicate.then_some(Action::Duplicate(index))
@@ -767,7 +768,7 @@ fn hidden_menu(ui: &mut Ui, hidden: &[&RunConfig]) -> Option<Action> {
         for config in hidden {
             let id = config.detected.clone().unwrap_or_default();
             let label = t!("runs.editor.restore", name = config.name);
-            if ui.button(label).clicked() {
+            if menu::item(ui, label).clicked() {
                 action = Some(Action::Restore(id));
             }
         }

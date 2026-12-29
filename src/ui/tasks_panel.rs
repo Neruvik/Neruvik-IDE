@@ -80,12 +80,15 @@ impl App {
             } else {
                 current
             };
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the design has no field for a number"
+            )]
+            let number = egui::DragValue::new(&mut value)
+                .range(1..=tasks::MAX_PARALLEL)
+                .suffix(t!("tasks_panel.parallel.suffix"));
             let response = ui
-                .add(
-                    egui::DragValue::new(&mut value)
-                        .range(1..=tasks::MAX_PARALLEL)
-                        .suffix(t!("tasks_panel.parallel.suffix")),
-                )
+                .add(number)
                 .on_hover_text(t!("tasks_panel.parallel.tooltip"));
             if response.changed() {
                 limit = Some(value);

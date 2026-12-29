@@ -1,6 +1,7 @@
 //! Keyboard navigation and the quick-fix menu at the caret.
 
 use super::{CodeActions, title};
+use crate::menu;
 use crate::{App, pal};
 use egui::{Color32, Context, Frame, Key, RichText, Stroke};
 
@@ -74,10 +75,7 @@ impl App {
                             if preferred {
                                 text = text.strong();
                             }
-                            if ui
-                                .selectable_label(index == self.code_actions.index, text)
-                                .clicked()
-                            {
+                            if menu::choice(ui, index == self.code_actions.index, text).clicked() {
                                 choose = Some(index);
                             }
                         }

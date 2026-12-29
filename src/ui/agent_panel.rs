@@ -4,6 +4,7 @@ use crate::card::Card;
 use crate::chip::Chip;
 use crate::chrome::paint_icon;
 use crate::drop_down::DropDown;
+use crate::menu;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::tabs::{self, TabStrip};
@@ -189,15 +190,18 @@ impl App {
                         self.send_agent(ctx);
                     }
                     self.recipe_suggestions(ui, prompt_id);
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.prompt)
-                            .id(prompt_id)
-                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
-                            .desired_rows(2)
-                            .min_size(egui::vec2(0.0, 46.0))
-                            .desired_width(f32::INFINITY)
-                            .hint_text(self.agent_mode.hint()),
-                    );
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "the frame of the message is around its buttons too"
+                    )]
+                    let edit = egui::TextEdit::multiline(&mut self.prompt)
+                        .id(prompt_id)
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
+                        .desired_rows(2)
+                        .min_size(egui::vec2(0.0, 46.0))
+                        .desired_width(f32::INFINITY)
+                        .hint_text(self.agent_mode.hint());
+                    ui.add(edit);
                     self.composer_actions(ui, ctx);
                 });
                 if ui.memory(|memory| memory.has_focus(prompt_id)) {
@@ -313,14 +317,13 @@ impl App {
         let recipes_menu = ActionButton::secondary(t!("agent_panel.recipes")).toolbar();
         let opener = recipes_menu.menu(ui, |ui| {
             for (name, title) in &recipes {
-                if ui.button(format!("/{name} · {title}")).clicked() {
+                if menu::item(ui, format!("/{name} · {title}")).clicked() {
                     chosen = Some(name.clone());
                     ui.close();
                 }
             }
             ui.separator();
-            if ui
-                .button(t!("agent_panel.new_recipe"))
+            if menu::item(ui, t!("agent_panel.new_recipe"))
                 .on_hover_text(t!("agent_panel.new_recipe.tooltip"))
                 .clicked()
             {
@@ -366,26 +369,25 @@ impl App {
             ActionButton::secondary(t!("agent_panel.context"))
                 .toolbar()
                 .menu(ui, |ui| {
-                    if ui
-                        .button(t!("agent_panel.paste_image"))
+                    if menu::item(ui, t!("agent_panel.paste_image"))
                         .on_hover_text(t!("agent_panel.paste_image.tooltip"))
                         .clicked()
                     {
                         self.paste_image();
                         ui.close();
                     }
-                    if ui.button(t!("agent_panel.attach_image")).clicked() {
+                    if menu::item(ui, t!("agent_panel.attach_image")).clicked() {
                         self.pick_images();
                         ui.close();
                     }
                     if let Some(index) = self.active {
-                        if ui.button(t!("agent_panel.attach_selection")).clicked() {
+                        if menu::item(ui, t!("agent_panel.attach_selection")).clicked() {
                             self.attach_editor(ctx, index);
                             ui.close();
                         }
                         let file = agent::Chip::File(self.tabs[index].relative.clone());
                         if !self.agent_chips.contains(&file)
-                            && ui.button(t!("agent_panel.attach_file")).clicked()
+                            && menu::item(ui, t!("agent_panel.attach_file")).clicked()
                         {
                             self.agent_chips.push(file);
                             ui.close();
@@ -393,7 +395,7 @@ impl App {
                     }
                     for (run, name) in outputs {
                         let label = t!("agent_panel.attach_output", name = name);
-                        if ui.button(label).clicked() {
+                        if menu::item(ui, label).clicked() {
                             self.agent_chips.push(agent::Chip::Output {
                                 run,
                                 name,
@@ -407,6 +409,14 @@ impl App {
     }
 
     fn composer_submit(&mut self, ui: &mut Ui, ctx: &Context) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the design has no primary button with only an icon"
+        )]
+        let send = egui::Button::new(RichText::new("↑").size(17.0))
+            .small()
+            .corner_radius(7)
+            .min_size(egui::vec2(29.0, 29.0));
         if self.agent_job.is_some() {
             if ui
                 .add(ActionButton::secondary(t!("agent_panel.stop")).toolbar())
@@ -427,12 +437,7 @@ impl App {
         } else if ui
             .add_enabled(
                 !self.prompt.trim().is_empty() && self.workspace.is_some(),
-                crate::theme::primary(
-                    egui::Button::new(RichText::new("↑").size(17.0))
-                        .small()
-                        .corner_radius(7)
-                        .min_size(egui::vec2(29.0, 29.0)),
-                ),
+                crate::theme::primary(send),
             )
             .on_hover_text(t!("agent_panel.send.tooltip"))
             .clicked()

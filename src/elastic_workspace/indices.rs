@@ -1,3 +1,4 @@
+use super::layout;
 use super::{
     App, Context, RichText, Ui, Value, card, concrete_index,
     document::SourceJson,
@@ -507,16 +508,13 @@ impl View {
         let name = row["index"].as_str().unwrap_or_default();
         let mut picked = false;
         cells.col(|ui| {
-            picked = ui
-                .add_enabled(
-                    concrete_index(name),
-                    egui::Button::new(name)
-                        .selected(self.selected.as_deref() == Some(name))
-                        .truncate()
-                        .frame(false),
-                )
-                .on_hover_text(name)
-                .clicked();
+            picked = layout::name_cell(
+                ui,
+                name,
+                self.selected.as_deref() == Some(name),
+                concrete_index(name),
+            )
+            .clicked();
         });
         cells.col(|ui| status_label(ui, row));
         cells.col(|ui| cell(ui, display_number(number(&row["docs.count"]))));

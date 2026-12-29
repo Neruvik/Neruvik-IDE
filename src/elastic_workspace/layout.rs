@@ -1,4 +1,6 @@
+use crate::list_row::ListRow;
 use crate::pal;
+use crate::theme;
 use egui::{Align, Color32, FontId, Layout, RichText, ScrollArea, TextStyle, Ui};
 use egui_extras::{Column, TableBody, TableBuilder};
 use std::borrow::Cow;
@@ -144,14 +146,20 @@ pub(super) fn metric_card(
 }
 
 pub(super) fn list_item(ui: &mut Ui, text: &str, active: bool) -> egui::Response {
-    ui.add(
-        egui::Button::new(text)
-            .selected(active)
-            .frame(active)
-            .truncate()
-            .min_size(egui::vec2(ui.available_width(), 23.0)),
-    )
-    .on_hover_text(text)
+    let font = egui::FontId::proportional(theme::text::BODY);
+    let row = ListRow::new().selected(active);
+    row.line(ui, text, font, theme::row::PADDING)
+}
+
+/// A name in a cell of a table that can be pressed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the shared components have no cell of a table"
+)]
+pub(super) fn name_cell(ui: &mut Ui, name: &str, selected: bool, enabled: bool) -> egui::Response {
+    let button = egui::Button::new(name).selected(selected);
+    ui.add_enabled(enabled, button.frame(false).truncate())
+        .on_hover_text(name)
 }
 
 #[cfg(test)]

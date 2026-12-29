@@ -1,8 +1,9 @@
 //! The context menu of the project tree and the field that names a new or renamed entry.
 
+use crate::menu;
 use std::path::{Path, PathBuf};
 
-use egui::{Button, Key, Sense, Stroke, TextEdit, Ui, vec2};
+use egui::{Key, Sense, Stroke, TextEdit, Ui, vec2};
 
 use super::menu_icons::{self, MenuIcon};
 
@@ -366,7 +367,7 @@ fn shortcut_entry(
     enabled: bool,
     shortcut: Option<String>,
 ) -> bool {
-    let mut button = Button::new(label);
+    let mut button = menu::entry(label);
     if let Some(shortcut) = shortcut {
         button = button.shortcut_text(shortcut);
     }
@@ -387,12 +388,11 @@ pub(super) fn submenu(
     icon: Option<MenuIcon>,
     add: impl FnOnce(&mut Ui),
 ) {
-    let response = ui
-        .menu_button(label, |ui| {
-            style_menu(ui, SUBMENU_WIDTH);
-            add(ui);
-        })
-        .response;
+    let response = menu::submenu(ui, label, |ui| {
+        style_menu(ui, SUBMENU_WIDTH);
+        add(ui);
+    })
+    .response;
     mark(ui, &response, icon, true);
 }
 
@@ -677,17 +677,19 @@ pub(crate) fn edit_row(
         egui::pos2(rect.right() - 4.0, rect.bottom() - 3.0),
     );
     let id = ui.make_persistent_id(("tree-name", directory));
-    let response = ui.put(
-        field,
-        TextEdit::singleline(&mut edit.text)
-            .id(id)
-            .font(FontId::proportional(13.0))
-            .hint_text(if directory {
-                t!("tree.edit.folder_hint")
-            } else {
-                t!("tree.edit.file_hint")
-            }),
-    );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a name edited in its row, lower than a field"
+    )]
+    let name = TextEdit::singleline(&mut edit.text)
+        .id(id)
+        .font(FontId::proportional(13.0))
+        .hint_text(if directory {
+            t!("tree.edit.folder_hint")
+        } else {
+            t!("tree.edit.file_hint")
+        });
+    let response = ui.put(field, name);
     if edit.error.is_some() {
         ui.painter().rect_stroke(
             field,

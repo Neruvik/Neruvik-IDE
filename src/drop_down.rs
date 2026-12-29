@@ -684,6 +684,10 @@ impl<T> List<'_, T> {
             pos2(rect.left() + field::TEXT_AFTER_ICON, middle - high / 2.0),
             pos2(rect.right() - field::PADDING, middle + high / 2.0),
         );
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the search in the list has no frame"
+        )]
         let edit = TextEdit::singleline(query)
             .id(search_id(self.id))
             .font(font)

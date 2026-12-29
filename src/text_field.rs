@@ -151,6 +151,7 @@ impl Widget for TextField<'_> {
             top: whole(space),
             bottom: whole(space),
         };
+        #[expect(clippy::disallowed_methods, reason = "this is the shared field")]
         let edit = if let Some(rows) = self.rows {
             TextEdit::multiline(self.text).desired_rows(rows)
         } else {

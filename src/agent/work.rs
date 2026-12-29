@@ -53,7 +53,10 @@ fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
     ui.horizontal_wrapped(|ui| {
         if !work.hunks.is_empty()
             && ui
-                .button(t!("agent.work.review_hunks", n = work.hunks.len()))
+                .add(
+                    ActionButton::secondary(t!("agent.work.review_hunks", n = work.hunks.len()))
+                        .row(),
+                )
                 .on_hover_text(t!("agent.work.review_hunks.tooltip"))
                 .clicked()
         {
@@ -66,14 +69,14 @@ fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
             action = Some(WorkAction::Diff);
         }
         if ui
-            .button(RichText::new(t!("agent.work.keep")).color(pal().green))
+            .add(ActionButton::secondary(t!("agent.work.keep")).row())
             .on_hover_text(t!("agent.work.keep.tooltip"))
             .clicked()
         {
             action = Some(WorkAction::Keep);
         }
         if ui
-            .button(RichText::new(t!("agent.work.undo_all")).color(pal().error))
+            .add(ActionButton::danger_outlined(t!("agent.work.undo_all")).row())
             .on_hover_text(t!("agent.work.undo_all.tooltip"))
             .clicked()
         {

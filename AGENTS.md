@@ -14,6 +14,7 @@
 Build new or changed interface from the shared components and the values of `src/theme.rs`, not from an `egui::Button`, a painted control or literal sizes and colors. Before you add or change a control, read its page, and only that one:
 
 - [Buttons](docs/ui/buttons.md): with a text or an icon, and their icons
+- [Menus](docs/ui/menus.md): the entries of context menus and of the menus of buttons
 - [Tabs](docs/ui/tabs.md): switch what one place shows
 - [Bars of panels](docs/ui/bars.md): the buttons at the edges of the window that open panels
 - [Segmented choices](docs/ui/segmented.md): choose a value or a way to show something
@@ -28,6 +29,14 @@ Build new or changed interface from the shared components and the values of `src
 - [Dialogs](docs/ui/dialogs.md): questions, forms and other modal windows
 - [Title bar and its menus](docs/ui/title-bar.md): the controls of the bar, menus with captions and rows, the search
 - [Values](docs/ui/values.md): text sizes, roundings, heights, colors and the keyboard focus
+
+Tabs, segmented choices and buttons look alike but are not the same to a keyboard or a screen reader:
+
+- **Tabs** when views replace each other in one place and exactly one is shown.
+- **A segmented choice** when a person picks a value or a way to show the same thing.
+- **A button** when something happens, or when a second click undoes the first. The bars at the edges of the window are buttons, because a second click hides a panel.
+
+Clippy refuses the controls of egui itself, such as `ui.button`: the list is in `clippy.toml`. It does not see a control that is painted by hand, so look for that in a review. Use `#[expect(clippy::disallowed_methods, reason = "...")]` only for a case that neither the components nor the design have, and name it in the pull request.
 
 When a case is missing, extend the component and its design instead of making a variant in a module, and update its page in the same change. A new component gets a page of its own and a line here.
 
