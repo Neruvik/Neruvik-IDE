@@ -187,6 +187,7 @@ impl Surface {
                 || ctx.memory(egui::Memory::focused),
                 |keyboard| keyboard.before,
             );
+        #[expect(clippy::disallowed_methods, reason = "this is the shared dialog")]
         let modal = egui::Modal::new(self.id).frame(self.frame(ctx));
         let modal = modal.show(ctx, |ui| {
             self.set_width(ui);

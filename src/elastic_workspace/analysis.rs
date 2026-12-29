@@ -1,3 +1,4 @@
+use super::layout;
 use super::queries::{ResultView, hits, pretty, query_clause, scalar};
 use super::{App, card, copyable_text, field, plugin_view::Region, primary, section_title, table};
 use crate::drop_down::DropDown;
@@ -271,12 +272,14 @@ impl Analysis {
                     for (i, operation) in operations.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.add_space(operation.depth.min(12) as f32 * 12.0);
-                            ui.selectable_value(
-                                &mut self.operation,
-                                i,
-                                format!("{} · {}", operation.kind(), nanos(operation.time())),
-                            )
-                            .on_hover_text(scalar(&operation.data["description"]));
+                            let label =
+                                format!("{} · {}", operation.kind(), nanos(operation.time()));
+                            if layout::list_item(ui, &label, self.operation == i)
+                                .on_hover_text(scalar(&operation.data["description"]))
+                                .clicked()
+                            {
+                                self.operation = i;
+                            }
                         });
                     }
                 });
@@ -583,6 +586,10 @@ fn ranking(ui: &mut Ui, hits: &[Value]) {
         });
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a tree of data, not sections of a panel"
+)]
 fn explanation_tree(ui: &mut Ui, value: &Value, depth: usize) {
     if value.is_null() || depth >= 32 {
         return;

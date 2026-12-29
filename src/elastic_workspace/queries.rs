@@ -719,7 +719,11 @@ impl Editor {
                             let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
                                 highlight.galley(ui, text.as_str(), source)
                             };
-                            egui::TextEdit::multiline(&mut self.draft.body)
+                            #[expect(
+                                clippy::disallowed_methods,
+                                reason = "an editor of code with colors and completion"
+                            )]
+                            let edit = egui::TextEdit::multiline(&mut self.draft.body)
                                 .hint_text("Query DSL")
                                 .id_salt(self.id)
                                 .font(source.font.clone())
@@ -727,8 +731,8 @@ impl Editor {
                                 .desired_rows(1)
                                 .desired_width((width - 37.0).max(0.0))
                                 .min_size(egui::vec2(0.0, height))
-                                .layouter(&mut layouter)
-                                .show(ui)
+                                .layouter(&mut layouter);
+                            edit.show(ui)
                         })
                         .inner
                     })
@@ -910,8 +914,7 @@ fn hits_table(ui: &mut Ui, body: &Value, controls: &mut ResultControls) {
                 row.col(|ui| hit_cell(ui, &hit["_score"]));
                 row.col(|ui| {
                     let selected = controls.selected == Some(index);
-                    if ui
-                        .add(egui::Button::selectable(selected, scalar(&hit["_id"])).truncate())
+                    if layout::name_cell(ui, &scalar(&hit["_id"]), selected, true)
                         .on_hover_text(t!("es.queries.inspect"))
                         .clicked()
                     {

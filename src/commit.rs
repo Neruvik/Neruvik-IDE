@@ -1,5 +1,6 @@
 use crate::message::Message;
 use crate::segmented::Segmented;
+use crate::ui::menu_icons::MenuIcon;
 use std::sync::Arc;
 
 use super::{
@@ -488,11 +489,11 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>, height: 
         });
         ui.add_space(16.0);
         if ui
-            .add(egui::Button::new(
-                RichText::new(commit.short())
-                    .monospace()
-                    .color(pal().accent),
-            ))
+            .add(
+                ActionButton::secondary(commit.short())
+                    .icon(MenuIcon::Copy)
+                    .row(),
+            )
             .on_hover_text(t!("commit.copy_hash.tooltip"))
             .clicked()
         {
@@ -500,9 +501,11 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>, height: 
         }
         for parent in &commit.parents {
             if ui
-                .add(egui::Button::new(
-                    RichText::new(format!("← {}", &parent[..parent.len().min(7)])).monospace(),
-                ))
+                .add(
+                    ActionButton::secondary(&parent[..parent.len().min(7)])
+                        .icon(MenuIcon::ArrowLeft)
+                        .row(),
+                )
                 .on_hover_text(t!("commit.parent.tooltip"))
                 .clicked()
             {

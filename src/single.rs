@@ -351,17 +351,15 @@ impl App {
                 .galley(ui, text.as_str(), &source)
         };
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            if egui::TextEdit::multiline(&mut file.text)
+            #[expect(clippy::disallowed_methods, reason = "the editor of a single file")]
+            let edit = egui::TextEdit::multiline(&mut file.text)
                 .id(egui::Id::unique("single-file"))
                 .code_editor()
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
                 .desired_width(f32::INFINITY)
                 .font(font.clone())
-                .layouter(&mut layout)
-                .show(ui)
-                .response
-                .changed()
-            {
+                .layouter(&mut layout);
+            if edit.show(ui).response.changed() {
                 file.changes += 1;
             }
         });

@@ -5,6 +5,7 @@ use super::panel_icons::panel_icon;
 use crate::bars::{self, BarButton, ButtonBar, Side, Used};
 use crate::button::IconButton;
 use crate::checkbox::Checkbox;
+use crate::menu;
 use crate::theme::bar;
 use crate::tool_windows::{Edge, Fit, Panel, Slot, ToolWindows, strip};
 use crate::ui::menu_icons::MenuIcon;
@@ -80,9 +81,9 @@ fn arrange_menu(
 ) -> Option<PanelAction> {
     let setup = windows.setup(panel);
     let mut action = None;
-    let first = ui.menu_button(t!("panels.move_to"), |ui| {
+    let first = menu::submenu(ui, t!("panels.move_to"), |ui| {
         for slot in Slot::ALL {
-            if ui.radio(setup.slot == slot, slot_name(slot)).clicked() {
+            if menu::radio(ui, setup.slot == slot, slot_name(slot)).clicked() {
                 action = Some(PanelAction::Move(panel, slot));
             }
         }
@@ -95,7 +96,7 @@ fn arrange_menu(
         (Fit::Push, t!("panels.push")),
         (Fit::Cover, t!("panels.cover")),
     ] {
-        if ui.radio(setup.fit == fit, label).clicked() {
+        if menu::radio(ui, setup.fit == fit, label).clicked() {
             action = Some(PanelAction::Fit(panel, fit));
         }
     }
@@ -107,10 +108,10 @@ fn arrange_menu(
         action = Some(PanelAction::AutoHide(panel, auto_hide));
     }
     ui.separator();
-    if ui.button(t!("panels.reset")).clicked() {
+    if menu::item(ui, t!("panels.reset")).clicked() {
         action = Some(PanelAction::Reset);
     }
-    if windows.shows(panel) && ui.button(t!("panels.hide")).clicked() {
+    if windows.shows(panel) && menu::item(ui, t!("panels.hide")).clicked() {
         action = Some(PanelAction::Hide(panel));
     }
     if action.is_some() {

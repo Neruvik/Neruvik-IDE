@@ -1521,6 +1521,10 @@ fn request_controls(
     }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         // The components have no button with a text that stays selected.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the shared components have no text button that stays selected"
+        )]
         let panel = egui::Button::new(format!("◧  {}", t!("http.bar.panel")))
             .small()
             .corner_radius(radius::SMALL)

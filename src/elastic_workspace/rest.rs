@@ -1,3 +1,4 @@
+use super::layout;
 use super::{card, plugin_view::PluginView, section_title};
 use crate::button::ActionButton;
 use crate::tabs::{self, TabStrip};
@@ -201,7 +202,7 @@ impl Console {
                     .max_height(380.0)
                     .show(ui, |ui| match self.library {
                         Library::Examples => EXAMPLES.iter().find_map(|(id, query)| {
-                            ui.button(example_title(id))
+                            layout::list_item(ui, &example_title(id), false)
                                 .on_hover_text(*query)
                                 .clicked()
                                 .then(|| (*query).into())
@@ -213,7 +214,7 @@ impl Console {
                             }
                             paths.iter().find_map(|path| {
                                 let label = path.file_name().unwrap_or_default().to_string_lossy();
-                                if ui.add(egui::Button::new(label).truncate()).clicked() {
+                                if layout::list_item(ui, &label, false).clicked() {
                                     match read_query(path) {
                                         Ok(query) => return Some(query),
                                         Err(error) => {
@@ -231,7 +232,7 @@ impl Console {
                             }
                             self.history.iter().find_map(|query| {
                                 let label = query.trim().lines().next().unwrap_or_default();
-                                ui.add(egui::Button::new(label).truncate())
+                                layout::list_item(ui, label, false)
                                     .clicked()
                                     .then(|| query.clone())
                             })

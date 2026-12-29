@@ -167,6 +167,10 @@ impl Editor {
             action = action.take().or(discard);
         });
         let target = self.target_mut(id)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a title that can be edited in its place"
+        )]
         let edit = egui::TextEdit::singleline(&mut target.saved.name)
             .font(FontId::proportional(crate::theme::text::TITLE))
             .text_color(pal().ink)

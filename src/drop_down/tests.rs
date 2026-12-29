@@ -1,3 +1,8 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "plain widgets stand for what is around the component"
+)]
+
 use super::*;
 use crate::theme;
 use egui::Shape;

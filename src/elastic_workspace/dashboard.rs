@@ -1,3 +1,4 @@
+use super::layout;
 use super::{
     card, copyable_text, field, health_color, health_tone, indices,
     layout::{ROW_HEIGHT, TableColumn, cell, column, grid},
@@ -976,16 +977,7 @@ impl Dashboard {
                         body.row(ROW_HEIGHT, |mut row| {
                             row.col(|ui| {
                                 let selected = self.selected_node.as_ref() == Some(id);
-                                if ui
-                                    .add(
-                                        egui::Button::new(&node.name)
-                                            .selected(selected)
-                                            .frame(false)
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(&node.name)
-                                    .clicked()
-                                {
+                                if layout::name_cell(ui, &node.name, selected, true).clicked() {
                                     self.selected_node = (!selected).then(|| id.clone());
                                 }
                             });
@@ -1051,11 +1043,7 @@ fn index_preview(ui: &mut Ui, preview: &[&Value]) -> Option<String> {
             body.row(ROW_HEIGHT, |mut cells| {
                 cells.col(|ui| {
                     let name = row["index"].as_str().unwrap_or_default();
-                    if ui
-                        .add(egui::Button::new(name).frame(false).truncate())
-                        .on_hover_text(name)
-                        .clicked()
-                    {
+                    if layout::name_cell(ui, name, false, true).clicked() {
                         index = Some(name.to_owned());
                     }
                 });

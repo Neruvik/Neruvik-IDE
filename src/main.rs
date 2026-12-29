@@ -68,6 +68,7 @@ mod list_row;
 mod make;
 mod map;
 mod map_graph;
+mod menu;
 mod merge;
 mod message;
 mod native_plugins;

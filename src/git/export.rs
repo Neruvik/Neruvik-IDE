@@ -3,6 +3,7 @@
 
 use super::{Change, Path, PathBuf, Status, git, run};
 use crate::checkbox::Checkbox;
+use crate::menu;
 use std::collections::HashSet;
 
 /// Which pending changes go into the export.
@@ -280,7 +281,8 @@ impl super::App {
         ] {
             let on = state.scope == scope;
             if ui
-                .add_enabled(enabled || on, egui::RadioButton::new(on, label))
+                .add_enabled_ui(enabled || on, |ui| menu::radio(ui, on, label))
+                .inner
                 .clicked()
             {
                 state.scope = scope;
@@ -298,7 +300,7 @@ impl super::App {
             (Target::Patch, t!("git.export.save_patch")),
             (Target::Text, t!("git.export.save_text")),
         ] {
-            if ui.add_enabled(!empty, egui::Button::new(label)).clicked() {
+            if menu::item_if(ui, !empty, label).clicked() {
                 request = Some(Request { target });
                 ui.close();
             }

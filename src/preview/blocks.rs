@@ -483,6 +483,10 @@ fn code_block(ui: &mut Ui, code: &str, job: &LayoutJob) {
         ui.fonts_mut(|fonts| fonts.layout_job(job))
     };
     let mut text = code;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "code to read and select, not a field"
+    )]
     let output = egui::TextEdit::multiline(&mut text)
         .layouter(&mut layouter)
         .desired_width(ui.available_width())

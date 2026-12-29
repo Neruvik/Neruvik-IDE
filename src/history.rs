@@ -1060,15 +1060,7 @@ fn detail_pane(
         )
         .on_hover_text(&commit.email);
         if ui
-            .add(
-                egui::Button::new(
-                    RichText::new(commit.short())
-                        .monospace()
-                        .size(11.5)
-                        .color(pal().accent),
-                )
-                .frame(false),
-            )
+            .link(RichText::new(commit.short()).monospace().size(11.5))
             .on_hover_text(t!("commit.copy_hash.tooltip"))
             .clicked()
         {

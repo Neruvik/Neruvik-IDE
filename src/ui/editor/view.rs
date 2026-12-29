@@ -5,6 +5,7 @@ use super::super::highlight::{Highlight, Source};
 use super::{editor_selection, refresh_folds, set_editor_selection, widget_selection};
 use crate::folding::{Block, Kind, Projection};
 use crate::foldview::{Command as FoldCommand, Settled};
+use crate::menu;
 use crate::{
     App, CCursor, CCursorRange, Color32, Context, Document, FontId, Operation, Path, RichText,
     Stroke, SyntaxSet, Ui, carets::Carets, language, pal,
@@ -1164,7 +1165,7 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
         if operation == Operation::CallHierarchy && !menu.trace {
             continue;
         }
-        if ui.button(title).clicked() {
+        if menu::item(ui, title).clicked() {
             edit.request = Some(operation);
             ui.close();
         }
@@ -1177,7 +1178,7 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
             (FoldCommand::CollapseAll, "editor.menu.fold.collapse_all"),
             (FoldCommand::ExpandAll, "editor.menu.fold.expand_all"),
         ] {
-            if ui.button(t!(title)).clicked() {
+            if menu::item(ui, t!(title)).clicked() {
                 edit.fold_command = Some(command);
                 ui.close();
             }
@@ -1198,7 +1199,7 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
                 t!("http.menu.refresh_token"),
             ),
         ] {
-            if ui.button(title).clicked() {
+            if menu::item(ui, title).clicked() {
                 edit.menu_action = Some(action);
                 ui.close();
             }
@@ -1210,7 +1211,7 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
             (EditorMenuAction::SaveCopy, t!("query_file.copy")),
             (EditorMenuAction::OpenQuery, t!("query_file.open")),
         ] {
-            if ui.button(title).clicked() {
+            if menu::item(ui, title).clicked() {
                 edit.menu_action = Some(action);
                 ui.close();
             }
@@ -1224,7 +1225,7 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
         (EditorMenuAction::Save, t!("editor.menu.save_file")),
         (EditorMenuAction::Reload, t!("editor.menu.reload_file")),
     ] {
-        if ui.button(title).clicked() {
+        if menu::item(ui, title).clicked() {
             edit.menu_action = Some(action);
             ui.close();
         }

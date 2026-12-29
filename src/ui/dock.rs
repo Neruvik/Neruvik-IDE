@@ -1,5 +1,6 @@
 use crate::button::{ActionButton, IconButton};
 use crate::list_row::ListRow;
+use crate::menu;
 use crate::segmented::{Choice, Segmented};
 use crate::ui::menu_icons::MenuIcon;
 use std::borrow::Cow;
@@ -388,7 +389,7 @@ impl App {
                 open = Some(DockClick::Open(location));
             }
             clicked.title.context_menu(|ui| {
-                if ui.button(t!("dock.fix_with_agent")).clicked() {
+                if menu::item(ui, t!("dock.fix_with_agent")).clicked() {
                     if let Some(workspace) = &self.workspace {
                         open = Some(DockClick::Fix(fixes::problem_line(
                             workspace.root(),
@@ -486,15 +487,17 @@ impl App {
                             state.store(ui.ctx(), id);
                         }
                     }
-                    let input = ui.add_enabled(
-                        !busy,
-                        egui::TextEdit::singleline(&mut self.command_line)
-                            .id(id)
-                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(3, 0)))
-                            .font(egui::TextStyle::Monospace)
-                            .hint_text(t!("dock.terminal.input_hint"))
-                            .desired_width((ui.available_width() - 90.0).max(24.0)),
-                    );
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "the line of a terminal has no frame"
+                    )]
+                    let edit = egui::TextEdit::singleline(&mut self.command_line)
+                        .id(id)
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(3, 0)))
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text(t!("dock.terminal.input_hint"))
+                        .desired_width((ui.available_width() - 90.0).max(24.0));
+                    let input = ui.add_enabled(!busy, edit);
                     let enter =
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     if busy {

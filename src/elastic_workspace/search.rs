@@ -1,5 +1,6 @@
 //! Searching documents: the search bar, the request it builds and the list of hits.
 
+use super::layout;
 use super::{
     App, Call, Context, DocumentEdit, Panel, RichText, Ui, Value, card, field, index_target, json,
     primary, queries, section_title, table, table_value,
@@ -321,7 +322,7 @@ impl Panel {
                         let id = hit["_id"].as_str().unwrap_or_default();
                         let index = hit["_index"].as_str().unwrap_or_default();
                         let selected = self.document_id == id && self.selected_index == index;
-                        if ui.selectable_label(selected, id).clicked() {
+                        if layout::name_cell(ui, id, selected, true).clicked() {
                             picked = Some(hit);
                         }
                         table_value(ui, index);

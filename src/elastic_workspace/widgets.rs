@@ -119,6 +119,10 @@ pub(super) fn copyable_text(ui: &mut Ui, id: &str, text: &str) {
 }
 
 pub(super) fn show_data(ui: &mut Ui, data: &Value) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a tree of data, not sections of a panel"
+    )]
     fn tree(ui: &mut Ui, name: &str, value: &Value) {
         match value {
             Value::Object(map) => {

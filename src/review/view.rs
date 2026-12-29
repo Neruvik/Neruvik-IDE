@@ -6,6 +6,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::card::Card;
+use crate::menu;
 use crate::message::Message;
 use crate::tabs::{Tab, TabStrip};
 use crate::text_field::TextField;
@@ -396,19 +397,19 @@ pub(super) fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Opt
                         }
                         if let (Some(path), Some(new)) = (&line.path, line.new) {
                             response.context_menu(|ui| {
-                                if ui.button(t!("review.diff.menu.comment")).clicked() {
+                                if menu::item(ui, t!("review.diff.menu.comment")).clicked() {
                                     target = Some(here.clone());
                                     ui.close();
                                 }
-                                if ui.button(t!("review.diff.menu.open")).clicked() {
+                                if menu::item(ui, t!("review.diff.menu.open")).clicked() {
                                     action = Some(LineAction::Open(path.clone(), new));
                                     ui.close();
                                 }
-                                if ui.button(t!("review.diff.menu.trace")).clicked() {
+                                if menu::item(ui, t!("review.diff.menu.trace")).clicked() {
                                     action = Some(LineAction::Trace(path.clone(), new));
                                     ui.close();
                                 }
-                                if ui.button(t!("review.diff.menu.propose")).clicked() {
+                                if menu::item(ui, t!("review.diff.menu.propose")).clicked() {
                                     action = Some(LineAction::Propose {
                                         path: path.clone(),
                                         line: new,

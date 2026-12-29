@@ -3,6 +3,7 @@ mod view;
 mod view_state;
 
 use crate::button::{ActionButton, IconButton};
+use crate::menu;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 pub(crate) use replace::replace_text;
@@ -1971,11 +1972,11 @@ fn dropped(tab: &egui::Response) -> bool {
 fn tab_menu(tab: &egui::Response, file: bool) -> Option<TabClick> {
     let mut picked = None;
     tab.context_menu(|ui| {
-        if ui.button(t!("editor.tab.close")).clicked() {
+        if menu::item(ui, t!("editor.tab.close")).clicked() {
             picked = Some(TabClick::Close);
             ui.close();
         }
-        if file && ui.button(t!("editor.tab.close_all")).clicked() {
+        if file && menu::item(ui, t!("editor.tab.close_all")).clicked() {
             picked = Some(TabClick::CloseAll);
             ui.close();
         }
@@ -1992,7 +1993,7 @@ fn split_entries(ui: &mut Ui) -> Option<TabClick> {
         (Direction::Right, t!("panes.split_right")),
         (Direction::Down, t!("panes.split_down")),
     ] {
-        if ui.button(label).clicked() {
+        if menu::item(ui, label).clicked() {
             picked = Some(TabClick::Split(direction));
             ui.close();
         }
@@ -2050,14 +2051,15 @@ fn toolbar_toggle(ui: &mut Ui, on: bool, label: &str, hint: &str) -> bool {
     } else {
         (pal().muted, Color32::TRANSPARENT, pal().line)
     };
-    ui.add(
-        egui::Button::new(RichText::new(label).size(12.5).strong().color(ink))
-            .fill(fill)
-            .stroke(egui::Stroke::new(1.0, line))
-            .corner_radius(6),
-    )
-    .on_hover_text(hint)
-    .clicked()
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the shared components have no text button that stays selected"
+    )]
+    let button = egui::Button::new(RichText::new(label).size(12.5).strong().color(ink))
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, line))
+        .corner_radius(6);
+    ui.add(button).on_hover_text(hint).clicked()
 }
 
 /// The toolbar actions that only some files have.

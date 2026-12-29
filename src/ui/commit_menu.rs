@@ -1,7 +1,8 @@
 //! The context menu of a commit in the history, as in the design: compare, rewrite, reset,
 //! create a branch or tag, and export.
 
-use egui::{Button, RichText, Ui, vec2};
+use crate::menu;
+use egui::{RichText, Ui, vec2};
 
 use super::menu_icons::{self, MenuIcon};
 use super::tree_menu::{mark, separator, style_menu};
@@ -83,7 +84,7 @@ impl<'a> Item<'a> {
         if self.danger {
             text = text.color(pal().error);
         }
-        let mut button = Button::new(text);
+        let mut button = menu::entry(text);
         if let Some(keys) = self.shortcut {
             button = button.shortcut_text(keys);
         }
@@ -265,7 +266,7 @@ fn reset_submenu(ui: &mut Ui, busy: Option<&str>, choice: &mut Option<CommitChoi
     let enabled = busy.is_none();
     let label = t!("history.menu.reset").into_owned();
     let response = ui.add_enabled_ui(enabled, |ui| {
-        ui.menu_button(&label, |ui| {
+        menu::submenu(ui, &label, |ui| {
             style_menu(ui, 270.0);
             ui.spacing_mut().interact_size.y = ROW;
             for (mode, text, icon) in [
