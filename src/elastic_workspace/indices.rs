@@ -8,7 +8,7 @@ use super::{
     primary, show_data,
 };
 use crate::button::{ActionButton, IconButton};
-use crate::dialog::{Answer, Confirm};
+use crate::dialog::{self, Answer, Confirm, Surface};
 use crate::drop_down::DropDown;
 use crate::section::SectionHeader;
 use crate::tabs::{self, TabStrip};
@@ -1103,9 +1103,10 @@ impl IndexUi<'_> {
             indices.operations_open = false;
             return region.event(&operation, [("index", pending_target.clone())]);
         }
-        let dialog = egui::Modal::new(egui::Id::unique("elastic-index-actions")).show(ctx, |ui| {
-            ui.set_width(440.0_f32.min((ctx.content_rect().width() - 48.0).max(120.0)));
-            ui.heading(t!("es.indices.actions_for", index = index));
+        let title = t!("es.indices.actions_for", index = index);
+        let surface = Surface::new("elastic-index-actions", 440.0).name(title.clone());
+        let answer = surface.show(ctx, None, |ui, _| {
+            dialog::heading(ui, &title);
             ui.label(*environment);
             ui.separator();
             let maintenance = maintenance_buttons(ui, index, pending, pending_target, region);
@@ -1122,30 +1123,29 @@ impl IndexUi<'_> {
                     },
                 );
             }
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if let Some(label) = region.label("delete-index")
-                    && ui
-                        .add_enabled(region.enabled, ActionButton::danger_outlined(label))
-                        .clicked()
-                {
-                    **pending_target = index.into();
-                    **pending = Some("delete-index".into());
-                }
-                if ui
-                    .add(ActionButton::secondary(t!("common.cancel")))
-                    .clicked()
-                {
-                    ui.close();
+            let mut cancelled = false;
+            dialog::buttons(ui, |ui| {
+                for delete in dialog::from_right(ui.ctx(), [true, false]) {
+                    if !delete {
+                        let cancel = ActionButton::secondary(t!("common.cancel"));
+                        cancelled = ui.add(cancel).clicked();
+                    } else if let Some(label) = region.label("delete-index") {
+                        let button = ActionButton::danger_outlined(label);
+                        if ui.add(button.enabled(region.enabled)).clicked() {
+                            **pending_target = index.into();
+                            **pending = Some("delete-index".into());
+                        }
+                    }
                 }
             });
-            maintenance.or(alias)
+            let event = maintenance.or(alias);
+            (event.is_some() || cancelled).then_some(event)
         });
-        if dialog.should_close() || dialog.inner.is_some() {
+        if answer.is_some() {
             indices.operations_open = false;
             **pending = None;
         }
-        dialog.inner
+        answer.flatten()
     }
 }
 

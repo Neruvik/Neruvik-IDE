@@ -31,7 +31,6 @@ pub(crate) mod tool_windows;
 pub(crate) mod tree_menu;
 
 use super::{App, Closing, Context, Dock, Key, Operation, Workspace, preferences};
-use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
 use crate::text_field::TextField;
 
@@ -73,35 +72,41 @@ impl App {
     pub(super) fn dialogs(&mut self, ctx: &Context) {
         self.search_window(ctx);
         if self.scratch.open {
-            let mut visible = true;
-            egui::Window::new(t!("shell.scratch.title"))
-                .id(egui::Id::unique("new_scratch"))
-                .open(&mut visible)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .collapsible(false)
-                .show(ctx, |ui| {
+            let question = Confirm::new(
+                "new_scratch",
+                t!("shell.scratch.title"),
+                t!("shell.scratch.create"),
+            );
+            let answer = question
+                .icon(menu_icons::MenuIcon::Pencil)
+                .show_form(ctx, |ui, form| {
                     ui.label(t!("shell.scratch.name"));
-                    let input = ui.add(TextField::new(&mut self.scratch.text).width(280.0));
-                    if (ui
-                        .add(ActionButton::primary(t!("shell.scratch.create")))
-                        .clicked()
-                        || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))))
-                        && let Some(workspace) = &self.workspace
-                    {
-                        match workspace.project.create_scratch(self.scratch.text.trim()) {
-                            Ok(path) => {
-                                self.open_tab(&path);
-                                self.scratch.open = false;
-                            }
-                            Err(error) => {
-                                self.status = t!("shell.scratch.error", error = error).into_owned();
-                            }
-                        }
-                    }
+                    let field = TextField::new(&mut self.scratch.text);
+                    form.line(ui, field.name(t!("shell.scratch.name")));
                 });
-            self.scratch.open &= visible;
+            match answer {
+                Some(Answer::Confirm) => self.create_scratch(),
+                Some(_) => self.scratch.open = false,
+                None => {}
+            }
         }
         self.closing_window(ctx);
+    }
+
+    /// Creates the scratch file. The dialog stays open when its name is not accepted.
+    fn create_scratch(&mut self) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        match workspace.project.create_scratch(self.scratch.text.trim()) {
+            Ok(path) => {
+                self.open_tab(&path);
+                self.scratch.open = false;
+            }
+            Err(error) => {
+                self.status = t!("shell.scratch.error", error = error).into_owned();
+            }
+        }
     }
 
     /// Asks before closing when files are unsaved or background tasks are working.
@@ -345,7 +350,7 @@ impl App {
             Key::OpenBracket => self.go_back(true),
             Key::CloseBracket => self.go_back(false),
             Key::L | Key::G => self.open_goto(ctx),
-            Key::F2 => self.open_rename(ctx),
+            Key::F2 => self.open_rename(),
             Key::Space => self.request(Operation::Complete, ctx, false),
             Key::F10 if modifiers.shift => self.run_task(ctx),
             Key::F10 if self.debugger.active() => self.debug_step("next"),

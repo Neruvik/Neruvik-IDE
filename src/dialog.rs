@@ -49,30 +49,44 @@ pub(crate) struct Confirm {
     title: String,
     action: String,
     alternative: Option<String>,
+    alternative_hint: Option<String>,
     cancel: String,
     tone: Tone,
     icon: MenuIcon,
     enabled: bool,
     width: f32,
     sticky: bool,
+    beside: bool,
 }
 
 /// A dialog with a layout of its own, such as one with several panes.
 pub(crate) struct Surface {
     id: Id,
+    name: String,
+    alert: bool,
     width: f32,
     margin: Margin,
     sticky: bool,
+    beside: bool,
 }
 
 impl Surface {
     pub(crate) fn new(id: &'static str, width: f32) -> Self {
         Self {
             id: Id::unique(id),
+            name: String::new(),
+            alert: false,
             width,
             margin: Margin::same(PADDING),
             sticky: false,
+            beside: false,
         }
+    }
+
+    /// What a screen reader calls the dialog: the title at its top.
+    pub(crate) fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
     }
 
     /// The layout reaches the edges of the dialog.
@@ -87,6 +101,65 @@ impl Surface {
         self
     }
 
+    /// Draws it over the window without covering what is behind it. It leaves the keyboard alone:
+    /// the person can be in the middle of a sentence.
+    fn show_beside<T>(
+        self,
+        ctx: &Context,
+        layout: impl FnOnce(&mut Ui, &mut Form) -> Option<T>,
+    ) -> Option<T> {
+        let mut form = Form {
+            settled: true,
+            ..Form::default()
+        };
+        let window = egui::Window::new(self.name.as_str())
+            .id(self.id)
+            .title_bar(false)
+            .auto_sized()
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(self.frame(ctx));
+        let shown = window.show(ctx, |ui| {
+            self.set_width(ui);
+            self.describe(ui);
+            layout(ui, &mut form)
+        });
+        shown?.inner?
+    }
+
+    fn frame(&self, ctx: &Context) -> egui::Frame {
+        egui::Frame::new()
+            .fill(pal().card)
+            .stroke(Stroke::new(1.0_f32, pal().line))
+            .corner_radius(radius::WINDOW)
+            .inner_margin(self.margin)
+            .shadow(ctx.global_style().visuals.window_shadow)
+    }
+
+    fn set_width(&self, ui: &mut Ui) {
+        let most = (ui.ctx().content_rect().width() - MARGIN).max(120.0);
+        ui.set_width(self.width.min(most));
+    }
+
+    /// Gives the node of the dialog, around the content, its name and its role.
+    fn describe(&self, ui: &Ui) {
+        let stack = ui.stack();
+        let mut around = stack.iter();
+        let kinds = [Some(egui::UiKind::Modal), Some(egui::UiKind::Window)];
+        let Some(dialog) = around.find(|ui| kinds.contains(&ui.kind())) else {
+            return;
+        };
+        ui.ctx().accesskit_node_builder(dialog.unique_id, |node| {
+            node.set_role(if self.alert {
+                egui::accesskit::Role::AlertDialog
+            } else {
+                egui::accesskit::Role::Dialog
+            });
+            if !self.name.is_empty() {
+                node.set_label(self.name.as_str());
+            }
+        });
+    }
+
     /// Draws the dialog. Returns what `layout` does, or `dismissed` when the person closes it
     /// with Escape or a click outside. An answer does not have to close the dialog: it stays open
     /// for as long as it is shown.
@@ -96,6 +169,9 @@ impl Surface {
         dismissed: T,
         layout: impl FnOnce(&mut Ui, &mut Form) -> Option<T>,
     ) -> Option<T> {
+        if self.beside {
+            return self.show_beside(ctx, layout);
+        }
         let pass = ctx.cumulative_pass_nr();
         let settled = ctx
             .data(|data| data.get_temp::<Opened>(self.id))
@@ -111,17 +187,10 @@ impl Surface {
                 || ctx.memory(egui::Memory::focused),
                 |keyboard| keyboard.before,
             );
-        let frame = egui::Frame::new()
-            .fill(pal().card)
-            .stroke(Stroke::new(1.0_f32, pal().line))
-            .corner_radius(radius::WINDOW)
-            .inner_margin(self.margin)
-            .shadow(ctx.global_style().visuals.window_shadow);
-        let modal = egui::Modal::new(self.id).frame(frame).show(ctx, |ui| {
-            ui.set_width(
-                self.width
-                    .min((ctx.content_rect().width() - MARGIN).max(120.0)),
-            );
+        let modal = egui::Modal::new(self.id).frame(self.frame(ctx));
+        let modal = modal.show(ctx, |ui| {
+            self.set_width(ui);
+            self.describe(ui);
             layout(ui, &mut form)
         });
         let escape = || {
@@ -213,12 +282,14 @@ impl Confirm {
             title: title.into(),
             action: action.into(),
             alternative: None,
+            alternative_hint: None,
             cancel: t!("common.cancel").into_owned(),
             tone: Tone::Question,
             icon: MenuIcon::CircleAlert,
             enabled: true,
             width: WIDTH,
             sticky: false,
+            beside: false,
         }
     }
 
@@ -240,6 +311,12 @@ impl Confirm {
         self
     }
 
+    /// What the third button does, in a tooltip.
+    pub(crate) fn alternative_hint(mut self, hint: impl Into<String>) -> Self {
+        self.alternative_hint = Some(hint.into());
+        self
+    }
+
     /// Another label for the button that cancels.
     pub(crate) fn cancel(mut self, label: impl Into<String>) -> Self {
         self.cancel = label.into();
@@ -255,6 +332,13 @@ impl Confirm {
     /// Whether it can be confirmed now. Cancelling is always possible.
     pub(crate) fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// The question comes from something that waits in the background, so the person can go on
+    /// working and answer later. It does not cover the window, and takes no key and no focus.
+    pub(crate) fn beside(mut self) -> Self {
+        self.beside = true;
         self
     }
 
@@ -283,20 +367,20 @@ impl Confirm {
         let surface = Surface {
             id: self.id,
             sticky: self.sticky,
-            ..Surface::new("confirm", self.width)
+            beside: self.beside,
+            alert: self.tone == Tone::Danger,
+            ..Surface::new("confirm", self.width).name(&self.title)
         };
         surface.show(ctx, Answer::Cancel, |ui, form| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 self.paint_icon(ui);
                 ui.vertical(|ui| {
-                    let title = RichText::new(&self.title).size(text::HEADING).strong();
-                    ui.add(egui::Label::new(title.color(pal().ink)).wrap());
+                    heading(ui, &self.title);
                     ui.add_space(4.0);
                     content(ui, form);
                 });
             });
-            ui.add_space(f32::from(ABOVE_BUTTONS));
             let clicked = self.buttons(ui, form);
             clicked.or((form.submitted && self.enabled).then_some(Answer::Confirm))
         })
@@ -326,8 +410,7 @@ impl Confirm {
             Answer::Cancel
         };
         let mut answer = None;
-        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = control::GAP;
+        buttons(ui, |ui| {
             for choice in from_right(ui.ctx(), order) {
                 let Some(response) = self.button(ui, choice) else {
                     continue;
@@ -352,7 +435,11 @@ impl Confirm {
             }
             Answer::Confirm => ActionButton::primary(&self.action).enabled(self.enabled),
         };
-        Some(ui.add(button))
+        let response = ui.add(button);
+        Some(match &self.alternative_hint {
+            Some(hint) if choice == Answer::Alternative => response.on_hover_text(hint),
+            _ => response,
+        })
     }
 }
 
@@ -363,6 +450,25 @@ pub(crate) fn from_right<T, const N: usize>(ctx: &Context, mut buttons: [T; N]) 
         buttons.reverse();
     }
     buttons
+}
+
+/// The title at the top of a dialog.
+pub(crate) fn heading(ui: &mut Ui, title: &str) {
+    let title = RichText::new(title).size(text::HEADING).strong();
+    ui.add(egui::Label::new(title.color(pal().ink)).wrap());
+}
+
+/// The bottom row of a dialog with margins. Add the buttons in the order of [`from_right`].
+pub(crate) fn buttons<R>(ui: &mut Ui, row: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.add_space(f32::from(ABOVE_BUTTONS));
+    // One row high: a window beside the work has more room below it.
+    let size = vec2(ui.available_width(), control::HEIGHT);
+    let layout = Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        ui.spacing_mut().item_spacing.x = control::GAP;
+        row(ui)
+    })
+    .inner
 }
 
 /// The bottom row of a [`Surface::flush`] dialog, with the room around it that [`Confirm`] has.

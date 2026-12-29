@@ -4,6 +4,7 @@
 
 use crate::button::ActionButton;
 use crate::card::Card;
+use crate::dialog::{self, Confirm};
 use crate::{App, Context, RichText, Ui, git, guard, pal, trust};
 use serde_json::{Value, json};
 use std::{io, path::Path};
@@ -25,6 +26,12 @@ pub struct Ask {
 }
 
 impl Ask {
+    /// Whether it can be allowed for good. A commit or push asks every time: the guard scans only
+    /// when asked.
+    fn can_always(&self) -> bool {
+        !self.rules.is_empty() && self.git_action().is_none()
+    }
+
     /// Read a `can_use_tool` control request; anything else is not a question.
     pub fn from_request(value: &Value) -> Option<Self> {
         let request = &value["request"];
@@ -297,9 +304,11 @@ impl Ask {
     }
 }
 
-/// What the agent wants, the guard's findings, and the answers; the chosen answer.
-pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
-    let mut answer = None;
+/// How many characters of the rules fit on a button.
+const RULES: usize = 40;
+
+/// What the agent wants, and the guard's findings.
+fn details(ui: &mut Ui, ask: &Ask, subject_height: f32) {
     ui.label(RichText::new(ask.wants()).strong());
     if !ask.description.is_empty() {
         ui.label(RichText::new(&ask.description).color(pal().muted));
@@ -317,6 +326,12 @@ pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
         ui.label(RichText::new(t!("permission.guard_found")).color(pal().amber));
         guard::list(ui, &ask.findings);
     }
+}
+
+/// The question among the messages of a task, with its answers; the chosen answer.
+pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
+    let mut answer = None;
+    details(ui, ask, subject_height);
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
         if ui
@@ -325,9 +340,7 @@ pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
         {
             answer = Some(Answer::Allow);
         }
-        // A commit or push asks every time: the guard scans only when asked.
-        if !ask.rules.is_empty()
-            && ask.git_action().is_none()
+        if ask.can_always()
             && ui
                 .add(ActionButton::secondary(t!(
                     "permission.always",
@@ -373,15 +386,36 @@ impl App {
         let Some(ask) = &self.permission else {
             return;
         };
-        let mut answer = None;
-        egui::Window::new(t!("permission.window"))
-            .id(egui::Id::unique("agent_permission"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .default_width(520.0)
-            .show(ctx, |ui| answer = view(ui, ask, 220.0));
+        let title = t!("permission.window");
+        let mut question = Confirm::new("agent_permission", title, t!("permission.allow"))
+            .caution()
+            .beside()
+            .cancel(t!("permission.deny"))
+            .width(520.0);
+        let rules = ask.rules.join(", ");
+        let short: String = rules.chars().take(RULES).collect();
+        let cut = short.len() < rules.len();
+        if ask.can_always() {
+            let shown = if cut { format!("{short}…") } else { short };
+            question = question
+                .alternative(t!("permission.always", rules = shown))
+                .alternative_hint(t!("permission.always.tooltip"));
+        }
+        let answer = question.show(ctx, |ui| {
+            details(ui, ask, 220.0);
+            if cut && ask.can_always() {
+                // Nobody should allow for good what they cannot read.
+                let rules = RichText::new(t!("permission.always", rules = rules));
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(rules.color(pal().muted)).wrap());
+            }
+        });
         if let Some(answer) = answer {
+            let answer = match answer {
+                dialog::Answer::Confirm => Answer::Allow,
+                dialog::Answer::Alternative => Answer::Always,
+                dialog::Answer::Cancel => Answer::Deny,
+            };
             self.answer_permission(answer);
         }
     }
