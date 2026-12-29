@@ -5,6 +5,8 @@
 mod bundled;
 pub(crate) mod parts;
 
+use crate::button::ActionButton;
+use crate::message::Message;
 use crate::preferences::widgets::Hint;
 #[cfg(feature = "marketplace")]
 use crate::segmented::Segmented;
@@ -110,7 +112,7 @@ impl App {
         }
         #[cfg(feature = "marketplace")]
         if let Some(problem) = self.marketplace.notice() {
-            parts::notice(ui, pal().error, problem, "", None);
+            parts::message(ui, Message::error(problem));
         }
         let action = match self.plugins_page.tab {
             Tab::Installed => self.installed_view(ui, height),
@@ -384,24 +386,18 @@ pub(crate) fn search(ui: &mut Ui, text: &mut String, hint: &str) {
 
 /// Asks whether a program may run. True when the person agreed.
 pub(crate) fn consent(ui: &mut Ui) -> bool {
-    parts::notice(
-        ui,
-        pal().amber,
-        &t!("plugins.consent"),
-        &t!("plugins.consent.text"),
-        Some(&t!("marketplace.allow_run")),
-    )
+    let message = Message::warning(t!("plugins.consent.text"))
+        .title(t!("plugins.consent"))
+        .action(ActionButton::secondary(t!("marketplace.allow_run")));
+    parts::message(ui, message)
 }
 
 /// Says why a plugin does not work. True when the person wants to start it again.
 pub(crate) fn failed(ui: &mut Ui, text: &str) -> bool {
-    parts::notice(
-        ui,
-        pal().error,
-        &t!("plugins.failed"),
-        text,
-        Some(&t!("elastic_plugin.restart")),
-    )
+    let message = Message::error(text)
+        .title(t!("plugins.failed"))
+        .action(ActionButton::secondary(t!("elastic_plugin.restart")));
+    parts::message(ui, message)
 }
 
 /// What a plugin does now, for its details.

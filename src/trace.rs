@@ -3,6 +3,7 @@ use super::{
     json, language, pal, tools,
 };
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::segmented::{Choice, Segmented};
 use crate::tabs::{self, TabStrip};
 
@@ -274,7 +275,7 @@ impl App {
                 });
                 ui.separator();
                 if let Some(error) = &self.trace.error {
-                    ui.label(RichText::new(error).color(pal().amber));
+                    Message::error(error).show(ui);
                 }
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -425,7 +426,7 @@ impl App {
                 return;
             }
             Some(Err(error)) => {
-                ui.label(RichText::new(error).color(pal().amber));
+                Message::error(error).show(ui);
                 return;
             }
             Some(Ok(data)) => data,
@@ -545,13 +546,13 @@ impl App {
                 return;
             }
             Some(Err(error)) => {
-                ui.label(RichText::new(error).color(pal().amber));
+                Message::error(error).show(ui);
                 return;
             }
             Some(Ok(comparison)) => comparison,
         };
         if comparison.unchanged() {
-            ui.label(RichText::new(t!("trace.compare.unchanged")).color(pal().green));
+            Message::success(t!("trace.compare.unchanged")).show(ui);
             return;
         }
         let row = |ui: &mut Ui, title: &str, added: &[String], removed: &[String]| {

@@ -5,6 +5,7 @@
 use super::{DiffLine, Kind, Target, comment_args, gh, glab};
 use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
+use crate::message::Message;
 use crate::text_field::TextField;
 use crate::{
     App, Context, RichText, Ui,
@@ -173,10 +174,10 @@ pub fn assist_box(ui: &mut Ui, assist: &mut Assist, diff_ready: bool) -> Option<
         {
             click = Some(Click::Start);
         }
-        if let Some(error) = &assist.error {
-            ui.label(RichText::new(error).color(pal().amber));
-        }
     });
+    if let Some(error) = &assist.error {
+        Message::error(error).show(ui);
+    }
     if assist.collapsed || !assist.has_result() {
         return click;
     }

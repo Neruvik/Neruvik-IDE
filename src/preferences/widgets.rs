@@ -1,6 +1,7 @@
 //! The pieces of the settings view, sized as in the design: rows with a label on the left and a
 //! control on the right, toggles, segmented choices, drop-downs, fields and notes.
 
+use crate::message::Message;
 use crate::text_field::TextField;
 use crate::{Color32, FontId, Frame, RichText, Stroke, Ui, pal};
 use egui::{Align, Layout, Rect, Response, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
@@ -278,32 +279,12 @@ pub(crate) fn slider(
     changed
 }
 
-/// A note: an information mark and the text, in a frame on the inset color.
+/// What to know about the settings above, as wide as they are.
 pub(crate) fn note(ui: &mut Ui, text: &str) {
-    Frame::new()
-        .fill(pal().rail)
-        .stroke(outline())
-        .corner_radius(8.0)
-        .inner_margin(14.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width().min(COLUMN - 28.0));
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                paint_info(ui, rect.center(), pal().muted);
-                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal().muted)).wrap());
-            });
-        });
-}
-
-/// A circle with an "i".
-fn paint_info(ui: &Ui, center: egui::Pos2, color: Color32) {
-    let stroke = Stroke::new(1.3_f32, color);
-    ui.painter().circle_stroke(center, 6.5, stroke);
-    ui.painter()
-        .line_segment([center + vec2(0.0, -0.5), center + vec2(0.0, 2.8)], stroke);
-    ui.painter()
-        .circle_filled(center + vec2(0.0, -2.8), 0.9, color);
+    ui.scope(|ui| {
+        ui.set_max_width(ui.available_width().min(COLUMN));
+        Message::info(text).show(ui);
+    });
 }
 
 /// A block on the inset color with an outline, such as the path of the project.

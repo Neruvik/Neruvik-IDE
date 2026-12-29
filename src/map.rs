@@ -2,6 +2,7 @@
 //! other, as a list and a diagram, kept in `.neruvik/map.json` with the commit it describes.
 
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::{
@@ -229,7 +230,7 @@ impl App {
             .show(ctx, |ui| {
                 click = self.map_toolbar(ui, busy, idle);
                 if let Some(error) = &self.views.map_error {
-                    ui.label(RichText::new(error).color(pal().error));
+                    Message::error(error).show(ui);
                 }
                 ui.separator();
                 let Some(map) = &self.views.map else {

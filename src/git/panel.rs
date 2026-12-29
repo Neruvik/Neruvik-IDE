@@ -11,6 +11,7 @@ use crate::checkbox;
 use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::MenuField;
+use crate::message::Message;
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
 use crate::theme::{control, radius};
@@ -736,16 +737,7 @@ fn no_repository(ui: &mut Ui, error: Option<&str>) {
     ui.label(RichText::new(t!("git.no_repository")).color(pal().muted));
     if let Some(error) = error {
         ui.add_space(6.0);
-        ui.add(
-            egui::Label::new(
-                RichText::new(error)
-                    .monospace()
-                    .size(11.0)
-                    .color(pal().error),
-            )
-            .selectable(true)
-            .wrap(),
-        );
+        Message::error(error).code().show(ui);
     }
 }
 
@@ -781,11 +773,7 @@ impl App {
         self.git.status = Some(status);
         let action = self.abort_window(ctx).or(action);
         if let Some(error) = &self.git.error {
-            ui.add(
-                egui::Label::new(RichText::new(error).color(pal().error).size(12.0))
-                    .selectable(true)
-                    .wrap(),
-            );
+            Message::error(error).show(ui);
         }
         if let Some(action) = action {
             self.git.error = None;

@@ -1,6 +1,7 @@
 use super::queries::{ResultView, hits, pretty, query_clause, scalar};
 use super::{App, card, copyable_text, field, plugin_view::Region, primary, section_title, table};
 use crate::drop_down::DropDown;
+use crate::message::Message;
 use crate::pal;
 use crate::segmented::Segmented;
 use crate::tabs::{self, TabStrip};
@@ -235,7 +236,7 @@ impl Analysis {
                 match serde_json::from_str::<Value>(&self.body) {
                     Ok(body) => super::show_data(ui, &query_clause(&body)),
                     Err(error) => {
-                        ui.colored_label(pal().error, t!("es.error.query_dsl", error = error));
+                        Message::error(t!("es.error.query_dsl", error = error)).show(ui);
                     }
                 }
             } else {

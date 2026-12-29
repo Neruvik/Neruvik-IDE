@@ -6,6 +6,7 @@ use crate::button::{ActionButton, IconButton};
 use crate::carets::Caret;
 use crate::diff_view::bars::{self, menu_row, whitespace_picker};
 use crate::drop_down::MenuField;
+use crate::message::Message;
 use crate::text_field::TextField;
 use crate::theme::control;
 use crate::ui::editor::{
@@ -462,7 +463,7 @@ impl App {
         labels(ui, compare, dirty);
         if let Some(error) = compare.error.clone() {
             ui.add_space(12.0);
-            ui.label(RichText::new(error).color(pal().error));
+            Message::error(error).show(ui);
             return None;
         }
         let finds = self.find.open && self.tool_focused().is_some();

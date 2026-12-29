@@ -2,11 +2,14 @@ use super::{
     App, Color32, Context, Dock, FontId, Frame, Path, PathBuf, RichText, Stroke, Ui, commit, git,
     mpsc, pal,
 };
+use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
+use crate::chip::Chip;
 use crate::drop_down::{Choice, DropDown};
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
+use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::ui::commit_menu::{Target, commit_menu};
@@ -449,15 +452,15 @@ fn paint_graph(ui: &Ui, rect: egui::Rect, row: &Row, lines: bool) {
     );
 }
 
-fn reference_label(name: &str) -> (String, Color32) {
+fn reference_label(name: &str) -> (String, Tone) {
     if let Some(branch) = name.strip_prefix("HEAD -> ") {
-        (branch.to_owned(), pal().green)
+        (branch.to_owned(), Tone::Success)
     } else if let Some(tag) = name.strip_prefix("tag: ") {
-        (tag.to_owned(), pal().amber)
+        (tag.to_owned(), Tone::Warning)
     } else if name == "HEAD" {
-        ("HEAD".into(), pal().green)
+        ("HEAD".into(), Tone::Success)
     } else {
-        (name.to_owned(), pal().accent)
+        (name.to_owned(), Tone::Accent)
     }
 }
 
@@ -661,22 +664,9 @@ impl App {
             return false;
         };
         let mut refresh = false;
-        let chip = Frame::new()
-            .fill(pal().active)
-            .stroke(Stroke::new(1.0_f32, pal().accent))
-            .corner_radius(15)
-            .inner_margin(egui::Margin::symmetric(10, 4))
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(t!("history.file.chip", path = file.path.display()))
-                        .size(12.5)
-                        .strong()
-                        .color(pal().ink),
-                );
-                ui.add(IconButton::close(t!("history.file.remove")).row())
-                    .clicked()
-            });
-        if chip.inner {
+        let text = t!("history.file.chip", path = file.path.display());
+        let chip = Chip::new(text, t!("history.file.remove"));
+        if chip.show(ui) {
             self.git.history_file = None;
             self.reset_history();
             return true;
@@ -747,11 +737,7 @@ impl App {
         let selected = self.git.history_selected.clone();
         ui.add_space(4.0);
         if let Some(error) = &self.git.history_error {
-            ui.add(
-                egui::Label::new(RichText::new(error).color(pal().error).monospace())
-                    .selectable(true)
-                    .wrap(),
-            );
+            Message::error(error).code().show(ui);
             return;
         }
         let searching = !self.git.history_search.trim().is_empty();
@@ -867,7 +853,7 @@ impl App {
                 ui.spinner();
             }
             Some(Err(error)) => {
-                ui.label(RichText::new(error).color(pal().error));
+                Message::error(error).show(ui);
             }
             Some(Ok(detail)) if self.git.history_file.is_some() => {
                 file_detail(ui, detail, split, &mut clicks);
@@ -1368,7 +1354,7 @@ fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
         pal().muted,
     ) + 14.0;
     if stat.renamed {
-        x = pill(&painter, &t!("history.renamed"), pal().accent, x, baseline) + 8.0;
+        x = label_badge(&painter, &t!("history.renamed"), Tone::Accent, x, baseline) + 8.0;
     }
     let subject = painter.with_clip_rect(egui::Rect::from_min_max(
         egui::pos2(x, rect.top()),
@@ -1474,7 +1460,7 @@ fn commit_row(
         pal().muted,
     ) + 10.0;
     for name in &row.commit.refs {
-        x = reference_pill(&painter, name, x, baseline) + 6.0;
+        x = reference_badge(&painter, name, x, baseline) + 6.0;
     }
     let meta = format!("{}  ·  {}", row.commit.author, ago(row.commit.time, now));
     let meta = painter.layout_no_wrap(meta, FontId::proportional(12.0), pal().muted);
@@ -1500,28 +1486,16 @@ fn commit_row(
     response
 }
 
-/// A branch or tag name in an outlined pill starting at x; returns its right edge.
-fn reference_pill(painter: &egui::Painter, name: &str, x: f32, baseline: f32) -> f32 {
-    let (label, ink) = reference_label(name);
-    pill(painter, &label, ink, x, baseline)
+/// A branch or tag name in a badge that starts at `x`; returns its right edge.
+fn reference_badge(painter: &egui::Painter, name: &str, x: f32, baseline: f32) -> f32 {
+    let (label, tone) = reference_label(name);
+    label_badge(painter, &label, tone, x, baseline)
 }
 
-/// A label in an outlined pill starting at x; returns its right edge.
-fn pill(painter: &egui::Painter, label: &str, ink: Color32, x: f32, baseline: f32) -> f32 {
-    let galley = painter.layout_no_wrap(label.to_owned(), FontId::proportional(11.0), ink);
-    let pill = egui::Rect::from_min_size(
-        egui::pos2(x, baseline - 4.5 - 9.0),
-        egui::vec2(galley.size().x + 12.0, 18.0),
-    );
-    painter.rect_stroke(
-        pill,
-        9.0,
-        Stroke::new(1.0_f32, ink.gamma_multiply(0.6)),
-        egui::StrokeKind::Inside,
-    );
-    let top = baseline - ascent(&galley);
-    painter.galley(egui::pos2(pill.left() + 6.0, top), galley, ink);
-    pill.right()
+/// A label in a badge that starts at `x`; returns its right edge.
+fn label_badge(painter: &egui::Painter, label: &str, tone: Tone, x: f32, baseline: f32) -> f32 {
+    let label = Badge::new(label, tone).lay_out(painter);
+    label.paint(painter, x, baseline - 4.5).right()
 }
 
 fn ascent(galley: &egui::Galley) -> f32 {

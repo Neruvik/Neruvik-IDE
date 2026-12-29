@@ -2,6 +2,7 @@
 //! once, and a card per task with its state, questions and answers.
 
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::segmented::{Choice, Segmented};
 use crate::text_field::TextField;
 use crate::{
@@ -26,7 +27,7 @@ impl App {
             .show(ui, |ui| {
                 self.paste_form(ui);
                 if let Some(notice) = &self.tasks.notice {
-                    ui.label(RichText::new(notice).color(pal().amber).size(11.5));
+                    Message::warning(notice).show(ui);
                 }
                 if self.tasks.tasks.iter().any(|task| task.state.finished())
                     && button(
@@ -245,7 +246,7 @@ fn card(ui: &mut Ui, task: &mut Task) -> Option<Action> {
                 action = permission::view(ui, ask, 120.0).map(Action::Answer);
             }
             if let Some(error) = &task.error {
-                ui.add(egui::Label::new(RichText::new(error).color(pal().amber).size(11.5)).wrap());
+                Message::error(error).show(ui);
             }
             details(ui, task);
             ui.add_space(4.0);

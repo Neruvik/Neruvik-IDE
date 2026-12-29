@@ -2,19 +2,20 @@
 //! the file or deletes it. Each side says what it did, the deleting commit or the changes since
 //! the base.
 
-use super::editor::{bar_start, chip, footer_buttons};
+use super::editor::{bar_start, footer_buttons};
 use super::{Click, Info, Labels, fit, shorten};
+use crate::badge::{Badge, Tone};
 use crate::button::ActionButton;
 use crate::diff_view::bars::counter;
 use crate::git::ago;
 use crate::git::operation::{self, Conflict, Conflicted, Versions};
+use crate::message::Message;
 use crate::proposal;
 use crate::theme::control;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Path, Stroke, Ui, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
 
-const BANNER: f32 = 54.0;
 const LINKS: f32 = 44.0;
 const FOOTER: f32 = 54.0;
 const LINE: f32 = 22.0;
@@ -168,14 +169,8 @@ pub(super) fn draw(
         deleted = deleter,
         modified = changer
     );
-    chip(
-        ui,
-        x,
-        rect.center().y,
-        &text,
-        pal().error.gamma_multiply(0.22),
-        pal().error,
-    );
+    let badge = Badge::new(text, Tone::Error).lay_out(ui.painter());
+    badge.paint(ui.painter(), x, rect.center().y);
     if let Some((at, total)) = info.file {
         let mut right = rect.right() - 14.0;
         let label = format!("{} {at} / {total}", t!("conflicts.counter"));
@@ -192,8 +187,7 @@ pub(super) fn draw(
         }
     }
     separator(ui);
-    banner(ui, deletion, labels, local_deleted);
-    separator(ui);
+    explanation(ui, deletion, labels, local_deleted);
     let height = (ui.available_height() - LINKS - FOOTER - 1.0).max(120.0);
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let cards = area.shrink2(vec2(16.0, 16.0));
@@ -244,10 +238,7 @@ fn separator(ui: &mut Ui) {
     ui.painter().rect_filled(rect, 0.0, pal().line);
 }
 
-fn banner(ui: &mut Ui, deletion: &Deletion, labels: &Labels, local_deleted: bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BANNER), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, 0.0, pal().amber.gamma_multiply(0.14));
+fn explanation(ui: &mut Ui, deletion: &Deletion, labels: &Labels, local_deleted: bool) {
     let hash = |card: &Deletion, local: bool, fallback: &str| {
         let side = if local { &card.local } else { &card.incoming };
         side.commit
@@ -273,29 +264,14 @@ fn banner(ui: &mut Ui, deletion: &Deletion, labels: &Labels, local_deleted: bool
             incoming_hash = incoming_hash
         )
     };
-    // A warning triangle.
-    let c = pos2(rect.left() + 26.0, rect.center().y);
-    let amber = pal().amber;
-    ui.painter().add(egui::Shape::closed_line(
-        vec![c + vec2(0.0, -7.0), c + vec2(7.5, 6.0), c + vec2(-7.5, 6.0)],
-        Stroke::new(1.4_f32, amber),
-    ));
-    ui.painter().line_segment(
-        [c + vec2(0.0, -2.0), c + vec2(0.0, 2.0)],
-        Stroke::new(1.4_f32, amber),
-    );
-    ui.painter().circle_filled(c + vec2(0.0, 4.0), 0.9, amber);
-    let galley = ui.painter().layout(
-        text.to_string(),
-        FontId::proportional(12.5),
-        pal().ink,
-        rect.width() - 64.0,
-    );
-    ui.painter().galley(
-        pos2(rect.left() + 48.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        pal().ink,
-    );
+    egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left: 16,
+            right: 16,
+            top: 12,
+            bottom: 0,
+        })
+        .show(ui, |ui| Message::warning(text).show(ui));
 }
 
 /// One side's card. Gives whether its button was pressed.

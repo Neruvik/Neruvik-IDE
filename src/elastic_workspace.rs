@@ -18,6 +18,7 @@ use super::{
 use crate::button::ActionButton;
 use crate::drop_down::DropDown;
 use crate::elasticsearch::{self, Auth};
+use crate::message::Message;
 use crate::plugin_ui::panel as plugin_view;
 use crate::tabs::{self, TabStrip};
 
@@ -33,8 +34,8 @@ use search::SearchSource;
 use shards::{shard_state_colors, shard_state_index, shards_view};
 use std::borrow::Cow;
 use widgets::{
-    card, copyable_text, field, health_color, index_target, primary, section_title, show_data,
-    table, table_value, text_cell,
+    card, copyable_text, field, health_color, health_tone, index_target, primary, section_title,
+    show_data, table, table_value, text_cell,
 };
 
 type RequestResult = Result<(elasticsearch::HttpResponse, u128, indices::Supplement), String>;
@@ -724,7 +725,7 @@ impl App {
                     ui.strong(t!("es.diagnostics.queue_size", count = tasks.len()));
                 }
                 if let Some(reason) = panel.data["allocate_explanation"].as_str() {
-                    ui.colored_label(pal().amber, reason);
+                    Message::warning(reason).show(ui);
                 }
                 show_data(ui, &panel.data);
             });

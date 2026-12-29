@@ -7,7 +7,9 @@ use super::{
     system,
     view::{Parsed, json_line, mono, plain_line},
 };
+use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, IconButton};
+use crate::message::Message;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
@@ -157,7 +159,7 @@ impl App {
             return;
         };
         if info.limit_hit {
-            limit_banner(ui, &info);
+            limit_message(ui, &info, self.http.low);
         }
         let card = match info.kind {
             Kind::Image => self.picture_card(ui, &info),
@@ -462,18 +464,20 @@ impl App {
     }
 }
 
-fn limit_banner(ui: &mut Ui, info: &Info) {
+/// Only the start of the body is there. In a low dock it keeps to one line.
+fn limit_message(ui: &mut Ui, info: &Info, low: bool) {
     let text = t!(
         "http.response.limit_hit",
         size = body_file::size_text(info.size)
     );
-    Frame::new()
-        .fill(pal().amber.gamma_multiply(0.18))
-        .inner_margin(egui::Margin::symmetric(16, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(RichText::new(text).size(12.5).color(pal().amber)).wrap());
-        });
+    super::view::framed(ui, |ui| {
+        if low {
+            let badge = Badge::new(text, Tone::Warning);
+            ui.add(badge.widest(ui.available_width()));
+        } else {
+            Message::warning(text).show(ui);
+        }
+    });
 }
 
 /// The card under the start of a body that is too long to lay out: what is shown on the left,
@@ -660,9 +664,10 @@ fn draw_picture(ui: &mut Ui, info: &Info, picture: Option<&Picture>) -> Option<C
                             }
                             Some(Picture::Failed(error)) => {
                                 let text = t!("http.response.image_failed", error = error);
-                                ui.add(
-                                    egui::Label::new(RichText::new(text).color(pal().error)).wrap(),
-                                );
+                                ui.vertical(|ui| {
+                                    ui.set_width(boxed.x);
+                                    Message::error(text).show(ui);
+                                });
                             }
                             _ => {
                                 ui.add_sized(boxed, egui::Spinner::new());

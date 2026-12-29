@@ -1,3 +1,4 @@
+use crate::message::Message;
 use crate::segmented::Segmented;
 use std::sync::Arc;
 
@@ -315,7 +316,7 @@ impl App {
                 ui.spinner();
             }
             Some(Err(error)) => {
-                ui.label(RichText::new(error).color(pal().error));
+                Message::error(error).show(ui);
             }
             Some(Ok(commit)) => {
                 resized = commit_header(ui, commit, &mut clicks, &mut message_height);

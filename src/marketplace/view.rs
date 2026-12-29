@@ -7,6 +7,7 @@ use super::worker::Task;
 use super::{Activity, Marketplace, Request};
 use crate::button::ActionButton;
 use crate::drop_down::DropDown;
+use crate::message::Message;
 use crate::plugins::parts::{self, Head, Picked, Row, Switch, Tone};
 use crate::plugins::{Action, Chosen, State, consent, failed, search, title};
 use crate::preferences::widgets::{Hint, Number, hint_row, number_field};
@@ -338,8 +339,8 @@ impl Marketplace {
         };
         let install = head.show(ui);
         if let Some(wrong) = wrong {
-            let color = crate::pal().amber;
-            parts::notice(ui, color, &t!("plugins.unsupported"), &wrong, None);
+            let message = Message::warning(wrong).title(t!("plugins.unsupported"));
+            parts::message(ui, message);
         }
         let mut action = install.then(|| market(Task::Install(Box::new(package.clone()))));
         if let Some(entry) = listing.installed {
@@ -467,9 +468,10 @@ impl Marketplace {
             } else {
                 error.clone()
             };
-            let retry = t!("plugins.check_again");
-            let color = crate::pal().error;
-            if parts::notice(ui, color, &t!("plugins.source.failed"), &text, Some(&retry)) {
+            let message = Message::error(text)
+                .title(t!("plugins.source.failed"))
+                .action(ActionButton::secondary(t!("plugins.check_again")));
+            if parts::message(ui, message) {
                 action = Some(market(Task::Refresh));
             }
         }

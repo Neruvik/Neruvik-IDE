@@ -4,6 +4,7 @@
 use super::results::{Act, Facts, fold};
 use crate::button::ActionButton;
 use crate::drop_down::{Choice, DropDown};
+use crate::message::Message;
 use crate::testing::{List, Page, Pick, Place, Runner, Source};
 use crate::{App, Context, RichText, Ui, pal};
 
@@ -245,14 +246,18 @@ impl App {
         let list = self.tests.list();
         let error = list.and_then(|list| list.error.as_ref());
         if let Some(error) = error.or(self.tests.error.as_ref()) {
-            padded(ui, |ui| warning_text(ui, "tests-error", error));
+            padded(ui, |ui| {
+                Message::error(error).code().highest(HIGHEST).show(ui)
+            });
         }
         // What the list does not have stays said after runs too. In a low panel only its
         // heading shows at first, so that the tests can be seen.
         if let Some(note) = list.and_then(|list| list.note.as_ref()) {
             egui::CollapsingHeader::new(t!("tests_panel.note"))
                 .default_open(ui.available_height() > 300.0)
-                .show(ui, |ui| warning_text(ui, "tests-note", note));
+                .show(ui, |ui| {
+                    Message::warning(note).code().highest(HIGHEST).show(ui)
+                });
         }
         if let Some(said) = self.said_by_runner().filter(|_| self.tests.said) {
             padded(ui, |ui| {
@@ -324,7 +329,9 @@ impl App {
         }
         if shown == Page::Tests {
             if let Some(error) = &tests.list.error {
-                padded(ui, |ui| warning_text(ui, "run-tests-error", error));
+                padded(ui, |ui| {
+                    Message::error(error).code().highest(HIGHEST).show(ui)
+                });
             }
             if !tests.list.cases.is_empty() {
                 let links = tab.console.linked().1;
@@ -369,28 +376,12 @@ impl App {
     }
 }
 
+/// What a runner wrote scrolls when it is higher.
+const HIGHEST: f32 = 140.0;
+
 /// Text that does not reach the edges.
 fn padded<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let margin = egui::Margin::symmetric(12, 6);
     let frame = egui::Frame::new().inner_margin(margin);
     frame.show(ui, add).inner
-}
-
-/// Why something did not work, or is not there. It can be long.
-fn warning_text(ui: &mut Ui, id: &str, text: &str) {
-    egui::ScrollArea::vertical()
-        .id_salt(id)
-        .max_height(140.0)
-        .show(ui, |ui| {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(text)
-                        .monospace()
-                        .size(11.5)
-                        .color(pal().amber),
-                )
-                .selectable(true)
-                .wrap(),
-            );
-        });
 }

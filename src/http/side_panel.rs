@@ -4,6 +4,7 @@
 use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
 use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
+use crate::message::Message;
 use crate::text_field::TextField;
 use crate::{
     App, Color32, Frame, PathBuf, RichText, Ui,
@@ -298,15 +299,10 @@ impl App {
             return;
         }
         ui.add_space(6.0);
-        ui.label(
-            RichText::new(t!("http.trust.notice"))
-                .size(12.0)
-                .color(pal().muted),
-        );
-        ui.add_space(4.0);
-        if ui
-            .add(ActionButton::secondary(t!("http.trust.button")).toolbar())
-            .clicked()
+        let trust = ActionButton::secondary(t!("http.trust.button"));
+        if Message::info(t!("http.trust.notice"))
+            .action(trust)
+            .show(ui)
         {
             if let Some(workspace) = &mut self.workspace {
                 workspace.trust.http_scripts = true;

@@ -5,6 +5,7 @@ use super::{
     Frame, Kind, Page, Review, RichText, Target, Ui, Verdict, ci, decision, gitlab, pal, threads,
 };
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::tabs::{Tab, TabStrip};
 use crate::text_field::TextField;
 
@@ -319,7 +320,7 @@ pub(super) fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Opt
             return None;
         }
         Some(Err(error)) => {
-            ui.label(RichText::new(error).color(pal().error));
+            Message::error(error).show(ui);
             return None;
         }
         Some(Ok(lines)) => lines,
