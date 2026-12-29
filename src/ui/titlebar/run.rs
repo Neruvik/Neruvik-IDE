@@ -482,7 +482,10 @@ fn run_line(tab: &Tab, place: &str) -> String {
     });
     let state = match tab.console.state() {
         State::Stopping => Some(t!("dock.run.stopping").into_owned()),
-        _ => None,
+        State::Passed => Some(t!("dock.run.passed").into_owned()),
+        State::Failed => Some(t!("dock.run.failed").into_owned()),
+        State::Stopped => Some(t!("dock.run.stopped").into_owned()),
+        State::Running => None,
     };
     let first = state.or(tests).unwrap_or_else(|| place.to_owned());
     let time = tab.console.time().map(clock);
@@ -582,10 +585,10 @@ impl App {
     pub(super) fn run_menu(&self, ui: &mut Ui) -> Option<Action> {
         let workspace = self.workspace.as_ref()?;
         let mut action = None;
-        let going: Vec<_> = self.execution.runs.going().collect();
+        let going = self.runs_of_menu(ui);
         if !going.is_empty() {
             menu_list::caption(ui, &t!("titlebar.run.going"));
-            for tab in &going {
+            for tab in going {
                 action = self.going_row(ui, tab).or(action);
             }
             menu_list::separator(ui);
@@ -636,6 +639,22 @@ impl App {
         action
     }
 
+    /// The runs that went when the menu was opened. One that ends keeps its row until the menu
+    /// closes: without it the rows below would move under the pointer, and a click could start
+    /// another configuration.
+    fn runs_of_menu(&self, ui: &Ui) -> Vec<&Tab> {
+        let runs = &self.execution.runs;
+        let key = ui.scope_id().with("runs-of-menu");
+        let pass = ui.ctx().cumulative_pass_nr();
+        let kept = ui.data(|data| data.get_temp::<(u64, Vec<RunId>)>(key));
+        // It was not drawn in the last frame, so it was closed since.
+        let kept = kept.filter(|(last, _)| pass <= last + 1);
+        let shown = kept.map_or_else(|| runs.going().map(|tab| tab.id).collect(), |(_, ids)| ids);
+        let tabs = shown.iter().filter_map(|id| runs.tab(*id)).collect();
+        ui.data_mut(|data| data.insert_temp(key, (pass, shown)));
+        tabs
+    }
+
     fn going_row(&self, ui: &mut Ui, tab: &Tab) -> Option<Action> {
         let title = tab.title();
         let line = run_line(
@@ -647,10 +666,14 @@ impl App {
             all.filter(|all| *all > 0)
                 .map(|all| done as f32 / all as f32)
         });
-        let lead = match progress {
-            Some(progress) => Part::Ring(Some(progress), pal().green),
-            None => Part::Dot(pal().green, 8.0),
+        let lead = match (tab.console.state(), progress) {
+            (State::Passed, _) => Part::Icon(MenuIcon::Check, pal().green),
+            (State::Failed, _) => Part::Icon(MenuIcon::X, pal().error),
+            (State::Stopped, _) => Part::Icon(MenuIcon::Stop, pal().muted),
+            (_, Some(progress)) => Part::Ring(Some(progress), pal().green),
+            (_, None) => Part::Dot(pal().green, 8.0),
         };
+        let stop = IconButton::stop(t!("dock.run.stop", name = title));
         let output = t!("titlebar.run.output", name = title);
         let (_, pressed) = Row::new(&title)
             .about(tab.id)
@@ -659,7 +682,7 @@ impl App {
             .below(&line)
             .name(output.clone())
             .button(IconButton::new(MenuIcon::OpenElsewhere, output))
-            .button(IconButton::stop(t!("dock.run.stop", name = title)))
+            .button(stop.enabled(tab.console.is_active()))
             .show(ui);
         Some(match pressed? {
             Pressed::Row | Pressed::Button(0) => Action::ShowRun(tab.id),

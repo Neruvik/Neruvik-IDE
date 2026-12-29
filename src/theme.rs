@@ -17,6 +17,7 @@ pub mod text {
     /// Code outside the text editor, which has a size of its own in the settings.
     pub const CODE: f32 = 13.0;
 
+    pub const NORMAL: f32 = 400.0;
     /// The weight of names in bars and menus.
     pub const MEDIUM: f32 = 500.0;
     /// The weight of titles and of what stands out.
@@ -91,6 +92,22 @@ pub mod tab {
     /// The height and the least width of the number beside a title.
     pub const BADGE: f32 = 18.0;
     pub const BADGE_GAP: f32 = 8.0;
+    /// Between an icon and the title.
+    pub const ICON_GAP: f32 = 8.0;
+    /// Between the title and the button that closes the tab, and how much less than the padding
+    /// follows after it.
+    pub const CLOSE_GAP: f32 = 10.0;
+    pub const CLOSE_OUT: f32 = 2.0;
+    /// The square behind the button that closes the tab, while the pointer is on it, and the
+    /// larger one that takes the click.
+    pub const CLOSE: f32 = 20.0;
+    pub const CLOSE_TARGET: f32 = 24.0;
+    pub const CLOSE_RADIUS: u8 = 4;
+    /// How much of `ink` the square has under the pointer, and while it is pressed.
+    pub const CLOSE_HOVER: f32 = 0.14;
+    pub const CLOSE_PRESSED: f32 = 0.26;
+    /// The widest title. A longer one is cut and shown whole over the pointer.
+    pub const TITLE: f32 = 170.0;
 }
 
 #[derive(Clone, Copy)]

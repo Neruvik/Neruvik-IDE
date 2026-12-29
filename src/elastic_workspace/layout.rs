@@ -162,18 +162,6 @@ pub(super) fn badge(ui: &mut Ui, text: impl Into<egui::WidgetText>, color: egui:
         .show(ui, |ui| cell(ui, text));
 }
 
-pub(super) fn tab(ui: &mut Ui, title: &str, active: bool) -> egui::Response {
-    let color = if active { pal().ink } else { pal().muted };
-    let button = egui::Button::new(RichText::new(title).color(color).strong())
-        .frame(false)
-        .min_size(egui::vec2(0.0, 27.0));
-    let response = ui.add(button);
-    if active {
-        crate::chrome::underline(ui, response.rect, 4.0, pal().accent);
-    }
-    response
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

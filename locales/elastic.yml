@@ -680,6 +680,9 @@ es.queries.new:
 es.queries.add:
   en: "Open a New Query"
   pl: "Otwórz nowe zapytanie"
+es.queries.tabs:
+  en: "Open queries"
+  pl: "Otwarte zapytania"
 es.queries.templates:
   en: "Templates"
   pl: "Szablony"

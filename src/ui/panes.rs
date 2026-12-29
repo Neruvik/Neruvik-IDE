@@ -2,12 +2,11 @@
 //! between them.
 
 use super::editor::outline_match;
+use crate::button::IconButton;
 use crate::panes::{self, Areas, Direction, Drop, PaneId, Side};
-use crate::{App, Context, Stroke, Ui, chrome, pal};
-use egui::{Pos2, Rect, Sense, pos2, vec2};
-
-/// The width of a button at the end of the tabs.
-const BUTTON: f32 = 30.0;
+use crate::ui::menu_icons::MenuIcon;
+use crate::{App, Context, Stroke, Ui, pal, tabs, theme};
+use egui::{Pos2, Rect, Sense, pos2};
 
 /// What a button at the end of a pane's tabs does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,60 +24,24 @@ impl PaneButton {
         }
     }
 
-    /// A small window, divided as the split will do it, or crossed out.
-    fn paint(self, ui: &Ui, rect: Rect, color: egui::Color32) {
-        let frame = Rect::from_center_size(rect.center(), vec2(13.0, 11.0));
-        let stroke = Stroke::new(1.2_f32, color);
-        let painter = ui.painter();
-        painter.rect_stroke(frame, 2.0, stroke, egui::StrokeKind::Middle);
-        match self {
-            Self::Split(Direction::Right) => {
-                painter.vline(frame.center().x, frame.y_range(), stroke);
-            }
-            Self::Split(Direction::Down) => {
-                painter.hline(frame.x_range(), frame.center().y, stroke);
-            }
-            Self::Close => {
-                let cross = Rect::from_center_size(frame.center(), vec2(4.0, 4.0));
-                painter.line_segment([cross.left_top(), cross.right_bottom()], stroke);
-                painter.line_segment([cross.right_top(), cross.left_bottom()], stroke);
-            }
-        }
+    /// Those at the end of the tabs, with one that closes the pane when there are several.
+    pub(super) fn all(split: bool) -> &'static [Self] {
+        const ALL: [PaneButton; 3] = [
+            PaneButton::Split(Direction::Right),
+            PaneButton::Split(Direction::Down),
+            PaneButton::Close,
+        ];
+        &ALL[..if split { 3 } else { 2 }]
     }
-}
 
-/// The buttons at the right end of `strip`, with one that closes the pane when there are
-/// several; the room left for the tabs, and the button that was clicked.
-pub(super) fn pane_buttons(ui: &mut Ui, strip: Rect, split: bool) -> (Rect, Option<PaneButton>) {
-    let mut buttons = vec![
-        PaneButton::Split(Direction::Right),
-        PaneButton::Split(Direction::Down),
-    ];
-    if split {
-        buttons.push(PaneButton::Close);
-    }
-    let mut rest = strip;
-    let mut clicked = None;
-    for button in buttons.into_iter().rev() {
-        let (room, place) = rest.split_left_right_at_x(rest.right() - BUTTON);
-        rest = room;
-        let place = Rect::from_min_size(place.min, vec2(BUTTON, chrome::TAB_HEIGHT));
-        let label = button.label();
-        let id = ui.scope_id().with(("pane-button", label.as_ref()));
-        let response = ui.interact(place, id, Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-        let color = if response.hovered() {
-            ui.painter().rect_filled(place, 0.0, pal().hover);
-            pal().ink
-        } else {
-            pal().muted
+    pub(super) fn icon(self) -> IconButton {
+        let icon = match self {
+            Self::Split(Direction::Right) => MenuIcon::SplitRight,
+            Self::Split(Direction::Down) => MenuIcon::SplitDown,
+            Self::Close => MenuIcon::ClosePane,
         };
-        button.paint(ui, place, color);
-        if response.on_hover_text(label).clicked() {
-            clicked = Some(button);
-        }
+        IconButton::new(icon, self.label())
     }
-    (rest, clicked)
 }
 
 impl App {
@@ -196,7 +159,7 @@ impl App {
             .pane_rects
             .iter()
             .find(|(_, rect)| rect.contains(pointer))?;
-        let (strip, body) = rect.split_top_bottom_at_y(rect.top() + chrome::TAB_HEIGHT);
+        let (strip, body) = rect.split_top_bottom_at_y(rect.top() + theme::tab::HEIGHT);
         if !strip.contains(pointer)
             && let Some(side) = Side::near(body, pointer)
             && panes::has_room(rect, side.direction())
@@ -232,29 +195,41 @@ impl App {
 
     /// One pane: its tabs, and the toolbar and the text of the file in front.
     fn pane_ui(&mut self, ui: &mut Ui, ctx: &Context, pane: PaneId) -> super::editor::TabActions {
-        let mut actions = self.editor_tabs(ui, pane);
+        let (mut actions, selected) = self.editor_tabs(ui, pane);
         if self.tool_in(pane).is_some() {
             self.tool_ui(ui, ctx);
-            return actions;
+        } else if let Some(selected) = selected {
+            tabs::panel(ui, selected, |ui| self.file_ui(ui, ctx, pane, &mut actions));
         }
+        actions
+    }
+
+    /// The toolbar and the text of the file in front of a pane.
+    fn file_ui(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &Context,
+        pane: PaneId,
+        actions: &mut super::editor::TabActions,
+    ) {
         let front = self
             .panes
             .get(pane)
             .and_then(|pane| self.tab_of(pane.front()?));
         let Some(index) = front else {
-            return actions;
+            return;
         };
-        let request = self.editor_toolbar(ui, (index, pane), &mut actions);
-        let decided = self.outside_bar(ui, ctx, index, &mut actions);
+        let request = self.editor_toolbar(ui, (index, pane), actions);
+        let decided = self.outside_bar(ui, ctx, index, actions);
         if !self.tabs[index].editable() {
             self.large_file_ui(ui, ctx, (index, pane));
-            return actions;
+            return;
         }
         // The toolbar may have changed what the pane shows.
         let front = self.panes.get(pane);
         if front.is_some_and(|pane| pane.previews(&self.tabs[index].relative)) {
             self.preview_ui(ui, (index, pane));
-            return actions;
+            return;
         }
         // The bar speaks of the active file: for as long as it is drawn, that is this one.
         let active = self.active.replace(index);
@@ -268,7 +243,6 @@ impl App {
         if self.find.open && pane == self.panes.focused() {
             outline_match(ui, &self.tabs[index], &self.find.text);
         }
-        actions
     }
 
     /// The file of a tab that is too large to edit.
@@ -341,7 +315,7 @@ mod tests {
     use crate::RunUiQuiet as _;
     use crate::ui::editor::tab_rect_id;
     use crate::ui::editor::{editor_selection, view_id};
-    use egui::{Event, Key, Modifiers, PointerButton};
+    use egui::{Event, Key, Modifiers, PointerButton, vec2};
     use std::path::Path;
     use std::{fs, io};
 
@@ -470,6 +444,25 @@ mod tests {
             )
         }
 
+        fn open_files(&self) -> Vec<String> {
+            let tabs = self.app.tabs.iter();
+            tabs.map(|tab| tab.relative.display().to_string()).collect()
+        }
+
+        /// Puts the keyboard focus on the tab of a file.
+        fn focus_tab(&mut self, file: &str) {
+            let place = tab_rect_id(self.app.panes.focused(), Path::new(file));
+            let rect: Rect = self.ctx.data(|data| data.get_temp(place)).expect("a tab");
+            let tab = self.ctx.viewport(|viewport| {
+                let mut widgets = viewport.prev_pass.widgets.layers().flat_map(|(_, all)| all);
+                let tab = widgets.find(|widget| widget.rect == rect && widget.sense.senses_drag());
+                tab.map(|widget| widget.id)
+            });
+            let tab = tab.expect("the tab is drawn");
+            self.ctx.memory_mut(|memory| memory.request_focus(tab));
+            self.rest();
+        }
+
         fn rect(&self, pane: usize) -> Rect {
             self.app.pane_rects[pane].1
         }
@@ -537,6 +530,32 @@ mod tests {
     }
 
     #[test]
+    fn delete_closes_files_one_after_another_from_the_tabs() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.app.open_tab(Path::new("c.rs"));
+        harness.rest();
+        harness.focus_tab("b.rs");
+        harness.key(Modifiers::NONE, Key::Delete);
+        assert_eq!(harness.open_files(), ["a.rs", "c.rs"]);
+        // The keyboard stays with the tabs: the text of the file in front is as it was.
+        harness.key(Modifiers::NONE, Key::Delete);
+        assert_eq!(harness.open_files(), ["a.rs"]);
+        assert_eq!(harness.text("a.rs"), A);
+        Ok(())
+    }
+
+    #[test]
+    fn delete_asks_before_it_closes_an_unsaved_file() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.write("X");
+        harness.focus_tab("b.rs");
+        harness.key(Modifiers::NONE, Key::Delete);
+        assert_eq!(harness.open_files(), ["a.rs", "b.rs"]);
+        assert!(harness.app.closing != crate::Closing::No);
+        Ok(())
+    }
+
+    #[test]
     fn a_click_in_a_pane_makes_its_file_the_active_one() -> io::Result<()> {
         let mut harness = Harness::new()?;
         harness.split(Direction::Down);
@@ -545,7 +564,8 @@ mod tests {
         assert_eq!(harness.fronts(), ["b.rs", "a.rs"]);
         let [top, bottom] = [harness.rect(0), harness.rect(1)];
         assert!(top.bottom() < bottom.top());
-        harness.click(top.center());
+        // The second line, which is empty.
+        harness.click(top.left_top() + vec2(200.0, 125.0));
         assert_eq!(harness.active(), "b.rs");
         assert_eq!(harness.caret(), (6, true));
         harness.write("Z");

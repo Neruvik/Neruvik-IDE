@@ -12,6 +12,12 @@ common.cancel:
 common.close:
   en: "Close"
   pl: "Zamknij"
+tabs.close:
+  en: "Close %{name}"
+  pl: "Zamknij: %{name}"
+tabs.unsaved:
+  en: "%{name}, unsaved"
+  pl: "%{name}, niezapisane"
 common.save:
   en: "Save"
   pl: "Zapisz"

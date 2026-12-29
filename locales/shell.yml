@@ -687,6 +687,9 @@ titlebar.run.output:
 dock.run.tab:
   en: "%{name} (%{state})"
   pl: "%{name} (%{state})"
+dock.run.tabs:
+  en: "Runs"
+  pl: "Uruchomienia"
 dock.run.running:
   en: "running"
   pl: "działa"

@@ -73,6 +73,10 @@ pub(crate) enum MenuIcon {
     ChevronDown,
     ChevronLeft,
     ChevronRight,
+    /// A window that is divided, and one that is crossed out.
+    SplitRight,
+    SplitDown,
+    ClosePane,
 }
 
 /// The icons are drawn on a 16 by 16 grid and scaled to the rectangle.
@@ -515,6 +519,17 @@ fn paint_change(canvas: &Canvas<'_>, icon: MenuIcon) {
         MenuIcon::ChevronDown => canvas.line(&[(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)]),
         MenuIcon::ChevronLeft => canvas.line(&[(10.0, 4.0), (6.0, 8.0), (10.0, 12.0)]),
         MenuIcon::ChevronRight => canvas.line(&[(6.0, 4.0), (10.0, 8.0), (6.0, 12.0)]),
+        MenuIcon::SplitRight | MenuIcon::SplitDown | MenuIcon::ClosePane => {
+            canvas.rect((1.5, 2.5), (14.5, 13.5), 2.0);
+            match icon {
+                MenuIcon::SplitRight => canvas.line(&[(8.0, 2.5), (8.0, 13.5)]),
+                MenuIcon::SplitDown => canvas.line(&[(1.5, 8.0), (14.5, 8.0)]),
+                _ => {
+                    canvas.line(&[(6.0, 6.0), (10.0, 10.0)]);
+                    canvas.line(&[(10.0, 6.0), (6.0, 10.0)]);
+                }
+            }
+        }
         _ => {}
     }
 }

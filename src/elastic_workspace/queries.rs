@@ -4,17 +4,26 @@ use super::{
     App, Call, Page, card, copyable_text, field, layout, rest, section_title, valid_search_target,
 };
 use crate::button::{ActionButton, IconButton};
-use crate::tabs::{self, TabStrip};
+use crate::tabs::{self, Tab, TabStrip};
+use crate::theme::control;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
     elasticsearch, pal,
     ui::editor::{Highlight, Source, syntax_for},
 };
-use egui::{Context, FontId, RichText, Ui};
+use egui::{Context, FontId, Id, Rect, RichText, Ui, Vec2, pos2};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+/// What a tab of the queries shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Open {
+    /// The query with this ID.
+    Query(usize),
+    Response,
+}
 
 const MATCH_ALL: &str = r#"{
   "query": { "match_all": {} }
@@ -249,7 +258,18 @@ impl Workbench {
         indices: &[&str],
         source: &Source<'_>,
     ) -> Option<Run> {
-        self.tabs(ui);
+        let selected = self.tabs(ui);
+        tabs::panel(ui, selected, |ui| self.shown(ui, root, indices, source))
+    }
+
+    /// What the selected tab shows.
+    fn shown(
+        &mut self,
+        ui: &mut Ui,
+        root: &Path,
+        indices: &[&str],
+        source: &Source<'_>,
+    ) -> Option<Run> {
         if let Some(response) = &self.response
             && response.active
         {
@@ -434,72 +454,74 @@ impl Workbench {
         true
     }
 
-    fn tabs(&mut self, ui: &mut Ui) {
-        card(ui, |ui| {
-            let mut close = None;
-            ui.horizontal_wrapped(|ui| {
-                for (position, editor) in self.editors.iter().enumerate() {
-                    ui.push_id(editor.id, |ui| {
-                        ui.horizontal(|ui| {
-                            let active = position == self.active
-                                && !self.response.as_ref().is_some_and(|tab| tab.active);
-                            if ui
-                                .add(
-                                    egui::Button::new(&editor.title)
-                                        .selected(active)
-                                        .frame(active)
-                                        .truncate(),
-                                )
-                                .on_hover_text(&editor.title)
-                                .clicked()
-                            {
-                                self.results.selected = None;
-                                self.active = position;
-                                if let Some(tab) = &mut self.response {
-                                    tab.active = false;
-                                }
-                            }
-                            if self.editors.len() > 1
-                                && ui
-                                    .add(IconButton::close(t!("common.close")).row())
-                                    .clicked()
-                            {
-                                close = Some(position);
-                            }
-                        });
-                    });
-                }
-                if let Some(tab) = &mut self.response {
-                    if layout::tab(ui, &tab.title, tab.active).clicked() {
-                        tab.active = true;
-                    }
-                    if ui
-                        .add(IconButton::close(t!("common.close")).row())
-                        .clicked()
-                    {
-                        self.response = None;
-                    }
-                }
-                if ui
-                    .add(
-                        IconButton::new(MenuIcon::Plus, t!("es.queries.add"))
-                            .row()
-                            .enabled(self.editors.len() < 12),
-                    )
-                    .clicked()
-                {
-                    self.open(Editor::default());
-                }
-            });
-            if let Some(position) = close {
-                self.results.selected = None;
-                self.editors.remove(position);
-                if position < self.active {
-                    self.active -= 1;
-                }
-                self.active = self.active.min(self.editors.len() - 1);
+    /// The tabs of the open queries, and of a response that was opened in one. Gives the
+    /// selected tab.
+    fn tabs(&mut self, ui: &mut Ui) -> Id {
+        let one = self.editors.len() == 1;
+        let tabs = self.editors.iter().map(|editor| {
+            let tab = Tab::new(Open::Query(editor.id), editor.title.clone()).about(editor.id);
+            if one {
+                tab
+            } else {
+                tab.closable(t!("tabs.close", name = editor.title))
             }
         });
+        let response = self.response.as_ref().map(|response| {
+            Tab::new(Open::Response, response.title.clone())
+                .about("response")
+                .closable(t!("tabs.close", name = response.title))
+        });
+        let mut open = match &self.response {
+            Some(response) if response.active => Open::Response,
+            _ => Open::Query(self.editors[self.active].id),
+        };
+        let strip = TabStrip::new(t!("es.queries.tabs"), tabs.chain(response))
+            .room(control::TOOLBAR + 4.0)
+            .show(ui, &mut open);
+        if strip.changed {
+            if let Some(response) = &mut self.response {
+                response.active = open == Open::Response;
+            }
+            if let Some(position) = self.position(open) {
+                self.results.selected = None;
+                self.active = position;
+            }
+        }
+        match strip.closed {
+            Some(Open::Response) => self.response = None,
+            Some(closed) => {
+                if let Some(position) = self.position(closed) {
+                    self.close(position);
+                }
+            }
+            None => {}
+        }
+        let left = strip.rest.left() + 4.0 + control::TOOLBAR / 2.0;
+        let place = Rect::from_center_size(
+            pos2(left, strip.rest.center().y),
+            Vec2::splat(control::TOOLBAR),
+        );
+        let id = ui.scope_id().with("add-query");
+        let add = IconButton::new(MenuIcon::Plus, t!("es.queries.add"));
+        let add = add.enabled(self.editors.len() < 12);
+        if add.show_at(ui, id, place).clicked() {
+            self.open(Editor::default());
+        }
+        strip.selected
+    }
+
+    fn position(&self, open: Open) -> Option<usize> {
+        let is = |editor: &Editor| open == Open::Query(editor.id);
+        self.editors.iter().position(is)
+    }
+
+    fn close(&mut self, position: usize) {
+        self.results.selected = None;
+        self.editors.remove(position);
+        if position < self.active {
+            self.active -= 1;
+        }
+        self.active = self.active.min(self.editors.len() - 1);
     }
 
     fn open(&mut self, mut editor: Editor) {
