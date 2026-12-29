@@ -8,14 +8,15 @@ use super::{
 use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
 use crate::git::operation::{Conflict, Conflicted, Kind, Operation, Step};
+use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::section::SectionHeader;
+use crate::theme::row;
 use egui::{Align2, Rect, Sense, pos2, vec2};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// A file row is two lines tall: the name and the folder.
-const ROW: f32 = 38.0;
 /// Room under the lists for the progress.
 const FOOTER: f32 = 64.0;
 
@@ -358,14 +359,9 @@ fn file_row(
     tone: Color32,
     selected: bool,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     let file = name(path);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &file));
-    if selected {
-        ui.painter().rect_filled(rect, 0.0, pal().active);
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().card);
-    }
+    let row = ListRow::new().height(row::TALL).selected(selected);
+    let (rect, response) = row.show(ui, &file);
     let center = pos2(rect.left() + 22.0, rect.center().y);
     let badge = Rect::from_center_size(center, vec2(17.0, 17.0));
     let color = if mark == 'U' {
@@ -422,7 +418,7 @@ fn file_row(
     if let Some(folder) = folder {
         let galley = clipped(ui, &folder, FontId::proportional(11.5), pal().muted, room);
         ui.painter().galley(
-            pos2(rect.left() + 40.0, rect.top() + 21.0),
+            pos2(rect.left() + 40.0, rect.top() + 24.0),
             galley,
             pal().muted,
         );

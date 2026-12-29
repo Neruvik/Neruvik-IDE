@@ -2,15 +2,18 @@ use super::actions::{Action, IndexDraft, Modal, button};
 use super::{
     CellChange, Kind, MysqlResult, PAGE, RichText, Source, Tab, TableName, Ui, View, field, value,
 };
+use crate::list_row::ListRow;
 use crate::{
     badge::{Badge, Tone},
     button::ActionButton,
+    chrome::text_cell,
     message::Message,
+    pal,
     tabs::{self, TabStrip},
     text_field::TextField,
-    theme::{control, row},
+    theme::{self, control, row, text},
 };
-use egui::{Align, Layout, ScrollArea};
+use egui::{Align, Align2, FontId, Layout, ScrollArea, pos2};
 use egui_extras::{Column, TableBuilder};
 use std::path::PathBuf;
 
@@ -133,19 +136,27 @@ impl View {
                                     schema: Some(schema.into()),
                                     name: name.into(),
                                 };
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .selectable_label(self.table.as_ref() == Some(&table), name)
-                                        .clicked()
-                                    {
-                                        action = Some(Action::Table(table));
-                                    }
-                                    if let Some(bytes) =
-                                        field(row, 3).and_then(|bytes| bytes.parse().ok())
-                                    {
-                                        ui.weak(size(bytes));
-                                    }
-                                });
+                                let bytes = field(row, 3).and_then(|bytes| bytes.parse().ok());
+                                let bytes = bytes.map_or_default(size);
+                                let look =
+                                    ListRow::new().selected(self.table.as_ref() == Some(&table));
+                                let (rect, response) = look.show(ui, name);
+                                let at = pos2(rect.right() - theme::row::PADDING, rect.center().y);
+                                let font = FontId::proportional(text::SMALL);
+                                let end = ui.painter().text(
+                                    at,
+                                    Align2::RIGHT_CENTER,
+                                    bytes,
+                                    font,
+                                    pal().muted,
+                                );
+                                let left = rect.left() + theme::row::PADDING;
+                                let font = FontId::proportional(text::BODY);
+                                let room = (left, end.left() - left - theme::row::PADDING);
+                                text_cell(ui, rect, room, (name, font, look.ink()));
+                                if response.clicked() {
+                                    action = Some(Action::Table(table));
+                                }
                             }
                         });
                 }

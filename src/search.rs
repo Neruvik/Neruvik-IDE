@@ -6,7 +6,9 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::drop_down::{Choice as Listed, DropDown};
+use crate::list_row::ListRow;
 use crate::text_field::TextField;
+use crate::theme::row;
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
 use std::sync::{
@@ -1135,25 +1137,14 @@ pub(crate) fn code_result_row(
     [before, found, after]: [&str; 3],
     selected: bool,
 ) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), egui::Sense::click());
     let file = name(path);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::Button,
-            true,
-            selected,
-            format!(
-                "{}:{} {before}{found}{after}",
-                path.display(),
-                position.line.saturating_add(1)
-            ),
-        )
-    });
-    if selected || response.hovered() {
-        ui.painter()
-            .rect_filled(rect, 7.0, if selected { pal().active } else { pal().card });
-    }
+    let look = ListRow::new().height(row::TALL).selected(selected);
+    let said = format!(
+        "{}:{} {before}{found}{after}",
+        path.display(),
+        position.line.saturating_add(1)
+    );
+    let (rect, response) = look.show(ui, &said);
     let painter = ui
         .painter()
         .with_clip_rect(rect.shrink(4.0).intersect(ui.clip_rect()));
@@ -1185,7 +1176,7 @@ pub(crate) fn code_result_row(
         egui::Align2::LEFT_CENTER,
         &file,
         FontId::proportional(13.0),
-        pal().ink,
+        look.ink(),
     );
     if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         title_painter.text(

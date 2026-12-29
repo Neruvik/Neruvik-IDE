@@ -16,6 +16,8 @@ use super::{
     ui::{Finished, Outcome, Stage, run},
     vars::substitute,
 };
+use crate::list_row::ListRow;
+use crate::theme::row;
 use crate::{App, Color32, Context, Dock, Frame, PathBuf, RichText, Ui, mpsc, pal};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -1074,9 +1076,9 @@ fn batch_header(ui: &mut Ui, batch: &Batch) {
 fn row_view(ui: &mut Ui, row: &Row) -> bool {
     let failed = matches!(row.state, State::Failed(_));
     let height = if failed && !row.method.is_empty() {
-        50.0
+        row::TALL
     } else {
-        34.0
+        row::NORMAL
     };
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
@@ -1091,12 +1093,17 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
             format!("{} {}", row.method, row.name),
         )
     });
-    if clickable && response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().hover);
+    if clickable {
+        ListRow::new().surface(ui, &response);
     }
     let painter = ui.painter();
     let width = rect.width();
-    let mid = rect.top() + 17.0;
+    let mid = rect.top()
+        + if height > row::NORMAL {
+            14.0
+        } else {
+            height / 2.0
+        };
     let cell = |x: f32, text: &str, font: egui::FontId, color: Color32| {
         let at = egui::pos2(rect.left() + x, mid);
         painter.text(at, egui::Align2::LEFT_CENTER, text, font, color);
@@ -1149,7 +1156,7 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
         );
     }
     if let State::Failed(error) = &row.state {
-        let at = egui::pos2(rect.left() + 110.0, rect.top() + 36.0);
+        let at = egui::pos2(rect.left() + 110.0, rect.top() + 31.0);
         let font = egui::FontId::proportional(11.5);
         let first = error.lines().next().unwrap_or("");
         painter.text(at, egui::Align2::LEFT_CENTER, first, font, pal().error);

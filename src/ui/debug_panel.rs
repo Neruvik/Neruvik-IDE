@@ -2,7 +2,9 @@
 //! program's output.
 
 use crate::button::ActionButton;
+use crate::list_row::ListRow;
 use crate::message::Message;
+use crate::theme::row;
 use crate::{
     App, Context, RichText, Ui,
     debugger::{Session, StackFrame, State, Variable},
@@ -154,15 +156,14 @@ fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
         .id_salt("debug-stack")
         .show(ui, |ui| {
             for (index, frame) in session.frames.iter().enumerate() {
-                let text = RichText::new(frame_text(frame))
-                    .monospace()
-                    .size(12.0)
-                    .color(if frame.path.is_some() {
-                        pal().ink
-                    } else {
-                        pal().muted
-                    });
-                if ui.selectable_label(index == session.frame, text).clicked() {
+                let selected = index == session.frame;
+                let text = frame_text(frame);
+                let font = egui::FontId::monospace(12.0);
+                // A frame outside of the project has no place to go to.
+                let row = ListRow::new()
+                    .selected(selected)
+                    .quiet(frame.path.is_none());
+                if row.line(ui, &text, font, row::PADDING).clicked() {
                     click = Some(Click::Frame(index));
                 }
             }

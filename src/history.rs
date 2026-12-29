@@ -9,6 +9,7 @@ use crate::chip::Chip;
 use crate::drop_down::{Choice, DropDown};
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
+use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
@@ -1193,14 +1194,7 @@ fn change_row(
     listing: &Listing,
     nested: bool,
 ) -> Option<DetailClick> {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, change.path.to_string_lossy())
-    });
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 4.0, pal().card);
-    }
+    let (rect, response) = ListRow::new().show(ui, &change.path.to_string_lossy());
     let painter = ui.painter_at(rect);
     let baseline = rect.center().y + 4.5;
     let mut x = rect.left() + if nested { 22.0 } else { 6.0 };
@@ -1303,20 +1297,8 @@ fn file_detail(ui: &mut Ui, detail: &Detail, split: bool, clicks: &mut Vec<Detai
 
 /// One commit of a file's history: hash, subject, author, age and the lines it changed.
 fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &row.commit.subject));
-    if shown {
-        ui.painter().rect_filled(rect, 0.0, pal().active);
-        ui.painter().rect_filled(
-            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
-            0.0,
-            pal().accent,
-        );
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().card);
-    }
+    let look = ListRow::new().selected(shown);
+    let (rect, response) = look.show(ui, &row.commit.subject);
     let painter = ui.painter_at(rect);
     let baseline = rect.center().y + 4.5;
     let stat = row.stat.clone().unwrap_or_default();
@@ -1366,7 +1348,7 @@ fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
         baseline,
         &row.commit.subject,
         FontId::proportional(13.0),
-        pal().ink,
+        look.ink(),
     );
     response
 }
@@ -1431,20 +1413,8 @@ fn commit_row(
     connected: bool,
     now: i64,
 ) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &row.commit.subject));
-    if shown {
-        ui.painter().rect_filled(rect, 4.0, pal().active);
-        ui.painter().rect_filled(
-            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
-            1.5,
-            pal().accent,
-        );
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 4.0, pal().card);
-    }
+    let look = ListRow::new().selected(shown);
+    let (rect, response) = look.show(ui, &row.commit.subject);
     paint_graph(ui, rect, row, connected);
     let painter = ui.painter_at(rect);
     let y = rect.center().y;
@@ -1481,7 +1451,7 @@ fn commit_row(
         baseline,
         &row.commit.subject,
         FontId::proportional(13.0),
-        pal().ink,
+        look.ink(),
     );
     response
 }

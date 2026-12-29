@@ -11,10 +11,12 @@ use crate::checkbox;
 use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::MenuField;
+use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::section::{self, SectionHeader};
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
+use crate::theme::row;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use std::collections::{BTreeMap, HashSet};
@@ -305,18 +307,6 @@ fn paint_folder(ui: &Ui, center: egui::Pos2) {
     );
 }
 
-/// One row of a file list. Returns the row and, when it has one, its checkbox.
-fn row_frame(ui: &mut Ui, selected: bool) -> (egui::Rect, egui::Response) {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::click());
-    if selected {
-        ui.painter().rect_filled(rect, 6.0, pal().active);
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, pal().card);
-    }
-    (rect, response)
-}
-
 fn check_target(
     ui: &mut Ui,
     rect: egui::Rect,
@@ -365,9 +355,9 @@ fn file_row(
         || look
             .picked
             .is_some_and(|picked| picked.contains(&change.path));
-    let (rect, row) = row_frame(ui, selected);
+    let look_of_row = ListRow::new().selected(selected);
     let file_name = name(&change.path);
-    row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &file_name));
+    let (rect, row) = look_of_row.show(ui, &file_name);
     let mut click = None;
     let mut x = rect.left() + 6.0 + depth as f32 * INDENT;
     if !flat {
@@ -463,8 +453,7 @@ fn dir_row(
     files: &[Change],
     expanded: bool,
 ) -> Option<Click> {
-    let (rect, row) = row_frame(ui, false);
-    row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, expanded, label));
+    let (rect, row) = ListRow::new().expanded(expanded).show(ui, label);
     let mut click = None;
     let _ = look;
     let mut x = rect.left() + 6.0 + depth as f32 * INDENT;
@@ -1415,19 +1404,13 @@ fn paint_archive(ui: &Ui, center: egui::Pos2, color: Color32) {
 
 /// A stash in the list: icon, message, branch and age, and its number.
 fn stash_row(ui: &mut Ui, entry: &stash::Stash, selected: bool) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
     let title = if entry.message.is_empty() {
         entry.name()
     } else {
         entry.message.clone()
     };
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &title));
-    if selected {
-        ui.painter().rect_filled(rect, 0.0, pal().active);
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().card);
-    }
+    let row = ListRow::new().height(row::TALL).selected(selected);
+    let (rect, response) = row.show(ui, &title);
     paint_archive(
         ui,
         egui::pos2(rect.left() + 18.0, rect.center().y),

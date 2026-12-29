@@ -5,6 +5,7 @@ use crate::button::ActionButton;
 use crate::card::Card;
 use crate::checkbox::switch;
 use crate::chrome::cut_text;
+use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::preferences::widgets::{Hint, hint_row, paint_semibold};
 use crate::runs::card::{badge, group_caption};
@@ -224,15 +225,9 @@ fn letters(name: &str) -> String {
 
 impl<K: Clone> Row<K> {
     fn show(&self, ui: &mut Ui, chosen: bool) -> Option<Picked<K>> {
-        let full = vec2(ui.available_width(), ROW);
-        let (rect, response) = ui.allocate_exact_size(full, Sense::click());
-        response.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, &self.name));
+        let row = ListRow::new().height(ROW).selected(chosen);
+        let (rect, response) = row.show(ui, &self.name);
         let mut picked = response.clicked().then(|| Picked::Row(self.key.clone()));
-        if chosen {
-            ui.painter().rect_filled(rect, 6.0, pal().active);
-        } else if response.hovered() || response.has_focus() {
-            ui.painter().rect_filled(rect, 6.0, pal().hover);
-        }
         let mut right = rect.right() - 8.0;
         if let Some(switch) = self.switch {
             let place = Rect::from_center_size(

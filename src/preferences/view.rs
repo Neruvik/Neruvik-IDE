@@ -2,8 +2,7 @@
 //! right.
 
 use super::widgets::{
-    self, COLUMN, Number, hover_fill, inset_block, note, number_field, page_header, setting_row,
-    slider,
+    self, COLUMN, Number, inset_block, note, number_field, page_header, setting_row, slider,
 };
 use super::{
     AutoSave, FONT_SIZES, INDENTS, LineSpacing, Preferences, matches_search, shortcut_label,
@@ -12,8 +11,10 @@ use super::{
 use crate::button::ActionButton;
 use crate::checkbox::switch;
 use crate::drop_down::DropDown;
+use crate::list_row::ListRow;
 use crate::segmented::{Choice, Segmented};
 use crate::text_field::TextField;
+use crate::theme::row;
 use crate::{
     App, Context, FontId, Frame, Path, RichText, Stroke, Ui, caption, pal, theme, welcome,
 };
@@ -1055,9 +1056,9 @@ enum NavRow {
 }
 
 /// One row of the tree: a branch title with its chevron, or a page.
-fn nav_row(ui: &mut Ui, label: &str, row: NavRow, selected: bool) -> egui::Response {
-    let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-    let inside = row == NavRow::InGroup;
+fn nav_row(ui: &mut Ui, label: &str, kind: NavRow, selected: bool) -> egui::Response {
+    let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), row::NORMAL), Sense::hover());
+    let inside = kind == NavRow::InGroup;
     let indent = if inside { 16.0 } else { 0.0 };
     let rect = Rect::from_min_max(pos2(full.left() + indent, full.top()), full.max);
     let response = ui.interact(
@@ -1066,29 +1067,26 @@ fn nav_row(ui: &mut Ui, label: &str, row: NavRow, selected: bool) -> egui::Respo
         Sense::click(),
     );
     // A branch says whether it is open, which also keeps its name apart from its page's.
-    let name = match row {
+    let name = match kind {
         NavRow::Group { open: true } => t!("prefs.group.expanded", title = label).into_owned(),
         NavRow::Group { open: false } => t!("prefs.group.collapsed", title = label).into_owned(),
         _ => label.to_owned(),
     };
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &name));
-    if selected {
-        ui.painter().rect_filled(rect, 6.0, pal().active);
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, hover_fill());
-    }
+    let look = ListRow::new().selected(selected);
+    look.describe(ui, &response, &name);
+    look.surface(ui, &response);
     let ink = match (selected, inside) {
         (true, _) => pal().active_ink,
         (false, false) => pal().ink,
         (false, true) => pal().muted,
     };
     let x = rect.left()
-        + match row {
+        + match kind {
             NavRow::Group { .. } | NavRow::BesideGroups => 28.0,
             NavRow::InGroup => 18.0,
             NavRow::Alone => 12.0,
         };
-    if let NavRow::Group { open } = row {
+    if let NavRow::Group { open } = kind {
         let center = pos2(rect.left() + 15.0, rect.center().y);
         if open {
             widgets::paint_chevron(ui, center, pal().muted);
