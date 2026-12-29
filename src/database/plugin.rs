@@ -281,7 +281,7 @@ fn call<T: DeserializeOwned>(
     )
 }
 
-fn plugin_error(error: Error) -> String {
+pub(super) fn plugin_error(error: Error) -> String {
     match error {
         Error::Backend(message) => message,
         Error::OutcomeUnknown => t!("database.error.plugin_unknown").into_owned(),

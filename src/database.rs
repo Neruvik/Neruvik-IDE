@@ -11,6 +11,7 @@ pub use neruvik_database::{Kind, Source, Tls};
 mod catalog;
 mod completion;
 mod csv;
+mod mysql_workspace;
 pub(super) mod plugin;
 mod result;
 mod worker;
@@ -236,6 +237,7 @@ pub struct Panel {
     secret: String,
     message: String,
     catalog: catalog::Catalog,
+    mysql: mysql_workspace::View,
 }
 
 impl Panel {
@@ -713,6 +715,10 @@ impl App {
             );
             return;
         }
+        if source.kind == Kind::Mysql && source.read_only {
+            self.mysql_console_read(&source, sql, ctx);
+            return;
+        }
         let summary = format!(
             "{} · {}",
             source.name,
@@ -872,6 +878,9 @@ impl App {
             );
         });
         match action {
+            Some(Action::Tables(source)) if source.kind == Kind::Mysql => {
+                self.open_mysql_workspace(&source, ctx);
+            }
             Some(Action::Tables(source)) => {
                 self.db.selected = Some(source.name.clone());
                 let name = source.name.clone();

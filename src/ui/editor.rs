@@ -79,6 +79,7 @@ impl App {
     pub(super) fn tool_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         self.tool_rect = None;
         match self.tool {
+            Some(tools::Tool::Mysql) => self.mysql_workspace_ui(ui, ctx),
             Some(tools::Tool::Elasticsearch) => self.elastic_workspace_ui(ui, ctx),
             Some(tools::Tool::Agent) => {
                 Frame::new().fill(pal().agent).show(ui, |ui| {

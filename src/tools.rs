@@ -16,6 +16,7 @@ pub enum Tool {
     Hunks,
     Conflicts,
     Elasticsearch,
+    Mysql,
     HttpHistory,
     HttpCompare,
 }
@@ -36,6 +37,7 @@ impl Tool {
             Self::Hunks => "hunks",
             Self::Conflicts => "conflicts",
             Self::Elasticsearch => "elasticsearch",
+            Self::Mysql => "mysql",
             Self::HttpHistory => "http-history",
             Self::HttpCompare => "http-compare",
         }
@@ -60,6 +62,7 @@ impl Tool {
             Self::Hunks => t!("tools.hunks"),
             Self::Conflicts => t!("tools.conflicts"),
             Self::Elasticsearch => Cow::Borrowed("Elasticsearch"),
+            Self::Mysql => Cow::Borrowed("MySQL"),
             Self::HttpHistory => t!("http.history.title"),
             Self::HttpCompare => t!("http.compare.tab"),
         }
@@ -97,6 +100,7 @@ impl App {
                 .is_some_and(|work| !work.hunks.is_empty()),
             Tool::Conflicts => self.conflict.is_some(),
             Tool::Elasticsearch => self.elastic_workspace.is_open(),
+            Tool::Mysql => self.mysql_workspace_open(),
             Tool::HttpHistory => self.http.history.is_some(),
             Tool::HttpCompare => self.http.compare.is_some(),
         }
@@ -137,6 +141,7 @@ impl App {
             Tool::Compare => self.compare = None,
             Tool::Hunks => {}
             Tool::Conflicts => self.conflict = None,
+            Tool::Mysql => self.close_mysql_workspace(),
             Tool::Elasticsearch => {
                 self.close_elastic_views();
                 self.elastic_workspace = elastic_workspace::Panel::default();

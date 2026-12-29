@@ -768,6 +768,7 @@ impl App {
         self.poll_http(ctx);
         self.refresh_problems();
         self.poll_database();
+        self.poll_mysql_workspace(ctx);
         self.poll_sql_catalog(ctx);
         self.poll_frameworks(ctx);
         self.poll_detection(ctx);
@@ -1078,6 +1079,7 @@ impl App {
             !matches!(
                 tool,
                 tools::Tool::Elasticsearch
+                    | tools::Tool::Mysql
                     | tools::Tool::Agent
                     | tools::Tool::Settings
                     | tools::Tool::Runs

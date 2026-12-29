@@ -231,13 +231,21 @@ impl App {
     /// The attached fragment and the context chips above the prompt, each removable.
     fn composer_context(&mut self, ui: &mut Ui) {
         if let Some(attachment) = &self.attachment {
-            let summary = format!(
-                "{} · {}–{}",
-                name(&attachment.path),
-                attachment.first_line,
-                attachment.last_line
-            );
-            if Chip::new(summary, t!("agent_panel.detach")).show(ui) {
+            let summary = if attachment.database {
+                format!("MySQL · {}", attachment.path.display())
+            } else {
+                format!(
+                    "{} · {}–{}",
+                    name(&attachment.path),
+                    attachment.first_line,
+                    attachment.last_line
+                )
+            };
+            let mut chip = Chip::new(summary, t!("agent_panel.detach"));
+            if attachment.database {
+                chip = chip.hint(attachment.text.chars().take(350).collect::<String>());
+            }
+            if chip.show(ui) {
                 self.attachment = None;
             }
         }
@@ -468,6 +476,7 @@ impl App {
             text,
             first_line,
             last_line,
+            database: false,
         });
         self.panels.show(crate::tool_windows::Panel::Agent);
         self.agent_activity = false;
@@ -572,13 +581,21 @@ impl App {
         let request = item.attachment.as_ref().map_or_else(
             || body.clone(),
             |attachment| {
-                format!(
-                    "{body}\n\nSelection from {} (lines {}-{}):\n{}",
-                    attachment.path.display(),
-                    attachment.first_line,
-                    attachment.last_line,
-                    attachment.text
-                )
+                if attachment.database {
+                    format!(
+                        "{body}\n\nMySQL context for {}:\n{}",
+                        attachment.path.display(),
+                        attachment.text
+                    )
+                } else {
+                    format!(
+                        "{body}\n\nSelection from {} (lines {}-{}):\n{}",
+                        attachment.path.display(),
+                        attachment.first_line,
+                        attachment.last_line,
+                        attachment.text
+                    )
+                }
             },
         );
         let request = format!("{history}{request}{context}");

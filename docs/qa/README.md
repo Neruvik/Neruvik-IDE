@@ -49,6 +49,22 @@ PostgreSQL user and database `postgres`, and MySQL or MariaDB user `root` and
 database `qa`. Both fixtures expect a table named `marketplace_qa` and use
 passwordless connections inside the isolated test environment.
 
+The `data/mysql-workspace` scenario uses the same MySQL port and a separate table.
+Create it in the disposable `qa` database before running the scenario:
+
+```sql
+CREATE TABLE mysql_workspace_qa (
+    id BIGINT PRIMARY KEY,
+    label VARCHAR(100) NOT NULL,
+    CONSTRAINT uq_workspace_label UNIQUE (label),
+    CONSTRAINT chk_workspace_label CHECK (CHAR_LENGTH(label) > 0)
+) ENGINE=InnoDB;
+INSERT INTO mysql_workspace_qa VALUES (1, 'Workspace first row');
+```
+
+Run it with `NERUVIK_QA_FILTER=mysql-workspace cargo test --bin neruvik qa_scenarios`.
+
+
 A failed headless run prints a report for each failed scenario: the step that failed, every way the app differed from the expectation, and a snapshot of its state (open tabs, active tab, cursor, line under the cursor, carets, status, the names of the widgets on screen). The live run exits with 0 when every scenario gave the result it should and 1 otherwise. On Linux without a display, run it under `xvfb-run -a`. Under WSLg, unset `WAYLAND_DISPLAY` so the window uses X11.
 
 `NERUVIK_QA_OS` changes only the shortcuts the headless run sends and what `ctx.os()` returns. Code that checks the platform with `cfg!` still follows the host, so the nightly run on each real platform remains the reference.
