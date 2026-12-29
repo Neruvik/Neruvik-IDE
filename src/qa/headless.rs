@@ -421,7 +421,7 @@ fn marketplace_database(feature: &str) -> Option<neruvik_database::Kind> {
     match feature {
         "extensions.marketplace-sqlite" => Some(Kind::Sqlite),
         "extensions.marketplace-postgres" => Some(Kind::Postgres),
-        "extensions.marketplace-mysql" => Some(Kind::Mysql),
+        "extensions.marketplace-mysql" | "data.mysql-workspace" => Some(Kind::Mysql),
         _ => None,
     }
 }
