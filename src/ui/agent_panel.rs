@@ -1,7 +1,9 @@
 use super::editor::{editor_selection, view_id};
 use crate::button::{ActionButton, IconButton};
+use crate::chip::Chip;
 use crate::chrome::paint_icon;
 use crate::drop_down::DropDown;
+use crate::message::Message;
 use crate::tabs::{self, TabStrip};
 use crate::tool_windows::Panel;
 use crate::ui::menu_icons::MenuIcon;
@@ -145,12 +147,11 @@ impl App {
             return;
         }
         ui.add_space(10.0);
-        ui.label(RichText::new(t!("agent_panel.trust_notice")).color(pal().muted));
-        if ui
-            .button(t!("agent_panel.trust_button"))
-            .on_hover_text(t!("agent_panel.trust_button.tooltip"))
-            .clicked()
-        {
+        let trust = Message::info(t!("agent_panel.trust_notice"))
+            .action(ActionButton::secondary(t!("agent_panel.trust_button")))
+            .draw(ui)
+            .map(|trust| trust.on_hover_text(t!("agent_panel.trust_button.tooltip")));
+        if trust.is_some_and(|trust| trust.clicked()) {
             if let Some(workspace) = &mut self.workspace {
                 workspace.trust.claude_settings = true;
             }
@@ -236,15 +237,9 @@ impl App {
                 attachment.first_line,
                 attachment.last_line
             );
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(summary).color(pal().accent).size(12.0));
-                if ui
-                    .add(IconButton::close(t!("agent_panel.detach")).row())
-                    .clicked()
-                {
-                    self.attachment = None;
-                }
-            });
+            if Chip::new(summary, t!("agent_panel.detach")).show(ui) {
+                self.attachment = None;
+            }
         }
         let mut remove = None;
         if !self.agent_chips.is_empty() {
@@ -758,15 +753,18 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
             ));
     }
     if let Some(status) = turn.result.as_ref().filter(|status| !status.success()) {
-        ui.label(RichText::new(status.to_string()).color(pal().amber));
-        if turn.answer.contains("Not logged in") {
+        ui.add_space(4.0);
+        let message = if turn.answer.contains("Not logged in") {
             let help = if turn.engine == "Codex" {
-                t!("agent_panel.codex_login").into_owned()
+                t!("agent_panel.codex_login")
             } else {
-                t!("agent_panel.claude_login", engine = turn.engine).into_owned()
+                t!("agent_panel.claude_login", engine = turn.engine)
             };
-            ui.label(RichText::new(help).size(12.0).color(pal().muted));
-        }
+            Message::warning(help).title(status.to_string())
+        } else {
+            Message::warning(status.to_string())
+        };
+        message.show(ui);
     }
     ui.add_space(14.0);
 }
@@ -804,25 +802,16 @@ fn steps(ui: &mut Ui, turn: &AgentTurn) {
         });
 }
 
-/// A file or output chip in the agent's context; true when its × was clicked.
+/// A file or output in the agent's context; true when it was removed.
 fn context_chip(ui: &mut Ui, chip: &agent::Chip) -> bool {
     let label = match chip {
         agent::Chip::File(path) => name(path),
         agent::Chip::Output { name, .. } => t!("agent_panel.output", name = name).into_owned(),
     };
-    let mut remove = false;
-    Frame::new()
-        .fill(pal().side)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .corner_radius(5)
-        .inner_margin(egui::Margin::symmetric(7, 2))
-        .show(ui, |ui| {
-            ui.label(RichText::new(label).size(12.0).color(pal().ink));
-            remove = ui
-                .add(IconButton::close(t!("agent_panel.remove_context")).row())
-                .clicked();
-        });
-    remove
+    let remove = t!("agent_panel.remove_context.name", name = label).into_owned();
+    Chip::new(label, remove)
+        .hint(t!("agent_panel.remove_context"))
+        .show(ui)
 }
 
 #[cfg(test)]

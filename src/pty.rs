@@ -1,9 +1,10 @@
 //! Interactive shell in a pseudo-terminal, with a vt100 screen drawn by egui.
 use super::{
-    App, BTreeMap, Color32, Context, FontId, Key, LayoutJob, Path, RichText, Stroke, TextFormat,
-    Ui, chrome, io, pal, workspace,
+    App, BTreeMap, Color32, Context, FontId, Key, LayoutJob, Path, Stroke, TextFormat, Ui, chrome,
+    io, pal, workspace,
 };
 use crate::button::ActionButton;
+use crate::message::Message;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::io::{Read, Write};
 use std::sync::{
@@ -426,11 +427,8 @@ impl App {
             self.start_shell((rows, cols), ctx);
         }
         if let Some(error) = &self.shell.error {
-            ui.label(RichText::new(error).color(pal().error));
-            if ui
-                .add(ActionButton::secondary(t!("pty.retry")).toolbar())
-                .clicked()
-            {
+            let retry = ActionButton::secondary(t!("pty.retry"));
+            if Message::error(error).action(retry).show(ui) {
                 self.shell.error = None;
             }
             return;

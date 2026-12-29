@@ -20,6 +20,8 @@ Build new or changed interface from the shared components and the values of `src
 - [Drop-down](docs/ui/drop-down.md): choose one of several options from a list
 - [Text and search field](docs/ui/text-field.md): type a text, filter a list
 - [Checkbox and switch](docs/ui/checkbox.md): turn an option or a setting on or off
+- [Messages](docs/ui/messages.md): say what went wrong, what is done or what to know
+- [Badges and chips](docs/ui/badges.md): a count or a state on a pill, and something added that can be removed
 - [Dialogs](docs/ui/dialogs.md): questions, forms and other modal windows
 - [Title bar and its menus](docs/ui/title-bar.md): the controls of the bar, menus with captions and rows, the search
 - [Values](docs/ui/values.md): text sizes, roundings, heights, colors and the keyboard focus

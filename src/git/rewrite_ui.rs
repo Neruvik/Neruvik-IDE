@@ -8,6 +8,7 @@ use crate::checkbox::Checkbox;
 use crate::dialog;
 use crate::drop_down::DropDown;
 use crate::history::CommitChoice;
+use crate::message::Message;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Color32, Margin, Rect, Sense, vec2};
@@ -299,31 +300,16 @@ fn impact_lines(ui: &mut Ui, impact: &Impact, noun: &str) {
     );
     if impact.pushed > 0 {
         let remote = impact.remote.clone().unwrap_or_else(|| "origin".to_owned());
-        warning(
-            ui,
-            &t!(
-                "git.rewrite.pushed",
-                what = crate::i18n::plural("git.rewrite.commits", impact.pushed),
-                remote = remote
-            ),
-        );
+        ui.add_space(4.0);
+        Message::warning(t!(
+            "git.rewrite.pushed",
+            what = crate::i18n::plural("git.rewrite.commits", impact.pushed),
+            remote = remote
+        ))
+        .show(ui);
     } else {
         ui.label(RichText::new(t!("git.rewrite.not_pushed")).color(pal().muted));
     }
-}
-
-fn warning(ui: &mut Ui, text: &str) {
-    ui.add_space(4.0);
-    ui.horizontal_top(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
-        menu_icons::paint(
-            ui,
-            Rect::from_center_size(rect.center(), vec2(14.0, 14.0)),
-            MenuIcon::CircleAlert,
-            pal().amber,
-        );
-        ui.add(egui::Label::new(RichText::new(text).color(pal().amber)).wrap());
-    });
 }
 
 fn confirm_window(ctx: &Context, confirm: Confirm) -> Answer {
@@ -360,10 +346,8 @@ fn confirm_window(ctx: &Context, confirm: Confirm) -> Answer {
         ui.add_space(6.0);
         impact_lines(ui, &confirm.impact, &noun);
         if confirm.danger == Danger::Reset && confirm.impact.dirty > 0 {
-            warning(
-                ui,
-                &t!("git.rewrite.reset.dirty", count = confirm.impact.dirty),
-            );
+            ui.add_space(4.0);
+            Message::warning(t!("git.rewrite.reset.dirty", count = confirm.impact.dirty)).show(ui);
         }
         if confirm.danger != Danger::Reset {
             ui.add_space(4.0);
@@ -1020,28 +1004,19 @@ fn rebase_message(ui: &mut Ui, state: &mut Rebase) {
 fn rebase_footer(ui: &mut Ui, state: &mut Rebase) -> Option<bool> {
     let pushed = state.pushed();
     let mut answer = None;
-    let (fill, text) = if pushed > 0 {
-        (
-            pal().amber.gamma_multiply(0.16),
-            t!(
-                "git.rewrite.rebase.pushed_warning",
-                what = crate::i18n::plural("git.rewrite.commits_is", pushed)
-            ),
-        )
+    let message = if pushed > 0 {
+        Message::warning(t!(
+            "git.rewrite.rebase.pushed_warning",
+            what = crate::i18n::plural("git.rewrite.commits_is", pushed)
+        ))
     } else {
-        (Color32::TRANSPARENT, t!("git.rewrite.rebase.rewrites"))
+        Message::info(t!("git.rewrite.rebase.rewrites"))
     };
     egui::Frame::new()
-        .fill(fill)
         .inner_margin(Margin::symmetric(18, 10))
         .show(ui, |ui| {
             ui.set_width(REBASE_WIDTH - 36.0);
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                let ink = if pushed > 0 { pal().amber } else { pal().muted };
-                menu_icons::paint(ui, rect, MenuIcon::CircleAlert, ink);
-                ui.label(RichText::new(text).color(ink));
-            });
+            message.show(ui);
         });
     dialog::footer(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;

@@ -4,6 +4,7 @@
 use crate::button::ActionButton;
 use crate::checkbox::switch;
 use crate::chrome::cut_text;
+use crate::message::Message;
 use crate::preferences::widgets::{Hint, hint_row, paint_semibold};
 use crate::runs::card::{badge, group_caption};
 use crate::{Color32, FontId, Frame, RichText, Ui, pal};
@@ -336,42 +337,11 @@ impl Head<'_> {
     }
 }
 
-/// A message in a frame of this color. True when its button was clicked.
-pub(crate) fn notice(
-    ui: &mut Ui,
-    color: Color32,
-    title: &str,
-    text: &str,
-    action: Option<&str>,
-) -> bool {
-    let clicked = Frame::new()
-        .fill(pal().base)
-        .stroke(egui::Stroke::new(1.0_f32, color))
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin {
-            left: 32,
-            right: 14,
-            top: 12,
-            bottom: 12,
-        })
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let dot = ui.cursor().min + vec2(-14.0, 8.0);
-            crate::runs::card::dot(ui, dot, color);
-            let title = RichText::new(title).size(13.0).strong().color(pal().ink);
-            ui.add(egui::Label::new(title).wrap());
-            if !text.is_empty() {
-                ui.add_space(6.0);
-                quiet(ui, text);
-            }
-            action.is_some_and(|action| {
-                ui.add_space(12.0);
-                ui.add(ActionButton::primary(action)).clicked()
-            })
-        })
-        .inner;
+/// A message above the settings of a plugin. True when its action was pressed.
+pub(crate) fn message(ui: &mut Ui, message: Message) -> bool {
+    let pressed = message.show(ui);
     ui.add_space(12.0);
-    clicked
+    pressed
 }
 
 /// A row with a value on the right that cannot be changed here.

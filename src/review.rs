@@ -3,6 +3,7 @@ use super::{
     TryRecvError, Ui, Value, agent, gitlab, language, mpsc, pal, tools, workspace,
 };
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::tabs;
 
 mod assist;
@@ -432,9 +433,7 @@ impl App {
             match &self.reviews.pulls {
                 None => {}
                 Some(Err(error)) => {
-                    ui.add(
-                        egui::Label::new(RichText::new(error).color(pal().error).size(12.0)).wrap(),
-                    );
+                    Message::error(error).show(ui);
                 }
                 Some(Ok(pulls)) if pulls.is_empty() => {
                     ui.label(RichText::new(t!("review.panel.empty")).color(pal().muted));
@@ -490,9 +489,7 @@ impl App {
                 }
             }
             if let Some(message) = &self.reviews.message {
-                ui.add(
-                    egui::Label::new(RichText::new(message).size(12.0).color(pal().amber)).wrap(),
-                );
+                Message::warning(message).show(ui);
             }
         });
         if refresh {

@@ -119,6 +119,47 @@ pub mod list {
     pub const WIDEST: f32 = 360.0;
 }
 
+/// The measures of [`crate::badge`].
+pub mod badge {
+    /// The height, and the least width.
+    pub const HEIGHT: f32 = 18.0;
+    /// At the sides of the text.
+    pub const PADDING: f32 = 7.0;
+    /// At the sides of the number beside a title.
+    pub const COUNT_PADDING: f32 = 5.0;
+}
+
+/// The measures of [`crate::chip`].
+pub mod chip {
+    pub const HEIGHT: f32 = 24.0;
+    /// Before the text, between it and the cross, and after the cross.
+    pub const PADDING: f32 = 8.0;
+    pub const GAP: f32 = 6.0;
+    pub const END: f32 = 6.0;
+    /// The square behind the cross while the pointer is on it, and the ring around it.
+    pub const HOVER: f32 = 18.0;
+    pub const RING: f32 = 20.0;
+}
+
+/// The measures of [`crate::message`].
+pub mod message {
+    /// The strip with the color of the tone.
+    pub const STRIP: f32 = 4.0;
+    /// From the edge to the icon, and above and below the text.
+    pub const EDGE: i8 = 16;
+    pub const ABOVE: i8 = 12;
+    pub const ICON_GAP: f32 = 10.0;
+    /// The height of the first line.
+    pub const LINE: f32 = 18.0;
+    /// Where the text begins, and the room after it and after the action.
+    pub const TEXT: f32 = 42.0;
+    pub const PADDING: f32 = 14.0;
+    /// Between the title and the text.
+    pub const GAP: f32 = 4.0;
+    /// With less room than this for the text, the action is below it.
+    pub const LEAST_TEXT: f32 = 220.0;
+}
+
 /// The measures of [`crate::checkbox`].
 pub mod checkbox {
     use egui::Vec2;
@@ -174,8 +215,6 @@ pub mod tab {
     /// The line below the selected tab, and how far it stays from the sides of the tab.
     pub const LINE: f32 = 2.0;
     pub const LINE_INSET: f32 = 8.0;
-    /// The height and the least width of the number beside a title.
-    pub const BADGE: f32 = 18.0;
     pub const BADGE_GAP: f32 = 8.0;
     /// Between an icon and the title.
     pub const ICON_GAP: f32 = 8.0;

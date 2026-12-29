@@ -7,6 +7,7 @@ use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog;
 use crate::drop_down::DropDown;
+use crate::message::Message;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::{self, MenuIcon};
 
@@ -166,8 +167,8 @@ impl Dialog {
             }
             if let State::Done(log) = &self.state {
                 padded(ui, 12, |ui| {
-                    ui.label(RichText::new(t!("git.push.done")).color(pal().green));
-                    output(ui, log, &self.hooks);
+                    let done = Message::success(self.hooks_note()).title(t!("git.push.done"));
+                    done.show_with(ui, |ui| output(ui, log));
                     ui.add_space(8.0);
                     if ui
                         .add(ActionButton::secondary(t!("common.close")))
@@ -235,58 +236,46 @@ impl Dialog {
         close
     }
 
+    /// Names the hooks that ran, whose output follows.
+    fn hooks_note(&self) -> String {
+        if self.hooks.is_empty() {
+            return String::new();
+        }
+        t!("git.push.hook_output", name = self.hooks.join(", ")).into_owned()
+    }
+
     /// The rejection, a failure, or the note after joining the remote's commits.
     fn problem(&mut self, ui: &mut egui::Ui) -> Option<Event> {
         let mut event = None;
-        let tint = pal().error.gamma_multiply(0.12);
-        let banner = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
-            egui::Frame::new()
-                .fill(tint)
-                .inner_margin(egui::Margin::symmetric(dialog::PADDING, 12))
-                .show(ui, |ui| {
-                    ui.set_width(INNER);
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    add(ui);
-                });
-        };
-        let headline = |ui: &mut egui::Ui, text: String| {
-            ui.horizontal(|ui| {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                menu_icons::paint(ui, rect, MenuIcon::CircleAlert, pal().error);
-                ui.label(RichText::new(text).size(12.0).strong().color(pal().error));
-            });
-        };
         match &self.state {
             State::Rejected { reason, detail } => {
                 let title = match reason {
                     Rejection::Behind => t!("git.push.rejected_behind"),
                     Rejection::Stale => t!("git.push.rejected_stale"),
                 };
-                banner(ui, &mut |ui| {
-                    headline(ui, title.to_string());
-                    ui.label(RichText::new(detail).size(11.0).color(pal().muted));
-                    ui.horizontal(|ui| {
-                        let button = ActionButton::secondary(t!("git.push.fetch_rebase"));
+                let message = Message::error(detail).title(title);
+                let ways = |ui: &mut egui::Ui| {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let button = ActionButton::secondary(t!("git.push.fetch_rebase")).toolbar();
                         if ui.add(button.icon(MenuIcon::GitRebase)).clicked() {
                             event = Some(Event::Integrate(PullStrategy::Rebase));
                         }
-                        let button = ActionButton::secondary(t!("git.push.fetch_merge"));
+                        let button = ActionButton::secondary(t!("git.push.fetch_merge")).toolbar();
                         if ui.add(button.icon(MenuIcon::GitMerge)).clicked() {
                             event = Some(Event::Integrate(PullStrategy::Merge));
                         }
                     });
-                });
+                };
+                padded(ui, 12, |ui| message.show_with(ui, ways));
             }
             State::Failed(message) => {
-                banner(ui, &mut |ui| {
-                    headline(ui, t!("git.push.failed").to_string());
-                    output(ui, message, &self.hooks);
-                });
+                let failed = Message::error(self.hooks_note()).title(t!("git.push.failed"));
+                padded(ui, 12, |ui| failed.show_with(ui, |ui| output(ui, message)));
             }
             State::Integrated => {
                 padded(ui, 12, |ui| {
-                    ui.label(RichText::new(t!("git.push.integrated")).color(pal().green));
+                    Message::success(t!("git.push.integrated")).show(ui)
                 });
             }
             State::Running => {
@@ -325,7 +314,7 @@ impl Dialog {
         });
         if self.remotes.is_empty() {
             ui.add_space(6.0);
-            ui.label(RichText::new(t!("git.push.no_remote")).color(pal().error));
+            Message::error(t!("git.push.no_remote")).show(ui);
         }
     }
 
@@ -355,8 +344,9 @@ impl Dialog {
                         );
                     });
                 if let Some(error) = &self.outgoing_error {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(error).color(pal().error).size(12.0));
+                    egui::Frame::new()
+                        .inner_margin(8.0)
+                        .show(ui, |ui| Message::error(error).show(ui));
                 } else if self.outgoing.is_empty() {
                     ui.add_space(6.0);
                     ui.label(RichText::new(t!("git.push.nothing")).color(pal().muted));
@@ -496,15 +486,8 @@ fn padded<R>(ui: &mut egui::Ui, vertical: i8, add: impl FnOnce(&mut egui::Ui) ->
         .inner
 }
 
-/// What a command printed, in a box that scrolls; the hooks that ran are named above it.
-fn output(ui: &mut egui::Ui, text: &str, hooks: &[String]) {
-    if !hooks.is_empty() {
-        ui.label(
-            RichText::new(t!("git.push.hook_output", name = hooks.join(", ")))
-                .size(11.5)
-                .color(pal().muted),
-        );
-    }
+/// What a command printed, in a box that scrolls.
+fn output(ui: &mut egui::Ui, text: &str) {
     egui::ScrollArea::vertical()
         .id_salt("git-push-output")
         .max_height(160.0)
@@ -625,7 +608,7 @@ impl App {
             .open(&mut open)
             .default_width(520.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| output(ui, text, &[]));
+            .show(ctx, |ui| output(ui, text));
         if !open {
             self.git.hook_output = None;
         }

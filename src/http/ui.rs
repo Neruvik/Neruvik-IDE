@@ -9,6 +9,7 @@ use super::{
 use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::DropDown;
+use crate::message::Message;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
@@ -1543,21 +1544,20 @@ fn environment_selector(
 /// The question under the bar before the private files are added to `.gitignore`.
 fn ignore_question(ui: &mut Ui, lines: &[&'static str]) -> Option<Bar> {
     let mut action = None;
-    ui.spacing_mut().interact_size.y = 22.0;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(t!("http.ignore.ask", lines = lines.join(", "))).size(11.5));
-        if ui
-            .add(ActionButton::secondary(t!("http.ignore.add")).row())
-            .clicked()
-        {
-            action = Some(Bar::AddIgnore);
-        }
-        if ui
-            .add(ActionButton::secondary(t!("http.ignore.cancel")).row())
-            .clicked()
-        {
-            action = Some(Bar::CancelIgnore);
-        }
+    ui.add_space(6.0);
+    let question = t!("http.ignore.ask", lines = lines.join(", "));
+    Message::info(question).show_with(ui, |ui| {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let add = ActionButton::secondary(t!("http.ignore.add")).toolbar();
+            if ui.add(add).clicked() {
+                action = Some(Bar::AddIgnore);
+            }
+            let cancel = ActionButton::secondary(t!("http.ignore.cancel")).toolbar();
+            if ui.add(cancel).clicked() {
+                action = Some(Bar::CancelIgnore);
+            }
+        });
     });
     action
 }

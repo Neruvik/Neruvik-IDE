@@ -8,6 +8,7 @@ use super::{
     syntax::{Origin, Protocol},
     view::{header_line, json_line_indented, mono, plain_line_indented, status_color},
 };
+use crate::badge::{self, Badge};
 use crate::button::ActionButton;
 use crate::drop_down::{Choice, DropDown};
 use crate::tabs::{self, TabStrip};
@@ -16,6 +17,7 @@ use crate::theme::tab;
 use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, chrome::text_cell, pal, tools};
 use egui::{Align2, FontId, Sense, Stroke};
 use neruvik::DATA_DIR;
+use std::borrow::Cow;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::SystemTime,
@@ -530,7 +532,7 @@ impl App {
                     });
                 });
                 ui.add_space(8.0);
-                pills(ui, comparison);
+                facts(ui, comparison);
             });
         columns(ui, comparison);
         if swap && let Some(current) = self.http.compare.take() {
@@ -1306,56 +1308,28 @@ fn socket_headers(ui: &mut Ui, detail: &Detail) {
     );
 }
 
-fn pill(ui: &mut Ui, text: String) {
-    Frame::new()
-        .fill(pal().panel)
-        .stroke(Stroke::new(1.0, pal().soft_line))
-        .corner_radius(14)
-        .inner_margin(egui::Margin::symmetric(12, 4))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).size(12.0));
-        });
-}
-
-fn pills(ui: &mut Ui, comparison: &Comparison) {
+fn facts(ui: &mut Ui, comparison: &Comparison) {
     let (a, b) = (&comparison.a.summary, &comparison.b.summary);
     let header_changes = history::changes(&comparison.headers);
     let body_changes = history::changes(&comparison.body);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        pill(
-            ui,
-            t!("http.compare.status", a = a.status, b = b.status).into_owned(),
-        );
-        pill(
-            ui,
-            t!("http.compare.time", a = a.elapsed_ms, b = b.elapsed_ms).into_owned(),
-        );
-        pill(
-            ui,
-            t!(
-                "http.compare.size",
-                a = size_text(a.size),
-                b = size_text(b.size)
-            )
-            .into_owned(),
-        );
-        pill(
-            ui,
-            t!(
-                "http.compare.headers",
-                count = crate::i18n::plural("http.compare.changed", header_changes)
-            )
-            .into_owned(),
-        );
-        pill(
-            ui,
-            t!(
-                "http.compare.body",
-                count = crate::i18n::plural("http.compare.changes", body_changes)
-            )
-            .into_owned(),
-        );
+        let mut fact = |text: Cow<'_, str>| ui.add(Badge::new(text, badge::Tone::Neutral));
+        fact(t!("http.compare.status", a = a.status, b = b.status));
+        fact(t!("http.compare.time", a = a.elapsed_ms, b = b.elapsed_ms));
+        fact(t!(
+            "http.compare.size",
+            a = size_text(a.size),
+            b = size_text(b.size)
+        ));
+        fact(t!(
+            "http.compare.headers",
+            count = crate::i18n::plural("http.compare.changed", header_changes)
+        ));
+        fact(t!(
+            "http.compare.body",
+            count = crate::i18n::plural("http.compare.changes", body_changes)
+        ));
     });
 }
 

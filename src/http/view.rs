@@ -7,8 +7,11 @@ use super::{
     response_body,
     tabs::Tab,
 };
+use crate::badge::{Badge, Tone};
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::tabs;
+use crate::theme::text;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{FontId, TextFormat, text::LayoutJob};
 
@@ -146,6 +149,27 @@ pub(super) fn plain_line_indented(line: &str, size: f32, indent: f32) -> LayoutJ
 }
 
 /// `Headers 7`: the name in the text color, the count muted.
+/// A message between the sections of a response.
+pub(super) fn framed(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 8))
+        .show(ui, add);
+}
+
+/// The line of a low panel in place of a message: a badge with a text.
+fn brief(ui: &mut Ui, badge: Badge, text: &str) {
+    Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 4))
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = crate::theme::badge::HEIGHT;
+            ui.horizontal(|ui| {
+                ui.add(badge);
+                let text = RichText::new(text).monospace().size(text::SMALL);
+                ui.add(egui::Label::new(text.color(pal().ink)).truncate());
+            });
+        });
+}
+
 pub(super) fn headers_title(count: usize) -> LayoutJob {
     let mut job = LayoutJob::default();
     let name = format!("{} ", t!("http.response.headers"));
@@ -325,7 +349,7 @@ impl App {
         self.response_foot(ui);
         let errors = self.http.graphql_errors.take();
         if let Some(errors) = &errors {
-            Self::error_banner(ui, errors);
+            Self::error_message(ui, errors, self.http.low);
         }
         self.response_body_section(ui, parsed, errors.as_ref());
         self.http.graphql_errors = errors;
@@ -352,21 +376,17 @@ impl App {
             });
     }
 
-    /// `1 GraphQL error: Cannot read field owner`, on a red band above the body.
-    fn error_banner(ui: &mut Ui, errors: &Errors) {
-        let text = format!(
-            "{}: {}",
-            crate::i18n::plural("http.graphql.errors", errors.count),
-            errors.message
-        );
-        Frame::new()
-            .fill(pal().error.gamma_multiply(0.18))
-            .inner_margin(egui::Margin::symmetric(16, 6))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let text = RichText::new(text).monospace().size(12.5).strong();
-                ui.add(egui::Label::new(text.color(pal().error)).truncate());
-            });
+    /// `1 GraphQL error` and the first of them, above the body.
+    /// In a low panel they share one line, to leave room for the body.
+    fn error_message(ui: &mut Ui, errors: &Errors, low: bool) {
+        let count = crate::i18n::plural("http.graphql.errors", errors.count);
+        if low {
+            brief(ui, Badge::new(count, Tone::Error), &errors.message);
+            return;
+        }
+        framed(ui, |ui| {
+            Message::error(&errors.message).title(count).code().show(ui);
+        });
     }
 
     /// Opens the body in a scratch tab, or the file of the history in a tab.

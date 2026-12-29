@@ -6,8 +6,8 @@
 use egui::accesskit::Role as Kind;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align, Color32, FontId, Galley, Id, Key, Layout, Modifiers, Pos2, Rect, Response, Role, Sense,
-    Stroke, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    Align, Color32, Galley, Id, Key, Layout, Modifiers, Pos2, Rect, Response, Role, Sense, Stroke,
+    Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 use std::sync::Arc;
 
@@ -171,7 +171,7 @@ struct Laid {
     title: Arc<Galley>,
     /// The room of the title, the same whether the tab is selected or not.
     title_width: f32,
-    badge: Option<Arc<Galley>>,
+    badge: Option<crate::badge::Laid>,
     padding: f32,
     width: f32,
 }
@@ -407,9 +407,9 @@ impl<T: Clone + PartialEq> TabStrip<T> {
         }
         let title = at - vec2(0.0, laid.title.size().y / 2.0);
         ui.painter().galley(title, Arc::clone(&laid.title), ink);
-        if let (Some(badge), Some(galley)) = (&tab.badge, &laid.badge) {
+        if let Some(badge) = &laid.badge {
             let left = at.x + laid.title_width + tab::BADGE_GAP;
-            paint_badge(ui, pos2(left, at.y), badge, galley);
+            badge.paint(ui.painter(), left, at.y);
         }
         let end = laid.end(rect);
         if tab.unsaved && !closing {
@@ -519,15 +519,15 @@ fn lay_out<T>(ui: &Ui, tab: &Tab<T>, selected: bool) -> Laid {
         normal
     };
     let badge = tab.badge.as_ref().map(|badge| {
-        let font = FontId::proportional(text::CAPTION);
-        ui.painter().layout_no_wrap(badge.text.clone(), font, ink)
+        let badge = crate::badge::Badge::count(&badge.text, badge.problem);
+        badge.lay_out(ui.painter())
     });
     let mut width = 2.0 * tab::PADDING + title_width;
     if let Some((icon, _)) = &tab.icon {
         width += icon + tab::ICON_GAP;
     }
     if let Some(badge) = &badge {
-        width += tab::BADGE_GAP + badge_width(badge);
+        width += tab::BADGE_GAP + badge.width();
     }
     if tab.close.is_some() || tab.unsaved {
         width += tab::CLOSE_GAP + control::ICON - tab::CLOSE_OUT;
@@ -551,10 +551,6 @@ fn squeeze(laid: &mut [Laid], room: f32) {
     }
 }
 
-fn badge_width(text: &Galley) -> f32 {
-    (text.size().x + 10.0).max(tab::BADGE)
-}
-
 fn describe(ui: &Ui, response: &Response, name: &str, index: usize, selected: bool) {
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::Tab, enabled, name));
@@ -563,20 +559,6 @@ fn describe(ui: &Ui, response: &Response, name: &str, index: usize, selected: bo
         node.set_position_in_set(index);
     });
     Roving::describe(ui, response);
-}
-
-/// The number beside a title, from `at` to the right.
-fn paint_badge(ui: &Ui, at: Pos2, badge: &Badge, galley: &Arc<Galley>) {
-    let size = vec2(badge_width(galley), tab::BADGE);
-    let pill = Rect::from_min_size(pos2(at.x, at.y - size.y / 2.0), size);
-    let (fill, ink) = if badge.problem {
-        (pal().error, pal().on_accent)
-    } else {
-        (pal().soft_line, pal().ink)
-    };
-    ui.painter().rect_filled(pill, tab::BADGE / 2.0, fill);
-    let at = pill.center() - galley.size() / 2.0;
-    ui.painter().galley(at, Arc::clone(galley), ink);
 }
 
 /// What the tab `selected` of a [`Shown`] strip switches. A screen reader names it after the tab.

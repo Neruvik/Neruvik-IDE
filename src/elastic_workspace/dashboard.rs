@@ -1,11 +1,13 @@
 use super::{
-    card, copyable_text, field, health_color, indices,
-    layout::{ROW_HEIGHT, TableColumn, badge, cell, column, grid},
+    card, copyable_text, field, health_color, health_tone, indices,
+    layout::{ROW_HEIGHT, TableColumn, cell, column, grid},
     plugin_view::Region,
     section_title, shards_view,
 };
+use crate::badge::Badge;
 use crate::button::{ActionButton, IconButton};
 use crate::drop_down::DropDown;
+use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::tabs::{self, TabStrip};
 use crate::ui::menu_icons::MenuIcon;
@@ -316,12 +318,7 @@ impl Dashboard {
                     .strong(),
             );
             if let Some(status) = self.health["status"].as_str() {
-                let color = health_color(status);
-                badge(
-                    ui,
-                    RichText::new(cluster_status(status)).color(color).strong(),
-                    color,
-                );
+                ui.add(Badge::new(cluster_status(status), health_tone(status)));
             }
             if self.job.is_some() {
                 ui.spinner();
@@ -370,7 +367,7 @@ impl Dashboard {
                 DropDown::new(t!("es.indices.col_state"), options).show(ui, &mut self.index_status);
             });
             if let Some(error) = &self.index_error {
-                ui.colored_label(pal().error, error);
+                Message::error(error).show(ui);
             }
             let filter = self.index_filter.trim().to_lowercase();
             let matches = |row: &&Value| {
@@ -477,7 +474,7 @@ impl Dashboard {
             let tab = self.shard_tabs(ui, region);
             tabs::panel(ui, tab, |ui| {
                 if let Some(error) = &self.shard_error {
-                    ui.colored_label(pal().error, error);
+                    Message::error(error).show(ui);
                 }
                 match self.overview_tab {
                     OverviewTab::Matrix => self.shard_matrix(ui),
@@ -613,12 +610,7 @@ impl Dashboard {
                     if self.health_error.is_none()
                         && let Some(status) = self.health["status"].as_str()
                     {
-                        let color = health_color(status);
-                        badge(
-                            ui,
-                            RichText::new(cluster_status(status)).color(color).strong(),
-                            color,
-                        );
+                        ui.add(Badge::new(cluster_status(status), health_tone(status)));
                     }
                     ui.add_enabled(
                         self.job.is_none(),
@@ -628,7 +620,7 @@ impl Dashboard {
                 })
                 .inner;
             if let Some(error) = &self.health_error {
-                ui.colored_label(pal().error, t!("es_dashboard.health_error", error = error));
+                Message::error(t!("es_dashboard.health_error", error = error)).show(ui);
             } else if self.health.is_null() {
                 ui.label(t!("es_dashboard.fetching"));
             } else {
@@ -648,7 +640,7 @@ impl Dashboard {
                     }
                 });
                 if self.health["timed_out"] == true {
-                    ui.colored_label(pal().amber, t!("es.diagnostics.timeout"));
+                    Message::warning(t!("es.diagnostics.timeout")).show(ui);
                 }
             }
             for (label, error) in [
@@ -657,11 +649,11 @@ impl Dashboard {
                 (t!("es_dashboard.nodes"), &self.stats_error),
             ] {
                 if let Some(error) = error {
-                    ui.colored_label(pal().amber, format!("{label}: {error}"));
+                    Message::warning(format!("{label}: {error}")).show(ui);
                 }
             }
             if let Some(warning) = &self.stats_warning {
-                ui.colored_label(pal().amber, warning);
+                Message::warning(warning).show(ui);
             }
             refresh
         })
@@ -769,7 +761,7 @@ impl Dashboard {
             });
         }
         if let Some(error) = &self.health_error {
-            ui.colored_label(pal().error, t!("es_dashboard.health_error", error = error));
+            Message::error(t!("es_dashboard.health_error", error = error)).show(ui);
         }
     }
 
@@ -801,10 +793,10 @@ impl Dashboard {
 
     fn trends(&self, ui: &mut Ui) {
         if let Some(error) = &self.stats_error {
-            ui.colored_label(pal().error, t!("es_dashboard.stats_error", error = error));
+            Message::error(t!("es_dashboard.stats_error", error = error)).show(ui);
         }
         if let Some(warning) = &self.stats_warning {
-            ui.colored_label(pal().amber, warning);
+            Message::warning(warning).show(ui);
         }
         let series = self.series();
         let now = Instant::now();
@@ -950,10 +942,10 @@ impl Dashboard {
                 }
             });
             if let Some(error) = &self.stats_error {
-                ui.colored_label(pal().error, t!("es_dashboard.stats_error", error = error));
+                Message::error(t!("es_dashboard.stats_error", error = error)).show(ui);
             }
             if let Some(warning) = &self.stats_warning {
-                ui.colored_label(pal().amber, warning);
+                Message::warning(warning).show(ui);
             }
             let Some(sample) = self.history.back() else {
                 return;

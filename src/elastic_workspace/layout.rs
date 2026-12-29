@@ -154,14 +154,6 @@ pub(super) fn list_item(ui: &mut Ui, text: &str, active: bool) -> egui::Response
     .on_hover_text(text)
 }
 
-pub(super) fn badge(ui: &mut Ui, text: impl Into<egui::WidgetText>, color: egui::Color32) {
-    egui::Frame::new()
-        .fill(pal().panel.lerp_to_gamma(color, 0.14))
-        .inner_margin(egui::Margin::symmetric(6, 3))
-        .corner_radius(4)
-        .show(ui, |ui| cell(ui, text));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

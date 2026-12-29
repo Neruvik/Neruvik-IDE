@@ -1,5 +1,6 @@
 use crate::button::ActionButton;
 use crate::drop_down::DropDown;
+use crate::message::Message;
 use crate::text_field::TextField;
 use neruvik_database::driver;
 #[cfg(all(test, feature = "sqlite"))]
@@ -837,14 +838,8 @@ impl App {
             }
             ui.add_space(8.0);
             if !self.db.message.is_empty() {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(&self.db.message)
-                            .color(pal().amber)
-                            .size(12.0),
-                    )
-                    .wrap(),
-                );
+                Message::warning(&self.db.message).show(ui);
+                ui.add_space(8.0);
             }
             if ui
                 .add(ActionButton::secondary(t!("database.panel.new_file")).toolbar())

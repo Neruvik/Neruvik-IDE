@@ -4,6 +4,7 @@ use super::{
     Access, App, Context, Frame, Location, Purpose, Range, RichText, byte_at, language,
     meaning_prompt, name, pal, ui,
 };
+use crate::message::Message;
 use serde::Deserialize;
 
 const CODE_LIMIT: usize = 12_000;
@@ -121,7 +122,7 @@ then the most important details and any pitfalls. You may look at other project 
                         ui.label(RichText::new(t!("agent.meaning.searching")).color(pal().muted));
                     });
                 } else if let Some(error) = &self.views.meaning_error {
-                    ui.label(RichText::new(error).color(pal().error));
+                    Message::error(error).show(ui);
                 } else if places.is_empty() {
                     ui.label(RichText::new(t!("agent.meaning.none")).color(pal().muted));
                 }
@@ -193,7 +194,7 @@ then the most important details and any pitfalls. You may look at other project 
                             });
                         }
                         Some(status) if !status.success() => {
-                            ui.label(RichText::new(status.to_string()).color(pal().amber));
+                            Message::warning(status.to_string()).show(ui);
                         }
                         Some(_) => {}
                     }

@@ -7,6 +7,7 @@ use super::{
     tabs::Tab,
 };
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::tabs::{self, TabStrip};
 use crate::theme::tab;
 use crate::{App, Color32, Frame, RichText, Ui, language, pal};
@@ -300,7 +301,7 @@ impl App {
         let mut goto = None;
         for run in &failed {
             if let Some(failure) = &run.report.error {
-                goto = error_card(ui, run, failure).or(goto.take());
+                goto = error_message(ui, run, failure).or(goto.take());
             }
         }
         if !failed.is_empty() {
@@ -466,7 +467,7 @@ fn test_row(ui: &mut Ui, test: &TestResult, first: bool) {
 }
 
 /// The card for one script that did not finish; whether "Go to line" was clicked.
-fn error_card(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
+fn error_message(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
     let mut goto = None;
     // Where the engine was when it stopped a script is not known, so the script's start stands
     // in for it.
@@ -489,30 +490,23 @@ fn error_card(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
             right: SIDE,
         })
         .show(ui, |ui| {
-            Frame::new()
-                .fill(pal().card)
-                .stroke(Stroke::new(1.0_f32, pal().line))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(14, 12))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal_top(|ui| {
-                        ui.label(RichText::new("✕").color(pal().error));
-                        ui.add_space(8.0);
-                        ui.vertical(|ui| {
-                            card_text(ui, run, failure, &file, line);
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                            let go = ui.add(ActionButton::secondary(t!("http.script.goto")).row());
-                            if go.clicked() {
-                                goto = Some(Goto {
-                                    file: PathBuf::from(&file),
-                                    line: line.max(1),
-                                });
-                            }
-                        });
-                    });
+            let (title, place, code) = stopped_by(run, failure, &file, line);
+            let message = Message::error(place)
+                .title(title)
+                .action(ActionButton::secondary(t!("http.script.goto")));
+            let code = |ui: &mut Ui| {
+                if let Some(code) = code {
+                    ui.add_space(6.0);
+                    code_line(ui, line, code, failure.column);
+                }
+            };
+            let go = message.show_with(ui, code).1;
+            if go.is_some_and(|go| go.clicked()) {
+                goto = Some(Goto {
+                    file: PathBuf::from(&file),
+                    line: line.max(1),
                 });
+            }
         });
     goto
 }
@@ -525,7 +519,13 @@ fn run_line(run: &Run) -> usize {
         .map_or(1, |at| at + 1)
 }
 
-fn card_text(ui: &mut Ui, run: &Run, failure: &Failure, file: &str, line: usize) {
+/// What stopped a script, where, and the line of code there.
+fn stopped_by<'a>(
+    run: &'a Run,
+    failure: &Failure,
+    file: &str,
+    line: usize,
+) -> (String, String, Option<&'a str>) {
     if failure.stop.is_some() {
         let title = describe(failure, std::path::Path::new(&run.name));
         let title = title.split(" (").next().unwrap_or(&title).to_owned();
@@ -537,7 +537,6 @@ fn card_text(ui: &mut Ui, run: &Run, failure: &Failure, file: &str, line: usize)
             .into_owned(),
             _ => title,
         };
-        ui.label(RichText::new(title).size(13.0).strong().color(pal().ink));
         let phase = match run.phase {
             Phase::Pre => t!("http.tab.pre"),
             Phase::Post => t!("http.tab.post"),
@@ -547,35 +546,21 @@ fn card_text(ui: &mut Ui, run: &Run, failure: &Failure, file: &str, line: usize)
         } else {
             phase.into_owned()
         };
-        ui.label(RichText::new(place).size(12.0).color(pal().muted));
-        return;
+        return (title, place, None);
     }
     let title = if failure.message.is_empty() {
         failure.kind.clone()
     } else {
         format!("{}: {}", failure.kind, failure.message)
     };
-    ui.label(
-        RichText::new(title)
-            .font(FontId::monospace(13.0))
-            .strong()
-            .color(pal().ink),
-    );
-    if line > 0 {
-        let place = match failure.column {
-            Some(column) => format!("{file}:{line}:{column}"),
-            None => format!("{file}:{line}"),
-        };
-        ui.label(
-            RichText::new(place)
-                .font(FontId::monospace(11.0))
-                .color(pal().muted),
-        );
-        if let Some(code) = run.code_at(file, line) {
-            ui.add_space(6.0);
-            code_line(ui, line, code, failure.column);
-        }
+    if line == 0 {
+        return (title, String::new(), None);
     }
+    let place = match failure.column {
+        Some(column) => format!("{file}:{line}:{column}"),
+        None => format!("{file}:{line}"),
+    };
+    (title, place, run.code_at(file, line))
 }
 
 /// The line of code with the failing word in red and carets under it.

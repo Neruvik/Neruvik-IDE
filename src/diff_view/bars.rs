@@ -1,6 +1,7 @@
 //! The two rows above a diff: the file and what can be done with it, and the view options.
 
 use super::{Caps, Event, Layout, Move, State, Whitespace, crumbs, double_chevron, mode_label};
+use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, IconButton, focus_ring};
 use crate::checkbox::Checkbox;
 use crate::drop_down::MenuField;
@@ -35,7 +36,7 @@ pub(super) fn title(
         *x += galley.size().x;
     };
     if let Some((from, to)) = &diff.sides {
-        chip(ui, &mut x, rect.center().y, from, to);
+        sides(ui, &mut x, rect.center().y, from, to);
     }
     match &diff.path {
         Some(path) => {
@@ -98,38 +99,15 @@ pub(super) fn title(
     }
 }
 
-/// The two sides of a comparison in a pill: `base → other`. `x` moves past it.
-fn chip(ui: &Ui, x: &mut f32, y: f32, from: &str, to: &str) {
-    let font = FontId::proportional(12.0);
-    let bold = |text: &str| {
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), font.clone(), pal().ink)
-    };
-    let (left, arrow, right) = if to.is_empty() {
-        (
-            bold(from),
-            bold(""),
-            bold(&t!("git.compare.note.read_only")),
-        )
+/// The two sides of a comparison before the name of its file.
+fn sides(ui: &Ui, x: &mut f32, y: f32, from: &str, to: &str) {
+    let text = if to.is_empty() {
+        format!("{from} {}", t!("git.compare.note.read_only"))
     } else {
-        (bold(from), bold("\u{2192}"), bold(to))
+        format!("{from} \u{2192} {to}")
     };
-    let width = left.size().x + arrow.size().x + right.size().x + 30.0;
-    let rect = Rect::from_min_size(pos2(*x, y - 11.0), vec2(width, 22.0));
-    ui.painter().rect_filled(rect, 11, pal().hover);
-    let mut at = rect.left() + 10.0;
-    let last = if to.is_empty() {
-        pal().muted
-    } else {
-        pal().ink
-    };
-    for (galley, color) in [(left, pal().ink), (arrow, pal().muted), (right, last)] {
-        let size = galley.size();
-        ui.painter()
-            .galley(pos2(at, y - size.y / 2.0), galley, color);
-        at += size.x + 5.0;
-    }
-    *x = rect.right() + 12.0;
+    let badge = Badge::new(text, Tone::Neutral).lay_out(ui.painter());
+    *x = badge.paint(ui.painter(), *x, y).right() + 12.0;
 }
 
 /// Inline or side by side, whitespace, and the counters with their arrows.

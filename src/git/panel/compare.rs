@@ -9,6 +9,7 @@ use crate::checkbox::Checkbox;
 use crate::diff_view::bars::menu_row;
 use crate::git::Diff;
 use crate::history;
+use crate::message::Message;
 use crate::text_field::TextField;
 use crate::theme::control;
 use crate::ui::menu_icons::MenuIcon;
@@ -115,7 +116,7 @@ impl App {
         let listing = match &self.git.compare_files {
             Some(Ok(listing)) => listing.clone(),
             Some(Err(error)) => {
-                ui.add(egui::Label::new(RichText::new(error).color(pal().error).size(12.0)).wrap());
+                Message::error(error).show(ui);
                 return;
             }
             None => {
