@@ -10,6 +10,7 @@ use super::{
 use crate::button::{ActionButton, IconButton};
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::DropDown;
+use crate::section::SectionHeader;
 use crate::tabs::{self, TabStrip};
 use crate::ui::editor::{Source, syntax_for};
 use crate::ui::menu_icons::MenuIcon;
@@ -1047,9 +1048,8 @@ impl IndexUi<'_> {
             pending,
             ..
         } = self;
-        egui::CollapsingHeader::new(t!("es.indices.create_inspect"))
-            .id_salt("elastic-index-create")
-            .show(ui, |ui| {
+        SectionHeader::new(t!("es.indices.create_inspect"))
+            .fold(ui, "elastic-index-create", false, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add(field(index, &t!("es.indices.name"), 200.0))
@@ -1075,7 +1075,6 @@ impl IndexUi<'_> {
                 })
                 .inner
             })
-            .body_returned
             .flatten()
     }
 
@@ -1112,13 +1111,16 @@ impl IndexUi<'_> {
             let maintenance = maintenance_buttons(ui, index, pending, pending_target, region);
             let alias = aliases_buttons(ui, index, alias, region);
             if let Some(details) = &indices.details {
-                egui::CollapsingHeader::new(t!("es_rest.example.aliases"))
-                    .id_salt("elastic-index-alias-metadata")
-                    .show(ui, |ui| {
+                SectionHeader::new(t!("es_rest.example.aliases")).fold(
+                    ui,
+                    "elastic-index-alias-metadata",
+                    false,
+                    |ui| {
                         ScrollArea::vertical()
                             .max_height(150.0)
                             .show(ui, |ui| show_data(ui, &details.aliases));
-                    });
+                    },
+                );
             }
             ui.separator();
             ui.horizontal_wrapped(|ui| {

@@ -154,7 +154,7 @@ impl Form {
             loading: false,
             enabled,
         };
-        let card = crate::runs::card::frame(false).show(ui, |ui| {
+        let card = crate::card::Card::new().flush().frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             let mut edits = Vec::new();

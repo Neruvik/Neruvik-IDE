@@ -1,10 +1,11 @@
 //! The page of a run target: the way a command takes, the settings that its plugin describes, and
 //! the mapped paths.
 
-use super::card::{Field as Style, bare_row, card, dot, field, frame, link, row};
+use super::card::{Field as Style, bare_row, card, dot, field, link, row};
 use super::editor::{Action, Editor, Page, PathDraft};
 use super::view::{Header, Shared};
 use crate::button::{ActionButton, IconButton};
+use crate::card::Card;
 use crate::message::Message;
 use crate::plugin_ui::fields::{
     self, Edit, Labels, Offered, Rows, SecretEdit, SecretState, TYPING,
@@ -220,7 +221,8 @@ impl Editor {
         });
         let failed = gone || look.is_some_and(|look| look.failure().is_some());
         let mut action = None;
-        frame(failed).show(ui, |ui| {
+        let look = Card::new().flush().problem(failed);
+        look.show(ui, |ui| {
             ui.set_width(ui.available_width());
             let area = ui.available_rect_before_wrap();
             let mut check = None;

@@ -1,9 +1,10 @@
 //! The pieces of the editor of run configurations, sized as in the design: cards with rows, links,
 //! badges and fields for code.
 
+use crate::card::Card;
 use crate::preferences::widgets::paint_semibold;
 use crate::text_field::TextField;
-use crate::{Color32, FontId, Frame, RichText, Stroke, Ui, pal};
+use crate::{Color32, FontId, RichText, Stroke, Ui, pal};
 use egui::{Align, Align2, Layout, Rect, Response, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
 /// The space between the edge of a card and what is in it.
@@ -12,25 +13,14 @@ const PAD: f32 = 16.0;
 pub(crate) const CONTROL: f32 = 32.0;
 /// The space above and below a control in its row.
 const MARGIN: f32 = 8.0;
-pub(super) const RADIUS: f32 = 10.0;
 
 pub(super) fn line() -> Stroke {
     Stroke::new(1.0_f32, pal().line)
 }
 
-/// The frame of a card. A red one says that something in it failed.
-pub(crate) fn frame(failed: bool) -> Frame {
-    let color = if failed { pal().error } else { pal().line };
-    Frame::new()
-        .fill(pal().rail)
-        .stroke(Stroke::new(1.0_f32, color))
-        .corner_radius(RADIUS)
-}
-
 /// A card with a title, a quieter note on the right, and rows.
 pub(super) fn card(ui: &mut Ui, title: &str, note: &str, rows: impl FnOnce(&mut Ui)) {
-    frame(false).show(ui, |ui| {
-        ui.set_width(ui.available_width());
+    Card::new().flush().show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
@@ -52,7 +42,7 @@ pub(super) fn card(ui: &mut Ui, title: &str, note: &str, rows: impl FnOnce(&mut 
 }
 
 fn separator(ui: &Ui, top: Rect) {
-    let stroke = Stroke::new(1.0_f32, pal().soft_line);
+    let stroke = Stroke::new(1.0_f32, pal().line);
     ui.painter().hline(top.x_range(), top.top() + 0.5, stroke);
 }
 

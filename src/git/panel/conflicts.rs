@@ -3,19 +3,19 @@
 
 use super::{
     Action, App, Change, Color32, Context, FontId, Place, Status, Stroke, Ui, clipped, mark_color,
-    name, paint_chevron, paint_text, pal,
+    name, paint_text, pal,
 };
 use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
 use crate::git::operation::{Conflict, Conflicted, Kind, Operation, Step};
 use crate::message::Message;
+use crate::section::SectionHeader;
 use egui::{Align2, Rect, Sense, pos2, vec2};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// A file row is two lines tall: the name and the folder.
 const ROW: f32 = 38.0;
-const HEADER: f32 = 26.0;
 /// Room under the lists for the progress.
 const FOOTER: f32 = 64.0;
 
@@ -123,13 +123,10 @@ impl App {
         let settled = &self.git.settled;
         if !status.conflicts.is_empty() {
             let folded = self.git.collapsed.contains("conflicts:open");
-            if header(
-                ui,
-                &t!("git.conflicts.section.conflicts"),
-                status.conflicts.len(),
-                folded,
-                pal().error.gamma_multiply(0.3),
-            ) {
+            let header = SectionHeader::new(t!("git.conflicts.section.conflicts"))
+                .count(status.conflicts.len())
+                .problem();
+            if header.show(ui, !folded).fold {
                 pick = Some(Pick::Fold("conflicts:open".into()));
             }
             if !folded {
@@ -144,13 +141,9 @@ impl App {
         }
         if !settled.is_empty() {
             let folded = self.git.collapsed.contains("conflicts:resolved");
-            if header(
-                ui,
-                &t!("git.conflicts.section.resolved"),
-                settled.len(),
-                folded,
-                pal().green.gamma_multiply(0.3),
-            ) {
+            let header =
+                SectionHeader::new(t!("git.conflicts.section.resolved")).count(settled.len());
+            if header.show(ui, !folded).fold {
                 pick = Some(Pick::Fold("conflicts:resolved".into()));
             }
             if !folded {
@@ -193,7 +186,8 @@ impl App {
                 Kind::CherryPick => t!("git.conflicts.section.cherry_pick"),
                 Kind::Revert => t!("git.conflicts.section.revert"),
             };
-            if header(ui, &title, rest.len(), folded, pal().soft_line) {
+            let header = SectionHeader::new(title).count(rest.len());
+            if header.show(ui, !folded).fold {
                 pick = Some(Pick::Fold("conflicts:staged".into()));
             }
             if !folded {
@@ -353,37 +347,6 @@ fn operation_buttons(ui: &mut Ui, kind: Kind, can_continue: bool, enabled: bool)
         }
     });
     pressed
-}
-
-/// A section's title with its count. Gives whether it was clicked, to fold it.
-fn header(ui: &mut Ui, title: &str, count: usize, folded: bool, badge: Color32) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, !folded, title));
-    let y = rect.center().y;
-    paint_chevron(ui, pos2(rect.left() + 14.0, y), !folded, pal().muted);
-    let galley = clipped(
-        ui,
-        title,
-        FontId::proportional(11.5),
-        pal().ink,
-        rect.width(),
-    );
-    let after = paint_text(ui, galley, rect.left() + 28.0, y);
-    let number = clipped(
-        ui,
-        &count.to_string(),
-        FontId::proportional(10.5),
-        pal().ink,
-        30.0,
-    );
-    let pill = Rect::from_min_size(
-        pos2(after + 8.0, y - 8.0),
-        vec2(number.size().x + 12.0, 16.0),
-    );
-    ui.painter().rect_filled(pill, 8, badge);
-    paint_text(ui, number, pill.left() + 6.0, y);
-    response.clicked()
 }
 
 /// A file with its folder under the name, a badge, and a note on the right.

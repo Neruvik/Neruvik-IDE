@@ -1,8 +1,9 @@
 use super::{
-    App, Context, Frame, HashMap, Location, Path, PathBuf, RichText, Ui, Value, dataflow, git,
-    json, language, pal, tools,
+    App, Context, HashMap, Location, Path, PathBuf, RichText, Ui, Value, dataflow, git, json,
+    language, pal, tools,
 };
 use crate::button::ActionButton;
+use crate::card::Card;
 use crate::message::Message;
 use crate::segmented::{Choice, Segmented};
 use crate::tabs::{self, TabStrip};
@@ -452,60 +453,55 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(RichText::new(title).strong());
                     for variable in variables {
-                        Frame::new()
-                            .fill(pal().card)
-                            .corner_radius(6.0)
-                            .inner_margin(6.0)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                let written = variable.written();
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&variable.name).monospace());
-                                    if role == dataflow::Role::Field {
-                                        let (text, color) = if written {
-                                            (t!("trace.data.state_write"), pal().amber)
-                                        } else {
-                                            (t!("trace.data.state_read"), pal().accent)
-                                        };
-                                        ui.label(RichText::new(text).size(11.5).color(color));
-                                    }
-                                });
-                                line_link(
-                                    ui,
-                                    path,
-                                    clicks,
-                                    &t!("trace.data.writes"),
-                                    &variable.lines(|a| *a == dataflow::Access::Write),
-                                );
-                                line_link(
-                                    ui,
-                                    path,
-                                    clicks,
-                                    &t!("trace.data.reads"),
-                                    &variable.lines(|a| *a == dataflow::Access::Read),
-                                );
-                                let mut passed: Vec<String> = variable
-                                    .uses
-                                    .iter()
-                                    .filter_map(|u| match &u.access {
-                                        dataflow::Access::Passed(call) => {
-                                            Some(format!("{call} ({})", u.line + 1))
-                                        }
-                                        _ => None,
-                                    })
-                                    .collect();
-                                passed.dedup();
-                                if !passed.is_empty() {
-                                    ui.label(
-                                        RichText::new(t!(
-                                            "trace.data.passed_to",
-                                            calls = passed.join(", ")
-                                        ))
-                                        .size(11.5)
-                                        .color(pal().green),
-                                    );
+                        Card::new().dense().show(ui, |ui| {
+                            let written = variable.written();
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&variable.name).monospace());
+                                if role == dataflow::Role::Field {
+                                    let (text, color) = if written {
+                                        (t!("trace.data.state_write"), pal().amber)
+                                    } else {
+                                        (t!("trace.data.state_read"), pal().accent)
+                                    };
+                                    ui.label(RichText::new(text).size(11.5).color(color));
                                 }
                             });
+                            line_link(
+                                ui,
+                                path,
+                                clicks,
+                                &t!("trace.data.writes"),
+                                &variable.lines(|a| *a == dataflow::Access::Write),
+                            );
+                            line_link(
+                                ui,
+                                path,
+                                clicks,
+                                &t!("trace.data.reads"),
+                                &variable.lines(|a| *a == dataflow::Access::Read),
+                            );
+                            let mut passed: Vec<String> = variable
+                                .uses
+                                .iter()
+                                .filter_map(|u| match &u.access {
+                                    dataflow::Access::Passed(call) => {
+                                        Some(format!("{call} ({})", u.line + 1))
+                                    }
+                                    _ => None,
+                                })
+                                .collect();
+                            passed.dedup();
+                            if !passed.is_empty() {
+                                ui.label(
+                                    RichText::new(t!(
+                                        "trace.data.passed_to",
+                                        calls = passed.join(", ")
+                                    ))
+                                    .size(11.5)
+                                    .color(pal().green),
+                                );
+                            }
+                        });
                         ui.add_space(3.0);
                     }
                 }

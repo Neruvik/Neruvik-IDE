@@ -11,7 +11,7 @@ Code: `src/theme.rs`. Design: boards "Foundations" on the page **Components** of
 | `tab` | The measures of tabs |
 | `field`, `list` | The measures of text fields, drop-downs and their lists |
 | `checkbox` | The measures of checkboxes and switches |
-| `badge`, `chip`, `message` | The measures of badges, chips and messages |
+| `badge`, `chip`, `message`, `section`, `card` | The measures of badges, chips, messages, section headers and cards |
 | `control` | Controls: `HEIGHT` in forms, `TOOLBAR`, `ROW`, and the gaps and icons in them |
 
 - Colors come from `pal()` by their role, such as `accent` or `error`.

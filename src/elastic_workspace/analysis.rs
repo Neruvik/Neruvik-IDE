@@ -3,6 +3,7 @@ use super::{App, card, copyable_text, field, plugin_view::Region, primary, secti
 use crate::drop_down::DropDown;
 use crate::message::Message;
 use crate::pal;
+use crate::section::SectionHeader;
 use crate::segmented::Segmented;
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
@@ -296,11 +297,9 @@ impl Analysis {
                         .selectable(true),
                 );
                 ui.label(t!("es.analysis.inclusive", time = nanos(operation.time())));
-                egui::CollapsingHeader::new("JSON")
-                    .id_salt("es-operation-json")
-                    .show(ui, |ui| {
-                        copyable_text(ui, "es-profile-operation", &pretty(operation.data));
-                    });
+                SectionHeader::new("JSON").fold(ui, "es-operation-json", false, |ui| {
+                    copyable_text(ui, "es-profile-operation", &pretty(operation.data));
+                });
             } else {
                 ui.label(t!("es.analysis.no_profile"));
             }
@@ -340,9 +339,14 @@ impl Analysis {
                 } else {
                     profile_cost(ui, selected);
                 }
-                egui::CollapsingHeader::new(t!("es.json_response")).show(ui, |ui| {
-                    copyable_text(ui, "es-profile-response", &result.raw);
-                });
+                SectionHeader::new(t!("es.json_response")).fold(
+                    ui,
+                    "es.json_response",
+                    false,
+                    |ui| {
+                        copyable_text(ui, "es-profile-response", &result.raw);
+                    },
+                );
             }
             Tab::Shards => shard_table(ui, shards),
             Tab::Cost => profile_cost(ui, selected),
@@ -396,7 +400,7 @@ impl Analysis {
         if let Some(explain) = &self.explain {
             ui.label(format!("matched: {}", scalar(&explain["matched"])));
             explanation_tree(ui, &explain["explanation"], 0);
-            egui::CollapsingHeader::new("JSON").show(ui, |ui| {
+            SectionHeader::new("JSON").fold(ui, "es-explanation", false, |ui| {
                 copyable_text(ui, "es-explanation-json", &pretty(explain));
             });
         }

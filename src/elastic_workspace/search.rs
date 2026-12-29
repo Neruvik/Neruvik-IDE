@@ -7,6 +7,7 @@ use super::{
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::drop_down::DropDown;
+use crate::section::SectionHeader;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 use neruvik_plugin_api::elastic::{Page, concrete_index, valid_search_target};
@@ -291,22 +292,20 @@ impl Panel {
             .filter_map(|hit| hit["_source"].as_object())
             .flat_map(|source| source.keys())
             .collect();
-        egui::CollapsingHeader::new(t!("es.search.columns"))
-            .id_salt("es_result_columns")
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for field in fields {
-                        let mut checked = self.columns.contains(field);
-                        if ui.add(Checkbox::new(&mut checked, field)).changed() {
-                            if checked {
-                                self.columns.push(field.clone());
-                            } else {
-                                self.columns.retain(|name| name != field);
-                            }
+        SectionHeader::new(t!("es.search.columns")).fold(ui, "es_result_columns", false, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for field in fields {
+                    let mut checked = self.columns.contains(field);
+                    if ui.add(Checkbox::new(&mut checked, field)).changed() {
+                        if checked {
+                            self.columns.push(field.clone());
+                        } else {
+                            self.columns.retain(|name| name != field);
                         }
                     }
-                });
+                }
             });
+        });
     }
 
     fn hit_list(&mut self, ui: &mut Ui, hits: &[Value]) {
