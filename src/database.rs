@@ -1,4 +1,5 @@
 use crate::button::ActionButton;
+use crate::drop_down::DropDown;
 use crate::text_field::TextField;
 use neruvik_database::driver;
 #[cfg(all(test, feature = "sqlite"))]
@@ -773,28 +774,18 @@ impl App {
         let (mut run, mut cancel) = (false, false);
         ui.horizontal(|ui| {
             ui.label(format!("SQL · {}", self.environment));
-            let current = selected.map_or_else(
-                || t!("database.sql.no_source").into_owned(),
-                |source| source.name,
-            );
-            egui::ComboBox::from_id_salt("sql-source")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for source in &sources {
-                        if !self.db.engine_enabled(source.kind) {
-                            continue;
-                        }
-                        if ui
-                            .selectable_label(
-                                self.db.selected.as_ref() == Some(&source.name),
-                                &source.name,
-                            )
-                            .clicked()
-                        {
-                            self.db.selected = Some(source.name.clone());
-                        }
-                    }
-                });
+            let usable = sources
+                .iter()
+                .filter(|source| self.db.engine_enabled(source.kind));
+            let options = usable.map(|source| (Some(source.name.clone()), &source.name));
+            let list = DropDown::new(t!("database.sql.source"), options)
+                .hint(t!("database.sql.no_source"))
+                .toolbar();
+            let list = match selected {
+                Some(source) => list.shown(source.name),
+                None => list,
+            };
+            list.show(ui, &mut self.db.selected);
             run = ui
                 .add_enabled(
                     can_run && self.db.pending.is_none(),
@@ -1064,18 +1055,17 @@ impl Panel {
                 ui.add(TextField::new(&mut draft.name).width(280.0));
                 ui.end_row();
                 ui.label(t!("database.form.kind"));
-                egui::ComboBox::from_id_salt("db-kind")
-                    .selected_text(draft.kind.title())
-                    .show_ui(ui, |ui| {
-                        for kind in [Kind::Postgres, Kind::Mysql, Kind::Sqlite] {
-                            if kind == draft.kind
-                                || engines.host(kind).status()
-                                    != neruvik_plugin_host::Status::Disabled
-                            {
-                                ui.selectable_value(&mut draft.kind, kind, kind.title());
-                            }
-                        }
-                    });
+                let kinds = [Kind::Postgres, Kind::Mysql, Kind::Sqlite];
+                let kinds = kinds.into_iter().filter(|kind| {
+                    let status = || engines.host(*kind).status();
+                    *kind == draft.kind || status() != neruvik_plugin_host::Status::Disabled
+                });
+                DropDown::new(
+                    t!("database.form.kind"),
+                    kinds.map(|kind| (kind, kind.title())),
+                )
+                .width(280.0)
+                .show(ui, &mut draft.kind);
                 ui.end_row();
                 if draft.kind == Kind::Sqlite {
                     ui.label(t!("database.form.file"));
@@ -1101,13 +1091,12 @@ impl Panel {
                 // Saving the form keeps the mode shown, so it no longer depends on the
                 // environment.
                 let mut tls = draft.encryption();
-                egui::ComboBox::from_id_salt("db-tls")
-                    .selected_text(tls.title())
-                    .show_ui(ui, |ui| {
-                        for mode in Tls::ALL {
-                            ui.selectable_value(&mut tls, mode, mode.title());
-                        }
-                    });
+                DropDown::new(
+                    t!("database.form.tls"),
+                    Tls::ALL.map(|mode| (mode, mode.title())),
+                )
+                .width(280.0)
+                .show(ui, &mut tls);
                 draft.tls = Some(tls);
                 ui.end_row();
                 ui.label(t!("database.form.password"));

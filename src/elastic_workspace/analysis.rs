@@ -1,5 +1,6 @@
 use super::queries::{ResultView, hits, pretty, query_clause, scalar};
 use super::{App, card, copyable_text, field, plugin_view::Region, primary, section_title, table};
+use crate::drop_down::DropDown;
 use crate::pal;
 use crate::segmented::Segmented;
 use crate::tabs::{self, TabStrip};
@@ -121,13 +122,7 @@ impl Analysis {
     fn target_ui(&mut self, ui: &mut Ui, indices: &[&str], region: &Region<'_>) -> Option<Event> {
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                super::index_target(
-                    ui,
-                    "es-analysis-target",
-                    &mut self.target,
-                    indices.iter().copied(),
-                    210.0,
-                );
+                super::index_target(ui, &mut self.target, indices.iter().copied(), 210.0);
                 let label = region.label("run-profile")?;
                 let run = ui
                     .add_enabled_ui(region.enabled, |ui| primary(ui, label))
@@ -313,13 +308,9 @@ impl Analysis {
 
     fn shard_picker(&mut self, ui: &mut Ui, shards: &[Value]) -> bool {
         let previous = self.shard;
-        egui::ComboBox::from_id_salt("es-analysis-shard")
-            .selected_text(scalar(&shards[self.shard]["id"]))
-            .show_ui(ui, |ui| {
-                for (i, shard) in shards.iter().enumerate() {
-                    ui.selectable_value(&mut self.shard, i, scalar(&shard["id"]));
-                }
-            });
+        let options = shards.iter().enumerate();
+        let options = options.map(|(at, shard)| (at, scalar(&shard["id"])));
+        DropDown::new(t!("es.analysis.shard_choice"), options).show(ui, &mut self.shard);
         if self.shard != previous {
             self.operation = 0;
         }
@@ -376,17 +367,13 @@ impl Analysis {
         let run = ui
             .add_enabled_ui(region.enabled, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("es-explain-hit")
-                        .selected_text(scalar(&hit["_id"]))
-                        .show_ui(ui, |ui| {
-                            for (i, hit) in hits.iter().enumerate() {
-                                ui.selectable_value(
-                                    &mut self.hit,
-                                    i,
-                                    format!("{}/{}", scalar(&hit["_index"]), scalar(&hit["_id"])),
-                                );
-                            }
-                        });
+                    let options = hits.iter().enumerate().map(|(at, hit)| {
+                        let place = format!("{}/{}", scalar(&hit["_index"]), scalar(&hit["_id"]));
+                        (at, place)
+                    });
+                    DropDown::new(t!("es.analysis.hit"), options)
+                        .shown(scalar(&hit["_id"]))
+                        .show(ui, &mut self.hit);
                     if self.hit != old_hit {
                         self.routing.clear();
                         self.explain = None;

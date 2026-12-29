@@ -9,6 +9,7 @@ use super::{
 };
 use crate::button::{ActionButton, IconButton};
 use crate::dialog::{Answer, Confirm};
+use crate::drop_down::DropDown;
 use crate::tabs::{self, TabStrip};
 use crate::ui::editor::{Source, syntax_for};
 use crate::ui::menu_icons::MenuIcon;
@@ -441,24 +442,14 @@ impl View {
         let filter_changed = ui
             .add(field(&mut self.filter, &t!("es.indices.filter"), 215.0))
             .changed();
-        egui::ComboBox::from_id_salt("elastic-index-status")
-            .selected_text(format!(
-                "{} · {}",
-                t!("es.indices.col_state"),
-                self.status.label()
-            ))
-            .show_ui(ui, |ui| {
-                for status in [Status::All, Status::Open, Status::Closed] {
-                    ui.selectable_value(&mut self.status, status, status.label());
-                }
-            });
-        egui::ComboBox::from_id_salt("elastic-index-sort")
-            .selected_text(self.sort.label())
-            .show_ui(ui, |ui| {
-                for sort in [Sort::Name, Sort::Documents, Sort::Size] {
-                    ui.selectable_value(&mut self.sort, sort, sort.label());
-                }
-            });
+        let states = [Status::All, Status::Open, Status::Closed];
+        let states = states.map(|status| (status, status.label()));
+        let state = t!("es.indices.col_state");
+        DropDown::new(&*state, states)
+            .shown(format!("{state} · {}", self.status.label()))
+            .show(ui, &mut self.status);
+        let sorts = [Sort::Name, Sort::Documents, Sort::Size].map(|sort| (sort, sort.label()));
+        DropDown::new(t!("es.indices.order"), sorts).show(ui, &mut self.sort);
         if filter_changed || before != (self.status, self.sort) {
             self.page = 0;
         }
@@ -567,13 +558,8 @@ impl View {
         ui.horizontal_wrapped(|ui| {
             ui.label(t!("es.indices.rows_per_page"));
             let old = self.page_size;
-            egui::ComboBox::from_id_salt("elastic-index-page-size")
-                .selected_text(self.page_size.0.to_string())
-                .show_ui(ui, |ui| {
-                    for size in [10, 25, 50] {
-                        ui.selectable_value(&mut self.page_size, PageSize(size), size.to_string());
-                    }
-                });
+            let sizes = [10, 25, 50].map(|size| (PageSize(size), size.to_string()));
+            DropDown::new(t!("es.indices.rows_per_page"), sizes).show(ui, &mut self.page_size);
             ui.label(t!(
                 "es.indices.range",
                 start = start + 1,

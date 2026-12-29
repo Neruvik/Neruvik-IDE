@@ -4,6 +4,7 @@ use super::{
     App, Call, Page, card, copyable_text, field, layout, rest, section_title, valid_search_target,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::drop_down::DropDown;
 use crate::tabs::{self, Tab, TabStrip};
 use crate::theme::control;
 use crate::ui::menu_icons::MenuIcon;
@@ -739,20 +740,10 @@ impl Draft {
     fn target_controls(&mut self, ui: &mut Ui, indices: &[&str]) {
         let width = (ui.available_width() * 0.36).clamp(85.0, 175.0);
         ui.label(RichText::new(t!("es.indices.col_index")).color(pal().muted));
-        super::index_target(
-            ui,
-            "es-query-target",
-            &mut self.target,
-            indices.iter().copied(),
-            width,
-        );
-        egui::ComboBox::from_id_salt("es-query-method")
-            .width(58.0)
-            .selected_text(self.method.as_str())
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.method, reqwest::Method::POST, "POST");
-                ui.selectable_value(&mut self.method, reqwest::Method::GET, "GET");
-            });
+        super::index_target(ui, &mut self.target, indices.iter().copied(), width);
+        let methods = [reqwest::Method::POST, reqwest::Method::GET];
+        let methods = methods.map(|method| (method.clone(), method.to_string()));
+        DropDown::new(t!("es.queries.method"), methods).show(ui, &mut self.method);
     }
 }
 
@@ -995,22 +986,18 @@ fn hit_controls(ui: &mut Ui, controls: &mut ResultControls, count: usize) {
             count = count.min(controls.shown),
             total = count
         ));
-        egui::ComboBox::from_id_salt("es-query-hit-sort")
-            .selected_text(label(controls.order))
-            .show_ui(ui, |ui| {
-                for order in [HitOrder::Returned, HitOrder::Score, HitOrder::Id] {
-                    ui.selectable_value(&mut controls.order, order, label(order));
-                }
-            });
-        egui::ComboBox::from_id_salt("es-query-hit-limit")
-            .selected_text(t!("es.search.page_size", count = controls.shown))
-            .show_ui(ui, |ui| {
-                for size in [5, 10, 25, 50, 100, count] {
-                    if size > 0 {
-                        ui.selectable_value(&mut controls.shown, size, size.to_string());
-                    }
-                }
-            });
+        let orders = [HitOrder::Returned, HitOrder::Score, HitOrder::Id];
+        let orders = orders.map(|order| (order, label(order)));
+        DropDown::new(t!("es.queries.order"), orders).show(ui, &mut controls.order);
+        let sizes = [5, 10, 25, 50, 100, count];
+        let sizes = sizes.into_iter().filter(|size| *size > 0);
+        let shown = t!("es.search.page_size", count = controls.shown);
+        DropDown::new(
+            t!("es.queries.limit"),
+            sizes.map(|size| (size, size.to_string())),
+        )
+        .shown(shown)
+        .show(ui, &mut controls.shown);
     });
 }
 

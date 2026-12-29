@@ -10,8 +10,6 @@ pub(crate) const COLUMN: f32 = 820.0;
 
 /// The least width in which a setting has room beside its description.
 pub(crate) const NARROWEST: f32 = 460.0;
-/// The height of fields, drop-downs, buttons and segmented choices.
-const CONTROL: f32 = 32.0;
 /// The space between the label of a row and its control.
 const GAP: f32 = 24.0;
 
@@ -185,43 +183,6 @@ pub(crate) fn hint_row(
         rect.bottom() - 0.5,
         Stroke::new(1.0_f32, pal().soft_line),
     );
-}
-
-/// A drop-down: a field with the chosen text and a chevron.
-pub(crate) fn dropdown<R>(
-    ui: &mut Ui,
-    id: &str,
-    selected: &str,
-    width: f32,
-    choices: impl FnOnce(&mut Ui) -> R,
-) -> Response {
-    dropdown_with(ui, id, selected, (width, true), choices)
-}
-
-/// A drop-down that leaves out the chevron when something else is drawn in its place.
-pub(crate) fn dropdown_with<R>(
-    ui: &mut Ui,
-    id: &str,
-    selected: &str,
-    (width, chevron): (f32, bool),
-    choices: impl FnOnce(&mut Ui) -> R,
-) -> Response {
-    ui.scope(|ui| {
-        let spacing = ui.spacing_mut();
-        spacing.interact_size.y = CONTROL;
-        spacing.button_padding = vec2(12.0, 0.0);
-        egui::ComboBox::from_id_salt(id)
-            .selected_text(RichText::new(selected).size(13.0).color(pal().ink))
-            .width(width)
-            .icon(move |ui, rect, _, _| {
-                if chevron {
-                    paint_chevron(ui, rect.center(), pal().muted);
-                }
-            })
-            .show_ui(ui, choices)
-            .response
-    })
-    .inner
 }
 
 /// A small chevron pointing down.

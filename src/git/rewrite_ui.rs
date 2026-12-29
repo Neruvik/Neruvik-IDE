@@ -6,6 +6,7 @@ use super::{Action, App, Context, Key, RichText, Ui, pal};
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog;
+use crate::drop_down::DropDown;
 use crate::history::CommitChoice;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::{self, MenuIcon};
@@ -903,41 +904,10 @@ fn drag_rows(ui: &mut Ui, state: &mut Rebase, started: Option<usize>, rows: &[Re
 }
 
 fn verb_picker(ui: &mut Ui, index: usize, current: Verb) -> Option<Verb> {
-    let mut chosen = None;
-    let tint = verb_tint(current);
-    let shown = ui.scope(|ui| {
-        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tint);
-        ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tint);
-        ui.visuals_mut().widgets.open.bg_stroke = egui::Stroke::new(1.0, tint);
-        egui::ComboBox::from_id_salt(("rebase-verb", index))
-            .width(86.0)
-            .selected_text(RichText::new(format!("\u{2003}  {}", current.word())).color(tint))
-            .show_ui(ui, |ui| {
-                for verb in Verb::ALL {
-                    if ui
-                        .selectable_label(
-                            verb == current,
-                            RichText::new(verb.word()).color(verb_tint(verb)),
-                        )
-                        .clicked()
-                    {
-                        chosen = Some(verb);
-                    }
-                }
-            })
-            .response
-    });
-    let rect = shown.inner.rect;
-    menu_icons::paint(
-        ui,
-        Rect::from_center_size(
-            egui::pos2(rect.left() + 17.0, rect.center().y),
-            vec2(14.0, 14.0),
-        ),
-        verb_icon(current),
-        tint,
-    );
-    chosen
+    let options = Verb::ALL.map(|verb| (verb, verb.word()));
+    let list = DropDown::new(t!("git.rewrite.rebase.action"), options);
+    let list = list.icon(verb_icon(current), verb_tint(current));
+    list.salt(index).draw(ui, &current).picked
 }
 
 fn rebase_hints(ui: &mut Ui) {

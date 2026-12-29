@@ -16,6 +16,7 @@ use super::{
     Workspace, json, mpsc, pal, tools,
 };
 use crate::button::ActionButton;
+use crate::drop_down::DropDown;
 use crate::elasticsearch::{self, Auth};
 use crate::plugin_ui::panel as plugin_view;
 use crate::tabs::{self, TabStrip};
@@ -233,14 +234,10 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(t!("es.environment")).color(pal().muted));
             ui.add_enabled_ui(self.job.is_none(), |ui| {
-                egui::ComboBox::from_id_salt("elastic-environment")
-                    .width(100.0)
-                    .selected_text(&selected)
-                    .show_ui(ui, |ui| {
-                        for name in environments {
-                            ui.selectable_value(&mut selected, name.clone(), name);
-                        }
-                    });
+                let names = environments.iter().map(|name| (name.clone(), name));
+                DropDown::new(t!("es.environment"), names)
+                    .toolbar()
+                    .show(ui, &mut selected);
             });
             if let Some(version) = &self.dashboard.version {
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());

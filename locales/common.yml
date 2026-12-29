@@ -12,6 +12,12 @@ common.cancel:
 common.clear:
   en: "Clear"
   pl: "Wyczyść"
+common.search:
+  en: "Search"
+  pl: "Szukaj"
+common.nothing_found:
+  en: "Nothing found"
+  pl: "Nic nie znaleziono"
 common.close:
   en: "Close"
   pl: "Zamknij"

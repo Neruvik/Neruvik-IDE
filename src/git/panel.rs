@@ -10,6 +10,7 @@ use crate::caption;
 use crate::checkbox;
 use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
+use crate::drop_down::MenuField;
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
 use crate::theme::{control, radius};
@@ -690,11 +691,13 @@ fn branch_row(
                 let detached = t!("git.detached_head");
                 let current = status.branch.as_deref().unwrap_or(&detached);
                 chrome::paint_small_icon(ui, atlas, 2);
-                egui::ComboBox::from_id_salt("git-branch")
-                    .selected_text(RichText::new(current).monospace().size(12.0))
-                    .width(ui.available_width().max(60.0))
-                    .truncate()
-                    .show_ui(ui, |ui| {
+                let field = MenuField {
+                    name: &t!("git.branch.switch"),
+                    shown: current,
+                    width: ui.available_width().max(60.0),
+                };
+                field
+                    .show(ui, |ui| {
                         for branch in branches {
                             let here = status.branch.as_deref() == Some(branch.as_str());
                             ui.horizontal(|ui| {
@@ -722,7 +725,6 @@ fn branch_row(
                             ui.close();
                         }
                     })
-                    .response
                     .on_hover_text(t!("git.branch.switch"));
             });
         });

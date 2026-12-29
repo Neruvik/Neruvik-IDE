@@ -1,5 +1,6 @@
 use super::{App, Page, Panel, auth_label, card, copyable_text, field, primary, section_title};
 use crate::button::ActionButton;
+use crate::drop_down::DropDown;
 use crate::elasticsearch::{self, Auth, Config, HttpResponse};
 use crate::{pal, workspace};
 use egui::{Context, RichText, Ui};
@@ -140,13 +141,10 @@ impl Panel {
             .changed();
         ui.label(t!("es.connection.auth"));
         let previous = self.draft.auth;
-        egui::ComboBox::from_id_salt("elastic-window-auth")
-            .selected_text(auth_label(self.draft.auth))
-            .show_ui(ui, |ui| {
-                for auth in [Auth::None, Auth::Basic, Auth::ApiKey] {
-                    ui.selectable_value(&mut self.draft.auth, auth, auth_label(auth));
-                }
-            });
+        let options = [Auth::None, Auth::Basic, Auth::ApiKey].map(|auth| (auth, auth_label(auth)));
+        DropDown::new(t!("es.connection.auth"), options)
+            .width(ui.available_width())
+            .show(ui, &mut self.draft.auth);
         if self.draft.auth != previous {
             changed = true;
             self.secret.clear();

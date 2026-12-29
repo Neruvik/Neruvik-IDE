@@ -966,3 +966,30 @@ elastic_plugin.stop:
 elastic_plugin.restart:
   en: "Restart"
   pl: "Uruchom ponownie"
+es.queries.method:
+  en: "HTTP method"
+  pl: "Metoda HTTP"
+es.queries.order:
+  en: "Order of results"
+  pl: "Kolejność wyników"
+es.queries.limit:
+  en: "Results shown"
+  pl: "Liczba pokazanych wyników"
+es.analysis.shard_choice:
+  en: "Shard"
+  pl: "Shard"
+es.analysis.hit:
+  en: "Document"
+  pl: "Dokument"
+es.search.size:
+  en: "Results per page"
+  pl: "Wyników na stronę"
+es_dashboard.range:
+  en: "Time range"
+  pl: "Zakres czasu"
+es.indices.order:
+  en: "Order of indices"
+  pl: "Kolejność indeksów"
+es.indices.choose:
+  en: "Choose from the indices"
+  pl: "Wybierz z indeksów"

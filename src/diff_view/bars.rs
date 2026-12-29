@@ -3,11 +3,12 @@
 use super::{Caps, Event, Layout, Move, State, Whitespace, crumbs, double_chevron, mode_label};
 use crate::button::{ActionButton, IconButton, focus_ring};
 use crate::checkbox::Checkbox;
+use crate::drop_down::MenuField;
 use crate::git::Diff;
 use crate::segmented::Segmented;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
-use crate::{Color32, FontId, Stroke, Ui, chrome, pal};
+use crate::{Color32, FontId, Stroke, Ui, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
 
 const BAR: f32 = 44.0;
@@ -282,13 +283,14 @@ fn whitespace_label(mode: Whitespace) -> String {
     format!("{} {}", t!("diff.ws.label"), mode_label(mode))
 }
 
+fn whitespace_shown(mode: Whitespace) -> String {
+    format!("\u{b6}  {}", whitespace_label(mode))
+}
+
 /// How wide the whitespace button is when it has this much room.
 fn picker_width(ui: &Ui, mode: Whitespace, room: f32) -> f32 {
-    let font = FontId::proportional(12.5);
-    let label = ui
-        .painter()
-        .layout_no_wrap(whitespace_label(mode), font, pal().ink);
-    (label.size().x + 52.0).max(150.0).min(room)
+    let wide = MenuField::wide(ui, &whitespace_shown(mode));
+    wide.max(150.0).min(room)
 }
 
 /// How much room the switch of [`collapse_toggle`] needs with a gap before it.
@@ -346,39 +348,39 @@ pub(crate) fn whitespace_picker(
     chars: Option<&mut bool>,
     keep: Option<&mut bool>,
 ) -> Option<bool> {
-    let label = whitespace_label(*mode);
-    let rect = Rect::from_min_size(at, vec2(picker_width(ui, *mode, room), 30.0));
+    let width = picker_width(ui, *mode, room);
+    // In the middle of the other controls, which are a little higher.
+    let at = at + vec2(0.0, 1.0);
+    let rect = Rect::from_min_size(at, vec2(width, control::TOOLBAR));
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let mut keep_change = None;
-    chrome::picker(
-        &mut ui,
-        "diff-whitespace",
-        rect.width(),
-        &format!("\u{b6}  {label}"),
-        None,
-        |ui| {
-            ui.set_min_width(250.0);
-            for option in Whitespace::ALL {
-                let (title, hint) = mode_texts(option);
-                if menu_row(ui, &title, &hint, *mode == option) {
-                    *mode = option;
-                }
+    let field = MenuField {
+        name: &t!("diff.ws.name"),
+        shown: &whitespace_shown(*mode),
+        width,
+    };
+    field.show(&mut ui, |ui| {
+        ui.set_min_width(250.0);
+        for option in Whitespace::ALL {
+            let (title, hint) = mode_texts(option);
+            if menu_row(ui, &title, &hint, *mode == option) {
+                *mode = option;
             }
-            ui.separator();
-            if let Some(chars) = chars {
-                ui.add(Checkbox::new(chars, t!("diff.ws.chars")));
+        }
+        ui.separator();
+        if let Some(chars) = chars {
+            ui.add(Checkbox::new(chars, t!("diff.ws.chars")));
+        }
+        if let Some(keep) = keep {
+            let mut value = *keep;
+            if ui
+                .add(Checkbox::new(&mut value, t!("diff.ws.remember")))
+                .changed()
+            {
+                keep_change = Some(value);
             }
-            if let Some(keep) = keep {
-                let mut value = *keep;
-                if ui
-                    .add(Checkbox::new(&mut value, t!("diff.ws.remember")))
-                    .changed()
-                {
-                    keep_change = Some(value);
-                }
-            }
-        },
-    );
+        }
+    });
     keep_change
 }
 

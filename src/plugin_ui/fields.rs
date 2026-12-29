@@ -5,15 +5,16 @@
 
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::switch;
-use crate::preferences::widgets::{NARROWEST, dropdown_with, paint_chevron};
+use crate::drop_down::{Choice as Listed, DropDown, Suggestions};
+use crate::preferences::widgets::NARROWEST;
 use crate::runs::card::{CONTROL, control_width, row};
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{FontId, RichText, Stroke, Ui, pal};
-use egui::{Align, Layout, Popup, Rect, Response, Role, Sense, UiBuilder};
-use egui::{WidgetInfo, pos2, vec2};
+use egui::{Align, Layout, Rect, Response, UiBuilder};
+use egui::{pos2, vec2};
 use neruvik_plugin_api::ui::{
     Choice, Control, ControlKind, Field, Input, Options, Pick, Section, View,
 };
@@ -29,7 +30,7 @@ const SHORT: f32 = 110.0;
 const GAP: f32 = 10.0;
 const PICK_GAP: f32 = 12.0;
 /// The room for the chevron or the cross at the end of a field.
-const END: f32 = 28.0;
+const END: f32 = crate::theme::field::END;
 /// How long the person has to stop typing before the plugin hears of it.
 pub(crate) const TYPING: f64 = 0.5;
 /// What a secret that is set looks like.
@@ -218,25 +219,6 @@ fn describe(ui: &Ui, id: egui::Id, field: &Field, more: &str) {
             node.set_description(text.trim());
         }
     });
-}
-
-/// Draws the outline of fields in the color of errors.
-fn redden(ui: &mut Ui, field: &Field) {
-    if field.error.is_empty() {
-        return;
-    }
-    let stroke = Stroke::new(1.0_f32, pal().error);
-    let visuals = ui.visuals_mut();
-    let widgets = &mut visuals.widgets;
-    for state in [
-        &mut widgets.inactive,
-        &mut widgets.hovered,
-        &mut widgets.active,
-        &mut widgets.open,
-    ] {
-        state.bg_stroke = stroke;
-    }
-    visuals.selection.stroke = stroke;
 }
 
 /// A field for text in the look of the design.
@@ -497,7 +479,7 @@ impl Rows<'_> {
                 let more = self.gone(id, field).unwrap_or_default();
                 describe(ui, response.id, field, &more);
                 typed(edits, &response, id, value);
-                self.open_list(ui, response.rect, (id, field), &before, options)
+                self.open_list(ui, &response, (id, field), &before, options)
             }
             Input::Target { .. } => {
                 let choice = |target: &Offered| Choice {
@@ -574,107 +556,72 @@ impl Rows<'_> {
         options: &[Choice],
         width: f32,
     ) -> Option<String> {
-        let known = options.iter().find(|option| option.value == value);
         let waits = self.waits(field);
-        let shown = match known {
-            Some(option) => option.shown().to_owned(),
-            None if value.is_empty() && waits => t!("fields.loading").into_owned(),
-            None => self.labels.get(id, value).to_owned(),
+        let list = DropDown::new(&*field.label, self.options((id, field), value, options));
+        let list = if value.is_empty() && waits {
+            list.shown(t!("fields.loading"))
+        } else if value.is_empty() && !options.iter().any(|option| option.value.is_empty()) {
+            list.shown(self.labels.get(id, value))
+        } else {
+            list
         };
-        let mut picked = None;
-        let response = ui
-            .scope(|ui| {
-                redden(ui, field);
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                let show = |ui: &mut Ui| picked = self.options(ui, (id, field), value, options);
-                dropdown_with(ui, "list", &shown, (width, !waits), show)
-            })
-            .inner;
+        let note = self.note((id, field), options);
+        let list = list.salt(id).note(note).waits(waits).width(width);
+        let drawn = list
+            .invalid(!field.error.is_empty())
+            .draw(ui, &value.to_owned());
         let more = if waits {
             t!("fields.loading").into_owned()
         } else {
             self.gone(id, field).unwrap_or_default()
         };
-        describe(ui, response.id, field, &more);
-        if waits {
-            spin(ui, response.rect);
-        }
-        picked
+        describe(ui, drawn.response.id, field, &more);
+        drawn.picked
     }
 
-    /// The chevron at the end of a field that can also be typed in.
+    /// The list of a field that can also be typed in.
     fn open_list(
         &self,
         ui: &mut Ui,
-        text: Rect,
+        text: &Response,
         (id, field): (&str, &Field),
         value: &str,
         options: &[Choice],
     ) -> Option<String> {
-        let area = Rect::from_min_max(pos2(text.right() - END, text.top()), text.max);
-        let response = ui.interact(area, ui.scope_id().with("open"), Sense::click());
         let label = t!("fields.open_list", field = field.label);
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &*label));
-        if self.waits(field) {
-            spin(ui, text);
-        } else {
-            let marked = response.hovered() || response.has_focus();
-            let ink = if marked { pal().ink } else { pal().muted };
-            paint_chevron(ui, area.center() - vec2(4.0, 0.0), ink);
-        }
-        let mut picked = None;
-        Popup::menu(&response)
-            .anchor(text)
-            .width(text.width())
-            .show(|ui| {
-                ui.set_min_width(ui.available_width());
-                egui::ScrollArea::vertical()
-                    .max_height(ui.spacing().combo_height)
-                    .show(ui, |ui| {
-                        picked = self.options(ui, (id, field), value, options);
-                    });
-            });
-        picked
+        let note = self.note((id, field), options);
+        let options = self.options((id, field), value, options);
+        let list = Suggestions::new(&label, &options).note(note.as_deref());
+        list.waits(self.waits(field)).show(ui, text, value)
     }
 
-    /// What an open list has: its options, and why there are none.
+    /// Why a list has no options, or not all.
+    fn note(&self, (id, field): (&str, &Field), options: &[Choice]) -> Option<String> {
+        if self.waits(field) {
+            return Some(t!("fields.loading").into_owned());
+        }
+        let none = || options.is_empty().then(|| t!("fields.none").into_owned());
+        self.gone(id, field).or_else(none)
+    }
+
+    /// The options of an open list, with the value when it is not one of them.
     fn options(
         &self,
-        ui: &mut Ui,
         (id, field): (&str, &Field),
         value: &str,
         options: &[Choice],
-    ) -> Option<String> {
-        let mut picked = None;
-        ui.spacing_mut().button_padding.x = 9.0;
-        let note = if self.waits(field) {
-            Some(t!("fields.loading").into_owned())
-        } else {
-            let none = || options.is_empty().then(|| t!("fields.none").into_owned());
-            self.gone(id, field).or_else(none)
-        };
-        if let Some(note) = note {
-            let text = RichText::new(note).size(12.0).color(pal().muted);
-            egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(9, 4))
-                .show(ui, |ui| ui.add(egui::Label::new(text).wrap()));
-        }
-        if !value.is_empty() && !options.iter().any(|option| option.value == value) {
-            // It closes the list and changes nothing.
-            let _ = ui.selectable_label(true, self.labels.get(id, value));
-        }
+    ) -> Vec<Listed<String>> {
+        let known = value.is_empty() || options.iter().any(|option| option.value == value);
+        let kept = (!known).then(|| Listed::new(value.to_owned(), self.labels.get(id, value)));
         let refused = |option: &Choice| {
             let mut targets = self.targets.iter();
             matches!(field.input, Input::Target { .. })
                 && targets.any(|target| target.id == option.value && target.refused.is_some())
         };
-        for option in options {
-            let label = egui::Button::selectable(option.value == value, option.shown());
-            if ui.add_enabled(!refused(option), label).clicked() {
-                picked = Some(option.value.clone());
-            }
-        }
-        picked
+        let options = options.iter().map(|option| {
+            Listed::new(option.value.clone(), option.shown()).enabled(!refused(option))
+        });
+        kept.into_iter().chain(options).collect()
     }
 
     /// A secret can be typed and removed, but one that is kept is never shown.
@@ -769,13 +716,6 @@ fn stacked(
             ui.add_space(3.0);
             controls(ui);
         });
-}
-
-/// Shows that the options of a field are being read, where its chevron is otherwise.
-fn spin(ui: &Ui, field: Rect) {
-    let center = pos2(field.right() - 18.0, field.center().y);
-    let area = Rect::from_center_size(center, vec2(12.0, 12.0));
-    egui::Spinner::new().color(pal().muted).paint_at(ui, area);
 }
 
 /// Draws [`choice`], and gives what was chosen anew.

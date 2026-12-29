@@ -578,3 +578,9 @@ agent.fix.runs:
 agent.fix.stopped:
   en: "%{name} was stopped, so the agent no longer works on it."
   pl: "%{name} przerwano, więc agent już nad tym nie pracuje."
+agent.mode:
+  en: "Agent mode"
+  pl: "Tryb agenta"
+agent.picker:
+  en: "AI agent"
+  pl: "Agent AI"

@@ -5,6 +5,7 @@ use super::{
     file_badge, fs, language, mpsc, name, open_problem, pal, workspace,
 };
 use crate::button::ActionButton;
+use crate::drop_down::{Choice as Listed, DropDown};
 use crate::text_field::TextField;
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
@@ -372,7 +373,7 @@ pub enum Kind {
 }
 
 /// Which files the project search looks in.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Scope {
     #[default]
     Project,
@@ -971,38 +972,28 @@ impl Panel {
         let mut changed = false;
         let mut choose_directory = false;
         ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("search-scope")
-                .width(130.0)
-                .selected_text(match &self.scope {
-                    Scope::Project => t!("search.scope.project"),
-                    Scope::OpenTabs => t!("search.scope.open_tabs"),
-                    Scope::Directory(_) => t!("search.scope.directory"),
-                })
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(
-                            &mut self.scope,
-                            Scope::Project,
-                            t!("search.scope.project"),
-                        )
-                        .changed();
-                    changed |= ui
-                        .selectable_value(
-                            &mut self.scope,
-                            Scope::OpenTabs,
-                            t!("search.scope.open_tabs"),
-                        )
-                        .changed();
-                    choose_directory = ui
-                        .selectable_label(
-                            matches!(self.scope, Scope::Directory(_)),
-                            t!("search.scope.choose_directory"),
-                        )
-                        .clicked();
-                    if choose_directory {
-                        ui.close();
-                    }
-                });
+            let project = Listed::new(Some(Scope::Project), t!("search.scope.project"));
+            let tabs = Listed::new(Some(Scope::OpenTabs), t!("search.scope.open_tabs"));
+            // Without a scope it asks for a directory.
+            let directory = Listed::new(None, t!("search.scope.choose_directory"));
+            let chosen = match &self.scope {
+                Scope::Directory(_) => None,
+                scope => Some(scope.clone()),
+            };
+            let list = DropDown::new(t!("search.scope"), [project, tabs, directory]);
+            let list = if chosen.is_none() {
+                list.shown(t!("search.scope.directory"))
+            } else {
+                list
+            };
+            match list.draw(ui, &chosen).picked {
+                Some(Some(scope)) if scope != self.scope => {
+                    self.scope = scope;
+                    changed = true;
+                }
+                Some(None) => choose_directory = true,
+                _ => {}
+            }
             changed |= ui
                 .add(
                     TextField::new(&mut self.masks)

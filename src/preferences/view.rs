@@ -2,8 +2,8 @@
 //! right.
 
 use super::widgets::{
-    self, COLUMN, Number, dropdown, hover_fill, inset_block, note, number_field, page_header,
-    setting_row, slider,
+    self, COLUMN, Number, hover_fill, inset_block, note, number_field, page_header, setting_row,
+    slider,
 };
 use super::{
     AutoSave, FONT_SIZES, INDENTS, LineSpacing, Preferences, matches_search, shortcut_label,
@@ -11,6 +11,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::checkbox::switch;
+use crate::drop_down::DropDown;
 use crate::segmented::{Choice, Segmented};
 use crate::text_field::TextField;
 use crate::{
@@ -534,18 +535,16 @@ impl App {
 
     fn language_page(&mut self, ui: &mut Ui) {
         let language = &mut self.preferences.language;
-        let current = language.label();
         setting_row(
             ui,
             &t!("prefs.language.interface"),
             Some(&t!("prefs.language.hint")),
             32.0,
             |ui| {
-                dropdown(ui, "language", &current, 200.0, |ui| {
-                    for choice in crate::i18n::Language::ALL {
-                        ui.selectable_value(language, choice, choice.label());
-                    }
-                });
+                let options = crate::i18n::Language::ALL.map(|one| (one, one.label()));
+                DropDown::new(t!("prefs.language.interface"), options)
+                    .width(200.0)
+                    .show(ui, language);
             },
         );
     }
@@ -749,13 +748,14 @@ impl App {
                 switch(ui, &mut prefs.format_on_save, &label);
             },
         );
-        let current = prefs.auto_save.label();
         setting_row(ui, &t!("prefs.auto_save"), None, 32.0, |ui| {
-            dropdown(ui, "auto-save", &current, 220.0, |ui| {
-                for mode in [AutoSave::Off, AutoSave::OnFocusLoss, AutoSave::AfterDelay] {
-                    ui.selectable_value(&mut prefs.auto_save, mode, mode.label());
-                }
-            });
+            let modes = [AutoSave::Off, AutoSave::OnFocusLoss, AutoSave::AfterDelay];
+            DropDown::new(
+                t!("prefs.auto_save"),
+                modes.map(|mode| (mode, mode.label())),
+            )
+            .width(220.0)
+            .show(ui, &mut prefs.auto_save);
         });
     }
 
@@ -817,36 +817,29 @@ impl App {
         });
         ui.add_space(24.0);
         setting_row(ui, &t!("prefs.environment"), None, 32.0, |ui| {
-            dropdown(
-                ui,
-                "preferences-environment",
-                &self.environment.clone(),
-                220.0,
-                |ui| {
-                    for name in workspace.settings.environment_names() {
-                        actions.session |= ui
-                            .selectable_value(&mut self.environment, name.clone(), name)
-                            .changed();
-                    }
-                },
-            );
+            let names = workspace.settings.environment_names().into_iter();
+            actions.session |= DropDown::new(
+                t!("prefs.environment"),
+                names.map(|name| (name.clone(), name)),
+            )
+            .shown(&*self.environment)
+            .width(220.0)
+            .show(ui, &mut self.environment);
         });
         let current = workspace.runs.get(self.task).map_or_else(
             || t!("prefs.run_config.none"),
             |config| config.name.as_str().into(),
         );
         setting_row(ui, &t!("prefs.run_config"), None, 32.0, |ui| {
-            dropdown(ui, "preferences-run", &current, 220.0, |ui| {
-                for (index, config) in workspace.runs.iter().enumerate() {
-                    if ui
-                        .selectable_value(&mut self.task, index, &config.name)
-                        .changed()
-                    {
-                        self.wanted_run = None;
-                        actions.session = true;
-                    }
-                }
-            });
+            let runs = workspace.runs.iter().enumerate();
+            let list = DropDown::new(
+                t!("prefs.run_config"),
+                runs.map(|(index, config)| (index, &config.name)),
+            );
+            if list.shown(current).width(220.0).show(ui, &mut self.task) {
+                self.wanted_run = None;
+                actions.session = true;
+            }
         });
         if has_servers {
             let label = t!("sidebar.plugins.allow_lsp");
@@ -877,13 +870,12 @@ impl App {
 
     fn terminal_page(&mut self, ui: &mut Ui) {
         let shell = &mut self.preferences.terminal_shell;
-        let current = shell.label();
         setting_row(ui, &t!("prefs.terminal_shell"), None, 32.0, |ui| {
-            dropdown(ui, "terminal-shell", &current, 220.0, |ui| {
-                for &choice in crate::pty::ShellChoice::OPTIONS {
-                    ui.selectable_value(shell, choice, choice.label());
-                }
-            });
+            let options = crate::pty::ShellChoice::OPTIONS.iter();
+            let options = options.map(|&choice| (choice, choice.label()));
+            DropDown::new(t!("prefs.terminal_shell"), options)
+                .width(220.0)
+                .show(ui, shell);
         });
     }
 
@@ -931,16 +923,10 @@ impl App {
             (ProxyMode::Direct, t!("prefs.http.proxy.direct")),
             (ProxyMode::Manual, t!("prefs.http.proxy.manual")),
         ];
-        let current = modes
-            .iter()
-            .find(|(mode, _)| *mode == settings.proxy_mode)
-            .map_or_else(Cow::default, |(_, label)| label.clone());
         setting_row(ui, &t!("prefs.http.proxy"), None, 32.0, |ui| {
-            dropdown(ui, "http-proxy-mode", &current, 220.0, |ui| {
-                for (mode, label) in &modes {
-                    ui.selectable_value(&mut settings.proxy_mode, *mode, &**label);
-                }
-            });
+            DropDown::new(t!("prefs.http.proxy"), modes)
+                .width(220.0)
+                .show(ui, &mut settings.proxy_mode);
         });
         if settings.proxy_mode == ProxyMode::Manual {
             setting_row(ui, &t!("prefs.http.proxy.host"), None, 32.0, |ui| {
