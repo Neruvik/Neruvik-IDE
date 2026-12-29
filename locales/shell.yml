@@ -750,3 +750,33 @@ leaving.title:
 leaving.may_run:
   en: "Could not be stopped in its target and may still be running there: %{names}"
   pl: "Nie udało się zatrzymać w miejscu uruchomienia, więc może tam nadal działać: %{names}"
+bars.left:
+  en: "Panels at the left"
+  pl: "Panele po lewej"
+bars.right:
+  en: "Panels at the right"
+  pl: "Panele po prawej"
+bars.bottom:
+  en: "Panels at the bottom"
+  pl: "Panele na dole"
+bars.git.changes:
+  en: "%{name}, new changes"
+  pl: "%{name}, nowe zmiany"
+bars.errors.one:
+  en: "%{n} error"
+  pl: "%{n} błąd"
+bars.errors.few:
+  en: "%{n} errors"
+  pl: "%{n} błędy"
+bars.errors.many:
+  en: "%{n} errors"
+  pl: "%{n} błędów"
+bars.warnings.one:
+  en: "%{n} warning"
+  pl: "%{n} ostrzeżenie"
+bars.warnings.few:
+  en: "%{n} warnings"
+  pl: "%{n} ostrzeżenia"
+bars.warnings.many:
+  en: "%{n} warnings"
+  pl: "%{n} ostrzeżeń"

@@ -9,6 +9,8 @@ use egui::{EventFilter, Id, Key, Modifiers, Response, Sense, Ui};
 pub(crate) enum Arrows {
     /// Left and right. Up and down leave the group, as they do for other controls.
     Across,
+    /// Up and down. Left and right leave the group.
+    Down,
     /// Up and down do the same as left and right.
     Any,
 }
@@ -50,7 +52,11 @@ impl Roving {
         let count = controls.len();
         let to = ui.input_mut(|input| {
             let mut pressed = |keys: [Key; 2]| {
-                let keys = &keys[..if arrows == Arrows::Any { 2 } else { 1 }];
+                let keys = match arrows {
+                    Arrows::Across => &keys[..1],
+                    Arrows::Down => &keys[1..],
+                    Arrows::Any => &keys[..],
+                };
                 keys.iter()
                     .any(|key| input.consume_key(Modifiers::NONE, *key))
             };
@@ -71,8 +77,8 @@ impl Roving {
         let stop = to.unwrap_or(focused);
         let id = controls[stop].0;
         let filter = EventFilter {
-            horizontal_arrows: true,
-            vertical_arrows: arrows == Arrows::Any,
+            horizontal_arrows: arrows != Arrows::Down,
+            vertical_arrows: arrows != Arrows::Across,
             ..EventFilter::default()
         };
         ui.memory_mut(|memory| {

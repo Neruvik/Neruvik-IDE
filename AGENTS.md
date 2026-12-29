@@ -15,6 +15,7 @@ Build new or changed interface from the shared components and the values of `src
 
 - [Buttons](docs/ui/buttons.md): with a text or an icon, and their icons
 - [Tabs](docs/ui/tabs.md): switch what one place shows
+- [Bars of panels](docs/ui/bars.md): the buttons at the edges of the window that open panels
 - [Segmented choices](docs/ui/segmented.md): choose a value or a way to show something
 - [Dialogs](docs/ui/dialogs.md): questions, forms and other modal windows
 - [Title bar and its menus](docs/ui/title-bar.md): the controls of the bar, menus with captions and rows, the search

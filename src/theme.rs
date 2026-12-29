@@ -79,6 +79,35 @@ pub mod control {
     pub const RING_GAP: f32 = 2.0;
 }
 
+/// The measures of [`crate::bars`].
+pub mod bar {
+    use egui::Vec2;
+
+    /// The width of a bar at a side with labels and without, and the height of the one at the
+    /// bottom, each with the room around its buttons.
+    pub const WIDE: f32 = 74.0;
+    pub const NARROW: f32 = 52.0;
+    pub const HEIGHT: f32 = 32.0;
+    pub const MARGIN: [i8; 3] = [7, 6, 3];
+    /// A button at a side with a label and without.
+    pub const LABELED: Vec2 = Vec2::new(60.0, 48.0);
+    pub const ICON: Vec2 = Vec2::new(40.0, 36.0);
+    /// The height of a button at the bottom.
+    pub const BUTTON: f32 = 26.0;
+    /// Between two buttons.
+    pub const SPACING: f32 = 4.0;
+    /// The room of the line between two groups.
+    pub const LINE_ROOM: f32 = 9.0;
+    /// Between the icon, the title and the number.
+    pub const GAP: f32 = 6.0;
+    /// The line of a button whose panel is open.
+    pub const MARK: f32 = 2.0;
+    /// The dot that says that something is new.
+    pub const DOT: f32 = 7.0;
+    /// The least size of a number.
+    pub const BADGE: Vec2 = Vec2::new(20.0, 18.0);
+}
+
 /// The measures of [`crate::tabs`].
 pub mod tab {
     pub const HEIGHT: f32 = 36.0;

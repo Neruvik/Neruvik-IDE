@@ -274,14 +274,29 @@ fn click(
     seen_at: &mut Option<(egui::Rect, u32)>,
 ) -> Result<bool, String> {
     let mut nodes: Vec<_> = named(harness, label).collect();
-    if nodes.len() > 1 {
-        nodes.retain(|node| {
+    let control = |node: &Node<'_>| {
+        !matches!(
+            node.accesskit_node().role(),
+            Role::Label
+                | Role::TabList
+                | Role::TabPanel
+                | Role::RadioGroup
+                | Role::Toolbar
+                | Role::Pane
+        )
+    };
+    if !nodes.iter().any(control) {
+        // The name of a button or a tab can go on with a state, such as "Git, new changes".
+        let more = format!("{label}, ");
+        let states = harness.query_all(By::new()).filter(|node| {
             let role = node.accesskit_node().role();
-            !matches!(
-                role,
-                Role::Label | Role::TabList | Role::TabPanel | Role::RadioGroup
-            )
+            matches!(role, Role::Button | Role::Tab)
+                && name(node).is_some_and(|name| name.starts_with(&more))
         });
+        nodes.extend(states);
+    }
+    if nodes.len() > 1 {
+        nodes.retain(control);
     }
     match nodes.as_slice() {
         [node] if node.accesskit_node().is_disabled() => Err(format!(

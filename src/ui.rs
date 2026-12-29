@@ -13,7 +13,7 @@ pub(crate) mod commit_menu;
 pub(crate) mod menu_icons;
 mod menu_list;
 mod output_tabs;
-mod panel_icons;
+pub(crate) mod panel_icons;
 mod panes;
 mod parts;
 mod problem_card;
@@ -224,12 +224,17 @@ impl App {
         // ⌘/Ctrl − and = fold code in the editor of a tab; elsewhere they are egui's zoom, which
         // runs at the end of the frame on the keys left over.
         let editor = self.editor_focused(ctx) && self.tool_focused().is_none();
+        let bar = crate::bars::has_focus(ctx);
         for (modifiers, key) in shortcut_keys() {
             let mac_command = cfg!(target_os = "macos") && modifiers.command;
             if (shell && !mac_command && key != Key::F10) || claimed.contains(&key) {
                 continue;
             }
             if matches!(key, Key::Minus | Key::Plus | Key::Equals) && !editor {
+                continue;
+            }
+            // On a button of a bar Shift+F10 opens its menu; the entry for F10 matches it too.
+            if key == Key::F10 && bar && ctx.input(|input| input.modifiers.shift) {
                 continue;
             }
             // egui would match them with Shift too, which jumps to the matching bracket.
