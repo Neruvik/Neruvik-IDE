@@ -501,3 +501,6 @@ database.error.plugin_unknown:
 database.error.plugin_io:
   en: "The connection to the database plugin was interrupted."
   pl: "Połączenie z wtyczką bazy danych zostało przerwane."
+database.sql.source:
+  en: "Data source"
+  pl: "Źródło danych"

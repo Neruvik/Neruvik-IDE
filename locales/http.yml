@@ -1059,3 +1059,15 @@ http.error.plugin_io:
 http.error.plugin_disabled:
   en: "HTTP Client is disabled for this project."
   pl: "Klient HTTP jest wyłączony w tym projekcie."
+http.history.choose_file:
+  en: "File"
+  pl: "Plik"
+http.history.choose_request:
+  en: "Request"
+  pl: "Żądanie"
+http.history.choose_status:
+  en: "Status"
+  pl: "Status"
+http.env.choose:
+  en: "Environment"
+  pl: "Środowisko"

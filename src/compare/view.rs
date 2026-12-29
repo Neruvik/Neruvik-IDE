@@ -5,6 +5,7 @@ use super::{Compare, Side, Version};
 use crate::button::{ActionButton, IconButton};
 use crate::carets::Caret;
 use crate::diff_view::bars::{self, menu_row, whitespace_picker};
+use crate::drop_down::MenuField;
 use crate::text_field::TextField;
 use crate::theme::control;
 use crate::ui::editor::{
@@ -12,7 +13,7 @@ use crate::ui::editor::{
 };
 use crate::ui::menu_icons::MenuIcon;
 use crate::undo::Snapshot;
-use crate::{App, Context, FontId, RichText, Stroke, Ui, chrome, git, pal};
+use crate::{App, Context, FontId, RichText, Stroke, Ui, git, pal};
 use egui::{Align2, Rect, Sense, Vec2, pos2, vec2};
 use neruvik_editor::gutter::ColorRole;
 
@@ -334,21 +335,21 @@ fn version_picker(
         t!("compare.right")
     };
     let text = format!("{which}  {}", version.name(&compare.head));
-    let width = ui
-        .painter()
-        .layout_no_wrap(text.clone(), FontId::proportional(12.5), pal().ink)
-        .size()
-        .x
-        + 50.0;
-    let width = width.min(most);
-    let rect = Rect::from_min_size(pos2(x, top), vec2(width, 30.0));
+    let width = MenuField::wide(ui, &text).min(most);
+    let place = pos2(x, top + 1.0);
+    let rect = Rect::from_min_size(place, vec2(width, control::TOOLBAR));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    let id = if side == Side::Left {
-        "compare-left"
+    let name = if side == Side::Left {
+        t!("compare.left.name")
     } else {
-        "compare-right"
+        t!("compare.right.name")
     };
-    chrome::picker(&mut child, id, width, &text, None, |ui| {
+    let field = MenuField {
+        name: &name,
+        shown: &text,
+        width,
+    };
+    field.show(&mut child, |ui| {
         ui.set_min_width(260.0);
         ui.label(
             RichText::new(t!("compare.menu_title").to_uppercase())

@@ -9,7 +9,8 @@ use super::{TEMPLATES, command_line, invocation, split_args, template_name};
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::switch;
 use crate::dialog::{Answer, Confirm};
-use crate::preferences::widgets::{dropdown, paint_semibold};
+use crate::drop_down::DropDown;
+use crate::preferences::widgets::paint_semibold;
 use crate::run_targets::plugins::{Absence, Plugin};
 use crate::run_targets::{Launcher, Target};
 use crate::ui::menu_icons::MenuIcon;
@@ -570,13 +571,8 @@ impl Editor {
         let (title, hint) = (t!("runs.where.target"), t!("runs.where.hint"));
         row(ui, &title, Some((&hint, pal().muted)), 32.0, |ui| {
             let width = control_width(ui, FIELD);
-            dropdown(ui, "run-target", &shown, width, |ui| {
-                for (target, label) in choices {
-                    if ui.selectable_label(target == chosen, label).clicked() {
-                        picked = Some(target);
-                    }
-                }
-            });
+            let list = DropDown::new(&*title, choices).shown(shown).width(width);
+            picked = list.draw(ui, &chosen).picked;
         });
         if let Some(target) = picked {
             self.drafts[index].target = target;
@@ -839,17 +835,18 @@ fn before_picker(ui: &mut Ui, before: &mut String, targets: &[String], width: f3
     } else {
         format!("make {before}")
     };
-    dropdown(ui, "run-before", &shown, width, |ui| {
-        ui.selectable_value(before, String::new(), none);
-        for target in targets {
-            ui.selectable_value(before, target.clone(), format!("make {target}"));
-        }
-        if !before.is_empty() && !targets.contains(before) {
-            let missing = before.clone();
-            let label = t!("runs.form.missing_target", target = missing);
-            ui.selectable_value(before, missing, label);
-        }
+    let first = std::iter::once((String::new(), none.into_owned()));
+    let all = targets
+        .iter()
+        .map(|target| (target.clone(), format!("make {target}")));
+    let gone = (!before.is_empty() && !targets.contains(before)).then(|| {
+        let label = t!("runs.form.missing_target", target = *before);
+        (before.clone(), label.into_owned())
     });
+    DropDown::new(t!("runs.form.before"), first.chain(all).chain(gone))
+        .shown(shown)
+        .width(width)
+        .show(ui, before);
 }
 
 /// A kind of target, or a plugin, on the page with new targets.

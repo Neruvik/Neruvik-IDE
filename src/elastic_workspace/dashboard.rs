@@ -5,6 +5,7 @@ use super::{
     section_title, shards_view,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::drop_down::DropDown;
 use crate::segmented::Segmented;
 use crate::tabs::{self, TabStrip};
 use crate::ui::menu_icons::MenuIcon;
@@ -364,18 +365,9 @@ impl Dashboard {
                     &t!("es_dashboard.index_filter"),
                     135.0,
                 ));
-                egui::ComboBox::from_id_salt("overview-index-status")
-                    .width(75.0)
-                    .selected_text(index_status(self.index_status))
-                    .show_ui(ui, |ui| {
-                        for status in [None, Some("open"), Some("close")] {
-                            ui.selectable_value(
-                                &mut self.index_status,
-                                status,
-                                index_status(status),
-                            );
-                        }
-                    });
+                let options = [None, Some("open"), Some("close")];
+                let options = options.map(|status| (status, index_status(status)));
+                DropDown::new(t!("es.indices.col_state"), options).show(ui, &mut self.index_status);
             });
             if let Some(error) = &self.index_error {
                 ui.colored_label(pal().error, error);
@@ -795,20 +787,11 @@ impl Dashboard {
                 if self.window_minutes == 0 {
                     self.window_minutes = 30;
                 }
-                egui::ComboBox::from_id_salt("elastic-trends-range")
-                    .selected_text(t!(
-                        "es_dashboard.last_minutes",
-                        minutes = self.window_minutes
-                    ))
-                    .show_ui(ui, |ui| {
-                        for minutes in [5, 15, 30] {
-                            ui.selectable_value(
-                                &mut self.window_minutes,
-                                minutes,
-                                t!("es_dashboard.last_minutes", minutes = minutes).into_owned(),
-                            );
-                        }
-                    });
+                let options = [5, 15, 30]
+                    .map(|minutes| (minutes, t!("es_dashboard.last_minutes", minutes = minutes)));
+                DropDown::new(t!("es_dashboard.range"), options)
+                    .toolbar()
+                    .show(ui, &mut self.window_minutes);
                 refresh
             })
             .inner

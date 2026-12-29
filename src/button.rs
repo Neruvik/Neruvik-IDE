@@ -545,7 +545,7 @@ pub(crate) fn focus_ring_in(ui: &Ui, response: &Response, rect: Rect, radius: u8
     }
 }
 
-fn paint_spinner(ui: &Ui, center: egui::Pos2, ink: Color32) {
+pub(crate) fn paint_spinner(ui: &Ui, center: egui::Pos2, ink: Color32) {
     let track = Stroke::new(1.6_f32, ink.gamma_multiply(0.35));
     let radius = (SPINNER - track.width) / 2.0;
     #[expect(clippy::cast_possible_truncation, reason = "a part of one turn")]

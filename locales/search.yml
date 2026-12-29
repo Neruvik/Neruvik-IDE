@@ -140,3 +140,6 @@ search.option.word.tooltip:
 search.option.regex.tooltip:
   en: "Regular expression"
   pl: "Wyrażenie regularne"
+search.scope:
+  en: "Where to search"
+  pl: "Gdzie szukać"

@@ -1,9 +1,10 @@
 use super::{
-    App, Color32, Context, Dock, FontId, Frame, Path, PathBuf, RichText, Stroke, Ui, chrome,
-    commit, git, mpsc, pal,
+    App, Color32, Context, Dock, FontId, Frame, Path, PathBuf, RichText, Stroke, Ui, commit, git,
+    mpsc, pal,
 };
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
+use crate::drop_down::{Choice, DropDown};
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
 use crate::segmented::Segmented;
@@ -694,118 +695,51 @@ impl App {
     }
 
     fn branch_picker(&mut self, ui: &mut Ui) -> bool {
-        let branch = self.git.history_branch.clone();
-        let mut picked = None;
-        chrome::picker(
-            ui,
-            "history-branch",
-            150.0,
-            branch
-                .as_deref()
-                .map_or_else(|| t!("history.all_branches").into_owned(), str::to_owned)
-                .as_str(),
-            None,
-            |ui| {
-                if ui
-                    .selectable_label(branch.is_none(), t!("history.all_branches"))
-                    .clicked()
-                {
-                    picked = Some(None);
-                }
-                ui.separator();
-                for name in &self.git.branches {
-                    if ui
-                        .selectable_label(branch.as_ref() == Some(name), name)
-                        .clicked()
-                    {
-                        picked = Some(Some(name.clone()));
-                    }
-                }
-            },
-        )
-        .on_hover_text(t!("history.branch.tooltip"));
-        let Some(choice) = picked.filter(|choice| *choice != branch) else {
-            return false;
-        };
-        self.git.history_branch = choice;
-        self.git.history_limit = LIMIT;
-        true
+        let names = self.git.branches.iter().map(String::as_str);
+        let list = one_of(
+            t!("history.branch.tooltip"),
+            t!("history.all_branches"),
+            names,
+        );
+        let changed = list.width(150.0).show(ui, &mut self.git.history_branch);
+        if changed {
+            self.git.history_limit = LIMIT;
+        }
+        changed
     }
 
     fn author_picker(&mut self, ui: &mut Ui) -> bool {
-        let author = self.git.history_author.clone();
-        let mut picked = None;
-        chrome::picker(
-            ui,
-            "history-author",
-            120.0,
-            author
-                .as_deref()
-                .map_or_else(|| t!("history.author").into_owned(), str::to_owned)
-                .as_str(),
-            None,
-            |ui| {
-                if ui
-                    .selectable_label(author.is_none(), t!("history.all_authors"))
-                    .clicked()
-                {
-                    picked = Some(None);
-                }
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .max_height(260.0)
-                    .show(ui, |ui| {
-                        for name in &self.git.history_authors {
-                            if ui
-                                .selectable_label(author.as_ref() == Some(name), name)
-                                .clicked()
-                            {
-                                picked = Some(Some(name.clone()));
-                            }
-                        }
-                    });
-            },
-        )
-        .on_hover_text(t!("history.author.tooltip"));
-        let Some(choice) = picked.filter(|choice| *choice != author) else {
-            return false;
+        let names = self.git.history_authors.iter().map(String::as_str);
+        let list = one_of(
+            t!("history.author.tooltip"),
+            t!("history.all_authors"),
+            names,
+        );
+        let list = if self.git.history_author.is_none() {
+            list.shown(t!("history.author"))
+        } else {
+            list
         };
-        self.git.history_author = choice;
-        self.git.history_limit = LIMIT;
-        true
+        let changed = list.width(120.0).show(ui, &mut self.git.history_author);
+        if changed {
+            self.git.history_limit = LIMIT;
+        }
+        changed
     }
 
     fn period_picker(&mut self, ui: &mut Ui) -> bool {
-        let period = self.git.history_period;
-        let mut picked = None;
-        chrome::picker(
-            ui,
-            "history-date",
-            120.0,
-            &if period == Period::Any {
-                t!("history.date").into_owned()
-            } else {
-                period.label().into_owned()
-            },
-            None,
-            |ui| {
-                for choice in Period::ALL {
-                    if ui
-                        .selectable_label(period == choice, choice.label())
-                        .clicked()
-                    {
-                        picked = Some(choice);
-                    }
-                }
-            },
-        )
-        .on_hover_text(t!("history.date.tooltip"));
-        let Some(choice) = picked.filter(|choice| *choice != period) else {
-            return false;
+        let options = Period::ALL.map(|period| (period, period.label()));
+        let list = DropDown::new(t!("history.date.tooltip"), options).toolbar();
+        let list = if self.git.history_period == Period::Any {
+            list.shown(t!("history.date"))
+        } else {
+            list
         };
-        self.git.history_period = choice;
-        self.git.history_limit = LIMIT;
-        true
+        let changed = list.width(120.0).show(ui, &mut self.git.history_period);
+        if changed {
+            self.git.history_limit = LIMIT;
+        }
+        changed
     }
 
     /// The commits: the graph, or a file's history with its line counts.
@@ -1611,6 +1545,20 @@ fn on_baseline(
     let top = baseline - ascent(&galley);
     painter.galley(egui::pos2(x, top), galley, color);
     width
+}
+
+/// All of something, or one with a name.
+fn one_of<'a>(
+    name: std::borrow::Cow<'_, str>,
+    all: std::borrow::Cow<'_, str>,
+    names: impl Iterator<Item = &'a str>,
+) -> DropDown<Option<String>> {
+    let names = names.enumerate().map(|(at, name)| {
+        let choice = Choice::new(Some(name.to_owned()), name);
+        if at == 0 { choice.apart() } else { choice }
+    });
+    let options = std::iter::once(Choice::new(None, all)).chain(names);
+    DropDown::new(name, options).toolbar()
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ pub(crate) mod fields;
 pub(crate) mod panel;
 
 use crate::button::ActionButton;
+use crate::drop_down::DropDown;
 use crate::tabs::TabStrip;
 use crate::text_field::TextField;
 use egui::{RichText, Ui};
@@ -272,16 +273,12 @@ impl Form {
             }
             ControlKind::Select { options, .. } => {
                 let value = self.fields.entry(id.clone()).or_default();
-                egui::ComboBox::from_id_salt(id)
-                    .selected_text(value.as_str())
-                    .show_ui(ui, |ui| {
-                        for option in options {
-                            if ui.selectable_label(value == option, option).clicked() {
-                                value.clone_from(option);
-                                self.edited.insert(id.clone());
-                            }
-                        }
-                    });
+                let options = options.iter().map(|option| (option.clone(), option));
+                let list = DropDown::new(id, options).shown(value.as_str());
+                if let Some(option) = list.draw(ui, value).picked {
+                    *value = option;
+                    self.edited.insert(id.clone());
+                }
             }
             ControlKind::Button { label } => {
                 return ui

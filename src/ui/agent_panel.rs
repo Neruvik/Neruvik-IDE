@@ -1,6 +1,7 @@
 use super::editor::{editor_selection, view_id};
 use crate::button::{ActionButton, IconButton};
 use crate::chrome::paint_icon;
+use crate::drop_down::DropDown;
 use crate::tabs::{self, TabStrip};
 use crate::tool_windows::Panel;
 use crate::ui::menu_icons::MenuIcon;
@@ -340,15 +341,10 @@ impl App {
             self.composer_submit(ui, ctx);
             ui.horizontal_wrapped(|ui| {
                 self.composer_context_menu(ui, ctx);
-                egui::ComboBox::from_id_salt("agent-mode")
+                let modes = agent::Mode::ALL.map(|mode| (mode, mode.title()));
+                DropDown::new(t!("agent.mode"), modes)
                     .width(100.0)
-                    .truncate()
-                    .selected_text(self.agent_mode.title())
-                    .show_ui(ui, |ui| {
-                        for mode in agent::Mode::ALL {
-                            ui.selectable_value(&mut self.agent_mode, mode, mode.title());
-                        }
-                    });
+                    .show(ui, &mut self.agent_mode);
                 if self.workspace.is_some() {
                     self.recipe_menu(ui);
                 }

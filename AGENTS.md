@@ -17,6 +17,7 @@ Build new or changed interface from the shared components and the values of `src
 - [Tabs](docs/ui/tabs.md): switch what one place shows
 - [Bars of panels](docs/ui/bars.md): the buttons at the edges of the window that open panels
 - [Segmented choices](docs/ui/segmented.md): choose a value or a way to show something
+- [Drop-down](docs/ui/drop-down.md): choose one of several options from a list
 - [Text and search field](docs/ui/text-field.md): type a text, filter a list
 - [Checkbox and switch](docs/ui/checkbox.md): turn an option or a setting on or off
 - [Dialogs](docs/ui/dialogs.md): questions, forms and other modal windows

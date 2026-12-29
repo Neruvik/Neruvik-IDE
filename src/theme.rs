@@ -89,8 +89,34 @@ pub mod field {
     pub const TEXT_AFTER_ICON: f32 = 34.0;
     /// The room for the button that removes the text.
     pub const CLEAR: f32 = 32.0;
+    /// Between the edge and the middle of the chevron of a drop-down.
+    pub const CHEVRON: f32 = 19.0;
+    /// Between the edge of a drop-down and its text at the right.
+    pub const END: f32 = 32.0;
     /// Between the icon of a problem and its message.
     pub const PROBLEM_GAP: f32 = 4.0;
+}
+
+/// The measures of the list of a [`crate::drop_down`].
+pub mod list {
+    /// Between the field and its list.
+    pub const GAP: f32 = 4.0;
+    /// Around the options.
+    pub const INSET: f32 = 4.0;
+    pub const ROW: f32 = 26.0;
+    /// Where the text of an option begins, and the middle of the tick before it.
+    pub const TEXT: f32 = 30.0;
+    pub const TICK: f32 = 18.0;
+    /// The height of the search above the options.
+    pub const SEARCH: f32 = 38.0;
+    /// So many options have a search.
+    pub const MANY: usize = 10;
+    /// So many are seen at once.
+    pub const SEEN: f32 = 10.0;
+    /// The height of a menu with a layout of its own.
+    pub const MENU: f32 = 320.0;
+    /// The list grows for long options up to this width.
+    pub const WIDEST: f32 = 360.0;
 }
 
 /// The measures of [`crate::checkbox`].

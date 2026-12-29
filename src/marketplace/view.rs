@@ -6,9 +6,10 @@ use super::store::{Installation, Package, Permit, Snapshot, Subscription};
 use super::worker::Task;
 use super::{Activity, Marketplace, Request};
 use crate::button::ActionButton;
+use crate::drop_down::DropDown;
 use crate::plugins::parts::{self, Head, Picked, Row, Switch, Tone};
 use crate::plugins::{Action, Chosen, State, consent, failed, search, title};
-use crate::preferences::widgets::{Hint, Number, dropdown, hint_row, number_field};
+use crate::preferences::widgets::{Hint, Number, hint_row, number_field};
 use crate::text_field::TextField;
 use egui::Ui;
 use neruvik_plugin_api::{targets, ui as plugin_ui};
@@ -576,11 +577,12 @@ impl Draft {
         });
         explain(ui, Field::Name);
         hint_row(ui, &t!("plugins.source.kind"), None, 32.0, |ui| {
-            dropdown(ui, "source-kind", &source_kind(source.kind), FIELD, |ui| {
-                for kind in SOURCE_KINDS {
-                    ui.selectable_value(&mut source.kind, kind, source_kind(kind));
-                }
-            });
+            DropDown::new(
+                t!("plugins.source.kind"),
+                SOURCE_KINDS.map(|kind| (kind, source_kind(kind))),
+            )
+            .width(FIELD)
+            .show(ui, &mut source.kind);
         });
         let local = source.kind == SourceKind::Local;
         let hint = if local {

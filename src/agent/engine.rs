@@ -1,6 +1,7 @@
 //! The agent CLIs: which one is used, what it may do, and the command that starts it.
 
-use super::{App, Path, Ui, chrome, trust, usage, workspace};
+use super::{App, Path, Ui, trust, usage, workspace};
+use crate::drop_down::{Choice, DropDown};
 use serde_json::json;
 use std::borrow::Cow;
 use std::process::Command;
@@ -238,36 +239,24 @@ impl App {
                 .find(|engine| engine.program() == other)
                 .map_or(other.to_owned(), |engine| engine.name().to_owned()),
         };
-        let mut chosen = None;
-        chrome::picker(ui, "agent-engine", width, &current, None, |ui| {
-            if ui
-                .selectable_label(preference.trim().is_empty(), t!("agent.auto"))
-                .on_hover_text(t!("agent.auto.tooltip"))
-                .clicked()
-            {
-                chosen = Some(String::new());
-            }
-            ui.separator();
-            for engine in ENGINES {
-                let installed = engine.installed();
-                let label = if installed {
-                    engine.name().to_owned()
-                } else {
-                    t!("agent.not_installed", engine = engine.name()).into_owned()
-                };
-                let response = ui
-                    .add_enabled(
-                        installed,
-                        egui::Button::selectable(preference.trim() == engine.program(), label),
-                    )
-                    .on_disabled_hover_text(engine.install_hint());
-                if response.clicked() {
-                    chosen = Some(engine.program().to_owned());
-                }
-            }
-        })
-        .on_hover_text(t!("agent.picker.tooltip"));
-        if let Some(value) = chosen {
+        let auto = Choice::new(String::new(), t!("agent.auto")).hint(t!("agent.auto.tooltip"));
+        let engines = ENGINES.iter().enumerate().map(|(at, engine)| {
+            let program = engine.program().to_owned();
+            let choice = if engine.installed() {
+                Choice::new(program, engine.name())
+            } else {
+                let name = t!("agent.not_installed", engine = engine.name());
+                let hint = engine.install_hint();
+                Choice::new(program, name).enabled(false).hint(hint)
+            };
+            if at == 0 { choice.apart() } else { choice }
+        });
+        let options = std::iter::once(auto).chain(engines);
+        let list = DropDown::new(t!("agent.picker"), options).shown(current);
+        let preference = preference.trim().to_owned();
+        let list = list.width(width).toolbar().draw(ui, &preference);
+        list.response.on_hover_text(t!("agent.picker.tooltip"));
+        if let Some(value) = list.picked {
             self.set_agent(value);
         }
     }

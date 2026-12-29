@@ -2,7 +2,7 @@
 
 Code: `src/segmented.rs`, keyboard in `src/roving.rs`. Design: board "Tabs and segmented choices" on the page **Components** of `Neruvik-IDE.fig` in `Neruvik/Neruvik-IDE-Design`.
 
-For a value, or a way to show something, from two to four short options. Use a drop-down for more, and [tabs](tabs.md) for what a place shows.
+For a value, or a way to show something, from two to four short options. Use a [drop-down](drop-down.md) for more, and [tabs](tabs.md) for what a place shows.
 
 - The name of a `Segmented` says to a screen reader what is chosen, such as "Diff layout".
 - `Choice::new(value, text)`, or just `(value, text)`. A `Choice` can have a `name` for a screen reader, a `hint` as a tooltip, and `enabled(false)`.

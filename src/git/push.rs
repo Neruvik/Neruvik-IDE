@@ -6,6 +6,7 @@ use super::{Action, App, Context, Path, RichText, Status, pal};
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog;
+use crate::drop_down::DropDown;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::{self, MenuIcon};
 
@@ -310,20 +311,12 @@ impl Dialog {
             ui.spacing_mut().item_spacing.x = 10.0;
             ui.vertical(|ui| {
                 label(ui, t!("git.push.remote").to_string());
-                let before = ui.cursor().min;
-                egui::ComboBox::from_id_salt("git-push-remote")
+                let names = self.remotes.iter().map(|name| (name.clone(), name));
+                DropDown::new(t!("git.push.remote"), names)
+                    .icon(MenuIcon::Cloud, pal().muted)
+                    .shown(&*self.remote)
                     .width(140.0)
-                    .selected_text(format!("\u{2003}\u{2002}{}", self.remote))
-                    .show_ui(ui, |ui| {
-                        for name in &self.remotes {
-                            ui.selectable_value(&mut self.remote, name.clone(), name);
-                        }
-                    });
-                let icon = egui::Rect::from_min_size(
-                    before + egui::vec2(10.0, 9.0),
-                    egui::vec2(14.0, 14.0),
-                );
-                menu_icons::paint(ui, icon, MenuIcon::Cloud, pal().muted);
+                    .show(ui, &mut self.remote);
             });
             ui.vertical(|ui| {
                 label(ui, t!("git.push.branch").to_string());

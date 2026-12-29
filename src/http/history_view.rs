@@ -9,6 +9,7 @@ use super::{
     view::{header_line, json_line_indented, mono, plain_line_indented, status_color},
 };
 use crate::button::ActionButton;
+use crate::drop_down::{Choice, DropDown};
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
 use crate::theme::tab;
@@ -587,27 +588,18 @@ fn request_filter(ui: &mut Ui, view: &mut View) {
     let requests: Vec<Origin> = view.requests().into_iter().cloned().collect();
     let all = t!("http.history.all_requests");
     let shown = view.request.as_ref().map_or(all.as_ref(), Origin::title);
-    let combo = egui::ComboBox::from_id_salt("http-history-request")
-        .truncate()
-        .selected_text(shown.to_owned());
-    combo.show_ui(ui, |ui| {
-        if ui
-            .selectable_label(view.request.is_none(), all.as_ref())
-            .clicked()
-        {
-            view.request = None;
-        }
-        for request in requests {
-            let picked = view
-                .request
-                .as_ref()
-                .is_some_and(|picked| picked.is_same_request(&request));
-            let label = ui.selectable_label(picked, request.title());
-            if label.on_hover_text(&request.file).clicked() {
-                view.request = Some(request);
-            }
-        }
-    });
+    let picked = view.request.as_ref();
+    let same = |request: &Origin| picked.is_some_and(|picked| picked.is_same_request(request));
+    let chosen = requests.iter().position(same);
+    let options = requests
+        .iter()
+        .enumerate()
+        .map(|(at, request)| Choice::new(Some(at), request.title()).hint(request.file.clone()));
+    let options = std::iter::once(Choice::new(None, &*all)).chain(options);
+    let list = DropDown::new(t!("http.history.choose_request"), options).shown(shown);
+    if let Some(at) = list.width(170.0).draw(ui, &chosen).picked {
+        view.request = at.map(|at| requests[at].clone());
+    }
 }
 
 /// The filters of the list: the text, the file, the request and the status.
@@ -618,34 +610,18 @@ fn filters(ui: &mut Ui, view: &mut View, typed: f32) {
             .hint(t!("http.history.filter"))
             .width(typed),
     );
-    egui::ComboBox::from_id_salt("http-history-file")
-        .selected_text(
-            view.file
-                .clone()
-                .unwrap_or_else(|| t!("http.history.all_files").into_owned()),
-        )
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut view.file, None, t!("http.history.all_files"));
-            for file in files {
-                ui.selectable_value(&mut view.file, Some(file.clone()), file);
-            }
-        });
+    let all = std::iter::once((None, t!("http.history.all_files").into_owned()));
+    let options = all.chain(files.into_iter().map(|file| (Some(file.clone()), file)));
+    DropDown::new(t!("http.history.choose_file"), options).show(ui, &mut view.file);
     // A request of another file would leave the list empty.
     if let (Some(file), Some(request)) = (&view.file, &view.request)
         && request.file != *file
     {
         view.request = None;
     }
-    // A long name is cut, so that the box keeps its place.
-    let size = egui::vec2(170.0, ui.spacing().interact_size.y);
-    ui.allocate_ui(size, |ui| request_filter(ui, view));
-    egui::ComboBox::from_id_salt("http-history-status")
-        .selected_text(view.status.label())
-        .show_ui(ui, |ui| {
-            for status in StatusFilter::ALL {
-                ui.selectable_value(&mut view.status, status, status.label());
-            }
-        });
+    request_filter(ui, view);
+    let options = StatusFilter::ALL.map(|status| (status, status.label()));
+    DropDown::new(t!("http.history.choose_status"), options).show(ui, &mut view.status);
 }
 
 /// The buttons at the right end of the filters: compare and clear.

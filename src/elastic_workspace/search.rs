@@ -6,6 +6,7 @@ use super::{
 };
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
+use crate::drop_down::DropDown;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 use neruvik_plugin_api::elastic::{Page, concrete_index, valid_search_target};
@@ -92,13 +93,7 @@ impl Panel {
     fn search_bar(&mut self, ui: &mut Ui, hits: &[Value]) -> Option<SearchAction> {
         let mut search = None;
         ui.horizontal_wrapped(|ui| {
-            index_target(
-                ui,
-                "es-document-target",
-                &mut self.index,
-                self.dashboard.index_names(),
-                200.0,
-            );
+            index_target(ui, &mut self.index, self.dashboard.index_names(), 200.0);
             for (json_mode, label) in [
                 (false, t!("es.search.query_string")),
                 (true, t!("es.search.query_dsl")),
@@ -145,18 +140,14 @@ impl Panel {
             {
                 search = Some(SearchAction::OpenRest);
             }
-            egui::ComboBox::from_id_salt("es-document-page-size")
-                .selected_text(t!("es.search.page_size", count = self.search_size))
-                .show_ui(ui, |ui| {
-                    for size in [5, 10, 25, 50, 100] {
-                        if ui
-                            .selectable_value(&mut self.search_size, size, size.to_string())
-                            .clicked()
-                        {
-                            search = Some(SearchAction::Run(0));
-                        }
-                    }
-                });
+            let sizes = [5, 10, 25, 50, 100].map(|size| (size, size.to_string()));
+            let list = DropDown::new(t!("es.search.size"), sizes)
+                .shown(t!("es.search.page_size", count = self.search_size))
+                .draw(ui, &self.search_size);
+            if let Some(size) = list.picked {
+                self.search_size = size;
+                search = Some(SearchAction::Run(0));
+            }
             let page = self.search_page;
             let same_size = self.search_size == self.last_search_size;
             if ui

@@ -8,6 +8,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
+use crate::drop_down::DropDown;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
@@ -1524,26 +1525,19 @@ fn environment_selector(
     choice: &Choice,
     open: bool,
 ) -> Option<Choice> {
-    let label = match choice {
-        Choice::None => t!("http.env.none").into_owned(),
-        Choice::Ask => t!("http.env.ask").into_owned(),
-        Choice::Named(name) => name.clone(),
+    let named = names.iter();
+    let named = named.map(|name| (Choice::Named(name.clone()), name.clone()));
+    let options = std::iter::once((Choice::None, t!("http.env.none").into_owned()))
+        .chain(named)
+        .chain([(Choice::Ask, t!("http.env.ask").into_owned())]);
+    let list = DropDown::new(t!("http.env.choose"), options).width(150.0);
+    let list = if let Choice::Named(name) = choice {
+        list.shown(name)
+    } else {
+        list
     };
-    let mut picked = choice.clone();
-    let combo = egui::ComboBox::from_id_salt("http-environment")
-        .width(150.0)
-        .selected_text(RichText::new(label).strong())
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut picked, Choice::None, t!("http.env.none"));
-            for name in names {
-                ui.selectable_value(&mut picked, Choice::Named(name.clone()), name);
-            }
-            ui.selectable_value(&mut picked, Choice::Ask, t!("http.env.ask"));
-        });
-    if open {
-        egui::Popup::open_id(ui.ctx(), combo.response.id.with("popup"));
-    }
-    (picked != *choice).then_some(picked)
+    let picked = list.toolbar().open(open).draw(ui, choice).picked;
+    picked.filter(|picked| picked != choice)
 }
 
 /// The question under the bar before the private files are added to `.gitignore`.

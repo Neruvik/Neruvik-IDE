@@ -1765,3 +1765,12 @@ git.branches.compare_work_tooltip:
 git.branches.manage:
   en: "Manage branches…"
   pl: "Zarządzaj gałęziami…"
+diff.ws.name:
+  en: "Whitespace"
+  pl: "Białe znaki"
+compare.left.name:
+  en: "Version on the left"
+  pl: "Wersja po lewej"
+compare.right.name:
+  en: "Version on the right"
+  pl: "Wersja po prawej"

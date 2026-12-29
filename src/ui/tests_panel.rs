@@ -3,9 +3,9 @@
 
 use super::results::{Act, Facts, fold};
 use crate::button::ActionButton;
+use crate::drop_down::{Choice, DropDown};
 use crate::testing::{List, Page, Pick, Place, Runner, Source};
 use crate::{App, Context, RichText, Ui, pal};
-use egui::{Role, WidgetInfo};
 
 /// What was clicked above the results.
 enum Click {
@@ -186,16 +186,13 @@ impl App {
         }
         let mut click = None;
         let label = t!("tests_panel.runner");
-        choice(ui, "tests-runner", &label, shown.name(), |ui| {
-            for runner in &self.tests.runners {
-                if ui
-                    .selectable_label(*runner == shown, runner.name())
-                    .clicked()
-                {
-                    click = Some(Click::Runner(*runner));
-                }
-            }
-        });
+        let runners = self.tests.runners.iter();
+        let options = runners.map(|runner| (*runner, runner.name()));
+        let list = DropDown::new(&*label, options).toolbar().draw(ui, &shown);
+        list.response.on_hover_text(label);
+        if let Some(runner) = list.picked.filter(|runner| *runner != shown) {
+            click = Some(Click::Runner(runner));
+        }
         click
     }
 
@@ -221,32 +218,26 @@ impl App {
                 )
             }
         };
-        let mut click = None;
-        let busy = self.tests.busy();
         let label = t!("runs.where.target");
-        ui.add_enabled_ui(!busy, |ui| {
-            choice(ui, "tests-place", &label, &shown, |ui| {
-                let local = place == Place::Local;
-                if ui.selectable_label(local, t!("targets.local")).clicked() {
-                    click = Some(Click::Place(Place::Local));
-                }
-                for target in &self.run_targets {
-                    let own = Place::Target(target.saved.id.clone());
-                    let name = format!("{} · {}", target.saved.name, target.saved.kind_name);
-                    if ui.selectable_label(place == own, name).clicked() {
-                        click = Some(Click::Place(own));
-                    }
-                }
-                ui.separator();
-                if ui
-                    .selectable_label(false, t!("tests_panel.targets"))
-                    .clicked()
-                {
-                    click = Some(Click::Targets);
-                }
-            });
+        // Without a place it opens the page with the targets.
+        let targets = self.run_targets.iter().map(|target| {
+            let name = format!("{} · {}", target.saved.name, target.saved.kind_name);
+            Choice::new(Some(Place::Target(target.saved.id.clone())), name)
         });
-        click
+        let options = std::iter::once(Choice::new(Some(Place::Local), t!("targets.local")))
+            .chain(targets)
+            .chain([Choice::new(None, t!("tests_panel.targets")).apart()]);
+        let list = DropDown::new(&*label, options).shown(shown).toolbar();
+        let busy = self.tests.busy();
+        let list = ui
+            .add_enabled_ui(!busy, |ui| list.draw(ui, &Some(place.clone())))
+            .inner;
+        list.response.on_hover_text(label);
+        match list.picked? {
+            None => Some(Click::Targets),
+            Some(picked) if picked != place => Some(Click::Place(picked)),
+            Some(_) => None,
+        }
     }
 
     /// What went wrong, and what the runner wrote.
@@ -383,20 +374,6 @@ fn padded<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let margin = egui::Margin::symmetric(12, 6);
     let frame = egui::Frame::new().inner_margin(margin);
     frame.show(ui, add).inner
-}
-
-/// A list to choose from, with its name for screen readers.
-pub(super) fn choice(ui: &mut Ui, id: &str, label: &str, shown: &str, add: impl FnOnce(&mut Ui)) {
-    let list = egui::ComboBox::from_id_salt(id)
-        .selected_text(RichText::new(shown).strong())
-        .show_ui(ui, add);
-    let enabled = ui.is_enabled();
-    list.response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(Role::ComboBox, enabled, label);
-        info.current_text_value = Some(shown.to_owned());
-        info
-    });
-    list.response.on_hover_text(label);
 }
 
 /// Why something did not work, or is not there. It can be long.

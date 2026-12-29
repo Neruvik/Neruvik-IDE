@@ -1,7 +1,7 @@
 use super::{
     AgentTurn, App, Context, Frame, Location, Path, PathBuf, Range, RichText, RunConfig, Stroke,
-    Ui, Value, byte_at, chrome, fixes, git, guard, hunks, language, map, name, pal, proposal, runs,
-    specs, tools, trust, ui, usage, workspace,
+    Ui, Value, byte_at, fixes, git, guard, hunks, language, map, name, pal, proposal, runs, specs,
+    tools, trust, ui, usage, workspace,
 };
 use crate::execution::{Key, RunId};
 use std::borrow::Cow;

@@ -9,6 +9,7 @@ use egui::{
 };
 
 use crate::button::focus_ring_in;
+pub(crate) use crate::choice::Choice;
 use crate::pal;
 use crate::preferences::widgets::paint_semibold;
 use crate::roving::{Arrows, Roving};
@@ -20,50 +21,6 @@ const INSET: f32 = 3.0;
 const PADDING: f32 = 14.0;
 /// Between two options.
 const GAP: f32 = 1.0;
-
-/// One of the options of a [`Segmented`] choice.
-pub(crate) struct Choice<T> {
-    value: T,
-    text: String,
-    name: Option<String>,
-    hint: Option<String>,
-    enabled: bool,
-}
-
-impl<T> Choice<T> {
-    pub(crate) fn new(value: T, text: impl Into<String>) -> Self {
-        Self {
-            value,
-            text: text.into(),
-            name: None,
-            hint: None,
-            enabled: true,
-        }
-    }
-
-    /// What a screen reader says in place of the text.
-    pub(crate) fn name(mut self, name: impl Into<String>) -> Self {
-        self.name = Some(name.into());
-        self
-    }
-
-    /// A tooltip.
-    pub(crate) fn hint(mut self, hint: impl Into<String>) -> Self {
-        self.hint = Some(hint.into());
-        self
-    }
-
-    pub(crate) fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
-        self
-    }
-}
-
-impl<T, S: Into<String>> From<(T, S)> for Choice<T> {
-    fn from((value, text): (T, S)) -> Self {
-        Self::new(value, text)
-    }
-}
 
 /// What [`Segmented::draw`] gives back.
 pub(crate) struct Drawn {

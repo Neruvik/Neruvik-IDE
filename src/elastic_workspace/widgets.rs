@@ -2,7 +2,9 @@
 
 use super::{Color32, Frame, RichText, Stroke, Ui, Value, pal};
 use crate::button::ActionButton;
+use crate::drop_down::{Choice, Suggestions};
 use crate::text_field::TextField;
+use crate::theme;
 
 pub(super) fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> TextField<'a> {
     TextField::new(text).hint(hint).width(width)
@@ -10,23 +12,19 @@ pub(super) fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> TextFie
 
 pub(super) fn index_target<'a>(
     ui: &mut Ui,
-    id: &str,
     target: &mut String,
     names: impl Iterator<Item = &'a str>,
     width: f32,
 ) {
-    ui.add(field(target, &t!("es.search.target"), width));
-    egui::ComboBox::from_id_salt(id)
-        .width(28.0)
-        .selected_text("")
-        .show_ui(ui, |ui| {
-            ui.selectable_value(target, "*".into(), t!("es_dashboard.all_indices"));
-            for name in names {
-                if ui.selectable_label(target == name, name).clicked() {
-                    name.clone_into(target);
-                }
-            }
-        });
+    let response = ui.add(field(target, &t!("es.search.target"), width).end(theme::field::END));
+    let all = Choice::new("*".to_owned(), t!("es_dashboard.all_indices"));
+    let names = names.map(|name| Choice::new(name.to_owned(), name));
+    let options: Vec<_> = std::iter::once(all).chain(names).collect();
+    let name = t!("es.indices.choose");
+    let list = Suggestions::new(&name, &options);
+    if let Some(name) = list.show(ui, &response, target) {
+        *target = name;
+    }
 }
 
 pub(super) fn primary(ui: &mut Ui, label: &str) -> egui::Response {
