@@ -50,10 +50,7 @@ impl View {
                     action = Some(Action::NewFile);
                 }
             } else {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Search tables and views"),
-                );
+                ui.add(TextField::search(&mut self.search).hint("Search tables and views"));
                 if button(ui, "Refresh objects") {
                     action = Some(Action::Objects);
                 }
@@ -533,6 +530,7 @@ impl View {
                     let value = self.display_cell(data, row, col);
                     let label = RichText::new(value.as_deref().unwrap_or("NULL")).monospace();
                     let response = ui.selectable_label(selection, label);
+                    crate::button::focus_ring(ui, &response, crate::theme::radius::SMALL);
                     if editable && response.double_clicked() {
                         action = Some(GridAction::Edit(row, col, false));
                     } else if response.clicked() {
@@ -623,7 +621,7 @@ impl View {
                     }));
                 }
                 if ui
-                    .add_enabled(active, ActionButton::secondary("Drop").toolbar())
+                    .add_enabled(active, ActionButton::danger_outlined("Drop").row())
                     .clicked()
                 {
                     self.modal = Some(Modal::DropIndex(name.into()));

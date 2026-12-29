@@ -725,14 +725,28 @@ fn cancel(ui: &mut Ui) -> Option<Apply> {
 }
 
 fn confirm(ui: &mut Ui, label: &str, action: Apply) -> Option<Apply> {
-    ui.horizontal(|ui| {
-        if ui.add(ActionButton::primary(label)).clicked() {
-            Some(action)
-        } else {
-            cancel(ui)
-        }
+    let destructive = matches!(action, Apply::Index(_)) && label == "Drop index";
+    dialog::footer(ui, |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut answer = None;
+            for accept in dialog::from_right(ui.ctx(), [true, false]) {
+                if accept {
+                    let button = if destructive {
+                        ActionButton::danger(label)
+                    } else {
+                        ActionButton::primary(label)
+                    };
+                    if ui.add(button).clicked() {
+                        answer = Some(true);
+                    }
+                } else if cancel(ui).is_some() {
+                    answer = Some(false);
+                }
+            }
+            answer.map(|accept| if accept { action } else { Apply::Cancel })
+        })
+        .inner
     })
-    .inner
 }
 
 fn preview(ui: &mut Ui, text: &str) {
