@@ -97,6 +97,7 @@ mod tabs;
 mod tasks;
 mod testing;
 use neruvik_editor::text_edit;
+mod text_field;
 mod theme;
 #[cfg(test)]
 mod timing;

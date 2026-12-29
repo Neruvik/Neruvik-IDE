@@ -5,6 +5,7 @@
 use super::{DiffLine, Kind, Target, comment_args, gh, glab};
 use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
+use crate::text_field::TextField;
 use crate::{
     App, Context, RichText, Ui,
     agent::{self, Access, Engine},
@@ -187,6 +188,7 @@ pub fn assist_box(ui: &mut Ui, assist: &mut Assist, diff_ready: bool) -> Option<
                 ui.label(RichText::new(summary).color(pal().ink));
             }
             for (index, draft) in assist.drafts.iter_mut().enumerate() {
+                let field = ui.make_persistent_id(("assist-draft", index));
                 let location = ui
                     .horizontal(|ui| {
                         let place = format!("{}:{}", draft.path, draft.line);
@@ -202,13 +204,8 @@ pub fn assist_box(ui: &mut Ui, assist: &mut Assist, diff_ready: bool) -> Option<
                         label.id
                     })
                     .inner;
-                ui.add(
-                    crate::theme::textarea(&mut draft.body)
-                        .id_salt(("assist-draft", index))
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY),
-                )
-                .labelled_by(location);
+                ui.add(TextField::new(&mut draft.body).id(field).rows(2))
+                    .labelled_by(location);
             }
         });
     let kept = assist.drafts.iter().filter(|draft| draft.keep).count();

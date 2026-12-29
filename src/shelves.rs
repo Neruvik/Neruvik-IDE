@@ -3,6 +3,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::i18n::plural;
+use crate::text_field::TextField;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -340,9 +341,9 @@ impl App {
                 caption(ui, &t!("shelves.shelve_caption"));
                 ui.horizontal(|ui| {
                     ui.add(
-                        crate::theme::input(&mut self.shelf_name)
-                            .hint_text(t!("shelves.name.hint"))
-                            .desired_width(300.0),
+                        TextField::new(&mut self.shelf_name)
+                            .hint(t!("shelves.name.hint"))
+                            .width(300.0),
                     );
                     let files = self.tabs.len();
                     shelve = ui

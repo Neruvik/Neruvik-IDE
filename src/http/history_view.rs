@@ -10,6 +10,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::tabs::{self, TabStrip};
+use crate::text_field::TextField;
 use crate::theme::tab;
 use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, chrome::text_cell, pal, tools};
 use egui::{Align2, FontId, Sense, Stroke};
@@ -613,9 +614,9 @@ fn request_filter(ui: &mut Ui, view: &mut View) {
 fn filters(ui: &mut Ui, view: &mut View, typed: f32) {
     let files = view.files();
     ui.add(
-        crate::theme::input(&mut view.filter)
-            .hint_text(t!("http.history.filter"))
-            .desired_width(typed),
+        TextField::search(&mut view.filter)
+            .hint(t!("http.history.filter"))
+            .width(typed),
     );
     egui::ComboBox::from_id_salt("http-history-file")
         .selected_text(

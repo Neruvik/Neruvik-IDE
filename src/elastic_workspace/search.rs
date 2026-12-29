@@ -6,6 +6,7 @@ use super::{
 };
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
+use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 use neruvik_plugin_api::elastic::{Page, concrete_index, valid_search_target};
 
@@ -118,11 +119,10 @@ impl Panel {
         });
         let submit = if self.search_json {
             ui.add(
-                crate::theme::textarea(&mut self.filter)
-                    .font(egui::TextStyle::Monospace)
-                    .hint_text(r#"{"match_all": {}}"#)
-                    .desired_rows(4)
-                    .desired_width(f32::INFINITY),
+                TextField::new(&mut self.filter)
+                    .code()
+                    .hint(r#"{"match_all": {}}"#)
+                    .rows(4),
             );
             false
         } else {

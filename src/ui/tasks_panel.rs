@@ -3,6 +3,7 @@
 
 use crate::button::ActionButton;
 use crate::segmented::{Choice, Segmented};
+use crate::text_field::TextField;
 use crate::{
     App, Context, Frame, RichText, Stroke, Ui, caption, guard, pal, permission,
     tasks::{self, Action, Outcome, State, Task},
@@ -62,10 +63,9 @@ impl App {
     /// The list to paste, where new tasks' work goes, and how many run at once.
     fn paste_form(&mut self, ui: &mut Ui) {
         ui.add(
-            egui::TextEdit::multiline(&mut self.tasks.paste)
-                .hint_text(t!("tasks_panel.paste.hint"))
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
+            TextField::new(&mut self.tasks.paste)
+                .hint(t!("tasks_panel.paste.hint"))
+                .rows(3),
         );
         let lines = tasks::parse_list(&self.tasks.paste);
         let mut limit = None;
@@ -415,9 +415,9 @@ fn rework(ui: &mut Ui, task: &mut Task, confirm_id: egui::Id, confirming: bool) 
     }
     ui.horizontal(|ui| {
         let input = ui.add(
-            egui::TextEdit::singleline(&mut task.follow_up)
-                .hint_text(t!("tasks_panel.follow_up.hint"))
-                .desired_width(ui.available_width() - 70.0),
+            TextField::new(&mut task.follow_up)
+                .hint(t!("tasks_panel.follow_up.hint"))
+                .width(ui.available_width() - 70.0),
         );
         let enter = input.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
         if (ui

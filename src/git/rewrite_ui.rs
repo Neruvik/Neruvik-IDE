@@ -7,6 +7,7 @@ use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog;
 use crate::history::CommitChoice;
+use crate::text_field::TextField;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Color32, Margin, Rect, Sense, vec2};
 use std::collections::HashMap;
@@ -391,10 +392,7 @@ fn reword_window(ctx: &Context, mut reword: Reword, root: Option<std::path::Path
                 .color(pal().muted),
         );
         ui.add_space(8.0);
-        form.text(
-            ui,
-            crate::theme::textarea(&mut reword.message).desired_rows(5),
-        );
+        form.text(ui, TextField::new(&mut reword.message).rows(5));
         ui.add_space(6.0);
         impact_lines(ui, &reword.impact, &t!("git.rewrite.noun.rewritten"));
     });
@@ -440,7 +438,7 @@ fn name_window(ctx: &Context, mut named: Name) -> Answer {
         ui.add_space(8.0);
         form.line(
             ui,
-            crate::theme::input(&mut named.text).hint_text(t!("git.rewrite.name_hint")),
+            TextField::new(&mut named.text).hint(t!("git.rewrite.name_hint")),
         );
     });
     match answer {
@@ -1028,11 +1026,7 @@ fn rebase_message(ui: &mut Ui, state: &mut Rebase) {
             ui.add(egui::Label::new(RichText::new(hint).color(pal().muted)).wrap());
             let default = state.default_message(head);
             let text = state.edits.entry(hash).or_insert(default);
-            let field = ui.add(
-                crate::theme::textarea(text)
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(9),
-            );
+            let field = ui.add(TextField::new(text).rows(9));
             state.typing = field.has_focus();
             ui.add_space(6.0);
             if kind == "squash" {

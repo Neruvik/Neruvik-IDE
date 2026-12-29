@@ -33,6 +33,7 @@ pub(crate) mod tree_menu;
 use super::{App, Closing, Context, Dock, Key, Operation, Workspace, preferences};
 use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
+use crate::text_field::TextField;
 
 use crate::dialog::{Answer, Confirm};
 use crate::panes::Direction;
@@ -80,7 +81,7 @@ impl App {
                 .collapsible(false)
                 .show(ctx, |ui| {
                     ui.label(t!("shell.scratch.name"));
-                    let input = ui.add(crate::theme::input(&mut self.scratch.text));
+                    let input = ui.add(TextField::new(&mut self.scratch.text).width(280.0));
                     if (ui
                         .add(ActionButton::primary(t!("shell.scratch.create")))
                         .clicked()

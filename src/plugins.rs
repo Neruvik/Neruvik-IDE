@@ -5,9 +5,10 @@
 mod bundled;
 pub(crate) mod parts;
 
-use crate::preferences::widgets::{Hint, text_field};
+use crate::preferences::widgets::Hint;
 #[cfg(feature = "marketplace")]
 use crate::segmented::Segmented;
+use crate::text_field::TextField;
 use crate::{App, Context, Ui, pal};
 use parts::{Head, Picked, Row, Switch, Tone};
 
@@ -377,8 +378,7 @@ pub(crate) fn search(ui: &mut Ui, text: &mut String, hint: &str) {
             bottom: 0,
         })
         .show(ui, |ui| {
-            let width = ui.available_width();
-            text_field(ui, text, width, hint);
+            ui.add(TextField::search(text).hint(hint));
         });
 }
 

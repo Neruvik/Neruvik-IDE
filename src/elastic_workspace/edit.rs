@@ -5,6 +5,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
+use crate::text_field::TextField;
 use neruvik_plugin_api::elastic::{concrete_index, encode_segment};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -59,12 +60,7 @@ impl Panel {
             } else {
                 ui.label(&self.document_id);
             }
-            ui.add(
-                crate::theme::textarea(&mut self.document)
-                    .font(egui::TextStyle::Monospace)
-                    .desired_rows(12)
-                    .desired_width(f32::INFINITY),
-            );
+            ui.add(TextField::new(&mut self.document).code().rows(12));
             let (save, cancel) = ui
                 .horizontal(|ui| {
                     (

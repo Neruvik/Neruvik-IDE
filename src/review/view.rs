@@ -6,6 +6,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::tabs::{Tab, TabStrip};
+use crate::text_field::TextField;
 
 /// A request to the forge CLI and what to report when it succeeds.
 pub(super) type Post = (Kind, Vec<String>);
@@ -106,11 +107,7 @@ pub(super) fn comment_box(
         Target::Reply(_) => t!("review.comment.reply").into_owned(),
     };
     ui.label(RichText::new(title).color(pal().accent));
-    ui.add(
-        crate::theme::textarea(&mut review.draft)
-            .desired_rows(2)
-            .desired_width(f32::INFINITY),
-    );
+    ui.add(TextField::new(&mut review.draft).rows(2));
     let mut result = Ok(None);
     ui.horizontal(|ui| {
         if ui
@@ -203,10 +200,9 @@ pub(super) fn summary_box(
             .size(12.0),
     );
     ui.add(
-        crate::theme::textarea(&mut review.body)
-            .desired_rows(2)
-            .desired_width(f32::INFINITY)
-            .hint_text(t!("review.summary.hint")),
+        TextField::new(&mut review.body)
+            .rows(2)
+            .hint(t!("review.summary.hint")),
     );
     let has_body = !review.body.trim().is_empty();
     let mut verdict = None;

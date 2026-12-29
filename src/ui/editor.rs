@@ -3,6 +3,7 @@ mod view;
 mod view_state;
 
 use crate::button::{ActionButton, IconButton};
+use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 pub(crate) use replace::replace_text;
 pub use view::Layout;
@@ -1196,7 +1197,9 @@ impl App {
         Frame::new().inner_margin(8.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let input = ui.add(
-                    crate::theme::input(&mut self.find.text).id(egui::Id::unique("neruvik-find")),
+                    TextField::search(&mut self.find.text)
+                        .width(280.0)
+                        .id(egui::Id::unique("neruvik-find")),
                 );
                 if ui
                     .add(ActionButton::secondary(t!("editor.find.next")))

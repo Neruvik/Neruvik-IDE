@@ -8,9 +8,8 @@ use super::{Activity, Marketplace, Request};
 use crate::button::ActionButton;
 use crate::plugins::parts::{self, Head, Picked, Row, Switch, Tone};
 use crate::plugins::{Action, Chosen, State, consent, failed, search, title};
-use crate::preferences::widgets::{
-    Hint, Number, dropdown, hint_row, number_field, password_field, text_field,
-};
+use crate::preferences::widgets::{Hint, Number, dropdown, hint_row, number_field};
+use crate::text_field::TextField;
 use egui::Ui;
 use neruvik_plugin_api::{targets, ui as plugin_ui};
 use neruvik_plugin_host::Status;
@@ -396,7 +395,6 @@ impl Marketplace {
                         decimals: 0,
                         suffix: " h",
                         width: 40.0,
-                        pad: 8,
                     };
                     if number_field(ui, &field, &mut hours).1 {
                         action = Some(market(Task::Hours(hours)));
@@ -503,7 +501,7 @@ impl Marketplace {
             save = ui
                 .add(ActionButton::secondary(t!("marketplace.save_token")))
                 .clicked();
-            password_field(ui, token, 160.0, &label);
+            ui.add(TextField::new(token).width(160.0).secret(true).hint(&label));
         });
         if !save || token.is_empty() {
             return None;
@@ -574,7 +572,7 @@ impl Draft {
         };
         let label = t!("marketplace.source_name");
         hint_row(ui, &label, None, 32.0, |ui| {
-            text_field(ui, &mut source.name, FIELD, &label);
+            ui.add(TextField::new(&mut source.name).width(FIELD).hint(&label));
         });
         explain(ui, Field::Name);
         hint_row(ui, &t!("plugins.source.kind"), None, 32.0, |ui| {
@@ -591,11 +589,15 @@ impl Draft {
             t!("plugins.address.https")
         };
         hint_row(ui, &t!("plugins.address"), None, 32.0, |ui| {
-            text_field(ui, &mut source.catalog, FIELD, &hint);
+            ui.add(TextField::new(&mut source.catalog).width(FIELD).hint(&hint));
         });
         let label = t!("plugins.key");
         hint_row(ui, &label, None, 32.0, |ui| {
-            text_field(ui, &mut source.public_key, FIELD, &t!("plugins.key.hint"));
+            ui.add(
+                TextField::new(&mut source.public_key)
+                    .width(FIELD)
+                    .hint(&t!("plugins.key.hint")),
+            );
         });
         explain(ui, Field::Key);
         explain(ui, Field::Location);
@@ -611,7 +613,12 @@ impl Draft {
             let label = t!("marketplace.token");
             let hint = t!("plugins.token.hint");
             hint_row(ui, &label, Some(Hint::quiet(&hint)), 32.0, |ui| {
-                password_field(ui, &mut self.token, FIELD, &label);
+                ui.add(
+                    TextField::new(&mut self.token)
+                        .width(FIELD)
+                        .secret(true)
+                        .hint(&label),
+                );
             });
         }
     }

@@ -805,44 +805,6 @@ pub fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: 
     paint_icon(ui, atlas, icon, rect.center(), 13.0, pal().muted);
 }
 
-pub fn search_field(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    field: egui::TextEdit<'_>,
-    size: egui::Vec2,
-) -> egui::Response {
-    let width = size.x.min(ui.available_width());
-    let mut frame = egui::Frame::new()
-        .fill(pal().base)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .corner_radius(crate::theme::radius::CONTROL)
-        .inner_margin(egui::Margin::symmetric(10, 4))
-        .begin(ui);
-    let margin = frame.frame.total_margin().sum();
-    frame.content_ui.set_width((width - margin.x).max(0.0));
-    let response = frame
-        .content_ui
-        .horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 9.0;
-            paint_small_icon(ui, atlas, 1);
-            ui.add(
-                field
-                    .frame(egui::Frame::NONE)
-                    .min_size(egui::vec2(0.0, size.y - margin.y))
-                    .align(egui::Align2::LEFT_CENTER)
-                    .desired_width(f32::INFINITY),
-            )
-        })
-        .inner;
-    if response.has_focus() {
-        frame.frame.stroke.color = pal().accent;
-    } else if response.hovered() {
-        frame.frame.stroke.color = pal().accent_line;
-    }
-    frame.end(ui);
-    response
-}
-
 /// A non-negative screen measure, such as rows that fit, as a whole count.
 /// Negative values and NaN become 0; fractions are dropped.
 #[expect(

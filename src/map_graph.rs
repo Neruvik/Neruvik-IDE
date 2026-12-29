@@ -7,6 +7,7 @@
 use crate::button::{ActionButton, IconButton};
 use crate::map::{Module, levels};
 use crate::pal;
+use crate::text_field::TextField;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -307,9 +308,9 @@ impl Graph {
         }
         ui.horizontal(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(t!("map_graph.search.hint"))
-                    .desired_width(220.0),
+                TextField::search(&mut self.search)
+                    .hint(t!("map_graph.search.hint"))
+                    .width(220.0),
             );
             if ui
                 .add(ActionButton::secondary(t!("map_graph.fit")))

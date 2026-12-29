@@ -2,6 +2,7 @@
 //! badges and fields for code.
 
 use crate::preferences::widgets::paint_semibold;
+use crate::text_field::TextField;
 use crate::{Color32, FontId, Frame, RichText, Stroke, Ui, pal};
 use egui::{Align, Align2, Layout, Rect, Response, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
@@ -127,34 +128,14 @@ pub(super) fn field(
     (width, hint, name): (f32, &str, &str),
     style: Field,
 ) -> Response {
-    let font = if style == Field::Name {
-        FontId::proportional(13.0)
-    } else {
-        FontId::monospace(crate::theme::text::CODE)
+    let lines = text.split('\n').count().clamp(1, 12);
+    let edit = TextField::new(text).width(width).hint(hint).name(name);
+    let edit = match style {
+        Field::Name => edit,
+        Field::Code => edit.code(),
+        Field::Lines => edit.code().rows(lines),
     };
-    let edit = if style == Field::Lines {
-        let rows = text.split('\n').count().clamp(1, 12);
-        egui::TextEdit::multiline(text).desired_rows(rows)
-    } else {
-        egui::TextEdit::singleline(text).password(style == Field::Secret)
-    };
-    let edit = edit
-        .font(font)
-        .margin(egui::Margin::symmetric(12, 8))
-        .background_color(pal().card)
-        .min_size(vec2(width, CONTROL))
-        .desired_width(width - 24.0)
-        .hint_text(RichText::new(hint).color(pal().muted));
-    let output = ui
-        .scope(|ui| {
-            ui.spacing_mut().interact_size.y = CONTROL;
-            ui.add(edit)
-        })
-        .inner;
-    let id = output.id;
-    ui.ctx()
-        .accesskit_node_builder(id, |node| node.set_label(name.to_owned()));
-    output
+    ui.add(edit)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,7 +145,6 @@ pub(super) enum Field {
     Code,
     /// Code that may have several lines.
     Lines,
-    Secret,
 }
 
 /// The height of a field with this many lines of text.

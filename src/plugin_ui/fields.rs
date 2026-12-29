@@ -8,6 +8,7 @@ use crate::checkbox::switch;
 use crate::preferences::widgets::{NARROWEST, dropdown_with, paint_chevron};
 use crate::runs::card::{CONTROL, control_width, row};
 use crate::segmented::Segmented;
+use crate::text_field::TextField;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{FontId, RichText, Stroke, Ui, pal};
@@ -28,7 +29,7 @@ const SHORT: f32 = 110.0;
 const GAP: f32 = 10.0;
 const PICK_GAP: f32 = 12.0;
 /// The room for the chevron or the cross at the end of a field.
-const END: i8 = 28;
+const END: f32 = 28.0;
 /// How long the person has to stop typing before the plugin hears of it.
 pub(crate) const TYPING: f64 = 0.5;
 /// What a secret that is set looks like.
@@ -241,11 +242,11 @@ fn redden(ui: &mut Ui, field: &Field) {
 /// A field for text in the look of the design.
 struct Line<'a> {
     id: egui::Id,
-    hint: RichText,
+    hint: String,
     width: f32,
     rows: usize,
     /// The room at the right edge for something else.
-    end: i8,
+    end: f32,
     code: bool,
     secret: bool,
     field: &'a Field,
@@ -253,37 +254,16 @@ struct Line<'a> {
 
 impl Line<'_> {
     fn show(self, ui: &mut Ui, text: &mut String) -> Response {
-        let font = if self.code {
-            FontId::monospace(crate::theme::text::CODE)
+        let lines = text.split('\n').count();
+        let edit = TextField::new(text).id(self.id).width(self.width);
+        let edit = edit.hint(self.hint).end(self.end).secret(self.secret);
+        let edit = edit.invalid(!self.field.error.is_empty());
+        let edit = if self.code { edit.code() } else { edit };
+        ui.add(if self.rows > 1 {
+            edit.rows(self.rows.max(lines.min(24)))
         } else {
-            FontId::proportional(13.0)
-        };
-        let edit = if self.rows > 1 {
-            let lines = text.split('\n').count();
-            egui::TextEdit::multiline(text).desired_rows(self.rows.max(lines.min(24)))
-        } else {
-            egui::TextEdit::singleline(text).password(self.secret)
-        };
-        let margin = egui::Margin {
-            left: 12,
-            right: self.end.max(12),
-            top: 8,
-            bottom: 8,
-        };
-        let edit = edit
-            .id(self.id)
-            .font(font)
-            .margin(margin)
-            .background_color(pal().card)
-            .min_size(vec2(self.width, CONTROL))
-            .desired_width(self.width - f32::from(margin.left) - f32::from(margin.right))
-            .hint_text(self.hint);
-        ui.scope(|ui| {
-            ui.spacing_mut().interact_size.y = CONTROL;
-            redden(ui, self.field);
-            ui.add(edit)
+            edit
         })
-        .inner
     }
 }
 
@@ -448,9 +428,9 @@ impl Rows<'_> {
         edits: &mut Vec<Edit>,
     ) {
         let mut value = self.value(id, field);
-        let line = |hint: &str, end: i8| Line {
+        let line = |hint: &str, end: f32| Line {
             id: name.with("text"),
-            hint: RichText::new(hint).color(pal().muted),
+            hint: hint.to_owned(),
             width,
             rows: 1,
             end,
@@ -462,7 +442,7 @@ impl Rows<'_> {
             Input::Text { hint, rows, .. } => {
                 let line = Line {
                     rows: usize::from(*rows),
-                    ..line(hint, 0)
+                    ..line(hint, 0.0)
                 };
                 let response = line.show(ui, &mut value);
                 describe(ui, response.id, field, "");
@@ -474,7 +454,7 @@ impl Rows<'_> {
                 let pick_button = ActionButton::secondary(t!("fields.pick")).name(label);
                 let line = Line {
                     width: width - PICK_GAP - pick_button.width(ui),
-                    ..line(hint, 0)
+                    ..line(hint, 0.0)
                 };
                 let response = line.show(ui, &mut value);
                 describe(ui, response.id, field, "");
@@ -631,7 +611,7 @@ impl Rows<'_> {
         value: &str,
         options: &[Choice],
     ) -> Option<String> {
-        let area = Rect::from_min_max(pos2(text.right() - f32::from(END), text.top()), text.max);
+        let area = Rect::from_min_max(pos2(text.right() - END, text.top()), text.max);
         let response = ui.interact(area, ui.scope_id().with("open"), Sense::click());
         let label = t!("fields.open_list", field = field.label);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &*label));
@@ -703,15 +683,15 @@ impl Rows<'_> {
         let (name, field) = (line.id, line.field);
         let (mut text, hint, note) = match &state {
             SecretState::Unset => (String::new(), None, None),
-            SecretState::Set => {
-                let dots = RichText::new(DOTS).color(pal().ink);
-                (String::new(), Some(dots), Some(t!("targets.secret.set")))
-            }
+            SecretState::Set => (
+                String::new(),
+                Some(DOTS.to_owned()),
+                Some(t!("targets.secret.set")),
+            ),
             SecretState::Typed { text, .. } => (text.clone(), None, None),
             SecretState::Removed => {
                 let note = t!("targets.secret.removed");
-                let hint = RichText::new(&*note).color(pal().muted);
-                (String::new(), Some(hint), Some(note))
+                (String::new(), Some(note.to_string()), Some(note))
             }
         };
         let line = Line {

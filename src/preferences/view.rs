@@ -3,17 +3,16 @@
 
 use super::widgets::{
     self, COLUMN, Number, dropdown, hover_fill, inset_block, note, number_field, page_header,
-    password_field, setting_row, slider, text_field,
+    setting_row, slider,
 };
 use super::{
     AutoSave, FONT_SIZES, INDENTS, LineSpacing, Preferences, matches_search, shortcut_label,
     shortcuts,
 };
-use crate::button::{ActionButton, IconButton};
+use crate::button::ActionButton;
 use crate::checkbox::switch;
-use crate::chrome::paint_icon;
 use crate::segmented::{Choice, Segmented};
-use crate::theme::control;
+use crate::text_field::TextField;
 use crate::{
     App, Context, FontId, Frame, Path, RichText, Stroke, Ui, caption, pal, theme, welcome,
 };
@@ -429,57 +428,8 @@ impl App {
 
     /// The search field on top of the tree.
     fn nav_search(&mut self, ui: &mut Ui) -> bool {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-        ui.painter().rect(
-            rect,
-            7.0,
-            pal().card,
-            Stroke::new(1.0_f32, pal().line),
-            egui::StrokeKind::Inside,
-        );
-        paint_icon(
-            ui,
-            self.icon_atlas.as_ref(),
-            1,
-            pos2(rect.left() + 17.0, rect.center().y),
-            14.0,
-            pal().muted,
-        );
-        let clear = Rect::from_center_size(
-            pos2(rect.right() - 16.0, rect.center().y),
-            egui::Vec2::splat(control::ROW),
-        );
-        let field = Rect::from_min_max(
-            pos2(rect.left() + 32.0, rect.top()),
-            pos2(
-                rect.right()
-                    - if self.preferences_search.is_empty() {
-                        10.0
-                    } else {
-                        30.0
-                    },
-                rect.bottom(),
-            ),
-        );
-        let mut changed = ui
-            .put(
-                field,
-                egui::TextEdit::singleline(&mut self.preferences_search)
-                    .frame(Frame::NONE)
-                    .font(FontId::proportional(12.0))
-                    .align(egui::Align2::LEFT_CENTER)
-                    .hint_text(RichText::new(t!("prefs.search")).color(pal().muted)),
-            )
-            .changed();
-        if !self.preferences_search.is_empty() {
-            let id = ui.scope_id().with("clear-search");
-            let button = IconButton::close(t!("prefs.clear")).row();
-            if button.show_at(ui, id, clear).clicked() {
-                self.preferences_search.clear();
-                changed = true;
-            }
-        }
-        changed
+        let search = TextField::search(&mut self.preferences_search);
+        ui.add(search.hint(t!("prefs.search"))).changed()
     }
 
     /// One branch: its title and, unless it is folded, its pages.
@@ -632,7 +582,6 @@ impl App {
                     decimals: 0,
                     suffix: "",
                     width: 96.0,
-                    pad: 12,
                 };
                 number_field(ui, &spec, &mut prefs.max_tabs);
             },
@@ -720,7 +669,6 @@ impl App {
                 decimals: 0,
                 suffix: " px",
                 width: 52.0,
-                pad: 8,
             };
             let (_, typed) = number_field(ui, &spec, &mut prefs.font_size);
             if typed {
@@ -962,7 +910,6 @@ impl App {
                     decimals: 2,
                     suffix: " $",
                     width: 96.0,
-                    pad: 12,
                 };
                 let (response, _) = number_field(ui, &spec, &mut budget);
                 committed = response.lost_focus();
@@ -1004,29 +951,31 @@ impl App {
                     decimals: 0,
                     suffix: "",
                     width: 70.0,
-                    pad: 12,
                 };
                 number_field(ui, &spec, &mut settings.proxy_port);
                 ui.label(RichText::new(":").size(13.0).color(pal().muted));
-                text_field(ui, &mut settings.proxy_host, 190.0, "proxy.example.org");
+                ui.add(
+                    TextField::new(&mut settings.proxy_host)
+                        .width(190.0)
+                        .hint("proxy.example.org"),
+                );
             });
             setting_row(ui, &t!("prefs.http.proxy.user"), None, 32.0, |ui| {
-                text_field(
-                    ui,
-                    &mut settings.proxy_user,
-                    270.0,
-                    &t!("prefs.http.proxy.user.hint"),
+                ui.add(
+                    TextField::new(&mut settings.proxy_user)
+                        .width(270.0)
+                        .hint(&t!("prefs.http.proxy.user.hint")),
                 );
             });
             setting_row(ui, &t!("prefs.http.proxy.password"), None, 32.0, |ui| {
                 save_password = ui
                     .add(ActionButton::secondary(t!("prefs.http.proxy.save")))
                     .clicked();
-                password_field(
-                    ui,
-                    &mut password,
-                    200.0,
-                    &t!("prefs.http.proxy.password.hint"),
+                ui.add(
+                    TextField::new(&mut password)
+                        .width(200.0)
+                        .secret(true)
+                        .hint(&t!("prefs.http.proxy.password.hint")),
                 );
             });
         }
@@ -1051,7 +1000,6 @@ impl App {
                 decimals: 0,
                 suffix: "",
                 width: 96.0,
-                pad: 12,
             };
             number_field(ui, &spec, &mut settings.history_limit);
         });
@@ -1063,7 +1011,6 @@ impl App {
                 decimals: 0,
                 suffix: " MB",
                 width: 110.0,
-                pad: 12,
             };
             number_field(ui, &spec, &mut settings.history_megabytes);
         });
@@ -1075,7 +1022,6 @@ impl App {
                 decimals: 0,
                 suffix: " s",
                 width: 96.0,
-                pad: 12,
             };
             number_field(ui, &spec, &mut settings.script_time_limit);
         });

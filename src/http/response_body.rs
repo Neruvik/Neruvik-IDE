@@ -8,6 +8,7 @@ use super::{
     view::{Parsed, json_line, mono, plain_line},
 };
 use crate::button::{ActionButton, IconButton};
+use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{ColorImage, TextureHandle, text::LayoutJob};
@@ -233,9 +234,10 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let field = egui::TextEdit::singleline(&mut find.query)
-                        .hint_text(t!("http.response.find.hint"))
-                        .desired_width(240.0);
+                    let field = TextField::search(&mut find.query)
+                        .hint(t!("http.response.find.hint"))
+                        .toolbar()
+                        .width(240.0);
                     let field = ui.add(field);
                     if std::mem::take(&mut find.focus) {
                         field.request_focus();

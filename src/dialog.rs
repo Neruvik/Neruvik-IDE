@@ -5,12 +5,12 @@
 //! close with Escape, and give the keyboard back to what had it before.
 
 use egui::{
-    Context, Id, Key, Layout, Margin, Modifiers, Rect, Response, RichText, Sense, Stroke, TextEdit,
-    Ui, vec2,
+    Context, Id, Key, Layout, Margin, Modifiers, Rect, Response, RichText, Sense, Stroke, Ui, vec2,
 };
 
 use crate::button::ActionButton;
 use crate::pal;
+use crate::text_field::TextField;
 use crate::theme::{control, radius, text};
 use crate::ui::menu_icons::{self, MenuIcon};
 
@@ -183,8 +183,8 @@ impl Form {
     }
 
     /// A field with one line, which has the focus at first. Enter confirms the dialog.
-    pub(crate) fn line(&mut self, ui: &mut Ui, field: TextEdit<'_>) {
-        let response = ui.add(field.desired_width(f32::INFINITY));
+    pub(crate) fn line(&mut self, ui: &mut Ui, field: TextField<'_>) {
+        let response = ui.add(field);
         self.first(&response);
         if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
             self.submitted = true;
@@ -195,9 +195,9 @@ impl Form {
 
     /// A field with several lines, which has the focus at first. ⌘/Ctrl+Enter confirms the
     /// dialog.
-    pub(crate) fn text(&mut self, ui: &mut Ui, field: TextEdit<'_>) {
+    pub(crate) fn text(&mut self, ui: &mut Ui, field: TextField<'_>) {
         self.submitted |= ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter));
-        let response = ui.add(field.desired_width(f32::INFINITY));
+        let response = ui.add(field);
         self.first(&response);
     }
 }

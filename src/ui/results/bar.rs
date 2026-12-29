@@ -6,6 +6,7 @@ use super::{Act, Facts, ResultsView, run_time, whole_time};
 use crate::button::IconButton;
 use crate::segmented::{Choice, Segmented};
 use crate::testing::{List, Page, Status};
+use crate::text_field::TextField;
 use crate::theme::control;
 use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{Color32, Stroke, Ui, pal};
@@ -427,26 +428,8 @@ impl ResultsView {
     }
 
     fn find(&mut self, ui: &mut Ui, width: f32) {
-        let field = egui::TextEdit::singleline(&mut self.search)
-            .font(FontId::proportional(12.5))
-            .hint_text(t!("tests_panel.filter.hint"))
-            .margin(egui::Margin {
-                left: 26,
-                right: 8,
-                top: 5,
-                bottom: 5,
-            })
-            .min_size(vec2(0.0, 28.0))
-            .align(egui::Align2::LEFT_CENTER)
-            .desired_width(width.max(60.0));
-        let response = ui.add(field);
-        let place = response.rect.left_center() + vec2(14.0, 0.0);
-        menu_icons::paint(
-            ui,
-            Rect::from_center_size(place, vec2(control::ICON, control::ICON)),
-            MenuIcon::Search,
-            pal().muted,
-        );
+        let field = TextField::search(&mut self.search).hint(t!("tests_panel.filter.hint"));
+        let response = ui.add(field.toolbar().width(width.max(60.0)));
         if response.changed() {
             self.shown.search = self.search.trim().to_lowercase();
             self.changes += 1;

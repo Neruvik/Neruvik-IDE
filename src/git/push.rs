@@ -6,6 +6,7 @@ use super::{Action, App, Context, Path, RichText, Status, pal};
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog;
+use crate::text_field::TextField;
 use crate::ui::menu_icons::{self, MenuIcon};
 
 /// Where the dialog is in its life.
@@ -326,21 +327,7 @@ impl Dialog {
             });
             ui.vertical(|ui| {
                 label(ui, t!("git.push.branch").to_string());
-                let response = ui.add(
-                    crate::theme::input(&mut self.branch)
-                        .margin(egui::Margin {
-                            left: 32,
-                            right: 9,
-                            top: 6,
-                            bottom: 6,
-                        })
-                        .desired_width(ui.available_width()),
-                );
-                let icon = egui::Rect::from_min_size(
-                    response.rect.min + egui::vec2(10.0, 9.0),
-                    egui::vec2(14.0, 14.0),
-                );
-                menu_icons::paint(ui, icon, MenuIcon::GitBranch, pal().muted);
+                ui.add(TextField::new(&mut self.branch).icon(MenuIcon::GitBranch));
             });
         });
         if self.remotes.is_empty() {

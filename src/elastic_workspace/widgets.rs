@@ -2,14 +2,10 @@
 
 use super::{Color32, Frame, RichText, Stroke, Ui, Value, pal};
 use crate::button::ActionButton;
+use crate::text_field::TextField;
 
-pub(super) fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> egui::TextEdit<'a> {
-    crate::theme::input(text)
-        .font(egui::FontId::proportional(12.0))
-        .margin(egui::Margin::symmetric(7, 4))
-        .min_size(egui::vec2(0.0, 25.0))
-        .hint_text(hint)
-        .desired_width(width)
+pub(super) fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> TextField<'a> {
+    TextField::new(text).hint(hint).width(width)
 }
 
 pub(super) fn index_target<'a>(

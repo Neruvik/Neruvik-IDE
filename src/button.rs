@@ -480,6 +480,12 @@ impl IconButton {
         self.dress(ui, response)
     }
 
+    /// Like [`Self::show_at`], but Tab passes it by: the keyboard has another way to do the same.
+    pub(crate) fn show_aside(self, ui: &Ui, id: Id, rect: Rect) -> Response {
+        let response = ui.interact(rect, id, Sense::CLICK);
+        self.dress(ui, response)
+    }
+
     /// Everything but the place: the role, the look and the tooltip.
     fn dress(self, ui: &Ui, response: Response) -> Response {
         let enabled = ui.is_enabled();

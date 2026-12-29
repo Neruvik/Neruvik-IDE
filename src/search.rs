@@ -5,6 +5,7 @@ use super::{
     file_badge, fs, language, mpsc, name, open_problem, pal, workspace,
 };
 use crate::button::ActionButton;
+use crate::text_field::TextField;
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
 use std::sync::{
@@ -794,7 +795,7 @@ impl App {
         let panel = &mut self.search;
         let mut changed = panel.kind_row(ui);
         ui.add_space(6.0);
-        changed |= panel.query_row(ui, atlas);
+        changed |= panel.query_row(ui);
         let replace_now = panel.kind == Kind::Code && panel.replace_row(ui);
         ui.add_space(4.0);
         let (filters_changed, choose_directory) = panel.filter_row(ui);
@@ -916,24 +917,14 @@ impl Panel {
         changed
     }
 
-    fn query_row(&mut self, ui: &mut Ui, atlas: Option<&egui::TextureHandle>) -> bool {
+    fn query_row(&mut self, ui: &mut Ui) -> bool {
         let files = self.kind == Kind::Files;
-        let input = chrome::search_field(
-            ui,
-            atlas,
-            egui::TextEdit::singleline(&mut self.query)
-                .hint_text(if files {
-                    t!("search.query.files_hint")
-                } else {
-                    t!("search.query.code_hint")
-                })
-                .font(if files {
-                    FontId::proportional(14.0)
-                } else {
-                    FontId::monospace(14.0)
-                }),
-            egui::vec2(f32::INFINITY, 44.0),
-        );
+        let field = TextField::search(&mut self.query);
+        let input = ui.add(if files {
+            field.hint(t!("search.query.files_hint"))
+        } else {
+            field.hint(t!("search.query.code_hint")).code()
+        });
         if std::mem::take(&mut self.focus) {
             input.request_focus();
         }
@@ -957,14 +948,14 @@ impl Panel {
         ui.horizontal(|ui| {
             ui.label(RichText::new("→").monospace().color(pal().muted));
             let field = ui.add(
-                crate::theme::input(replacement)
-                    .hint_text(if regex {
+                TextField::new(replacement)
+                    .hint(if regex {
                         t!("search.replace.hint_regex")
                     } else {
                         t!("search.replace.hint")
                     })
-                    .desired_width(ui.available_width() - 192.0)
-                    .font(FontId::monospace(13.0)),
+                    .width(ui.available_width() - 192.0)
+                    .code(),
             );
             let button = ui
                 .add_enabled(enabled, ActionButton::secondary(label))
@@ -1014,9 +1005,9 @@ impl Panel {
                 });
             changed |= ui
                 .add(
-                    crate::theme::input(&mut self.masks)
-                        .hint_text(t!("search.masks.hint"))
-                        .desired_width(150.0),
+                    TextField::new(&mut self.masks)
+                        .hint(t!("search.masks.hint"))
+                        .width(150.0),
                 )
                 .on_hover_text(t!("search.masks.tooltip"))
                 .changed();

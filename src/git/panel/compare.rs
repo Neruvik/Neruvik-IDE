@@ -9,6 +9,7 @@ use crate::checkbox::Checkbox;
 use crate::diff_view::bars::menu_row;
 use crate::git::Diff;
 use crate::history;
+use crate::text_field::TextField;
 use crate::theme::control;
 use crate::ui::menu_icons::MenuIcon;
 use stash::Rev;
@@ -599,11 +600,7 @@ fn rev_menu(
     current: &Rev,
 ) -> Option<Rev> {
     ui.set_min_width(260.0);
-    let field = ui.add(
-        crate::theme::input(filter)
-            .hint_text(t!("git.compare.filter"))
-            .desired_width(f32::INFINITY),
-    );
+    let field = ui.add(TextField::search(filter).hint(t!("git.compare.filter")));
     if !field.has_focus() && filter.is_empty() {
         field.request_focus();
     }

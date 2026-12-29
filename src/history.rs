@@ -7,6 +7,7 @@ use crate::checkbox::Checkbox;
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
 use crate::segmented::Segmented;
+use crate::text_field::TextField;
 use crate::ui::commit_menu::{Target, commit_menu};
 use crate::ui::menu_icons::MenuIcon;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -597,18 +598,13 @@ impl App {
                 refresh |= self.period_picker(ui);
             }
             ui.add_space(4.0);
-            chrome::search_field(
-                ui,
-                self.icon_atlas.as_ref(),
-                egui::TextEdit::singleline(&mut self.git.history_search)
-                    .hint_text(if self.git.history_file.is_some() {
-                        t!("history.file.search_hint")
-                    } else {
-                        t!("history.search.hint")
-                    })
-                    .font(FontId::proportional(12.5)),
-                egui::vec2(170.0, 30.0),
-            );
+            let hint = if self.git.history_file.is_some() {
+                t!("history.file.search_hint")
+            } else {
+                t!("history.search.hint")
+            };
+            let search = TextField::search(&mut self.git.history_search).hint(hint);
+            ui.add(search.toolbar().width(170.0));
             ui.add_space(4.0);
             ui.add(
                 egui::Label::new(

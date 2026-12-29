@@ -1,5 +1,5 @@
 use super::{Color32, Context, Stroke};
-use egui::{Button, FontId, Margin, RichText, TextEdit, TextStyle, Ui, Widget};
+use egui::{Button, FontId, RichText, TextStyle, Ui, Widget};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The sizes of the text. A component uses one of them, never a size of its own.
@@ -77,6 +77,20 @@ pub mod control {
     pub const RING: f32 = 2.0;
     /// Between a button and its ring.
     pub const RING_GAP: f32 = 2.0;
+}
+
+/// The measures of [`crate::text_field`].
+pub mod field {
+    /// Between the edge and the text.
+    pub const PADDING: f32 = 12.0;
+    /// Between the edge and the middle of an icon.
+    pub const ICON: f32 = 18.0;
+    /// Where the text begins after an icon.
+    pub const TEXT_AFTER_ICON: f32 = 34.0;
+    /// The room for the button that removes the text.
+    pub const CLEAR: f32 = 32.0;
+    /// Between the icon of a problem and its message.
+    pub const PROBLEM_GAP: f32 = 4.0;
 }
 
 /// The measures of [`crate::checkbox`].
@@ -370,6 +384,8 @@ pub fn apply(ctx: &Context, id: &str) {
         widget.corner_radius = radius::CONTROL.into();
         widget.expansion = 0.0;
     }
+    // The hints of empty fields.
+    visuals.weak_text_color = Some(p.muted);
     visuals.selection.bg_fill = p.active;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
     visuals.text_cursor.stroke.color = p.accent;
@@ -387,20 +403,6 @@ pub fn apply(ctx: &Context, id: &str) {
             .text_styles
             .insert(TextStyle::Button, FontId::proportional(text::BODY));
     });
-}
-
-pub fn input(text: &mut String) -> TextEdit<'_> {
-    TextEdit::singleline(text)
-        .font(FontId::proportional(text::BODY))
-        .margin(Margin::symmetric(9, 6))
-        .min_size(egui::vec2(0.0, control::HEIGHT))
-        .align(egui::Align2::LEFT_CENTER)
-}
-
-pub fn textarea(text: &mut String) -> TextEdit<'_> {
-    TextEdit::multiline(text)
-        .font(FontId::proportional(text::BODY))
-        .margin(Margin::symmetric(9, 6))
 }
 
 /// The main action as an icon alone, which is only the button that sends to the agent. For any
