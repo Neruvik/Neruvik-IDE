@@ -1,0 +1,79 @@
+{
+  "name": "Choose the environment before a request is sent",
+  "feature": "data.http",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET ${HTTP}/{{place}}\n",
+    "http-client.env.json": "{\"dev\": {\"place\": \"users\"}, \"prod\": {\"place\": \"posts\"}}\n"
+  },
+  "http": {
+    "GET /users": {
+      "body": [
+        {
+          "name": "Ada"
+        }
+      ]
+    },
+    "GET /posts": {
+      "body": []
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click": "No environment"
+    },
+    {
+      "click": "Select environment before run"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "click": "Send"
+    },
+    {
+      "expect": {
+        "visible": "Send in which environment?"
+      }
+    },
+    {
+      "keys": "Escape"
+    },
+    {
+      "expect": {
+        "hidden": "Send in which environment?"
+      }
+    },
+    {
+      "click": "Send"
+    },
+    {
+      "expect": {
+        "visible": "Send in which environment?"
+      }
+    },
+    {
+      "click": "dev"
+    },
+    {
+      "expect": {
+        "hidden": "Send in which environment?"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Response headers, 3",
+        "timeout_ms": 5000
+      }
+    }
+  ]
+}

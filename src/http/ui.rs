@@ -7,10 +7,11 @@ use super::{
     stream,
 };
 use crate::button::ActionButton;
-use crate::dialog::{Answer, Confirm};
+use crate::dialog::{self, Answer, Confirm, Surface};
 use crate::drop_down::DropDown;
+use crate::list_row::ListRow;
 use crate::message::Message;
-use crate::theme::{control, radius};
+use crate::theme::{self, control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
@@ -23,6 +24,7 @@ use neruvik_editor::gutter::{ColorRole, Icon, Mark, Place};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
+    iter,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -872,30 +874,46 @@ impl App {
         };
         let tab = &self.tabs[index];
         let names = self.http_environment(tab, None).environment.names.clone();
-        let mut picked: Option<Option<String>> = None;
-        let mut open = true;
-        egui::Window::new(t!("http.ask.title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .open(&mut open)
-            .show(ctx, |ui| {
-                if ui.button(t!("http.env.none")).clicked() {
+        let none = t!("http.env.none");
+        let title = t!("http.ask.title");
+        let surface = Surface::new("http-environment", 420.0).name(title.clone());
+        let picked = surface.show(ctx, None, |ui, form| {
+            dialog::heading(ui, &title);
+            ui.add_space(8.0);
+            let mut picked = None;
+            let choices = iter::once((none.as_ref(), None))
+                .chain(names.iter().map(|name| (name.as_str(), Some(name.clone()))));
+            let highest = ctx.content_rect().height() * 0.5;
+            egui::ScrollArea::vertical()
+                .max_height(highest)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (at, (label, name)) in choices.enumerate() {
+                        let font = egui::FontId::proportional(theme::text::BODY);
+                        let row = ListRow::new().height(theme::row::NORMAL);
+                        let row = row.line(ui, label, font, theme::row::PADDING);
+                        if at == 0 {
+                            form.first(&row);
+                        }
+                        if row.clicked() {
+                            picked = Some(Some(name));
+                        }
+                    }
+                });
+            dialog::buttons(ui, |ui| {
+                let cancel = ActionButton::secondary(t!("common.cancel"));
+                if ui.add(cancel).clicked() {
                     picked = Some(None);
                 }
-                for name in &names {
-                    if ui.button(name).clicked() {
-                        picked = Some(Some(name.clone()));
-                    }
-                }
             });
-        if !open {
-            self.http.asking = None;
-            self.http.asking_all = false;
-        }
+            picked
+        });
+        let Some(picked) = picked else {
+            return;
+        };
+        self.http.asking = None;
+        self.http.asking_all = false;
         if let Some(selected) = picked {
-            self.http.asking = None;
-            self.http.asking_all = false;
             if all {
                 self.run_all_http_in(selected.as_deref(), ctx);
             } else {

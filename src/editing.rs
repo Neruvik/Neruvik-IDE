@@ -6,9 +6,10 @@ use super::{
     App, Context, FileText, Format, Key, Operation, Path, PathBuf, Value, Workspace, language,
     name, tools, ui, workspace,
 };
-use crate::button::ActionButton;
+use crate::dialog::{Answer, Confirm};
 use crate::language::Range;
 use crate::text_field::{TextField, problem};
+use crate::ui::menu_icons::MenuIcon;
 use std::io;
 
 /// The text after an edit and the selection to restore.
@@ -506,7 +507,7 @@ impl App {
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-goto")));
     }
 
-    pub(super) fn open_rename(&mut self, ctx: &Context) {
+    pub(super) fn open_rename(&mut self) {
         if self.tool_focused().is_none() && !self.can_edit() {
             return;
         }
@@ -528,8 +529,6 @@ impl App {
         }
         self.focus_editor = false;
         self.rename.open = true;
-        self.rename.focus = true;
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-rename")));
     }
 
     /// The Go to line and Rename dialogs.
@@ -595,44 +594,23 @@ impl App {
             }
         }
         if self.rename.open {
-            let mut send = false;
-            egui::Window::new(t!("editing.rename.title"))
-                .id(egui::Id::unique("rename_symbol"))
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label(t!("editing.rename.prompt"));
-                    // A new window's invisible sizing pass may drop keyboard focus.
-                    if self.rename.focus && !ui.is_sizing_pass() {
-                        self.rename.focus = false;
-                        ctx.memory_mut(|memory| {
-                            memory.request_focus(egui::Id::unique("neruvik-rename"));
-                        });
-                    }
-                    let input = ui.add(
-                        TextField::new(&mut self.rename.text)
-                            .id(egui::Id::unique("neruvik-rename"))
-                            .width(280.0),
-                    );
-                    let enter =
-                        input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-                    ui.horizontal(|ui| {
-                        send = (ui
-                            .add(ActionButton::primary(t!("editing.rename.button")))
-                            .clicked()
-                            || enter)
-                            && !self.rename.text.trim().is_empty();
-                        if ui
-                            .add(ActionButton::secondary(t!("common.cancel")))
-                            .clicked()
-                        {
-                            self.rename.open = false;
-                        }
-                    });
-                });
-            if send {
+            let question = Confirm::new(
+                "rename_symbol",
+                t!("editing.rename.title"),
+                t!("editing.rename.button"),
+            );
+            let question = question
+                .icon(MenuIcon::Pencil)
+                .enabled(!self.rename.text.trim().is_empty());
+            let answer = question.show_form(ctx, |ui, form| {
+                ui.label(t!("editing.rename.prompt"));
+                let field = TextField::new(&mut self.rename.text);
+                form.line(ui, field.name(t!("editing.rename.prompt")));
+            });
+            if answer.is_some() {
                 self.rename.open = false;
+            }
+            if answer == Some(Answer::Confirm) {
                 self.rename_to = self.rename.text.trim().to_owned();
                 self.focus_editor = true;
                 self.request(Operation::Rename, ctx, false);

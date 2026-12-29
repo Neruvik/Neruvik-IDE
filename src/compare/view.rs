@@ -4,11 +4,14 @@ use super::sides::{Button, Shown, Sides, TAKE};
 use super::{Compare, Side, Version};
 use crate::button::{ActionButton, IconButton};
 use crate::carets::Caret;
+use crate::chrome::text_cell;
+use crate::dialog::{self, Surface};
 use crate::diff_view::bars::{self, menu_row, whitespace_picker};
 use crate::drop_down::MenuField;
+use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::text_field::TextField;
-use crate::theme::control;
+use crate::theme::{control, row, text};
 use crate::ui::editor::{
     Edit, Place, Ready, carried, outline_match, refresh_folds, set_editor_selection, view_id,
 };
@@ -181,59 +184,55 @@ impl App {
         let Some(chooser) = &mut compare.chooser else {
             return;
         };
-        let mut chosen = None;
-        let mut close = false;
-        egui::Window::new(if chooser.commits {
+        let title = if chooser.commits {
             t!("compare.pick_commit")
         } else {
             t!("compare.pick_ref")
-        })
-        .id(egui::Id::unique("compare_chooser"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.add(TextField::search(&mut chooser.filter).hint(t!("compare.filter")));
+        };
+        let surface = Surface::new("compare_chooser", 420.0).name(title.clone());
+        let answer = surface.show(ctx, None, |ui, form| {
+            dialog::heading(ui, &title);
+            ui.add_space(8.0);
+            let filter = TextField::search(&mut chooser.filter).hint(t!("compare.filter"));
+            form.first(&ui.add(filter));
+            ui.add_space(4.0);
             let needle = chooser.filter.to_lowercase();
-            egui::ScrollArea::vertical()
-                .max_height(280.0)
-                .show(ui, |ui| {
-                    if chooser.commits {
-                        for (hash, subject) in &compare.commits {
-                            let hay = format!("{hash} {subject}").to_lowercase();
-                            if hay.contains(&needle)
-                                && menu_row(
-                                    ui,
-                                    &subject.chars().take(48).collect::<String>(),
-                                    &hash[..hash.len().min(10)],
-                                    false,
-                                )
-                            {
-                                chosen = Some((chooser.side, Version::Commit(hash.clone())));
-                            }
-                        }
-                    } else {
-                        for name in &compare.branches {
-                            if name.to_lowercase().contains(&needle)
-                                && menu_row(ui, name, "", false)
-                            {
-                                chosen = Some((chooser.side, Version::Reference(name.clone())));
-                            }
+            let matches = |text: &str| text.to_lowercase().contains(&needle);
+            let mut chosen = None;
+            let list = egui::ScrollArea::vertical().max_height(280.0);
+            list.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if chooser.commits {
+                    // Read each time: the history can still be loading when the tab opens.
+                    for commit in self.git.history.iter().map(|row| &row.commit) {
+                        let (hash, subject) = (&commit.hash, &commit.subject);
+                        if matches(&format!("{hash} {subject}")) && commit_row(ui, subject, hash) {
+                            chosen = Some(Some(Version::Commit(hash.clone())));
                         }
                     }
-                });
-            if ui
-                .add(ActionButton::secondary(t!("common.cancel")))
-                .clicked()
-            {
-                close = true;
-            }
+                } else {
+                    for name in &compare.branches {
+                        let font = FontId::proportional(text::BODY);
+                        let look = ListRow::new().height(row::NORMAL);
+                        if matches(name) && look.line(ui, name, font, row::PADDING).clicked() {
+                            chosen = Some(Some(Version::Reference(name.clone())));
+                        }
+                    }
+                }
+            });
+            dialog::buttons(ui, |ui| {
+                let cancel = ActionButton::secondary(t!("common.cancel"));
+                if ui.add(cancel).clicked() {
+                    chosen = Some(None);
+                }
+            });
+            chosen
         });
-        if chosen.is_some() || close {
+        let side = chooser.side;
+        if answer.is_some() {
             compare.chooser = None;
         }
-        if let Some((side, version)) = chosen {
+        if let Some(Some(version)) = answer {
             match side {
                 Side::Left => compare.left = version,
                 Side::Right => compare.right = version,
@@ -241,6 +240,27 @@ impl App {
             self.load_compare(Some(side));
         }
     }
+}
+
+/// A commit to compare with: its subject, and its short name below.
+fn commit_row(ui: &mut Ui, subject: &str, hash: &str) -> bool {
+    let look = ListRow::new().height(row::TALL);
+    let (rect, response) = look.show(ui, subject);
+    let room = (
+        rect.left() + row::PADDING,
+        rect.width() - 2.0 * row::PADDING,
+    );
+    let line = |top: f32| Rect::from_min_size(rect.min + vec2(0.0, top), vec2(rect.width(), 18.0));
+    let font = FontId::proportional(text::BODY);
+    let cut = text_cell(ui, line(5.0), room, (subject, font, look.ink()));
+    let hash = &hash[..hash.len().min(10)];
+    let font = FontId::monospace(text::SMALL);
+    text_cell(ui, line(23.0), room, (hash, font, pal().muted));
+    let clicked = response.clicked();
+    if cut {
+        response.on_hover_text(subject);
+    }
+    clicked
 }
 
 fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Outcome) {
@@ -492,5 +512,46 @@ impl App {
             outline_match(ui, &self.tabs[*index], &self.find.text);
         }
         done.edit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::{Commit, layout};
+    use egui_kittest::{Harness, kittest::Queryable as _};
+
+    #[test]
+    fn a_history_that_loads_late_can_still_be_picked_from() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.compare = Some(Compare {
+            chooser: Some(Chooser {
+                side: Side::Left,
+                commits: true,
+                filter: String::new(),
+            }),
+            ..Compare::default()
+        });
+        let mut harness = Harness::builder()
+            .with_size(vec2(700.0, 500.0))
+            .build_ui_state(|ui, app: &mut App| app.compare_window(ui.ctx()), app);
+        harness.run();
+        assert!(harness.query_by_label("Fix the total").is_none());
+        let commit = Commit {
+            hash: "0123456789abcdef".into(),
+            parents: Vec::new(),
+            refs: Vec::new(),
+            author: "Ada".into(),
+            time: 0,
+            subject: "Fix the total".into(),
+        };
+        harness.state_mut().git.history = layout(vec![commit]);
+        harness.run();
+        harness.get_by_label("Fix the total").click();
+        harness.run();
+        let compare = harness.state().compare.as_ref().expect("a comparison");
+        assert!(compare.chooser.is_none());
+        assert_eq!(compare.left, Version::Commit("0123456789abcdef".into()));
     }
 }

@@ -222,6 +222,9 @@ fn whitespace(ui: &mut Ui, state: &mut State, at: egui::Pos2, room: f32, events:
 /// One two-line row of a menu with a check mark on the chosen one. `true` when clicked.
 pub(crate) fn menu_row(ui: &mut Ui, title: &str, hint: &str, selected: bool) -> bool {
     let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, title)
+    });
     if response.hovered() || selected {
         let fill = if selected { pal().active } else { pal().hover };
         ui.painter().rect_filled(row, 6, fill);

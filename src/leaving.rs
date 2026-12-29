@@ -1,8 +1,9 @@
 //! Ends the programs of a project or a window that is closed: all of them at the same time, and
 //! without holding up the window.
 
+use crate::dialog::{self, Surface};
 use crate::workspace::{Job, JobEvent, JobResult};
-use crate::{App, Closing, Context, RichText};
+use crate::{App, Closing, Context};
 use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
@@ -151,16 +152,17 @@ impl App {
         if self.closing != Closing::Ending {
             return;
         }
-        egui::Modal::new(egui::Id::unique("programs-ending")).show(ctx, |ui| {
-            ui.set_width(388.0);
-            ui.add_space(6.0);
+        let surface = Surface::new("programs-ending", 420.0).name(t!("leaving.title"));
+        // It closes by itself, once the programs have ended.
+        surface.sticky().show(ctx, (), |ui, _| {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t!("leaving.title")).size(15.0).strong());
+                dialog::heading(ui, &t!("leaving.title"));
             });
             ui.add_space(6.0);
             let names = self.leaving.programs.iter();
             show_names(ui, names.map(|program| program.name.as_str()));
+            None
         });
     }
 }
