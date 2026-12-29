@@ -2,8 +2,9 @@
 //! on the right.
 
 use crate::button::ActionButton;
+use crate::checkbox::switch;
 use crate::chrome::cut_text;
-use crate::preferences::widgets::{Hint, hint_row, paint_semibold, toggle};
+use crate::preferences::widgets::{Hint, hint_row, paint_semibold};
 use crate::runs::card::{badge, group_caption};
 use crate::{Color32, FontId, Frame, RichText, Ui, pal};
 use egui::{Align, Align2, Layout, Rect, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
@@ -36,7 +37,7 @@ impl Switch {
     pub(crate) fn show(self, ui: &mut Ui, label: &str) -> Option<bool> {
         let mut on = matches!(self, Self::On | Self::Locked);
         let free = matches!(self, Self::On | Self::Off);
-        ui.add_enabled_ui(free, |ui| toggle(ui, &mut on, label).changed())
+        ui.add_enabled_ui(free, |ui| switch(ui, &mut on, label).changed())
             .inner
             .then_some(on)
     }

@@ -7,6 +7,8 @@ use super::{
 };
 use crate::button::{ActionButton, IconButton, focus_ring};
 use crate::caption;
+use crate::checkbox;
+use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
 use crate::tabs::{self, TabStrip};
 use crate::theme::{control, radius};
@@ -275,32 +277,6 @@ pub(in crate::git) fn paint_chevron(ui: &Ui, center: egui::Pos2, open: bool, col
     ui.painter().line(points.to_vec(), stroke);
 }
 
-fn paint_checkbox(ui: &Ui, center: egui::Pos2, checked: bool, hovered: bool) {
-    let rect = egui::Rect::from_center_size(center, egui::vec2(14.0, 14.0));
-    if checked {
-        ui.painter()
-            .rect_filled(rect, radius::CHECKBOX, pal().accent);
-        let stroke = Stroke::new(1.6_f32, pal().on_accent);
-        ui.painter().line(
-            vec![
-                center + egui::vec2(-3.5, 0.2),
-                center + egui::vec2(-1.0, 3.0),
-                center + egui::vec2(3.6, -2.8),
-            ],
-            stroke,
-        );
-    } else {
-        let line = if hovered { pal().accent } else { pal().muted };
-        ui.painter().rect(
-            rect,
-            radius::CHECKBOX,
-            pal().base,
-            Stroke::new(1.0_f32, line),
-            egui::StrokeKind::Inside,
-        );
-    }
-}
-
 fn paint_badge(ui: &Ui, center: egui::Pos2, mark: char) {
     let rect = egui::Rect::from_center_size(center, egui::vec2(17.0, 17.0));
     let color = if mark == 'U' {
@@ -365,10 +341,7 @@ fn check_target(
     busy: bool,
 ) -> egui::Response {
     let area = egui::Rect::from_center_size(center, egui::vec2(20.0, ROW - 2.0)).intersect(rect);
-    let toggle = ui.interact(area, id, egui::Sense::click());
-    toggle.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, !busy, checked, label));
-    paint_checkbox(ui, center, checked, toggle.hovered() && !busy);
-    toggle
+    checkbox::box_at(ui, (id, area), center, (checked, !busy), label)
 }
 
 /// `+added −removed`, right-aligned to `right`; returns where the text starts.
@@ -1072,7 +1045,7 @@ impl App {
             && ui.input(|input| input.key_pressed(Key::Enter) && input.modifiers.command);
         ui.add_space(4.0);
         let before = self.git.amend;
-        ui.checkbox(&mut self.git.amend, t!("git.amend"));
+        ui.add(Checkbox::new(&mut self.git.amend, t!("git.amend")));
         if self.git.amend && !before && self.git.message.trim().is_empty() {
             let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
             if let Some(Ok(text)) = root.map(|root| stash::head_message(&root)) {

@@ -3,6 +3,7 @@
 
 use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
 use crate::button::ActionButton;
+use crate::checkbox::Checkbox;
 use crate::{
     App, Color32, Frame, PathBuf, RichText, Ui,
     chrome::{cut_text, text_cell},
@@ -341,10 +342,7 @@ impl App {
             action = variable_row(ui, (name, value), (longest, reveal, held)).or(action);
         }
         ui.add_space(6.0);
-        ui.checkbox(
-            &mut reveal,
-            RichText::new(t!("http.vars.reveal")).size(12.0),
-        );
+        ui.add(Checkbox::new(&mut reveal, t!("http.vars.reveal")));
         if !captured.is_empty() {
             ui.add_space(4.0);
             let width = ui.available_width();

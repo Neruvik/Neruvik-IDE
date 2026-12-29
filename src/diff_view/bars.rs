@@ -2,6 +2,7 @@
 
 use super::{Caps, Event, Layout, Move, State, Whitespace, crumbs, double_chevron, mode_label};
 use crate::button::{ActionButton, IconButton, focus_ring};
+use crate::checkbox::Checkbox;
 use crate::git::Diff;
 use crate::segmented::Segmented;
 use crate::theme::{control, radius};
@@ -365,11 +366,14 @@ pub(crate) fn whitespace_picker(
             }
             ui.separator();
             if let Some(chars) = chars {
-                ui.checkbox(chars, t!("diff.ws.chars"));
+                ui.add(Checkbox::new(chars, t!("diff.ws.chars")));
             }
             if let Some(keep) = keep {
                 let mut value = *keep;
-                if ui.checkbox(&mut value, t!("diff.ws.remember")).changed() {
+                if ui
+                    .add(Checkbox::new(&mut value, t!("diff.ws.remember")))
+                    .changed()
+                {
                     keep_change = Some(value);
                 }
             }

@@ -4,6 +4,7 @@
 use super::panel_icons::panel_icon;
 use crate::bars::{self, BarButton, ButtonBar, Side, Used};
 use crate::button::IconButton;
+use crate::checkbox::Checkbox;
 use crate::theme::bar;
 use crate::tool_windows::{Edge, Fit, Panel, Slot, ToolWindows, strip};
 use crate::ui::menu_icons::MenuIcon;
@@ -100,7 +101,7 @@ fn arrange_menu(
     }
     let mut auto_hide = setup.auto_hide;
     if ui
-        .checkbox(&mut auto_hide, t!("panels.auto_hide"))
+        .add(Checkbox::new(&mut auto_hide, t!("panels.auto_hide")))
         .clicked()
     {
         action = Some(PanelAction::AutoHide(panel, auto_hide));

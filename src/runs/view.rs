@@ -7,8 +7,9 @@ use super::card::{
 use super::editor::{Action, Editor, Page};
 use super::{TEMPLATES, command_line, invocation, split_args, template_name};
 use crate::button::{ActionButton, IconButton};
+use crate::checkbox::switch;
 use crate::dialog::{Answer, Confirm};
-use crate::preferences::widgets::{dropdown, paint_semibold, toggle};
+use crate::preferences::widgets::{dropdown, paint_semibold};
 use crate::run_targets::plugins::{Absence, Plugin};
 use crate::run_targets::{Launcher, Target};
 use crate::ui::menu_icons::MenuIcon;
@@ -826,7 +827,7 @@ fn config_rows(ui: &mut Ui, config: &mut RunConfig, make: &[String]) {
     });
     let (label, hint) = (t!("runs.form.several"), t!("runs.form.several.hint"));
     row(ui, &label, Some((&hint, pal().muted)), one, |ui| {
-        toggle(ui, &mut config.allow_several, &label);
+        switch(ui, &mut config.allow_several, &label);
     });
 }
 

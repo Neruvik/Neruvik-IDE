@@ -5,6 +5,7 @@ use super::{
     primary, queries, section_title, table, table_value,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::checkbox::Checkbox;
 use crate::ui::menu_icons::MenuIcon;
 use neruvik_plugin_api::elastic::{Page, concrete_index, valid_search_target};
 
@@ -305,7 +306,7 @@ impl Panel {
                 ui.horizontal_wrapped(|ui| {
                     for field in fields {
                         let mut checked = self.columns.contains(field);
-                        if ui.checkbox(&mut checked, field).changed() {
+                        if ui.add(Checkbox::new(&mut checked, field)).changed() {
                             if checked {
                                 self.columns.push(field.clone());
                             } else {

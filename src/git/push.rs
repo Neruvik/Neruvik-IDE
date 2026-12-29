@@ -4,6 +4,7 @@
 use super::remote::{self, Failure, Outgoing, PullStrategy, PushOptions, Rejection};
 use super::{Action, App, Context, Path, RichText, Status, pal};
 use crate::button::{ActionButton, IconButton};
+use crate::checkbox::Checkbox;
 use crate::dialog;
 use crate::ui::menu_icons::{self, MenuIcon};
 
@@ -433,17 +434,17 @@ impl Dialog {
     fn options_block(&mut self, ui: &mut egui::Ui) {
         let hint = |ui: &mut egui::Ui, text: String| {
             ui.horizontal(|ui| {
-                ui.add_space(26.0);
+                ui.add_space(crate::theme::checkbox::TEXT);
                 ui.label(RichText::new(text).size(11.0).color(pal().muted));
             });
         };
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.spacing_mut().interact_size.y = 16.0;
         ui.spacing_mut().button_padding.y = 0.0;
-        ui.checkbox(
+        ui.add(Checkbox::new(
             &mut self.set_upstream,
-            RichText::new(t!("git.push.upstream")).size(12.0),
-        );
+            t!("git.push.upstream"),
+        ));
         hint(
             ui,
             t!(
@@ -452,14 +453,8 @@ impl Dialog {
             )
             .to_string(),
         );
-        ui.checkbox(
-            &mut self.tags,
-            RichText::new(t!("git.push.tags")).size(12.0),
-        );
-        ui.checkbox(
-            &mut self.lease,
-            RichText::new(t!("git.push.lease")).size(12.0),
-        );
+        ui.add(Checkbox::new(&mut self.tags, t!("git.push.tags")));
+        ui.add(Checkbox::new(&mut self.lease, t!("git.push.lease")));
         hint(ui, t!("git.push.lease_hint").to_string());
     }
 

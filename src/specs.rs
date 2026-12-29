@@ -3,6 +3,7 @@ use super::{
     pal, workspace,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::checkbox::Checkbox;
 use crate::ui::menu_icons::MenuIcon;
 use std::time::SystemTime;
 
@@ -462,8 +463,11 @@ impl App {
             .map(|config| config.name.clone());
         match &run {
             Some(run) => {
-                ui.checkbox(&mut self.specs.verify, t!("specs.verify", run = run))
-                    .on_hover_text(t!("specs.verify.tooltip"));
+                ui.add(Checkbox::new(
+                    &mut self.specs.verify,
+                    t!("specs.verify", run = run),
+                ))
+                .on_hover_text(t!("specs.verify.tooltip"));
             }
             None => {
                 ui.label(
@@ -515,7 +519,10 @@ fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskC
     let mut click = None;
     ui.horizontal_top(|ui| {
         let mut done = task.done;
-        if ui.checkbox(&mut done, "").changed() {
+        if ui
+            .add(Checkbox::without_text(&mut done, &task.text))
+            .changed()
+        {
             click = Some(TaskClick::Mark(done));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {

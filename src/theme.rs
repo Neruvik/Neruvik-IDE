@@ -79,6 +79,22 @@ pub mod control {
     pub const RING_GAP: f32 = 2.0;
 }
 
+/// The measures of [`crate::checkbox`].
+pub mod checkbox {
+    use egui::Vec2;
+
+    pub const BOX: f32 = 16.0;
+    /// The least height, with the room for a line of text.
+    pub const HEIGHT: f32 = 20.0;
+    /// Where the text begins.
+    pub const TEXT: f32 = 24.0;
+    /// How far the tick stays from the sides of the box.
+    pub const TICK: f32 = 2.0;
+    pub const SWITCH: Vec2 = Vec2::new(40.0, 22.0);
+    /// Half of its height.
+    pub const SWITCH_RADIUS: u8 = 11;
+}
+
 /// The measures of [`crate::bars`].
 pub mod bar {
     use egui::Vec2;

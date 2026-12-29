@@ -14,6 +14,7 @@ mod blame;
 mod button;
 use neruvik_editor::brackets;
 mod carets;
+mod checkbox;
 mod chrome;
 mod code_actions;
 mod commit;

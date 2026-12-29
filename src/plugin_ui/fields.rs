@@ -4,7 +4,8 @@
 //! Nothing here keeps a value: [`Rows`] is what is shown, and an [`Edit`] is what the person did.
 
 use crate::button::{ActionButton, IconButton};
-use crate::preferences::widgets::{NARROWEST, dropdown_with, paint_chevron, toggle};
+use crate::checkbox::switch;
+use crate::preferences::widgets::{NARROWEST, dropdown_with, paint_chevron};
 use crate::runs::card::{CONTROL, control_width, row};
 use crate::segmented::Segmented;
 use crate::theme::{control, radius};
@@ -490,7 +491,7 @@ impl Rows<'_> {
             }
             Input::Switch { .. } => {
                 let mut on = value == "true";
-                let response = toggle(ui, &mut on, &field.label);
+                let response = switch(ui, &mut on, &field.label);
                 describe(ui, response.id, field, "");
                 response.changed().then(|| on.to_string())
             }

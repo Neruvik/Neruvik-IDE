@@ -3,6 +3,7 @@ use super::{
     commit, git, mpsc, pal,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::checkbox::Checkbox;
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
 use crate::segmented::Segmented;
@@ -685,7 +686,7 @@ impl App {
         }
         let mut follow = file.follow;
         if ui
-            .checkbox(&mut follow, t!("history.file.follow"))
+            .add(Checkbox::new(&mut follow, t!("history.file.follow")))
             .on_hover_text(t!("history.file.follow_tooltip"))
             .changed()
         {
