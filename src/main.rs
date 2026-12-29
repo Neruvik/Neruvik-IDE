@@ -9,6 +9,7 @@ extern crate rust_i18n;
 mod agent;
 mod app;
 mod autosave;
+mod bars;
 mod blame;
 mod button;
 use neruvik_editor::brackets;

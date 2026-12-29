@@ -7,6 +7,7 @@ Code: `src/theme.rs`. Design: boards "Foundations" on the page **Components** of
 | `text` | `TITLE` of a page, `HEADING` of a dialog or section, `BODY` for content and controls, `SMALL` for descriptions and small buttons, `CAPTION` for captions and counts, `CODE` |
 | `radius` | `CHECKBOX`, `SMALL` for small controls and rows, `CONTROL` for buttons and fields, `WINDOW` for dialogs |
 | `row` | Rows of lists: `DENSE`, `NORMAL`, and `TALL` for a name with a description |
+| `bar` | The measures of the bars of panels |
 | `tab` | The measures of tabs |
 | `control` | Controls: `HEIGHT` in forms, `TOOLBAR`, `ROW`, and the gaps and icons in them |
 
