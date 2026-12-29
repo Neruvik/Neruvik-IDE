@@ -5,6 +5,7 @@ use super::card::{Field as Style, bare_row, card, dot, field, frame, link, row};
 use super::editor::{Action, Editor, Page, PathDraft};
 use super::view::{Header, Shared};
 use crate::button::{ActionButton, IconButton};
+use crate::message::Message;
 use crate::plugin_ui::fields::{
     self, Edit, Labels, Offered, Rows, SecretEdit, SecretState, TYPING,
 };
@@ -121,7 +122,7 @@ impl Editor {
         action = self.steps_bar(ui, id, absence).or(action);
         if let Some(problem) = self.problem(id, absence, shared) {
             ui.add_space(10.0);
-            action = problem_card(ui, &problem).or(action);
+            action = problem_message(ui, &problem).or(action);
         }
         ui.add_space(14.0);
         if kept {
@@ -809,31 +810,12 @@ fn short_root(root: &std::path::Path) -> String {
     }
 }
 
-fn problem_card(ui: &mut Ui, problem: &Problem) -> Option<Action> {
-    let mut action = None;
-    frame(true).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 10))
-            .show(ui, |ui| {
-                ui.spacing_mut().interact_size.y = 18.0;
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    let (mark, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
-                    dot(ui, mark.center(), pal().error);
-                    ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                        if let Some((text, done)) = &problem.link
-                            && link(ui, text).clicked()
-                        {
-                            action = Some(done.clone());
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::TOP), |ui| {
-                            let text = RichText::new(&problem.text).size(12.0);
-                            ui.add(egui::Label::new(text.color(pal().ink)).wrap());
-                        });
-                    });
-                });
-            });
-    });
-    action
+fn problem_message(ui: &mut Ui, problem: &Problem) -> Option<Action> {
+    let mut message = Message::error(&problem.text);
+    if let Some((text, _)) = &problem.link {
+        message = message.action(ActionButton::secondary(text));
+    }
+    let pressed = message.show(ui);
+    let (_, action) = problem.link.as_ref().filter(|_| pressed)?;
+    Some(action.clone())
 }

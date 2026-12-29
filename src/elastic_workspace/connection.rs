@@ -2,7 +2,8 @@ use super::{App, Page, Panel, auth_label, card, copyable_text, field, primary, s
 use crate::button::ActionButton;
 use crate::drop_down::DropDown;
 use crate::elasticsearch::{self, Auth, Config, HttpResponse};
-use crate::{pal, workspace};
+use crate::message::Message;
+use crate::workspace;
 use egui::{Context, RichText, Ui};
 use serde_json::Value;
 use std::path::Path;
@@ -59,8 +60,9 @@ impl Test {
             match &self.result {
                 Some(Ok(response)) => test_response(ui, response),
                 Some(Err(error)) => {
-                    ui.colored_label(pal().error, t!("es.connection.failed"));
-                    ui.label(error);
+                    Message::error(error)
+                        .title(t!("es.connection.failed"))
+                        .show(ui);
                 }
                 None if self.job.is_some() => {
                     ui.spinner();
@@ -79,14 +81,19 @@ fn test_response(ui: &mut Ui, response: &HttpResponse) {
     let version = identity["version"]["number"].as_str();
     let cluster = identity["cluster_name"].as_str();
     if response.success() && version.is_some() && cluster.is_some() {
-        ui.colored_label(pal().green, t!("es.connection.connected"));
+        let code = format!("HTTP {}", response.code);
+        Message::success(code)
+            .title(t!("es.connection.connected"))
+            .show(ui);
     } else {
-        ui.colored_label(pal().error, t!("es.connection.failed"));
+        let mut text = format!("HTTP {}", response.code);
         if response.success() {
-            ui.label(t!("es.connection.identity_missing"));
+            text = format!("{}\n{text}", t!("es.connection.identity_missing"));
         }
+        Message::error(text)
+            .title(t!("es.connection.failed"))
+            .show(ui);
     }
-    ui.label(format!("HTTP {}", response.code));
     if let Some((version, cluster)) = version.zip(cluster) {
         ui.label(RichText::new(format!("{cluster} · Elasticsearch {version}")).strong());
     }

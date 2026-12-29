@@ -10,7 +10,9 @@ use super::{
     view::{self, RowAction},
     websocket,
 };
+use crate::badge::{Badge, Tone};
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::{App, Color32, Dock, Frame, RichText, Ui, pal};
 use egui::{FontId, text::LayoutJob};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -18,9 +20,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// The height of an event row.
 const ROW: f32 = 30.0;
 
-/// The columns of an event row, from the left edge: the time, then the type's pill.
+/// The columns of an event row, from the left edge: the time, then the type of the event.
 const TIME_X: f32 = 16.0;
-const PILL_X: f32 = 116.0;
+const NAME_X: f32 = 116.0;
 /// The width of the column on the right that holds the id.
 const ID_WIDTH: f32 = 90.0;
 
@@ -159,10 +161,9 @@ impl App {
     /// The rows of the events, the newest at the bottom, or what to say when there are none.
     fn stream_body(ui: &mut Ui, view: &live::View) {
         if let State::Closed(Reason::Failed(error)) = &view.state {
-            let text = RichText::new(error).monospace().color(pal().error);
-            Frame::new()
-                .inner_margin(egui::Margin::symmetric(16, 10))
-                .show(ui, |ui| ui.add(egui::Label::new(text).wrap()));
+            view::framed(ui, |ui| {
+                Message::error(error).code().show(ui);
+            });
         }
         if view.events.is_empty() {
             if matches!(view.state, State::Closed(Reason::Server)) {
@@ -278,14 +279,14 @@ pub(super) fn time_text(at: SystemTime) -> String {
     format!("{hour:02}:{minute:02}:{second:02}.{millis:03}")
 }
 
-/// The color of an event type's pill: `message` is green, `error` red, the rest blue.
-fn pill_color(name: &str) -> Color32 {
+/// What the color of an event says: `message` is green, `error` red, the rest blue.
+fn event_tone(name: &str) -> Tone {
     if name == super::sse::DEFAULT_EVENT {
-        pal().green
+        Tone::Success
     } else if name == "error" {
-        pal().error
+        Tone::Error
     } else {
-        pal().accent
+        Tone::Accent
     }
 }
 
@@ -325,22 +326,10 @@ fn event_row(ui: &mut Ui, received: &live::Received) {
         FontId::monospace(11.5),
         pal().muted,
     );
-    let color = pill_color(&event.name);
-    let name = painter.layout_no_wrap(event.name.clone(), FontId::proportional(11.5), color);
-    let pill = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + PILL_X, middle - 10.0),
-        egui::vec2(name.size().x.max(46.0) + 20.0, 20.0),
-    );
-    painter.rect(
-        pill,
-        10.0,
-        color.gamma_multiply(0.16),
-        egui::Stroke::new(1.0, color.gamma_multiply(0.45)),
-        egui::StrokeKind::Inside,
-    );
-    let text_at = pill.center() - name.size() / 2.0;
-    painter.galley(text_at, name, color);
-    let data_x = pill.right() + 14.0;
+    let name = Badge::new(&event.name, event_tone(&event.name)).lay_out(painter);
+    let name = name.paint(painter, rect.left() + NAME_X, middle);
+    // After short names the data begins in one column.
+    let data_x = name.left() + name.width().max(66.0) + 14.0;
     let data_width = (rect.right() - ID_WIDTH - data_x).max(40.0);
     let mut job =
         LayoutJob::simple_singleline(one_line(&event.data), FontId::monospace(12.5), pal().ink);

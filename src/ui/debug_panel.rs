@@ -2,6 +2,7 @@
 //! program's output.
 
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::{
     App, Context, RichText, Ui,
     debugger::{Session, StackFrame, State, Variable},
@@ -20,16 +21,7 @@ impl App {
     pub(super) fn debug_view(&mut self, ui: &mut Ui, ctx: &Context) {
         let mut click = self.debug_toolbar(ui);
         if let Some(error) = &self.debugger.error {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(error)
-                        .color(pal().amber)
-                        .monospace()
-                        .size(11.5),
-                )
-                .selectable(true)
-                .wrap(),
-            );
+            Message::error(error).code().show(ui);
         }
         if let Some(session) = &self.debugger.session {
             ui.columns(3, |columns| {

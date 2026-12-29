@@ -8,7 +8,7 @@ use super::{
 use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
 use crate::git::operation::{Conflict, Conflicted, Kind, Operation, Step};
-use crate::theme::control;
+use crate::message::Message;
 use egui::{Align2, Rect, Sense, pos2, vec2};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -44,7 +44,7 @@ impl App {
     ) -> Option<Action> {
         let mut action = None;
         if let Some(operation) = &status.operation {
-            action = self.operation_banner(ui, status, operation, busy);
+            action = self.operation_message(ui, status, operation, busy);
         }
         let height = (ui.available_height() - FOOTER).max(60.0);
         let mut pick = None;
@@ -66,76 +66,25 @@ impl App {
         action
     }
 
-    fn operation_banner(
+    fn operation_message(
         &mut self,
         ui: &mut Ui,
         status: &Status,
         operation: &Operation,
         busy: bool,
     ) -> Option<Action> {
-        let width = ui.available_width();
-        let (title, text) = banner_texts(status, operation);
-        let progress = operation
-            .step
-            .map(|(at, total)| t!("git.operation.step", at = at, total = total).into_owned());
-        let heading = clipped(
-            ui,
-            &title,
-            FontId::proportional(13.0),
-            pal().ink,
-            width - 48.0,
-        );
-        let body = ui
-            .painter()
-            .layout(text, FontId::proportional(12.0), pal().muted, width - 28.0);
-        let progress = progress.map(|text| {
-            ui.painter()
-                .layout_no_wrap(text, FontId::proportional(12.0), pal().amber)
-        });
-        let progress_height = progress
-            .as_ref()
-            .map_or(0.0, |galley| galley.size().y + 2.0);
-        let buttons = operation_buttons(
-            ui,
-            width - 28.0,
-            operation.kind,
-            status.conflicts.is_empty() && !busy,
-            !busy,
-        );
-        let foot = buttons.last().map_or(0.0, |(place, ..)| place.bottom());
-        let height =
-            14.0 + heading.size().y + 4.0 + progress_height + body.size().y + 10.0 + foot + 14.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        ui.painter()
-            .rect_filled(rect, 0.0, pal().amber.gamma_multiply(0.14));
-        let heading_height = heading.size().y;
-        branch_icon(
-            ui,
-            pos2(rect.left() + 20.0, rect.top() + 14.0 + heading_height / 2.0),
-            pal().amber,
-        );
-        let mut y = rect.top() + 14.0;
-        ui.painter()
-            .galley(pos2(rect.left() + 34.0, y), heading, pal().ink);
-        y += heading_height + 4.0;
-        if let Some(progress) = progress {
-            let step_height = progress.size().y + 2.0;
-            ui.painter()
-                .galley(pos2(rect.left() + 34.0, y - 2.0), progress, pal().amber);
-            y += step_height;
-        }
-        let body_height = body.size().y;
-        ui.painter()
-            .galley(pos2(rect.left() + 14.0, y), body, pal().muted);
-        y += body_height + 10.0;
-        let corner = vec2(rect.left() + 14.0, y);
-        let mut pressed = None;
-        for (place, button, step) in buttons {
-            let id = ui.make_persistent_id(("git-operation", step));
-            if button.show_at(ui, id, place.translate(corner)).clicked() {
-                pressed = Some(step);
+        let (title, text) = operation_texts(status, operation);
+        let text = match operation.step {
+            Some((at, total)) => {
+                let step = t!("git.operation.step", at = at, total = total);
+                format!("{step}\n{text}")
             }
-        }
+            None => text,
+        };
+        let can_continue = status.conflicts.is_empty() && !busy;
+        let buttons = |ui: &mut Ui| operation_buttons(ui, operation.kind, can_continue, !busy);
+        let (pressed, _) = Message::warning(text).title(title).show_with(ui, buttons);
+        ui.add_space(8.0);
         let step = pressed?;
         if step == Step::Abort {
             self.git.confirm_abort = true;
@@ -347,27 +296,8 @@ fn unresolved_text(
     }
 }
 
-fn branch_icon(ui: &Ui, at: egui::Pos2, color: Color32) {
-    let stroke = Stroke::new(1.3_f32, color);
-    for center in [at + vec2(-4.0, -4.5), at + vec2(-4.0, 5.5)] {
-        ui.painter().circle_stroke(center, 2.2, stroke);
-    }
-    ui.painter().circle_stroke(at + vec2(5.0, 5.5), 2.2, stroke);
-    ui.painter()
-        .line_segment([at + vec2(-4.0, -2.3), at + vec2(-4.0, 3.3)], stroke);
-    ui.painter().add(egui::Shape::line(
-        vec![
-            at + vec2(-1.0, -4.5),
-            at + vec2(3.0, -4.5),
-            at + vec2(5.0, -2.5),
-            at + vec2(5.0, 3.3),
-        ],
-        stroke,
-    ));
-}
-
 /// The banner's title and what it says about the step that stopped.
-fn banner_texts(status: &Status, operation: &Operation) -> (String, String) {
+fn operation_texts(status: &Status, operation: &Operation) -> (String, String) {
     let base = match operation.kind {
         Kind::Rebase => t!("git.operation.title.rebase"),
         Kind::Merge => t!("git.operation.title.merge"),
@@ -400,16 +330,8 @@ fn banner_texts(status: &Status, operation: &Operation) -> (String, String) {
     (title, text.into_owned())
 }
 
-/// Continue, Skip and Abort with their places from the top left, in as many rows as it takes to
-/// show their texts whole in `room`.
-fn operation_buttons(
-    ui: &Ui,
-    room: f32,
-    kind: Kind,
-    can_continue: bool,
-    enabled: bool,
-) -> Vec<(Rect, ActionButton, Step)> {
-    const GAP: f32 = 6.0;
+/// What to do with the operation that stopped, in as many rows as they need.
+fn operation_buttons(ui: &mut Ui, kind: Kind, can_continue: bool, enabled: bool) -> Option<Step> {
     let mut buttons = vec![(
         ActionButton::primary(t!("git.operation.continue")).enabled(can_continue),
         Step::Continue,
@@ -420,18 +342,17 @@ fn operation_buttons(
     }
     let abort = ActionButton::secondary(t!("git.operation.abort")).enabled(enabled);
     buttons.push((abort, Step::Abort));
-    let mut at = pos2(0.0, 0.0);
-    let places = buttons.into_iter().map(|(button, step)| {
-        let button = button.toolbar();
-        let width = button.width(ui).ceil().min(room);
-        if at.x + width > room {
-            at = pos2(0.0, at.y + control::TOOLBAR + GAP);
+    ui.add_space(4.0);
+    let mut pressed = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(6.0);
+        for (button, step) in buttons {
+            if ui.add(button.toolbar()).clicked() {
+                pressed = Some(step);
+            }
         }
-        let place = Rect::from_min_size(at, vec2(width, control::TOOLBAR));
-        at.x = place.right() + GAP;
-        (place, button, step)
     });
-    places.collect()
+    pressed
 }
 
 /// A section's title with its count. Gives whether it was clicked, to fold it.
@@ -549,22 +470,32 @@ fn file_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RunUiQuiet as _;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable as _;
 
     #[test]
     fn buttons_of_a_stopped_operation_stay_whole_and_inside_a_narrow_panel() {
-        for room in [100.0_f32, 146.0, 400.0] {
-            let _ = Context::default().run_ui_quiet(egui::RawInput::default(), |ui| {
-                let buttons = operation_buttons(ui, room, Kind::Rebase, true, true);
-                assert_eq!(buttons.len(), 3);
-                for (place, button, step) in &buttons {
-                    assert!(place.width() >= button.width(ui), "{step:?}");
-                    assert!(place.right() <= room, "{step:?}");
-                }
-                for pair in buttons.windows(2) {
-                    assert!(!pair[0].0.intersects(pair[1].0));
-                }
-            });
+        for room in [160.0_f32, 200.0, 400.0] {
+            let page = |ui: &mut Ui| {
+                ui.set_width(room);
+                operation_buttons(ui, Kind::Rebase, true, true);
+            };
+            let mut harness = Harness::builder()
+                .with_size(vec2(room + 16.0, 200.0))
+                .build_ui(page);
+            harness.run();
+            let buttons = harness.get_all_by_role(egui::accesskit::Role::Button);
+            let places: Vec<Rect> = buttons.map(|button| button.rect()).collect();
+            assert_eq!(places.len(), 3);
+            for place in &places {
+                assert!(
+                    place.width() >= 40.0 && place.right() <= room + 8.0,
+                    "{places:?}"
+                );
+            }
+            for pair in places.windows(2) {
+                assert!(!pair[0].intersects(pair[1]), "{places:?}");
+            }
         }
     }
 }

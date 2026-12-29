@@ -3,6 +3,7 @@ use super::{
     agent, fs, io, pal, tools, workspace,
 };
 use crate::button::ActionButton;
+use crate::message::Message;
 use serde::Deserialize;
 
 const CONTEXT: usize = 3;
@@ -316,11 +317,7 @@ impl App {
                     });
                 }
                 if !self.proposal_stale.is_empty() {
-                    ui.label(
-                        RichText::new(t!("proposal.card.stale"))
-                            .color(pal().amber)
-                            .size(12.0),
-                    );
+                    Message::warning(t!("proposal.card.stale")).show(ui);
                 }
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {

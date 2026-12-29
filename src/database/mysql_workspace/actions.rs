@@ -2,7 +2,7 @@ use super::{
     App, CellChange, Context, Job, Kind, MysqlOperation, MysqlWorkspace, PAGE, Source, Tab,
     TableName, Target, Ui, View, field, identifier, invoke, literal, objects_sql, password,
 };
-use crate::{Attachment, button::ActionButton, dialog};
+use crate::{Attachment, button::ActionButton, checkbox::Checkbox, dialog, text_field::TextField};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Instant;
@@ -167,7 +167,7 @@ impl App {
                 if matches!(modal, Modal::Source) {
                     ui.heading("Edit MySQL source");
                     self.db.source_form(ui);
-                    ui.checkbox(&mut self.db.draft.read_only, "Read-only");
+                    ui.add(Checkbox::new(&mut self.db.draft.read_only, "Read-only"));
                     ui.label(&self.db.mysql.message);
                     return ui
                         .horizontal(|ui| {
@@ -375,9 +375,9 @@ impl Modal {
             Self::Edit(cell, null) => {
                 ui.heading(format!("Edit {}", cell.column));
                 ui.add_enabled_ui(!*null, |ui| {
-                    ui.text_edit_singleline(cell.value.get_or_insert_with(String::new));
+                    ui.add(TextField::new(cell.value.get_or_insert_with(String::new)));
                 });
-                ui.checkbox(null, "Set NULL");
+                ui.add(Checkbox::new(null, "Set NULL"));
                 if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                     return Some(Apply::Edit);
                 }
@@ -460,9 +460,9 @@ fn agent_dialog(
     sql: &mut bool,
 ) -> Option<Apply> {
     ui.heading("Add context to agent");
-    ui.checkbox(structure, "Table structure");
-    ui.checkbox(selection, "Selected values");
-    ui.checkbox(sql, "SQL query");
+    ui.add(Checkbox::new(structure, "Table structure"));
+    ui.add(Checkbox::new(selection, "Selected values"));
+    ui.add(Checkbox::new(sql, "SQL query"));
     let mut parts = Vec::new();
     if *structure {
         parts.push(view.ddl.clone());
@@ -497,9 +497,9 @@ impl IndexDraft {
         });
         ui.horizontal(|ui| {
             ui.label("Name");
-            ui.text_edit_singleline(&mut self.name);
+            ui.add(TextField::new(&mut self.name));
         });
-        ui.checkbox(&mut self.unique, "UNIQUE");
+        ui.add(Checkbox::new(&mut self.unique, "UNIQUE"));
         ui.label("Method · BTREE");
         let columns = view.columns.as_ref()?;
         let mut move_column = None;
@@ -517,7 +517,7 @@ impl IndexDraft {
                 )
                 .width(145.0)
                 .show(ui, name);
-                ui.checkbox(descending, "DESC");
+                ui.add(Checkbox::new(descending, "DESC"));
                 if index > 0 && button(ui, "↑") {
                     move_column = Some((index, index - 1));
                 }
@@ -594,30 +594,30 @@ impl IndexDraft {
 impl CopyOptions {
     fn draw(&mut self, ui: &mut Ui, view: &View, result: Option<&CopySelection>) -> Option<Apply> {
         ui.heading("Copy selection");
-        ui.horizontal(|ui| {
-            for (name, format) in [
-                ("List", Format::List),
-                ("CSV", Format::Csv),
-                ("TSV", Format::Tsv),
-                ("JSON", Format::Json),
-                ("SQL IN", Format::SqlIn),
-            ] {
-                ui.selectable_value(&mut self.format, format, name);
-            }
-        });
+        crate::drop_down::DropDown::new(
+            "Copy format",
+            [
+                (Format::List, "List"),
+                (Format::Csv, "CSV"),
+                (Format::Tsv, "TSV"),
+                (Format::Json, "JSON"),
+                (Format::SqlIn, "SQL IN"),
+            ],
+        )
+        .show(ui, &mut self.format);
         if self.format == Format::List {
             ui.horizontal(|ui| {
                 ui.label("Separator");
-                ui.text_edit_singleline(&mut self.separator);
+                ui.add(TextField::new(&mut self.separator));
             });
             ui.horizontal(|ui| {
                 ui.label("NULL text");
-                ui.text_edit_singleline(&mut self.null);
+                ui.add(TextField::new(&mut self.null));
             });
-            ui.checkbox(&mut self.quotes, "Quote values");
+            ui.add(Checkbox::new(&mut self.quotes, "Quote values"));
         }
         if matches!(self.format, Format::List | Format::Csv | Format::Tsv) {
-            ui.checkbox(&mut self.headers, "Include column names");
+            ui.add(Checkbox::new(&mut self.headers, "Include column names"));
         }
         let text = if let Some(result) = result {
             self.format_cells(&result.columns, &result.rows)
@@ -625,7 +625,7 @@ impl CopyOptions {
             self.output(view)
         };
         preview(ui, &text);
-        ui.checkbox(&mut self.remember, "Remember copy settings");
+        ui.add(Checkbox::new(&mut self.remember, "Remember copy settings"));
         confirm(ui, "Copy", Apply::Copy(text))
     }
 

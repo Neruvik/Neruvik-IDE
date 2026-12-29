@@ -18,6 +18,8 @@ pub(crate) enum MenuIcon {
     X,
     CircleAlert,
     CircleX,
+    CircleInfo,
+    CircleCheck,
     Cloud,
     GitBranch,
     GitMerge,
@@ -391,6 +393,15 @@ fn paint_action(canvas: &Canvas<'_>, icon: MenuIcon) {
             canvas.line(&[(8.0, 6.8), (8.0, 9.5)]);
             canvas.dot((8.0, 11.3), 0.8);
         }
+        MenuIcon::CircleInfo => {
+            canvas.circle((8.0, 8.0), 6.0);
+            canvas.dot((8.0, 5.3), 0.85);
+            canvas.line(&[(8.0, 7.4), (8.0, 11.0)]);
+        }
+        MenuIcon::CircleCheck => {
+            canvas.circle((8.0, 8.0), 6.0);
+            canvas.line(&[(5.4, 8.2), (7.2, 10.0), (10.6, 6.2)]);
+        }
         MenuIcon::Agent => canvas.spark(),
         _ => paint_place(canvas, icon),
     }
@@ -662,6 +673,8 @@ mod tests {
             MenuIcon::X,
             MenuIcon::CircleAlert,
             MenuIcon::CircleX,
+            MenuIcon::CircleInfo,
+            MenuIcon::CircleCheck,
             MenuIcon::Cloud,
             MenuIcon::GitBranch,
             MenuIcon::GitMerge,

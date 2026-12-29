@@ -2,6 +2,7 @@
 
 use super::columns::{self, Editor};
 use super::{Click, Info, Labels, shorten};
+use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, focus_ring};
 use crate::diff_view::bars::{counter, whitespace_picker};
 use crate::merge::{Column, Look, Side, Which};
@@ -66,21 +67,6 @@ fn text_at(ui: &Ui, x: f32, y: f32, value: &str, font: FontId, color: Color32) -
     width
 }
 
-/// A rounded label such as the counts next to the file name.
-pub(super) fn chip(ui: &Ui, x: f32, y: f32, value: &str, fill: Color32, ink: Color32) -> f32 {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(value.to_owned(), FontId::proportional(11.5), ink);
-    let rect = Rect::from_min_size(pos2(x, y - 10.0), vec2(galley.size().x + 16.0, 20.0));
-    ui.painter().rect_filled(rect, 10, fill);
-    ui.painter().galley(
-        pos2(rect.left() + 8.0, y - galley.size().y / 2.0),
-        galley,
-        ink,
-    );
-    rect.width()
-}
-
 pub(super) fn conflict_badge(ui: &Ui, center: egui::Pos2) {
     let color = pal().error;
     let rect = Rect::from_center_size(center, vec2(19.0, 19.0));
@@ -133,7 +119,8 @@ fn file_bar(ui: &mut Ui, editor: &mut Editor, path: &Path, info: &Info, clicks: 
         crate::i18n::plural("conflicts.stats.conflicts", merge.conflict_count()),
         crate::i18n::plural("conflicts.stats.changes", merge.plain_change_count()),
     );
-    let after = x + chip(ui, x, rect.center().y, &stats, pal().soft_line, pal().ink) + 8.0;
+    let stats = Badge::new(stats, Tone::Neutral).lay_out(ui.painter());
+    let after = stats.paint(ui.painter(), x, rect.center().y).right() + 8.0;
     if info.agent_available {
         let button = ActionButton::secondary(t!("conflicts.agent")).toolbar();
         let size = vec2(button.width(ui).ceil(), control::TOOLBAR);

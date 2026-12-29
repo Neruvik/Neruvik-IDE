@@ -8,6 +8,7 @@ use super::{
     ui::{TokenRead, TokenRow, TokenStatus},
 };
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::{App, Context, Frame, PathBuf, RichText, Ui, pal};
 use egui::{FontId, vec2};
 use std::{
@@ -264,9 +265,7 @@ impl App {
                 ui.label(RichText::new(status).size(12.0).color(pal().muted));
                 if let Some(error) = &entry.error {
                     ui.add_space(4.0);
-                    ui.add(
-                        egui::Label::new(RichText::new(error).size(12.0).color(pal().error)).wrap(),
-                    );
+                    Message::error(error).show(ui);
                 }
                 ui.add_space(14.0);
                 heading(ui, t!("http.auth.log"));

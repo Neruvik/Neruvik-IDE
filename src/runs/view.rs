@@ -1,15 +1,14 @@
 //! The tab with run configurations and run targets on screen: the two lists on the left, and the
 //! chosen configuration, target or the kinds of new targets on the right.
 
-use super::card::{
-    self, Field, badge, card, control_width, field, frame, group_caption, link, row,
-};
+use super::card::{self, Field, badge, card, control_width, field, group_caption, link, row};
 use super::editor::{Action, Editor, Page};
 use super::{TEMPLATES, command_line, invocation, split_args, template_name};
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::switch;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::DropDown;
+use crate::message::Message;
 use crate::preferences::widgets::paint_semibold;
 use crate::run_targets::plugins::{Absence, Plugin};
 use crate::run_targets::{Launcher, Target};
@@ -490,10 +489,7 @@ impl Editor {
     /// Why saving did not work.
     pub(super) fn save_error(&self, ui: &mut Ui) {
         if let Some(error) = &self.error {
-            frame(true).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                bare_text(ui, error, pal().ink);
-            });
+            Message::error(error).show(ui);
             ui.add_space(14.0);
         }
     }
@@ -776,16 +772,6 @@ fn hidden_menu(ui: &mut Ui, hidden: &[&RunConfig]) -> Option<Action> {
         }
     });
     action
-}
-
-/// A text of any length in a card.
-fn bare_text(ui: &mut Ui, text: &str, ink: crate::Color32) {
-    Frame::new()
-        .inner_margin(egui::Margin::symmetric(16, 11))
-        .show(ui, |ui| {
-            let text = RichText::new(text).size(12.0).color(ink);
-            ui.add(egui::Label::new(text).wrap());
-        });
 }
 
 fn config_rows(ui: &mut Ui, config: &mut RunConfig, make: &[String]) {

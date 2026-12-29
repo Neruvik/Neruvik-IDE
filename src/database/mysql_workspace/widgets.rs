@@ -2,6 +2,14 @@ use super::actions::{Action, IndexDraft, Modal, button};
 use super::{
     CellChange, Kind, MysqlResult, PAGE, RichText, Source, Tab, TableName, Ui, View, field, value,
 };
+use crate::{
+    badge::{Badge, Tone},
+    button::ActionButton,
+    message::Message,
+    tabs::{self, TabStrip},
+    text_field::TextField,
+    theme::{control, row},
+};
 use egui::{Align, Layout, ScrollArea};
 use egui_extras::{Column, TableBuilder};
 use std::path::PathBuf;
@@ -32,10 +40,11 @@ impl View {
                     .cloned()
                     .map(Action::Source);
             }
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.sql_files, false, "Objects");
-                ui.selectable_value(&mut self.sql_files, true, "SQL files");
-            });
+            TabStrip::new(
+                "MySQL navigation",
+                [(false, "Objects"), (true, "SQL files")],
+            )
+            .show(ui, &mut self.sql_files);
             if self.sql_files {
                 if button(ui, "New SQL file") {
                     action = Some(Action::NewFile);
@@ -58,7 +67,10 @@ impl View {
             });
         }
         if ui
-            .add_enabled(unlocked, egui::Button::new("Edit connection"))
+            .add_enabled(
+                unlocked,
+                ActionButton::secondary("Edit connection").toolbar(),
+            )
             .clicked()
         {
             action = Some(Action::EditSource);
@@ -152,17 +164,18 @@ impl View {
             if let Some(table) = &self.table {
                 ui.label(format!("› {}", table.display()));
             }
-            ui.label(if read_only {
-                "Read-only"
+            let (label, tone) = if read_only {
+                ("Read-only", Tone::Warning)
             } else {
-                "Read & write"
-            });
+                ("Read & write", Tone::Success)
+            };
+            ui.add(Badge::new(label, tone));
             if self.job.is_some() {
                 ui.spinner();
             }
         });
         if !self.message.is_empty() {
-            ui.label(&self.message);
+            Message::info(&self.message).show(ui);
         }
         if self.sql_files {
             return self.console_ui(ui);
@@ -171,22 +184,21 @@ impl View {
             ui.label("Select a table or view to inspect it.");
             return None;
         }
-        ui.horizontal_wrapped(|ui| {
-            for (tab, label) in [
+        let strip = TabStrip::new(
+            "MySQL table",
+            [
                 (Tab::Data, "Data"),
                 (Tab::Columns, "Structure"),
                 (Tab::Indexes, "Indexes"),
                 (Tab::Relations, "Relations & constraints"),
                 (Tab::Ddl, "DDL"),
-            ] {
-                ui.selectable_value(&mut self.tab, tab, label);
-            }
-            if button(ui, "SQL console") {
-                self.sql_files = true;
-            }
-        });
-        ui.separator();
-        match self.tab {
+            ],
+        )
+        .show(ui, &mut self.tab);
+        if button(ui, "SQL console") {
+            self.sql_files = true;
+        }
+        tabs::panel(ui, strip.selected, |ui| match self.tab {
             Tab::Data => self.data_ui(ui, read_only),
             Tab::Columns => {
                 if let Some(table) = &self.columns {
@@ -218,22 +230,24 @@ impl View {
                 });
                 None
             }
-        }
+        })
     }
 
     fn console_ui(&mut self, ui: &mut Ui) -> Option<Action> {
         ui.heading("SQL console");
         ui.add(
-            egui::TextEdit::multiline(&mut self.console)
-                .code_editor()
-                .desired_rows(5)
-                .desired_width(f32::INFINITY)
-                .hint_text("SELECT …"),
+            TextField::new(&mut self.console)
+                .code()
+                .rows(5)
+                .hint("SELECT …"),
         );
         let mut action = None;
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(self.job.is_none(), egui::Button::new("Run SQL"))
+                .add_enabled(
+                    self.job.is_none(),
+                    ActionButton::secondary("Run SQL").toolbar(),
+                )
                 .clicked()
             {
                 action = Some(Action::Run);
@@ -328,9 +342,10 @@ impl View {
                     .show(ui, &mut self.filter_column);
                 ui.label("=");
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.filter)
-                        .desired_width(95.0)
-                        .hint_text("Value"),
+                    TextField::new(&mut self.filter)
+                        .toolbar()
+                        .width(control::ROW * 4.0)
+                        .hint("Value"),
                 );
                 if button(ui, "Apply filter") {
                     self.applied_filter.clone_from(&self.filter);
@@ -551,7 +566,7 @@ impl View {
                         None => name.clone(),
                     };
                     if ui
-                        .add_enabled(can_reload, egui::Button::new(label))
+                        .add_enabled(can_reload, ActionButton::quiet(label).row())
                         .clicked()
                     {
                         action = Some(GridAction::Sort(col));
@@ -568,7 +583,7 @@ impl View {
         };
         let active = !read_only && self.job.is_none() && self.changes.is_empty();
         if ui
-            .add_enabled(active, egui::Button::new("New index"))
+            .add_enabled(active, ActionButton::secondary("New index").toolbar())
             .clicked()
         {
             self.modal = Some(Modal::Index(IndexDraft::default()));
@@ -593,7 +608,7 @@ impl View {
             ui.horizontal(|ui| {
                 ui.label(name);
                 if ui
-                    .add_enabled(active && simple, egui::Button::new("Edit"))
+                    .add_enabled(active && simple, ActionButton::secondary("Edit").toolbar())
                     .clicked()
                 {
                     let columns = matching
@@ -607,7 +622,10 @@ impl View {
                         columns,
                     }));
                 }
-                if ui.add_enabled(active, egui::Button::new("Drop")).clicked() {
+                if ui
+                    .add_enabled(active, ActionButton::secondary("Drop").toolbar())
+                    .clicked()
+                {
                     self.modal = Some(Modal::DropIndex(name.into()));
                 }
             });
@@ -669,7 +687,7 @@ fn grid(
                     }
                 })
                 .body(|body| {
-                    body.rows(23.0, count, |mut row| {
+                    body.rows(row::DENSE, count, |mut row| {
                         let i = row.index();
                         for col in 0..table.columns.len() {
                             row.col(|ui| cell(ui, Some(i), col));

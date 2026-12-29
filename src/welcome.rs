@@ -3,6 +3,7 @@ use super::{
     workspace,
 };
 use crate::button::{ActionButton, IconButton};
+use crate::message::Message;
 use crate::text_field::TextField;
 use crate::theme::control;
 
@@ -124,7 +125,7 @@ impl App {
                 }
                 if !self.status.is_empty() {
                     ui.add_space(10.0);
-                    ui.label(RichText::new(&self.status).color(pal().error));
+                    Message::error(&self.status).show(ui);
                 }
             });
         match choice {

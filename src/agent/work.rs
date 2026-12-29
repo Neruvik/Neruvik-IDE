@@ -5,6 +5,7 @@ use super::{
     WorkJob, execute_prompt, git, guard, hunks, pal, tools,
 };
 use crate::button::ActionButton;
+use crate::message::Message;
 
 enum WorkAction {
     Keep,
@@ -16,7 +17,7 @@ enum WorkAction {
 /// The files the agent changed, what the guard found in them, and what to do next.
 fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
     if let Some(error) = &work.error {
-        ui.label(RichText::new(error).color(pal().error));
+        Message::error(error).show(ui);
     }
     if work.changes.is_empty() {
         ui.label(RichText::new(t!("agent.work.no_changes")).color(pal().muted));

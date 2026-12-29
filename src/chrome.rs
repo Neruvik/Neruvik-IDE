@@ -1,4 +1,5 @@
 use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, fs, git, pal};
+use crate::badge::{Badge, Tone};
 
 pub fn bottom_border(ui: &Ui, rect: egui::Rect, color: Color32) {
     ui.painter()
@@ -600,9 +601,9 @@ impl TreeStyle<'_> {
             ink.gamma_multiply(look.tint()),
         );
         if look.excluded {
-            paint_pill(ui, body, &t!("tree.excluded"));
+            paint_label(ui, body, &t!("tree.excluded"));
         } else if look.unreadable {
-            paint_pill(ui, body, &t!("tree.unreadable"));
+            paint_label(ui, body, &t!("tree.unreadable"));
         }
         FolderRow {
             rect,
@@ -647,7 +648,7 @@ impl TreeStyle<'_> {
             rect.max.x -= 20.0;
         }
         if look.excluded {
-            paint_pill(ui, rect, &t!("tree.excluded"));
+            paint_label(ui, rect, &t!("tree.excluded"));
         }
         let x = 14.0 + self.depth.min(12) as f32 * 15.0;
         crate::file_kind::paint(
@@ -673,20 +674,11 @@ impl TreeStyle<'_> {
 }
 
 /// A small label at the right end of a row, left of where the row's own button shows.
-fn paint_pill(ui: &Ui, row: egui::Rect, text: &str) {
-    let font = FontId::proportional(10.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, pal().muted);
-    let size = galley.size() + egui::vec2(12.0, 4.0);
-    let rect = egui::Rect::from_center_size(
-        egui::pos2(row.right() - size.x / 2.0 - 8.0, row.center().y),
-        size,
-    );
-    if rect.left() > row.left() + 90.0 {
-        ui.painter().rect_filled(rect, size.y / 2.0, pal().hover);
-        ui.painter()
-            .galley(rect.center() - galley.size() / 2.0, galley, pal().muted);
+fn paint_label(ui: &Ui, row: egui::Rect, text: &str) {
+    let label = Badge::new(text, Tone::Neutral).lay_out(ui.painter());
+    let left = row.right() - label.width() - 8.0;
+    if left > row.left() + 90.0 {
+        label.paint(ui.painter(), left, row.center().y);
     }
 }
 

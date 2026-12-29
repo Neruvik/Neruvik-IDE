@@ -1,6 +1,7 @@
 //! Small building blocks the pages of the workspace share.
 
 use super::{Color32, Frame, RichText, Stroke, Ui, Value, pal};
+use crate::badge::Tone;
 use crate::button::ActionButton;
 use crate::drop_down::{Choice, Suggestions};
 use crate::text_field::TextField;
@@ -54,6 +55,16 @@ pub(super) fn health_color(status: &str) -> Color32 {
         "yellow" => pal().amber,
         "red" => pal().error,
         _ => pal().muted,
+    }
+}
+
+/// The same for a [`crate::badge::Badge`].
+pub(super) fn health_tone(status: &str) -> Tone {
+    match status {
+        "green" => Tone::Success,
+        "yellow" => Tone::Warning,
+        "red" => Tone::Error,
+        _ => Tone::Neutral,
     }
 }
 

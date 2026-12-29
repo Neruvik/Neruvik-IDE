@@ -43,8 +43,13 @@
     },
     {
       "expect": {
-        "visible": "1 GraphQL error: Cannot read field owner",
+        "visible": "1 GraphQL error",
         "timeout_ms": 5000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Cannot read field owner"
       }
     }
   ]

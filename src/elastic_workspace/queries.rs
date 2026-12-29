@@ -3,8 +3,10 @@ mod completion;
 use super::{
     App, Call, Page, card, copyable_text, field, layout, rest, section_title, valid_search_target,
 };
+use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, IconButton};
 use crate::drop_down::DropDown;
+use crate::message::Message;
 use crate::tabs::{self, Tab, TabStrip};
 use crate::theme::control;
 use crate::ui::menu_icons::MenuIcon;
@@ -294,7 +296,7 @@ impl Workbench {
             self.main(ui, root, indices, source)
         };
         if let Some(error) = &self.editors[self.active].error {
-            ui.colored_label(pal().error, error);
+            Message::error(error).show(ui);
         }
         if let Some(result) = &self.editors[self.active].result
             && result.show(ui, &mut self.results)
@@ -802,7 +804,7 @@ impl ResultView {
         let failed = self.body["_shards"]["failed"].as_u64();
         ui.horizontal_wrapped(|ui| {
             if timed_out == Some(true) || failed.is_some_and(|count| count > 0) {
-                layout::badge(ui, t!("es.queries.partial"), pal().amber);
+                ui.add(Badge::new(t!("es.queries.partial"), Tone::Warning));
                 if timed_out == Some(true) {
                     ui.colored_label(pal().amber, t!("es.queries.timeout"));
                 }
@@ -810,7 +812,7 @@ impl ResultView {
                     ui.colored_label(pal().amber, t!("es.queries.failed", count = count));
                 }
             } else if timed_out == Some(false) && failed == Some(0) {
-                layout::badge(ui, t!("es.queries.complete"), pal().green);
+                ui.add(Badge::new(t!("es.queries.complete"), Tone::Success));
             }
             ui.strong(&self.target);
             self.summary(ui);

@@ -6,6 +6,8 @@ use super::worker::Command;
 use super::{MAX_ROWS, Notice, PAGE_ROWS, Pending, Table, Wait, notify};
 use crate::App;
 use crate::button::ActionButton;
+use crate::message::Message;
+use crate::theme::message;
 use crate::theme::pal;
 use egui::{Align, Context, Layout, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
@@ -182,7 +184,7 @@ impl App {
                 }
             });
             if let Some(note) = self.db.pending.as_ref().and_then(|p| p.note.as_ref()) {
-                ui.add(egui::Label::new(RichText::new(note).color(pal().error)).wrap());
+                Message::error(note).show(ui);
             }
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
@@ -193,15 +195,8 @@ impl App {
             }
             Some(Err(error)) => {
                 // A long server error scrolls inside the dock instead of being clipped.
-                egui::ScrollArea::vertical()
-                    .id_salt("sql-error")
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(error).monospace().color(pal().error))
-                                .wrap(),
-                        );
-                    });
+                let room = (ui.available_height() - 2.0 * f32::from(message::ABOVE)).max(40.0);
+                Message::error(error).code().highest(room).show(ui);
                 return action;
             }
             Some(Ok(output)) => output,
@@ -408,7 +403,7 @@ fn result_buttons(ui: &mut Ui, output: &Output, busy: bool) -> Option<Action> {
     });
     if output.rest == Rest::Open && room == 0 {
         let limit = t!("database.result.limit", max = MAX_ROWS);
-        ui.label(RichText::new(limit).color(pal().amber));
+        Message::warning(limit).show(ui);
     }
     action
 }

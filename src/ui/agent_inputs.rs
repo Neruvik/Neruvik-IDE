@@ -1,9 +1,10 @@
 //! What goes into the agent besides the typed prompt: pictures, and the messages
 //! queued while it works.
 
-use crate::button::{ActionButton, IconButton};
-use crate::{App, RichText, Stroke, images::Image, pal};
-use egui::{Frame, Ui};
+use crate::button::ActionButton;
+use crate::chip::Chip;
+use crate::{App, RichText, images::Image, pal};
+use egui::Ui;
 use std::path::Path;
 
 impl App {
@@ -68,11 +69,9 @@ impl App {
         let mut remove = None;
         ui.horizontal_wrapped(|ui| {
             for (index, image) in self.agent_images.iter().enumerate() {
-                if chip(
-                    ui,
-                    &format!("🖼 {}", image.name),
-                    &t!("agent_inputs.remove_image"),
-                ) {
+                let name = t!("agent_inputs.remove_image.name", name = image.name);
+                let chip = Chip::new(format!("🖼 {}", image.name), name);
+                if chip.hint(t!("agent_inputs.remove_image")).show(ui) {
                     remove = Some(index);
                 }
             }
@@ -115,11 +114,10 @@ impl App {
             if !item.images.is_empty() {
                 text.push_str(&format!(" · 🖼 {}", item.images.len()));
             }
-            if chip(
-                ui,
-                &format!("{}. {text}", index + 1),
-                &t!("agent_inputs.remove_queued"),
-            ) {
+            let text = format!("{}. {text}", index + 1);
+            let name = t!("agent_inputs.remove_queued.name", text = text).into_owned();
+            let chip = Chip::new(text, name).hint(t!("agent_inputs.remove_queued"));
+            if chip.show(ui) {
                 remove = Some(index);
             }
         }
@@ -130,23 +128,4 @@ impl App {
             self.queue_paused = false;
         }
     }
-}
-
-/// A small framed label with a remove button; true when removed.
-fn chip(ui: &mut Ui, label: &str, remove_hint: &str) -> bool {
-    let mut remove = false;
-    Frame::new()
-        .fill(pal().side)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .corner_radius(5)
-        .inner_margin(egui::Margin::symmetric(7, 2))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(label).size(12.0).color(pal().ink)).truncate(),
-                );
-                remove = ui.add(IconButton::close(remove_hint).row()).clicked();
-            });
-        });
-    remove
 }

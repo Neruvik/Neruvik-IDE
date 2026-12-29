@@ -9,6 +9,7 @@ use super::{history, mpsc, pal};
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog::{self, Confirm, Form};
+use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::theme::control;
@@ -426,13 +427,7 @@ impl App {
         {
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(14, 6))
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(error).color(pal().error).size(12.0))
-                            .selectable(true)
-                            .wrap(),
-                    );
-                });
+                .show(ui, |ui| Message::error(error).show(ui));
         }
         match (&comparison, target) {
             (_, None) => {
@@ -453,7 +448,9 @@ impl App {
                 });
             }
             (Some((_, Err(error))), _) => {
-                note_error(ui, error);
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(14, 12))
+                    .show(ui, |ui| Message::error(error).code().show(ui));
             }
             (Some((_, Ok(result))), _) => match self.git.branch_tab.view {
                 View::Commits => commit_columns(ui, result, width),
@@ -1070,14 +1067,6 @@ fn note(ui: &mut Ui, text: &str) {
     });
 }
 
-fn note_error(ui: &mut Ui, text: &str) {
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
-        ui.add_space(14.0);
-        ui.add(egui::Label::new(RichText::new(text).color(pal().error).monospace()).wrap());
-    });
-}
-
 /// The commits only the checked-out branch has next to those only the selected one has.
 fn commit_columns(ui: &mut Ui, result: &Comparison, width: f32) {
     let height = ui.available_height();
@@ -1397,11 +1386,7 @@ fn delete_window(ctx: &Context, name: String, kind: Kind, mut force: bool) -> Ou
         );
         if kind == Kind::Remote {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(t!("git.branches.delete.remote_note"))
-                    .size(12.0)
-                    .color(pal().amber),
-            );
+            Message::warning(t!("git.branches.delete.remote_note")).show(ui);
         }
         if kind == Kind::Local {
             ui.add_space(8.0);

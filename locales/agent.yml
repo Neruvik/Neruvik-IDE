@@ -170,6 +170,9 @@ agent_inputs.images_filter:
 agent_inputs.remove_image:
   en: "Remove image"
   pl: "Usuń obraz"
+agent_inputs.remove_image.name:
+  en: "Remove the image %{name}"
+  pl: "Usuń obraz %{name}"
 agent_inputs.queue_paused:
   en: "Queued (paused):"
   pl: "W kolejce (wstrzymana):"
@@ -182,6 +185,9 @@ agent_inputs.resume:
 agent_inputs.remove_queued:
   en: "Remove from queue"
   pl: "Usuń z kolejki"
+agent_inputs.remove_queued.name:
+  en: "Remove “%{text}” from the queue"
+  pl: "Usuń „%{text}” z kolejki"
 agent_panel.hide:
   en: "Hide Agent panel"
   pl: "Ukryj panel Agenta"
@@ -320,6 +326,9 @@ agent_panel.output:
 agent_panel.remove_context:
   en: "Remove from context"
   pl: "Usuń z kontekstu"
+agent_panel.remove_context.name:
+  en: "Remove %{name} from the context"
+  pl: "Usuń %{name} z kontekstu"
 agent_panel.stop:
   en: "Stop"
   pl: "Przerwij"

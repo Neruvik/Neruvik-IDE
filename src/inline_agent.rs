@@ -3,6 +3,7 @@
 //! to insert or drop, and the file changes only in the editor, as an unsaved edit.
 
 use crate::button::ActionButton;
+use crate::message::Message;
 use crate::text_field::TextField;
 use crate::{
     App, Context, Frame, Key, RichText, Stroke,
@@ -329,7 +330,7 @@ impl App {
             });
         }
         if let Some(error) = &self.inline.error {
-            ui.add(egui::Label::new(RichText::new(error).color(pal().amber)).wrap());
+            Message::error(error).show(ui);
         }
         if enter && !self.inline.prompt.trim().is_empty() && !self.inline.busy() {
             click = Some(InlineClick::Send);
