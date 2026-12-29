@@ -33,12 +33,12 @@
     {"click": "Manage Plugins"},
     {"click": "Enabled"},
     {"expect": {"hidden": "Running"}},
-    {"expect": {"visible": "The MySQL engine is disabled.", "hidden": "marketplace_qa"}},
+    {"expect": {"visible": "The MySQL / MariaDB engine is disabled.", "hidden": "marketplace_qa"}},
     {"expect": {"visible": "Saved mysql source"}},
     {"open": "resumed.sql"},
     {"caret": [1, 1]},
     {"keys": "Mod+Enter"},
-    {"expect": {"visible": "The MySQL engine is disabled.", "hidden": "marketplace resumed result"}},
+    {"expect": {"visible": "The MySQL / MariaDB engine is disabled.", "hidden": "marketplace resumed result"}},
     {"keys": "Mod+P"},
     {"keys": "Mod+A"},
     {"type": "Manage Plugins"},
@@ -48,6 +48,6 @@
     {"open": "resumed.sql"},
     {"expect": {"visible": "Saved mysql source"}},
     {"click": "Run ⌘/Ctrl+Enter"},
-    {"expect": {"visible": "marketplace resumed result", "hidden": "The MySQL engine is disabled."}}
+    {"expect": {"visible": "marketplace resumed result", "hidden": "The MySQL / MariaDB engine is disabled."}}
   ]
 }

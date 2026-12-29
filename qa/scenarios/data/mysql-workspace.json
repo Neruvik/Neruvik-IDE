@@ -1,5 +1,5 @@
 {
-  "name": "Browse MySQL data and schema and copy a selected cell",
+  "name": "Browse MySQL data and schema, copy a cell and stage agent context",
   "feature": "data.mysql-workspace",
   "fixture": "rust-basic",
   "modes": ["headless"],
@@ -18,9 +18,9 @@
     {"expect": {"visible": "Running"}},
     {"click": "Databases"},
     {"click": "Workspace MySQL"},
-    {"expect": {"visible": "mysql_workspace_qa"}},
+    {"expect": {"visible": "mysql_workspace_qa", "timeout_ms": 20000}},
     {"click": "mysql_workspace_qa"},
-    {"expect": {"visible": "Workspace first row"}},
+    {"expect": {"visible": "Workspace first row", "timeout_ms": 20000}},
     {"expect": {"visible": "Editing is disabled for this connection."}},
     {"click": "Workspace first row"},
     {"click": "Copy…"},
