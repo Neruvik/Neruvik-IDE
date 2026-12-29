@@ -291,7 +291,6 @@ pub struct Compare {
     editing: bool,
     chooser: Option<view::Chooser>,
     branches: Vec<String>,
-    commits: Vec<(String, String)>,
 }
 
 impl Compare {
@@ -329,12 +328,6 @@ impl App {
         let mut compare = Compare::new(path.to_path_buf(), short);
         compare.branches = git::branches(&root).unwrap_or_default();
         compare.branches.extend(git::tags(&root));
-        compare.commits = self
-            .git
-            .history
-            .iter()
-            .map(|row| (row.commit.hash.clone(), row.commit.subject.clone()))
-            .collect();
         let project = self.workspace.as_ref().and_then(|w| w.settings.diff);
         let look = project.unwrap_or(self.preferences.diff);
         compare.sides.set_whitespace(look.whitespace);

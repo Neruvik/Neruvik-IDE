@@ -203,7 +203,9 @@ impl App {
             list.show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if chooser.commits {
-                    for (hash, subject) in &compare.commits {
+                    // Read each time: the history can still be loading when the tab opens.
+                    for commit in self.git.history.iter().map(|row| &row.commit) {
+                        let (hash, subject) = (&commit.hash, &commit.subject);
                         if matches(&format!("{hash} {subject}")) && commit_row(ui, subject, hash) {
                             chosen = Some(Some(Version::Commit(hash.clone())));
                         }
@@ -510,5 +512,46 @@ impl App {
             outline_match(ui, &self.tabs[*index], &self.find.text);
         }
         done.edit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::{Commit, layout};
+    use egui_kittest::{Harness, kittest::Queryable as _};
+
+    #[test]
+    fn a_history_that_loads_late_can_still_be_picked_from() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.compare = Some(Compare {
+            chooser: Some(Chooser {
+                side: Side::Left,
+                commits: true,
+                filter: String::new(),
+            }),
+            ..Compare::default()
+        });
+        let mut harness = Harness::builder()
+            .with_size(vec2(700.0, 500.0))
+            .build_ui_state(|ui, app: &mut App| app.compare_window(ui.ctx()), app);
+        harness.run();
+        assert!(harness.query_by_label("Fix the total").is_none());
+        let commit = Commit {
+            hash: "0123456789abcdef".into(),
+            parents: Vec::new(),
+            refs: Vec::new(),
+            author: "Ada".into(),
+            time: 0,
+            subject: "Fix the total".into(),
+        };
+        harness.state_mut().git.history = layout(vec![commit]);
+        harness.run();
+        harness.get_by_label("Fix the total").click();
+        harness.run();
+        let compare = harness.state().compare.as_ref().expect("a comparison");
+        assert!(compare.chooser.is_none());
+        assert_eq!(compare.left, Version::Commit("0123456789abcdef".into()));
     }
 }
