@@ -25,6 +25,7 @@ pub(crate) enum MenuIcon {
     GitMerge,
     GitRebase,
     ShieldCheck,
+    ShieldAlert,
     GitCompare,
     GitCompareArrows,
     GitCommit,
@@ -212,6 +213,24 @@ fn folder(canvas: &Canvas<'_>) {
     ]);
 }
 
+/// A shield with a tick, or with an exclamation mark.
+fn paint_shield(canvas: &Canvas<'_>, icon: MenuIcon) {
+    canvas.closed(&[
+        (8.0, 1.5),
+        (13.0, 3.5),
+        (13.0, 8.0),
+        (8.0, 14.5),
+        (3.0, 8.0),
+        (3.0, 3.5),
+    ]);
+    if icon == MenuIcon::ShieldCheck {
+        canvas.line(&[(5.8, 8.0), (7.3, 9.5), (10.3, 6.5)]);
+    } else {
+        canvas.line(&[(8.0, 4.8), (8.0, 8.0)]);
+        canvas.line(&[(8.0, 10.2), (8.0, 10.6)]);
+    }
+}
+
 /// The icons of the commit menu and the rebase dialog.
 fn paint_history(canvas: &Canvas<'_>, icon: MenuIcon) {
     match icon {
@@ -321,17 +340,7 @@ fn paint_history(canvas: &Canvas<'_>, icon: MenuIcon) {
             canvas.line(&[(8.0, 2.0), (10.5, 4.0), (8.0, 6.0)]);
             canvas.line(&[(10.5, 4.0), (11.5, 4.0), (12.5, 5.0), (12.5, 10.8)]);
         }
-        MenuIcon::ShieldCheck => {
-            canvas.closed(&[
-                (8.0, 1.5),
-                (13.0, 3.5),
-                (13.0, 8.0),
-                (8.0, 14.5),
-                (3.0, 8.0),
-                (3.0, 3.5),
-            ]);
-            canvas.line(&[(5.8, 8.0), (7.3, 9.5), (10.3, 6.5)]);
-        }
+        MenuIcon::ShieldCheck | MenuIcon::ShieldAlert => paint_shield(canvas, icon),
         _ => {}
     }
 }
@@ -659,7 +668,8 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: MenuIcon, color: Color32) {
         | MenuIcon::Cloud
         | MenuIcon::GitMerge
         | MenuIcon::GitRebase
-        | MenuIcon::ShieldCheck => paint_history(&canvas, icon),
+        | MenuIcon::ShieldCheck
+        | MenuIcon::ShieldAlert => paint_history(&canvas, icon),
         _ => paint_action(&canvas, icon),
     }
 }
@@ -692,6 +702,7 @@ mod tests {
             MenuIcon::GitMerge,
             MenuIcon::GitRebase,
             MenuIcon::ShieldCheck,
+            MenuIcon::ShieldAlert,
             MenuIcon::GitCompare,
             MenuIcon::GitCompareArrows,
             MenuIcon::GitCommit,

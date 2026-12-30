@@ -254,9 +254,10 @@ fn card(ui: &mut Ui, task: &mut Task) -> Option<Action> {
                 .truncate(),
             );
         }
-        if let Some(ask) = &task.ask {
+        if let Some(ask) = &mut task.ask {
             ui.add_space(4.0);
-            action = permission::view(ui, ask, 120.0).map(Action::Answer);
+            action =
+                permission::view(ui, ask, permission::Place::Worktree, None).map(Action::Answer);
         }
         if let Some(error) = &task.error {
             Message::error(error).show(ui);

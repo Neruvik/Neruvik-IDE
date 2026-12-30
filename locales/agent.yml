@@ -119,18 +119,36 @@ recipes.created:
 recipes.new_failed:
   en: "New recipe: %{error}"
   pl: "Nowy przepis: %{error}"
-permission.wants.bash:
-  en: "The agent wants to run a command:"
-  pl: "Agent chce uruchomić polecenie:"
-permission.wants.web_fetch:
-  en: "The agent wants to fetch a web page:"
-  pl: "Agent chce pobrać stronę:"
-permission.wants.edit:
-  en: "The agent wants to change a file:"
-  pl: "Agent chce zmienić plik:"
-permission.wants.tool:
-  en: "The agent wants to use the tool %{tool}:"
-  pl: "Agent chce użyć narzędzia %{tool}:"
+permission.title.bash:
+  en: "Run a command?"
+  pl: "Uruchomić polecenie?"
+permission.title.web_fetch:
+  en: "Fetch a web page?"
+  pl: "Pobrać stronę?"
+permission.title.edit:
+  en: "Change a file?"
+  pl: "Zmienić plik?"
+permission.title.tool:
+  en: "Use the tool %{tool}?"
+  pl: "Użyć narzędzia %{tool}?"
+permission.count:
+  en: "1 of %{n}"
+  pl: "1 z %{n}"
+permission.place.project:
+  en: "In this project, as you."
+  pl: "W tym projekcie, z Twoimi uprawnieniami."
+permission.place.worktree:
+  en: "In the worktree of the task, as you."
+  pl: "W worktree zadania, z Twoimi uprawnieniami."
+permission.asked.now:
+  en: "Asked just now."
+  pl: "Pytanie sprzed chwili."
+permission.asked.seconds:
+  en: "Asked %{n} s ago."
+  pl: "Pytanie sprzed %{n} s."
+permission.asked.minutes:
+  en: "Asked %{n} min ago."
+  pl: "Pytanie sprzed %{n} min."
 permission.guard_found:
   en: "The guard found this in what would leave the repository:"
   pl: "Strażnik znalazł w tym, co wyjdzie z repozytorium:"
@@ -138,17 +156,14 @@ permission.allow:
   en: "Allow"
   pl: "Zezwól"
 permission.always:
-  en: "Always: %{rules}"
-  pl: "Zawsze: %{rules}"
+  en: "Always allow %{rules}"
+  pl: "Zawsze zezwalaj na %{rules}"
 permission.always.tooltip:
-  en: "No prompt in later conversations either; the rule goes to .neruvik/config.json"
-  pl: "Bez pytania także w kolejnych rozmowach; reguła trafi do .neruvik/config.json"
+  en: "No question in later conversations of this project either. The rule is kept in your own settings, not in the project"
+  pl: "Bez pytania także w kolejnych rozmowach w tym projekcie. Reguła trafia do Twoich ustawień, nie do projektu"
 permission.deny:
   en: "Deny"
   pl: "Odmów"
-permission.window:
-  en: "Agent Needs Permission"
-  pl: "Agent prosi o zgodę"
 permission.not_waiting:
   en: "The agent is no longer waiting for an answer."
   pl: "Agent już nie czeka na odpowiedź."
@@ -263,6 +278,9 @@ agent_panel.attach_file:
 agent_panel.attach_output:
   en: "Attach Output: %{name}"
   pl: "Dołącz wynik: %{name}"
+agent_panel.waits:
+  en: "Waits for your answer"
+  pl: "Czeka na Twoją odpowiedź"
 agent_panel.queue:
   en: "Queue"
   pl: "Do kolejki"

@@ -14,7 +14,7 @@ use crate::execution::RunId;
 use crate::git::branches::Kind;
 use crate::theme::{control, radius, text};
 use crate::{App, Context, Dock, Path, PathBuf, RunTarget, Stream, Stroke, Ui, chrome, pal};
-use egui::{CornerRadius, Frame, Rect, Response, Role, Sense, WidgetInfo, pos2, vec2};
+use egui::{CornerRadius, Frame, Rect, Response, Role, Sense, StrokeKind, WidgetInfo, pos2, vec2};
 
 /// The height of the controls in the bar.
 const HEIGHT: f32 = control::TOOLBAR;
@@ -245,7 +245,9 @@ impl App {
         parts::describe(ui, &response, &says);
         if state == AgentState::Waiting {
             let fill = p.chrome.lerp_to_gamma(p.amber, 0.14);
-            ui.painter().rect_filled(rect, radius::CONTROL, fill);
+            let line = Stroke::new(1.0_f32, p.amber);
+            ui.painter()
+                .rect(rect, radius::CONTROL, fill, line, StrokeKind::Inside);
         }
         let shown = self.panels.shows(crate::tool_windows::Panel::Agent);
         quiet(ui, &response, shown);
@@ -294,6 +296,7 @@ impl App {
                 self.palette.open = true;
                 self.palette.focus = true;
             }
+            Action::Agent if self.question_waits() => self.show_question(ctx, false),
             Action::Agent => {
                 self.panels.toggle(crate::tool_windows::Panel::Agent);
             }

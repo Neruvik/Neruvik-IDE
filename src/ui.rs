@@ -210,6 +210,11 @@ impl App {
         if ctx.memory(|memory| memory.top_modal_layer().is_some()) {
             return;
         }
+        // Only while a question waits: ⌘/Ctrl+Shift+A selects all in the editor otherwise.
+        let question = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        if self.question_waits() && ctx.input_mut(|input| input.consume_key(question, Key::A)) {
+            self.show_question(ctx, true);
+        }
         // Caret shortcuts in the editor win over the app's: ⌃G on macOS is not go to line,
         // Ctrl+Alt+Shift+J does not toggle the panel and ⌥⌥↑ clones instead of moving lines.
         // The tree comes first when it has the focus; the editor and the global keys follow.

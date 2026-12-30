@@ -36,6 +36,7 @@ impl App {
             if !self.agent_activity {
                 self.agent_composer(ui, ctx);
             }
+            self.permission_panel(ui);
             Frame::new().inner_margin(14.0).show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt(if self.agent_activity {
@@ -128,6 +129,7 @@ impl App {
             .iter()
             .filter(|turn| turn.session == session)
             .collect();
+        let waits = self.permission.is_some();
         let recent_from = turns.len().saturating_sub(RECENT_TURNS);
         for (at, turn) in turns.into_iter().enumerate() {
             if at < recent_from {
@@ -135,9 +137,9 @@ impl App {
                 let title = turn.prompt.lines().next().unwrap_or_default();
                 let title: String = title.chars().take(90).collect();
                 let older = ("older-turn", session, at);
-                SectionHeader::new(title).fold(ui, older, false, |ui| chat_turn(ui, turn));
+                SectionHeader::new(title).fold(ui, older, false, |ui| chat_turn(ui, turn, waits));
             } else {
-                chat_turn(ui, turn);
+                chat_turn(ui, turn, waits);
             }
         }
         self.work_card(ui);
@@ -451,6 +453,7 @@ impl App {
         self.permission = None;
         self.queue_paused = !self.agent_queue.is_empty();
         if let Some(turn) = self.agent_turns.last_mut() {
+            turn.asks.clear();
             turn.result = Some(crate::workspace::JobResult::Failed(
                 t!("job.stopped_sentence").into_owned(),
             ));
@@ -718,7 +721,8 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
 /// Turns of a conversation drawn in full; earlier ones start collapsed.
 const RECENT_TURNS: usize = 20;
 
-fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
+/// One message and its answer. `waits` when the agent asked something and does not go on.
+fn chat_turn(ui: &mut Ui, turn: &AgentTurn, waits: bool) {
     let proposal = matches!(
         turn.purpose,
         agent::Purpose::Propose(_) | agent::Purpose::Annotate
@@ -757,7 +761,12 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
         ui.add(egui::Label::new(turn.answer.trim()).selectable(true).wrap());
     }
     if turn.result.is_none() {
-        ui.spinner();
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new().size(control::ICON));
+            if waits {
+                ui.label(RichText::new(t!("agent_panel.waits")).color(pal().muted));
+            }
+        });
     }
     if let Some(usage) = turn.usage {
         ui.add_space(4.0);

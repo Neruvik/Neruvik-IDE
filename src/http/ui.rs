@@ -7,11 +7,10 @@ use super::{
     stream,
 };
 use crate::button::ActionButton;
-use crate::dialog::{self, Answer, Confirm, Surface};
+use crate::choose::{Choose, Picked};
+use crate::dialog::{Answer, Confirm};
 use crate::drop_down::DropDown;
-use crate::list_row::ListRow;
 use crate::message::Message;
-use crate::theme;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
@@ -24,7 +23,6 @@ use neruvik_editor::gutter::{ColorRole, Icon, Mark, Place};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
-    iter,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -165,6 +163,12 @@ pub(super) struct Loaded {
     unignored: Vec<PathBuf>,
 }
 
+/// An environment to choose, or none.
+struct Offer {
+    name: Option<String>,
+    about: String,
+}
+
 #[derive(Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -223,6 +227,10 @@ pub struct Panel {
     asking: Option<usize>,
     /// Whether `Run all` waits for the environment to run in.
     pub(super) asking_all: bool,
+    /// What the question about the environment offers, read when it opens.
+    offers: Option<Vec<Offer>>,
+    /// The environment that the last question about each file was answered with.
+    last_asked: BTreeMap<PathBuf, Option<String>>,
     /// A run with scripts that waits for the person to trust the project.
     pub(super) trust_ask: Option<super::runner::TrustAsk>,
     /// The proxy password typed in Settings, until it is saved to the credential store.
@@ -872,54 +880,91 @@ impl App {
         let (Some(line), Some(index)) = (self.http.asking.or(all.then_some(0)), self.active) else {
             return;
         };
-        let tab = &self.tabs[index];
-        let names = self.http_environment(tab, None).environment.names.clone();
-        let none = t!("http.env.none");
-        let title = t!("http.ask.title");
-        let surface = Surface::new("http-environment", 420.0).name(title.clone());
-        let picked = surface.show(ctx, None, |ui, form| {
-            dialog::heading(ui, &title);
-            ui.add_space(8.0);
-            let mut picked = None;
-            let choices = iter::once((none.as_ref(), None))
-                .chain(names.iter().map(|name| (name.as_str(), Some(name.clone()))));
-            let highest = ctx.content_rect().height() * 0.5;
-            egui::ScrollArea::vertical()
-                .max_height(highest)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for (at, (label, name)) in choices.enumerate() {
-                        let font = egui::FontId::proportional(theme::text::BODY);
-                        let row = ListRow::new().height(theme::row::NORMAL);
-                        let row = row.line(ui, label, font, theme::row::PADDING);
-                        if at == 0 {
-                            form.first(&row);
-                        }
-                        if row.clicked() {
-                            picked = Some(Some(name));
-                        }
-                    }
-                });
-            dialog::buttons(ui, |ui| {
-                let cancel = ActionButton::secondary(t!("common.cancel"));
-                if ui.add(cancel).clicked() {
-                    picked = Some(None);
-                }
+        let relative = self.tabs[index].relative.clone();
+        let offers = self.http.offers.take();
+        let offers = offers.unwrap_or_else(|| self.http_offers(&relative));
+        let file = crate::name(&relative);
+        let about = if all {
+            t!("http.ask.all", file = file)
+        } else {
+            let request = super::summary_at(&self.tabs[index].text, line);
+            let (request, line) = request.map_or((String::new(), line), |request| {
+                (
+                    format!("{} {}", request.method, request.target),
+                    request.line,
+                )
             });
-            picked
-        });
-        let Some(picked) = picked else {
+            t!(
+                "http.ask.line",
+                request = request,
+                file = file,
+                line = line + 1
+            )
+        };
+        let mut dialog = Choose::new("http-environment", t!("http.ask.title"))
+            .about(about)
+            .always(t!("http.ask.always"));
+        let last = self.http.last_asked.get(&relative);
+        for offer in &offers {
+            let label = offer.name.clone();
+            let label = label.unwrap_or_else(|| t!("http.env.none").into_owned());
+            let mark = if last == Some(&offer.name) {
+                t!("http.ask.last").into_owned()
+            } else {
+                String::new()
+            };
+            dialog = dialog.option(label, &offer.about, mark);
+        }
+        let Some(picked) = dialog.show(ctx) else {
+            self.http.offers = Some(offers);
             return;
         };
         self.http.asking = None;
         self.http.asking_all = false;
-        if let Some(selected) = picked {
-            if all {
-                self.run_all_http_in(selected.as_deref(), ctx);
-            } else {
-                self.start_http(line, selected.as_deref(), ctx);
-            }
+        let Picked::Option { index, always } = picked else {
+            return;
+        };
+        let selected = offers[index].name.clone();
+        self.http
+            .last_asked
+            .insert(relative.clone(), selected.clone());
+        if always {
+            let choice = selected.clone().map_or(Choice::None, Choice::Named);
+            self.choose_http_environment(relative, choice);
         }
+        if all {
+            self.run_all_http_in(selected.as_deref(), ctx);
+        } else {
+            self.start_http(line, selected.as_deref(), ctx);
+        }
+    }
+
+    /// What there is to choose from for a file: the environment used last, the others, and none.
+    fn http_offers(&self, relative: &std::path::Path) -> Vec<Offer> {
+        let Some(root) = self.workspace.as_ref().map(crate::Workspace::root) else {
+            return Vec::new();
+        };
+        let directory = root.join(relative);
+        let directory = directory.parent().unwrap_or(root);
+        let project = self.variables();
+        // Without the secrets: the credential store can ask the person to unlock it.
+        let load = |name: Option<&str>| Environment::load(directory, root, name, &project);
+        let none = load(None);
+        let names = none.names.iter().cloned().map(Some);
+        let mut offers: Vec<_> = names
+            .chain([None])
+            .map(|name| Offer {
+                about: match name.as_deref() {
+                    Some(selected) => load(Some(selected)).summary(),
+                    None => none.summary(),
+                },
+                name,
+            })
+            .collect();
+        if let Some(last) = self.http.last_asked.get(relative) {
+            offers.sort_by_key(|offer| offer.name != *last);
+        }
+        offers
     }
 
     pub(super) fn apply_vars(&mut self, action: Option<Vars>, environment: Option<&str>) {

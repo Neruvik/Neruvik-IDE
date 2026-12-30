@@ -398,6 +398,27 @@ http.env.none:
 http.env.ask:
   en: "Select environment before run"
   pl: "Wybierz środowisko przed wysłaniem"
+http.ask.all:
+  en: "%{file}, all requests"
+  pl: "%{file}, wszystkie żądania"
+http.ask.line:
+  en: "%{request} · %{file}, line %{line}"
+  pl: "%{request} · %{file}, wiersz %{line}"
+http.ask.always:
+  en: "Do not ask again for this file"
+  pl: "Nie pytaj więcej dla tego pliku"
+http.ask.last:
+  en: "last used"
+  pl: "ostatnio użyte"
+http.ask.variables.one:
+  en: "%{n} variable"
+  pl: "%{n} zmienna"
+http.ask.variables.few:
+  en: "%{n} variables"
+  pl: "%{n} zmienne"
+http.ask.variables.many:
+  en: "%{n} variables"
+  pl: "%{n} zmiennych"
 http.ask.title:
   en: "Send in which environment?"
   pl: "W którym środowisku wysłać?"
