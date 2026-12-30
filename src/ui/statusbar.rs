@@ -3,6 +3,38 @@ use crate::{
     App, Dock, FontId, Path, RichText, Stroke, Ui, bar, language, name, pal, preferences, usage,
 };
 
+/// Since when the message in the bar has been there. It goes away after a while, so that an old
+/// one is not taken for the state of now.
+#[derive(Default)]
+pub(crate) struct Age {
+    message: String,
+    since: f64,
+}
+
+/// How long a message stays, in seconds: at least, and more for each character to read.
+const STAYS: f64 = 10.0;
+const READS: f64 = 0.06;
+
+impl Age {
+    /// Whether the message was there long enough. While the pointer is on it, it stays.
+    fn passed(&mut self, ui: &Ui, message: &str, hovered: bool) -> bool {
+        let now = ui.input(|input| input.time);
+        if self.message != message || hovered {
+            message.clone_into(&mut self.message);
+            self.since = now;
+        }
+        let stays = STAYS + READS * message.chars().count() as f64;
+        let left = stays - (now - self.since);
+        if left <= 0.0 {
+            self.message.clear();
+            return true;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(left));
+        false
+    }
+}
+
 impl App {
     pub(crate) fn statusbar(&mut self, root: &mut Ui) {
         let mut action = None;
@@ -22,7 +54,10 @@ impl App {
                     }
                     if !self.status.is_empty() {
                         status_separator(ui);
-                        status_text(ui, &self.status);
+                        let shown = status_text(ui, &self.status);
+                        if self.status_age.passed(ui, &self.status, shown.hovered()) {
+                            self.status.clear();
+                        }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let platform = platform_name();
@@ -310,8 +345,31 @@ fn caret_count(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use egui::Context;
     use serde_json::json;
+
+    #[test]
+    fn a_message_goes_away_after_a_while() {
+        let ctx = Context::default();
+        let mut age = Age::default();
+        let mut passed = |time: f64, message: &str, hovered: bool| {
+            let input = egui::RawInput {
+                time: Some(time),
+                ..egui::RawInput::default()
+            };
+            let mut passed = false;
+            let _ = ctx.run_ui_quiet(input, |ui| passed = age.passed(ui, message, hovered));
+            passed
+        };
+        assert!(!passed(1.0, "Saved", false));
+        assert!(!passed(9.0, "Saved", false));
+        assert!(!passed(12.0, "Committed", false), "another one starts anew");
+        assert!(!passed(21.0, "Committed", true), "the pointer is on it");
+        assert!(!passed(30.0, "Committed", false));
+        assert!(passed(32.0, "Committed", false));
+        assert!(!passed(33.0, "Committed", false), "the same one again");
+    }
 
     #[test]
     fn language_names_follow_the_mockup() {

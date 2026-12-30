@@ -19,7 +19,7 @@ Every menu has the same window, entries, captions and separators: context menus,
 - `one_of(current)` is one of several values, and `option(on)` is an option of its own. Both have a tick in the place of the icon. Radio buttons and checkboxes are for forms.
 - `danger` for what destroys something. It is in the last group, and asks before it does it.
 - `unless(why)` for an entry that cannot be chosen now. It stays in its place, and its tooltip says why.
-- `submenu` opens a menu beside it. `with_button` adds a button that does something else with the same thing.
+- `submenu` opens a menu beside it.
 - `highlighted` marks the entry that the keys choose while the focus stays elsewhere, as in the list of quick fixes.
 - An entry that asks for more ends with "…". One that acts at once does not.
 

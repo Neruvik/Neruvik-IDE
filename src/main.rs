@@ -252,6 +252,7 @@ enum Sidebar {
 enum Dock {
     History,
     Branches,
+    Search,
     Usages,
     Problems,
     Elasticsearch,
@@ -464,6 +465,7 @@ struct App {
     tool_rect: Option<egui::Rect>,
     commit_view: Option<commit::View>,
     status: String,
+    status_age: ui::statusbar::Age,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
     /// How many times each server stopped on its own since the project opened; quiet
@@ -652,6 +654,7 @@ impl App {
             tool_rect: None,
             commit_view: None,
             status: String::new(),
+            status_age: ui::statusbar::Age::default(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
             server_crashes: HashMap::new(),

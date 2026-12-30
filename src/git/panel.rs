@@ -3,14 +3,13 @@
 
 use super::{
     Action, App, Change, Color32, Context, FontId, Key, Path, PathBuf, Place, RichText, Side,
-    Status, Stroke, Ui, chrome, export, mark_color, mpsc, name, pal, stash,
+    Status, Stroke, Ui, export, mark_color, mpsc, name, pal, stash,
 };
 use crate::button::{ActionButton, IconButton, SplitButton};
 use crate::caption;
 use crate::checkbox;
 use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
-use crate::drop_down::MenuField;
 use crate::empty_state::{EmptyState, open_project};
 use crate::list_row::ListRow;
 use crate::menu::{self, Item};
@@ -518,111 +517,6 @@ fn tab_bar(ui: &mut Ui, current: &mut Tab, counts: [usize; 3]) -> tabs::Shown<Ta
     TabStrip::new("Git", tabs).show(ui, current)
 }
 
-/// What the branch menu asks for besides switching.
-enum BranchPick {
-    /// Compare a branch with the working directory.
-    Compare(String),
-    /// Open the Branches tab of the bottom panel.
-    Manage,
-}
-
-/// The current branch, with a menu to switch it, and push and pull with how far it is from its
-/// upstream.
-fn branch_row(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    status: &Status,
-    branches: &[String],
-    busy: bool,
-    compare: &mut Option<BranchPick>,
-    strategy: &mut super::PullStrategy,
-) -> Option<Action> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let push_hint = match &status.upstream {
-                Some(upstream) => t!("git.push.hint", upstream = upstream).into_owned(),
-                None => t!("git.push.hint_first").into_owned(),
-            };
-            let push = ActionButton::secondary(status.ahead.to_string())
-                .toolbar()
-                .icon(MenuIcon::ArrowUp)
-                .name(t!("git.push.name", count = status.ahead))
-                .enabled(!busy && status.branch.is_some());
-            if ui
-                .add(push)
-                .on_hover_text(t!("git.push.tooltip", hint = push_hint))
-                .clicked()
-            {
-                action = Some(Action::OpenPush);
-            }
-            let pull = ActionButton::secondary(status.behind.to_string())
-                .toolbar()
-                .icon(MenuIcon::ArrowDown)
-                .name(t!("git.pull.name", count = status.behind))
-                .enabled(!busy && status.upstream.is_some());
-            let pull = ui
-                .add(pull)
-                .on_hover_text(t!(
-                    "git.pull.tooltip",
-                    flags = strategy.flags().join(" "),
-                    strategy = strategy.label()
-                ))
-                .on_disabled_hover_text(t!("git.pull.disabled"));
-            if pull.clicked() {
-                action = Some(Action::Pull {
-                    strategy: *strategy,
-                    from: None,
-                });
-            }
-            menu::context(&pull).show(|ui| {
-                menu::caption(ui, &t!("git.pull.strategy"));
-                for choice in super::PullStrategy::ALL {
-                    if menu::choice(ui, *strategy == choice, choice.label()).clicked() {
-                        *strategy = choice;
-                        ui.close();
-                    }
-                }
-            });
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                let detached = t!("git.detached_head");
-                let current = status.branch.as_deref().unwrap_or(&detached);
-                chrome::paint_small_icon(ui, atlas, 2);
-                let field = MenuField {
-                    name: &t!("git.branch.switch"),
-                    shown: current,
-                    width: ui.available_width().max(60.0),
-                };
-                field
-                    .show(ui, |ui| {
-                        for branch in branches {
-                            let here = status.branch.as_deref() == Some(branch.as_str());
-                            let name = t!("git.compare.branch", branch = branch.as_str());
-                            let button = IconButton::new(MenuIcon::GitCompare, name);
-                            let entry = Item::new(branch).one_of(here);
-                            let (entry, button) = entry.with_button(ui, button);
-                            if entry.clicked() && !here && !busy {
-                                action = Some(Action::Checkout(branch.clone()));
-                            }
-                            if button.clicked() {
-                                *compare = Some(BranchPick::Compare(branch.clone()));
-                                ui.close();
-                            }
-                        }
-                        menu::separator(ui);
-                        if menu::item(ui, t!("git.branches.manage")).clicked() {
-                            *compare = Some(BranchPick::Manage);
-                            ui.close();
-                        }
-                    })
-                    .on_hover_text(t!("git.branch.switch"));
-            });
-        });
-    });
-    action
-}
-
 /// Why there is nothing to show. True to try again.
 fn no_repository(ui: &mut Ui, error: Option<&str>) -> bool {
     let empty = match error {
@@ -681,30 +575,7 @@ impl App {
         if status.operation.is_some() || !status.conflicts.is_empty() {
             return self.conflicts_panel(ui, ctx, status, busy);
         }
-        let mut compare = None;
-        let strategy = self.preferences.git_pull;
-        let mut action = branch_row(
-            ui,
-            self.icon_atlas.as_ref(),
-            status,
-            &self.git.branches,
-            busy,
-            &mut compare,
-            &mut self.preferences.git_pull,
-        );
-        if self.preferences.git_pull != strategy {
-            self.save_preferences();
-        }
-        match compare {
-            Some(BranchPick::Compare(branch)) => {
-                self.compare_sides(stash::Rev::Ref(branch), stash::Rev::Work);
-            }
-            Some(BranchPick::Manage) => {
-                self.panels.show(crate::Dock::Branches);
-                self.git.wanted = true;
-            }
-            None => {}
-        }
+        let mut action = None;
         ui.add_space(4.0);
         let counts = [status.count(), self.git.stashes.len(), 0];
         let tabs = tab_bar(ui, &mut self.git.tab, counts);
@@ -1368,7 +1239,6 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RunUiQuiet as _;
 
     fn change(path: &str, mark: char) -> Change {
         Change {
@@ -1443,67 +1313,5 @@ mod tests {
         assert_eq!(filtered(&changes, "tree").len(), 1);
         assert_eq!(filtered(&changes, "  ").len(), 2);
         assert_eq!(filtered(&changes, "zzz"), []);
-    }
-
-    #[test]
-    fn long_branch_leaves_room_for_both_sync_buttons() {
-        let branch = "feature/".repeat(20);
-        let status = Status {
-            branch: Some(branch),
-            ahead: 12,
-            behind: 34,
-            ..Status::default()
-        };
-        for width in [194.0, 340.0] {
-            let ctx = Context::default();
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(width, 80.0),
-                )),
-                ..Default::default()
-            };
-            let output = ctx.run_ui_quiet(input, |ui| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        let _ = branch_row(
-                            ui,
-                            None,
-                            &status,
-                            &[],
-                            false,
-                            &mut None,
-                            &mut crate::git::PullStrategy::default(),
-                        );
-                    });
-            });
-            let label = |value: &str| {
-                output
-                    .shapes
-                    .iter()
-                    .find_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text) if text.galley.text() == value => Some(text),
-                        _ => None,
-                    })
-                    .expect("branch row label")
-            };
-            let pull = label("34");
-            let push = label("12");
-            assert!(pull.pos.x < push.pos.x);
-            assert!(push.pos.x + push.galley.size().x <= width);
-            let name = output
-                .shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text().starts_with("feature/") => {
-                        Some(text)
-                    }
-                    _ => None,
-                })
-                .expect("branch name");
-            assert!(name.galley.elided);
-            assert!(name.pos.x + name.galley.size().x <= pull.pos.x);
-        }
     }
 }

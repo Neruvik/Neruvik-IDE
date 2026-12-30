@@ -83,6 +83,7 @@ pub(crate) enum MenuIcon {
     ClosePane,
     /// A window with a panel at its right edge.
     PanelRight,
+    Pin,
     Layers,
 }
 
@@ -542,6 +543,18 @@ fn paint_change(canvas: &Canvas<'_>, icon: MenuIcon) {
         MenuIcon::PanelRight => {
             canvas.rect((1.5, 2.5), (14.5, 13.5), 2.0);
             canvas.line(&[(10.0, 2.5), (10.0, 13.5)]);
+        }
+        MenuIcon::Pin => {
+            canvas.line(&[(5.0, 2.0), (11.0, 2.0)]);
+            canvas.line(&[
+                (6.0, 2.0),
+                (6.0, 6.5),
+                (3.8, 9.5),
+                (12.2, 9.5),
+                (10.0, 6.5),
+                (10.0, 2.0),
+            ]);
+            canvas.line(&[(8.0, 9.5), (8.0, 14.0)]);
         }
         MenuIcon::Layers => {
             canvas.closed(&[(8.0, 1.8), (14.0, 5.0), (8.0, 8.2), (2.0, 5.0)]);

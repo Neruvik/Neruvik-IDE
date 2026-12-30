@@ -3,7 +3,7 @@
 //! The menus of the title bar have rows with more on them, in `ui/menu_list.rs`. Their window,
 //! captions and separators are the ones from here.
 
-use crate::button::{IconButton, focus_ring_in};
+use crate::button::focus_ring_in;
 use crate::pal;
 use crate::theme::{control, menu as size, radius, row, text};
 use crate::ui::menu_icons::{self, MenuIcon};
@@ -174,8 +174,6 @@ pub(crate) struct Item {
     tone: Tone,
     highlighted: bool,
     opens: bool,
-    /// What is kept free at the end for a button.
-    end: f32,
 }
 
 impl<T: Into<String>> From<T> for Item {
@@ -197,7 +195,6 @@ impl Item {
             tone: Tone::Plain,
             highlighted: false,
             opens: false,
-            end: 0.0,
         }
     }
 
@@ -271,18 +268,6 @@ impl Item {
         clicked
     }
 
-    /// Shows it with a button at its end, which does something else with the same thing. Gives
-    /// the response of the entry and of the button.
-    pub(crate) fn with_button(mut self, ui: &mut Ui, button: IconButton) -> (Response, Response) {
-        self.end = control::ROW + 2.0;
-        let response = ui.add(self);
-        let rect = response.rect;
-        let middle = pos2(rect.right() - 2.0 - control::ROW / 2.0, rect.center().y);
-        let place = Rect::from_center_size(middle, Vec2::splat(control::ROW));
-        let button = button.row().show_at(ui, response.id.with("button"), place);
-        (response, button)
-    }
-
     fn role(&self) -> (Role, Option<bool>) {
         match self.mark {
             Some(Mark::One(on)) => (Role::MenuItemRadio, Some(on)),
@@ -320,7 +305,7 @@ impl Item {
             let format = TextFormat::simple(FontId::proportional(size), pal().muted);
             parts::text(ui, content, format, width)
         };
-        let end = size::END + self.end;
+        let end = size::END;
         let shortcut = self.shortcut.as_ref();
         let shortcut = shortcut.map(|keys| small(keys, text::SMALL, f32::INFINITY));
         let after = if self.opens {
@@ -368,7 +353,7 @@ struct Texts {
 }
 
 impl Texts {
-    fn paint(&self, ui: &Ui, rect: Rect, end: f32) {
+    fn paint(&self, ui: &Ui, rect: Rect) {
         let left = rect.left() + size::TEXT;
         let middle = rect.center().y;
         let line = if self.below.is_some() {
@@ -384,7 +369,7 @@ impl Texts {
             parts::paint_text(ui, below, left, middle + 8.0);
         }
         if let Some(keys) = &self.shortcut {
-            let left = rect.right() - size::END - end - keys.size().x;
+            let left = rect.right() - size::END - keys.size().x;
             parts::paint_text(ui, keys, left, middle);
         }
     }
@@ -437,7 +422,7 @@ impl Item {
             menu_icons::paint(ui, place, shape, color);
         }
         let texts = self.texts(ui, ink, rect.width());
-        texts.paint(ui, rect, self.end);
+        texts.paint(ui, rect);
         if self.opens {
             let middle = pos2(rect.right() - 15.0, rect.center().y);
             let place = Rect::from_center_size(middle, Vec2::splat(size::ARROW));

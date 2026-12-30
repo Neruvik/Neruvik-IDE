@@ -54,6 +54,8 @@ pub struct Preferences {
     pub(crate) tool_windows: crate::tool_windows::Saved,
     /// The bottom panels go below those at the sides, instead of between them.
     pub(crate) wide_bottom_panel: bool,
+    /// The search in the project is a panel, not a window over the editor.
+    pub(crate) search_pinned: bool,
     pub language: crate::i18n::Language,
     pub elasticsearch_enabled: bool,
     /// The bundled plugins that are off, by ID. Elasticsearch has a switch of its own.
@@ -144,6 +146,7 @@ impl Default for Preferences {
             tool_windows: crate::tool_windows::Saved::default(),
             agent_in_tab: false,
             wide_bottom_panel: false,
+            search_pinned: false,
             language: crate::i18n::Language::System,
             elasticsearch_enabled: true,
             disabled_plugins: Vec::new(),

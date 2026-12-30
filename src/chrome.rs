@@ -711,11 +711,6 @@ pub fn paint_gear(ui: &Ui, center: egui::Pos2, scale: f32, ink: Color32) {
     }
 }
 
-pub fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usize) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-    paint_icon(ui, atlas, icon, rect.center(), 13.0, pal().muted);
-}
-
 /// A non-negative screen measure, such as rows that fit, as a whole count.
 /// Negative values and NaN become 0; fractions are dropped.
 #[expect(

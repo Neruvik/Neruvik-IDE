@@ -1,6 +1,6 @@
 use super::{
     App, Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError,
-    Ui, chrome, diff_view, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
+    Ui, diff_view, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
 };
 use crate::dialog::{Answer, Confirm};
 use std::process::{Command, Stdio};
@@ -101,8 +101,6 @@ enum Action {
         strategy: PullStrategy,
         from: Option<(String, String)>,
     },
-    /// Open the push dialog.
-    OpenPush,
     StashSave {
         message: String,
         untracked: bool,
@@ -116,7 +114,6 @@ enum Action {
         index: usize,
         name: String,
     },
-    Checkout(String),
     /// A change to a branch or tag from the Branches tab.
     Branch(branches::Job),
     /// Cherry-pick, revert, reset, branch, tag or rewrite history from a commit's menu.
@@ -384,7 +381,7 @@ impl App {
         std::thread::spawn(move || {
             let mut log = String::new();
             let (outcome, done) = match &action {
-                Action::Refresh | Action::OpenPush => (Ok(()), None),
+                Action::Refresh => (Ok(()), None),
                 Action::Discard(change) => (discard(&root, change), None),
                 Action::StageMany(changes) => (stage_many(&root, changes), None),
                 Action::UnstageMany(changes) => (unstage_many(&root, changes), None),
@@ -421,7 +418,6 @@ impl App {
                 Action::StashBranch { index, name } => {
                     (stash::branch(&root, *index, name), Some(Done::Switched))
                 }
-                Action::Checkout(branch) => (stash::checkout(&root, branch), Some(Done::Switched)),
                 Action::Branch(job) => (
                     branches::run_job(&root, job),
                     Some(Done::Branch(job.done())),
@@ -766,10 +762,6 @@ impl App {
 
     /// Run a git action, but first show what the guard finds in a commit or push.
     fn guarded_git(&mut self, action: Action, ctx: &Context) {
-        if matches!(action, Action::OpenPush) {
-            self.open_push_dialog();
-            return;
-        }
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };

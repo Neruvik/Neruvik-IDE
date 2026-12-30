@@ -135,6 +135,17 @@ impl App {
         {
             self.panels.maximized = !self.panels.maximized;
         }
+        if panel == Dock::Search.into() {
+            self.unpin_button(ui);
+        }
+    }
+
+    /// Takes the search back to its window.
+    fn unpin_button(&mut self, ui: &mut Ui) {
+        let button = IconButton::new(MenuIcon::Pin, t!("search.unpin")).selected(true);
+        if ui.add(button).clicked() {
+            self.pin_search(false);
+        }
     }
 
     /// The content of a result panel; a location or Make target the user clicked.
@@ -167,6 +178,10 @@ impl App {
             }
             Dock::Tests => {
                 self.tests_view(ui, ctx);
+                return None;
+            }
+            Dock::Search => {
+                self.search_view(ui, ctx);
                 return None;
             }
             Dock::Debug => {
@@ -343,9 +358,7 @@ impl App {
             }
             Dock::Problems => self.problem_list(ui),
             Dock::Make => self.make_targets(ui).map(DockClick::Make),
-            Dock::History | Dock::Branches | Dock::Tests | Dock::Debug | Dock::Sql | Dock::Http => {
-                None
-            }
+            _ => None,
         }
     }
 
@@ -606,6 +619,7 @@ pub(super) fn dock_title(dock: Dock) -> Cow<'static, str> {
         Dock::Elasticsearch => Cow::Borrowed("Elasticsearch"),
         Dock::Http => Cow::Borrowed("HTTP"),
         Dock::Sql => Cow::Borrowed("SQL"),
+        Dock::Search => t!("rail.search"),
         Dock::Usages => t!("dock.tab.usages"),
     }
 }

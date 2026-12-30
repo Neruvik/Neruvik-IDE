@@ -6,6 +6,7 @@
 
 use crate::button::IconButton;
 use crate::theme::{control, radius, text};
+use crate::ui::menu_icons::MenuIcon;
 use crate::ui::parts;
 use crate::{menu, pal};
 use egui::{
@@ -45,15 +46,17 @@ enum Place {
 /// A window with a title and a button that closes it. The person can move it, and it opens again
 /// where it was.
 #[must_use = "a window is only drawn by `show`"]
-pub(crate) struct ToolWindow {
+pub(crate) struct ToolWindow<'a> {
     id: Id,
     title: String,
     beside: Option<String>,
     size: Size,
     place: Place,
+    /// What the pin button is called, and whether it was pressed.
+    pin: Option<(String, &'a mut bool)>,
 }
 
-impl ToolWindow {
+impl<'a> ToolWindow<'a> {
     /// As wide as this, and as high as its content.
     pub(crate) fn new(id: &'static str, title: impl Into<String>, width: f32) -> Self {
         Self {
@@ -62,6 +65,7 @@ impl ToolWindow {
             beside: None,
             size: Size::Width(width),
             place: Place::Middle,
+            pin: None,
         }
     }
 
@@ -91,9 +95,15 @@ impl ToolWindow {
         self
     }
 
+    /// It can be a panel too: a button in the header makes it one, and sets `pressed`.
+    pub(crate) fn pin(mut self, name: impl Into<String>, pressed: &'a mut bool) -> Self {
+        self.pin = Some((name.into(), pressed));
+        self
+    }
+
     /// Draws it while it is `open`, which its button changes.
     pub(crate) fn show<R>(
-        self,
+        mut self,
         ctx: &Context,
         open: &mut bool,
         contents: impl FnOnce(&mut Ui) -> R,
@@ -137,7 +147,7 @@ impl ToolWindow {
     }
 
     /// True when the window was closed.
-    fn header(&self, ui: &mut Ui) -> bool {
+    fn header(&mut self, ui: &mut Ui) -> bool {
         let size = vec2(ui.available_width(), HEADER);
         // It takes no clicks, so dragging it moves the window.
         let (rect, title) = ui.allocate_exact_size(size, Sense::hover());
@@ -150,6 +160,18 @@ impl ToolWindow {
         );
         let close = IconButton::close(t!("common.close"));
         let close = close.show_at(ui, self.id.with("close"), place);
+        let right = if let Some((name, pressed)) = &mut self.pin {
+            let right = right - control::GAP - control::TOOLBAR;
+            let place = Rect::from_center_size(
+                pos2(right + control::TOOLBAR / 2.0, middle),
+                Vec2::splat(control::TOOLBAR),
+            );
+            let button = IconButton::new(MenuIcon::Pin, name.as_str());
+            **pressed |= button.show_at(ui, self.id.with("pin"), place).clicked();
+            right
+        } else {
+            right
+        };
         let left = rect.left() + f32::from(MARGIN);
         let room = right - control::GAP - left;
         let format = text::weighted(text::HEADING, text::SEMIBOLD, pal().ink);
