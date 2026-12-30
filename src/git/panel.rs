@@ -12,7 +12,7 @@ use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::MenuField;
 use crate::list_row::ListRow;
-use crate::menu;
+use crate::menu::{self, Item};
 use crate::message::Message;
 use crate::section::{self, SectionHeader};
 use crate::tabs::{self, TabStrip};
@@ -435,10 +435,10 @@ fn file_row(
         click = Some(Click::Open(change.clone(), place));
     }
     if look.can_discard && !matches!(change.mark, 'U' | '!') {
-        row.context_menu(|ui| {
-            if menu::item(ui, t!("git.discard.menu")).clicked() {
+        menu::context(&row).show(|ui| {
+            let discard = Item::new(t!("git.discard.menu")).icon(MenuIcon::Undo);
+            if discard.danger().chosen(ui) {
                 click = Some(Click::Discard(change.clone()));
-                ui.close();
             }
         });
     }
@@ -576,8 +576,8 @@ fn branch_row(
                     from: None,
                 });
             }
-            pull.context_menu(|ui| {
-                ui.label(RichText::new(t!("git.pull.strategy")).size(11.5).weak());
+            menu::context(&pull).show(|ui| {
+                menu::caption(ui, &t!("git.pull.strategy"));
                 for choice in super::PullStrategy::ALL {
                     if menu::choice(ui, *strategy == choice, choice.label()).clicked() {
                         *strategy = choice;
@@ -598,26 +598,19 @@ fn branch_row(
                     .show(ui, |ui| {
                         for branch in branches {
                             let here = status.branch.as_deref() == Some(branch.as_str());
-                            ui.horizontal(|ui| {
-                                if menu::choice(ui, here, branch).clicked() && !here && !busy {
-                                    action = Some(Action::Checkout(branch.clone()));
-                                }
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let name =
-                                            t!("git.compare.branch", branch = branch.as_str());
-                                        let button =
-                                            IconButton::new(MenuIcon::GitCompare, name).row();
-                                        if ui.add(button).clicked() {
-                                            *compare = Some(BranchPick::Compare(branch.clone()));
-                                            ui.close();
-                                        }
-                                    },
-                                );
-                            });
+                            let name = t!("git.compare.branch", branch = branch.as_str());
+                            let button = IconButton::new(MenuIcon::GitCompare, name);
+                            let entry = Item::new(branch).one_of(here);
+                            let (entry, button) = entry.with_button(ui, button);
+                            if entry.clicked() && !here && !busy {
+                                action = Some(Action::Checkout(branch.clone()));
+                            }
+                            if button.clicked() {
+                                *compare = Some(BranchPick::Compare(branch.clone()));
+                                ui.close();
+                            }
                         }
-                        ui.separator();
+                        menu::separator(ui);
                         if menu::item(ui, t!("git.branches.manage")).clicked() {
                             *compare = Some(BranchPick::Manage);
                             ui.close();
@@ -771,7 +764,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(status) = export {
                     let button = ui.add(IconButton::new(MenuIcon::Share, t!("git.export.tooltip")));
-                    egui::Popup::menu(&button)
+                    menu::below(&button)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| request = self.export_menu(ui, status));
                 }
@@ -964,8 +957,7 @@ impl App {
         if (commit.clicked() || submit) && ready {
             action = Some(make(Vec::new(), false, None));
         }
-        egui::Popup::menu(&more).show(|ui| {
-            ui.set_min_width(210.0);
+        menu::below(&more).show(|ui| {
             let items = [
                 (
                     t!("git.commit.push"),

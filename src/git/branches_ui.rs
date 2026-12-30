@@ -10,7 +10,7 @@ use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::dialog::{self, Confirm, Form};
 use crate::list_row::ListRow;
-use crate::menu;
+use crate::menu::{self, Item};
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::segmented::Segmented;
@@ -170,7 +170,7 @@ impl State {
     }
 
     /// Branches and tags that show under the filter, as list entries.
-    fn items(&self) -> Vec<Item> {
+    fn items(&self) -> Vec<Shown> {
         let mut items = Vec::new();
         for kind in [Kind::Local, Kind::Remote, Kind::Tag] {
             let matching: Vec<usize> = self
@@ -184,9 +184,9 @@ impl State {
                 continue;
             }
             let open = self.open.contains(&kind) || !self.filter.trim().is_empty();
-            items.push(Item::Header(kind, matching.len()));
+            items.push(Shown::Header(kind, matching.len()));
             if open {
-                items.extend(matching.into_iter().map(Item::Row));
+                items.extend(matching.into_iter().map(Shown::Row));
             }
         }
         items
@@ -203,7 +203,7 @@ impl State {
     }
 }
 
-enum Item {
+enum Shown {
     Header(Kind, usize),
     Row(usize),
 }
@@ -360,7 +360,7 @@ impl App {
         crate::chrome::show_rows(ui, area, ROW, items.len(), |ui, range| {
             for item in &items[range] {
                 match item {
-                    Item::Header(kind, count) => {
+                    Shown::Header(kind, count) => {
                         let open = tab.open.contains(kind) || !tab.filter.trim().is_empty();
                         let title = match kind {
                             Kind::Local => t!("git.branches.section.local").into_owned(),
@@ -372,7 +372,7 @@ impl App {
                             clicks.push(Click::Toggle(*kind));
                         }
                     }
-                    Item::Row(index) => {
+                    Shown::Row(index) => {
                         let branch = &tab.list[*index];
                         let selected = tab.selected.as_ref().is_some_and(|(kind, name)| {
                             *kind == branch.kind && *name == branch.name
@@ -381,7 +381,7 @@ impl App {
                         if response.clicked() {
                             clicks.push(Click::Select(branch.kind, branch.name.clone()));
                         }
-                        response.context_menu(|ui| {
+                        menu::context(&response).show(|ui| {
                             branch_menu(ui, branch, busy, clicks);
                         });
                     }
@@ -559,7 +559,7 @@ impl App {
                     }
                 }
                 let response = ui.add(IconButton::new(MenuIcon::Dots, t!("git.branches.more")));
-                egui::Popup::menu(&response).show(|ui| {
+                menu::below(&response).show(|ui| {
                     branch_menu(ui, selected, busy, clicks);
                 });
             });
@@ -846,70 +846,51 @@ fn paint_arrow(ui: &Ui, center: egui::Pos2, up: bool, color: Color32) {
     );
 }
 
+/// Why an entry of the menu of a branch cannot be chosen now.
+fn off(branch: &Branch, busy: bool, request: Request) -> Option<String> {
+    let changes_here = matches!(
+        request,
+        Request::Checkout | Request::Merge | Request::Rebase | Request::Delete
+    );
+    let only_local = matches!(request, Request::Rename | Request::Push);
+    if matches!(request, Request::CompareWork | Request::Copy) {
+        None
+    } else if changes_here && branch.current {
+        Some(t!("git.branches.off.here").into_owned())
+    } else if only_local && branch.kind != Kind::Local {
+        Some(t!("git.branches.off.not_local").into_owned())
+    } else {
+        busy.then(|| t!("git.branches.off.busy").into_owned())
+    }
+}
+
 fn branch_menu(ui: &mut Ui, branch: &Branch, busy: bool, clicks: &mut Vec<Click>) {
-    let here = branch.current;
-    let mut ask = |ui: &mut Ui, request: Request, label: String, enabled: bool| {
-        if menu::item_if(ui, enabled, label).clicked() {
+    let mut ask = |ui: &mut Ui, request: Request, item: Item| {
+        if item.unless(off(branch, busy, request)).chosen(ui) {
             clicks.push(Click::Ask(request, branch.kind, branch.name.clone()));
-            ui.close();
         }
     };
-    ask(
-        ui,
-        Request::Checkout,
-        t!("git.branches.checkout").into_owned(),
-        !here && !busy,
-    );
-    ask(
-        ui,
-        Request::Merge,
-        t!("git.branches.merge").into_owned(),
-        !here && !busy,
-    );
-    ask(
-        ui,
-        Request::Rebase,
-        t!("git.branches.rebase", branch = branch.name.as_str()).into_owned(),
-        !here && !busy,
-    );
-    ask(
-        ui,
-        Request::CompareWork,
-        t!("git.branches.compare_work").into_owned(),
-        true,
-    );
-    ui.separator();
-    ask(
-        ui,
-        Request::CreateFrom,
-        t!("git.branches.create_from").into_owned(),
-        !busy,
-    );
-    ask(
-        ui,
-        Request::Rename,
-        t!("git.branches.rename").into_owned(),
-        branch.kind == Kind::Local && !busy,
-    );
-    ask(
-        ui,
-        Request::Push,
-        t!("git.branches.push").into_owned(),
-        branch.kind == Kind::Local && !busy,
-    );
-    ask(
-        ui,
-        Request::Delete,
-        t!("git.branches.delete").into_owned(),
-        !here && !busy,
-    );
-    ui.separator();
-    ask(
-        ui,
-        Request::Copy,
-        t!("git.branches.copy_name").into_owned(),
-        true,
-    );
+    let checkout = Item::new(t!("git.branches.checkout")).icon(MenuIcon::GitBranch);
+    ask(ui, Request::Checkout, checkout);
+    let merge = Item::new(t!("git.branches.merge")).icon(MenuIcon::GitMerge);
+    ask(ui, Request::Merge, merge);
+    let rebase = t!("git.branches.rebase", branch = branch.name.as_str());
+    let rebase = Item::new(rebase).icon(MenuIcon::GitRebase);
+    ask(ui, Request::Rebase, rebase);
+    let compare = Item::new(t!("git.branches.compare_work")).icon(MenuIcon::GitCompare);
+    ask(ui, Request::CompareWork, compare);
+    menu::separator(ui);
+    let create = Item::new(t!("git.branches.create_from")).icon(MenuIcon::GitBranchPlus);
+    ask(ui, Request::CreateFrom, create);
+    let rename = Item::new(t!("git.branches.rename")).icon(MenuIcon::Pencil);
+    ask(ui, Request::Rename, rename);
+    let push = Item::new(t!("git.branches.push")).icon(MenuIcon::ArrowUp);
+    ask(ui, Request::Push, push);
+    let copy = Item::new(t!("git.branches.copy_name")).icon(MenuIcon::Copy);
+    ask(ui, Request::Copy, copy);
+    menu::separator(ui);
+    let delete = Item::new(t!("git.branches.delete")).icon(MenuIcon::Trash);
+    ask(ui, Request::Delete, delete.danger());
 }
 
 fn title_row(

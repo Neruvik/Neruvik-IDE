@@ -10,7 +10,7 @@ use crate::checkbox::switch;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::DropDown;
 use crate::list_row::ListRow;
-use crate::menu;
+use crate::menu::{self, Item};
 use crate::message::Message;
 use crate::preferences::widgets::paint_semibold;
 use crate::run_targets::plugins::{Absence, Plugin};
@@ -19,7 +19,7 @@ use crate::theme;
 use crate::ui::menu_icons::MenuIcon;
 use crate::workspace::RunConfig;
 use crate::{Context, FontId, Frame, RichText, Ui, pal};
-use egui::{Align, Align2, Layout, Popup, Rect, Response, Role, Sense, UiBuilder, WidgetInfo};
+use egui::{Align, Align2, Layout, Rect, Response, Role, Sense, UiBuilder, WidgetInfo};
 use egui::{pos2, vec2};
 use neruvik_plugin_api::targets::Kind;
 use std::collections::BTreeMap;
@@ -320,7 +320,7 @@ impl Editor {
     fn config_list(&self, ui: &mut Ui) -> Option<Action> {
         let mut action = None;
         let add = list_header(ui, &t!("runs.editor.caption"), &t!("runs.add"), false);
-        Popup::menu(&add).show(|ui| {
+        menu::below(&add).show(|ui| {
             for (index, (name, ..)) in TEMPLATES.iter().enumerate() {
                 if menu::item(ui, template_name(name)).clicked() {
                     action = Some(Action::Template(index));
@@ -369,7 +369,7 @@ impl Editor {
             action = Some(Action::Open(Page::Config(index)));
         }
         let detected = index >= self.own();
-        response.context_menu(|ui| {
+        menu::context(&response).show(|ui| {
             action = config_menu(ui, index, detected).or(action.take());
         });
         action
@@ -530,7 +530,7 @@ impl Editor {
             }
             let save = self.save_buttons(ui, false);
             let more = ui.add(IconButton::new(MenuIcon::Dots, t!("runs.more")).normal());
-            Popup::menu(&more).show(|ui| {
+            menu::below(&more).show(|ui| {
                 action = config_menu(ui, index, detected).or(action.take());
             });
             let discard = self.unsaved(ui);
@@ -743,17 +743,23 @@ impl Editor {
 
 /// A detected configuration is hidden instead of deleted: it would be found again.
 fn config_menu(ui: &mut Ui, index: usize, detected: bool) -> Option<Action> {
-    let duplicate = menu::item(ui, t!("runs.editor.duplicate")).clicked();
-    let (label, remove) = if detected {
-        (t!("runs.editor.hide"), Action::Hide(index))
-    } else {
-        (t!("runs.editor.delete"), Action::DeleteConfig(index))
-    };
-    if menu::item(ui, label).clicked() {
-        Some(remove)
-    } else {
-        duplicate.then_some(Action::Duplicate(index))
+    let mut action = None;
+    let duplicate = Item::new(t!("runs.editor.duplicate")).icon(MenuIcon::Copy);
+    if duplicate.chosen(ui) {
+        action = Some(Action::Duplicate(index));
     }
+    menu::separator(ui);
+    if detected {
+        if Item::new(t!("runs.editor.hide")).chosen(ui) {
+            action = Some(Action::Hide(index));
+        }
+    } else {
+        let delete = Item::new(t!("runs.editor.delete")).icon(MenuIcon::Trash);
+        if delete.danger().chosen(ui) {
+            action = Some(Action::DeleteConfig(index));
+        }
+    }
+    action
 }
 
 /// The way back for hidden configurations.
@@ -764,7 +770,7 @@ fn hidden_menu(ui: &mut Ui, hidden: &[&RunConfig]) -> Option<Action> {
         ui.add_space(8.0);
         link(ui, &t!("runs.editor.hidden", n = hidden.len()))
     });
-    Popup::menu(&response.inner).show(|ui| {
+    menu::below(&response.inner).show(|ui| {
         for config in hidden {
             let id = config.detected.clone().unwrap_or_default();
             let label = t!("runs.editor.restore", name = config.name);

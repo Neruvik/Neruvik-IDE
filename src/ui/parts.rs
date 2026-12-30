@@ -18,7 +18,7 @@ pub(super) const TILE: f32 = 20.0;
 const TURN: f64 = 1.2;
 
 /// One line of text that ends with "…" where it does not fit in `width`.
-pub(super) fn text(ui: &Ui, text: &str, format: egui::TextFormat, width: f32) -> Arc<Galley> {
+pub(crate) fn text(ui: &Ui, text: &str, format: egui::TextFormat, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::single_section(text.to_owned(), format);
     job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
     ui.painter().layout_job(job)
@@ -116,7 +116,7 @@ fn square(center: Pos2, size: f32) -> Rect {
     Rect::from_center_size(center, Vec2::splat(size))
 }
 
-pub(super) fn paint_text(ui: &Ui, galley: &Arc<Galley>, left: f32, y: f32) {
+pub(crate) fn paint_text(ui: &Ui, galley: &Arc<Galley>, left: f32, y: f32) {
     let rect = Align2::LEFT_CENTER.anchor_size(pos2(left, y), galley.size());
     ui.painter()
         .galley(rect.min, Arc::clone(galley), Color32::PLACEHOLDER);

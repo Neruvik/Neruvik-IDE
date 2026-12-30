@@ -1,5 +1,6 @@
 use crate::button::{ActionButton, IconButton};
 use crate::menu;
+use crate::theme;
 use crate::ui::menu_icons::MenuIcon;
 use crate::ui::menu_list::{self, Row};
 use crate::ui::parts::{self, Part};
@@ -40,7 +41,7 @@ fn project_entries(ui: &mut Ui) -> Option<ProjectAction> {
             ui.close();
         }
     }
-    ui.separator();
+    menu::separator(ui);
     action
 }
 
@@ -270,7 +271,7 @@ impl App {
             shortcuts,
         };
         let mut chosen = None;
-        rest.context_menu(|ui| chosen = tree_menu::context_menu(ui, &menu));
+        menu::context(&rest).show(|ui| chosen = tree_menu::context_menu(ui, &menu));
         chosen.or(dropped).map(TreeAction::Menu)
     }
 
@@ -337,10 +338,10 @@ impl App {
                 screen.top() + 4.0,
             ))
             .show(ctx, |ui| {
-                menu_list::frame(pal().accent)
+                menu_list::frame(ui.style(), pal().accent)
                     .show(ui, |ui| {
-                        ui.set_width(width - 12.0);
-                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 1.0);
+                        ui.set_width(width - 2.0 * theme::menu::INSET);
+                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                         self.file_search(ui)
                     })
                     .inner
@@ -389,9 +390,9 @@ impl App {
                 return results.into_iter().nth(self.palette.index);
             }
         }
-        menu_list::separator(ui);
+        menu::separator(ui);
         let open = self.search_rows(ui, results, scroll);
-        menu_list::separator(ui);
+        menu::separator(ui);
         search_hints(ui);
         open
     }
@@ -442,7 +443,7 @@ impl App {
                     let file = matches!(item, SearchItem::File(_));
                     if above != Some(file) {
                         above = Some(file);
-                        menu_list::caption(
+                        menu::caption(
                             ui,
                             &if file {
                                 t!("sidebar.palette.files")
@@ -899,7 +900,7 @@ mod tests {
             last = frame(&mut editor, Vec::new());
         }
         let shown = labels(&last);
-        // The labels line up in one column, 26 points apart, and clear the icons.
+        // The labels line up in one column, 28 points apart, and clear the icons.
         let at = |label: &str| -> egui::Pos2 {
             last.shapes
                 .iter()
@@ -924,7 +925,7 @@ mod tests {
             );
         }
         assert!(
-            ((copy.y - cut.y) - 26.0).abs() < 1.0,
+            ((copy.y - cut.y) - theme::menu::ROW).abs() < 1.0,
             "rows are {} apart",
             copy.y - cut.y
         );

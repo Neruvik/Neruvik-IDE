@@ -396,7 +396,7 @@ pub(super) fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Opt
                             target = Some(here.clone());
                         }
                         if let (Some(path), Some(new)) = (&line.path, line.new) {
-                            response.context_menu(|ui| {
+                            menu::context(&response).show(|ui| {
                                 if menu::item(ui, t!("review.diff.menu.comment")).clicked() {
                                     target = Some(here.clone());
                                     ui.close();

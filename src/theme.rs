@@ -115,10 +115,36 @@ pub mod list {
     pub const MANY: usize = 10;
     /// So many are seen at once.
     pub const SEEN: f32 = 10.0;
-    /// The height of a menu with a layout of its own.
-    pub const MENU: f32 = 320.0;
     /// The list grows for long options up to this width.
     pub const WIDEST: f32 = 360.0;
+}
+
+/// The measures of [`crate::menu`].
+pub mod menu {
+    /// Between what opens a menu and the menu.
+    pub const GAP: f32 = 4.0;
+    /// Around the entries, with the line around the menu.
+    pub const INSET: f32 = 4.0;
+    /// The height of an entry of one line.
+    pub const ROW: f32 = 28.0;
+    /// The middle of the icon, or of the tick in its place.
+    pub const ICON: f32 = 17.0;
+    /// Where the text begins, also of an entry without an icon.
+    pub const TEXT: f32 = 34.0;
+    /// Between what is at the end of an entry and its edge.
+    pub const END: f32 = 10.0;
+    /// The square of the arrow of an entry that opens a menu beside it.
+    pub const ARROW: f32 = 14.0;
+    /// The height of the name of a group.
+    pub const CAPTION: f32 = 24.0;
+    /// The height of a separator, and the room at the sides of its line.
+    pub const SEPARATOR: f32 = 9.0;
+    pub const SEPARATOR_SIDE: f32 = 8.0;
+    /// A menu is as wide as its entries, between these two.
+    pub const NARROWEST: f32 = 180.0;
+    pub const WIDEST: f32 = 360.0;
+    /// The entries of a higher one scroll.
+    pub const TALLEST: f32 = 320.0;
 }
 
 /// The measures of [`crate::badge`].
@@ -456,6 +482,13 @@ pub fn apply(ctx: &Context, id: &str) {
     // Menus, popups and dialogs sit on the lightest surface: near white in the light theme.
     visuals.window_fill = p.card;
     visuals.window_stroke = Stroke::new(1.0_f32, p.line);
+    visuals.menu_corner_radius = radius::CONTROL.into();
+    visuals.popup_shadow = egui::Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: Color32::from_black_alpha(if p.is_light() { 40 } else { 90 }),
+    };
     visuals.extreme_bg_color = p.base;
     let widgets = &mut visuals.widgets;
     for (widget, fill, border, ink) in [

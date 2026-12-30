@@ -4,6 +4,7 @@ use super::super::menu_icons::MenuIcon;
 use super::super::menu_list::{self, Row, Side};
 use super::super::parts::{self, Part, Strip};
 use super::{Action, press, quiet};
+use crate::menu;
 use crate::theme::{radius, text};
 use crate::{App, name, pal, welcome};
 use egui::{Key, KeyboardShortcut, Modifiers, PopupCloseBehavior, Rect, Ui, pos2, vec2};
@@ -77,7 +78,7 @@ impl App {
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 48.0), egui::Sense::hover());
             current_project(ui, root, rect);
-            menu_list::separator(ui);
+            menu::separator(ui);
         }
         let recent: Vec<_> = self
             .recent
@@ -85,7 +86,7 @@ impl App {
             .filter(|path| current != Some(path.as_path()))
             .collect();
         if !recent.is_empty() {
-            menu_list::caption(ui, &t!("titlebar.project.recent"));
+            menu::caption(ui, &t!("titlebar.project.recent"));
             egui::ScrollArea::vertical()
                 .max_height(MENU_HEIGHT)
                 .show(ui, |ui| {
@@ -102,7 +103,7 @@ impl App {
                         }
                     }
                 });
-            menu_list::separator(ui);
+            menu::separator(ui);
         }
         let shelves = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
         let shelves = menu_list::keys(ui, shelves);

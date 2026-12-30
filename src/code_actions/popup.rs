@@ -1,9 +1,9 @@
 //! Keyboard navigation and the quick-fix menu at the caret.
 
 use super::{CodeActions, title};
-use crate::menu;
-use crate::{App, pal};
-use egui::{Color32, Context, Frame, Key, RichText, Stroke};
+use crate::App;
+use crate::menu::{self, Item};
+use egui::{Context, Key};
 
 impl App {
     /// Arrows, Enter and Escape while the fixes are on screen, before the editor sees
@@ -47,35 +47,19 @@ impl App {
             .title_bar(false)
             .movable(false)
             .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(pal().panel)
-                    .corner_radius(10.0)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .inner_margin(5.0)
-                    .shadow(egui::epaint::Shadow {
-                        offset: [0, 6],
-                        blur: 18,
-                        spread: 0,
-                        color: Color32::from_black_alpha(90),
-                    }),
-            )
+            .frame(menu::frame(&ctx.global_style()))
             .show(ctx, |ui| {
-                ui.label(
-                    RichText::new(t!("code_actions.header"))
-                        .size(11.5)
-                        .color(pal().muted),
-                );
+                menu::style(ui.style_mut());
+                menu::caption(ui, &t!("code_actions.header"));
                 egui::ScrollArea::vertical()
                     .max_height(262.0)
                     .show(ui, |ui| {
                         for (index, action) in self.code_actions.items.iter().enumerate() {
                             let (label, preferred) = title(action);
-                            let mut text = RichText::new(label).size(12.5);
-                            if preferred {
-                                text = text.strong();
-                            }
-                            if menu::choice(ui, index == self.code_actions.index, text).clicked() {
+                            let entry = Item::new(label)
+                                .strong(preferred)
+                                .highlighted(index == self.code_actions.index);
+                            if ui.add(entry).clicked() {
                                 choose = Some(index);
                             }
                         }

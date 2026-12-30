@@ -1006,9 +1006,7 @@ impl EditorView<'_> {
         {
             edit.request = Some(Operation::References);
         }
-        output
-            .response
-            .context_menu(|ui| editor_menu(ui, self.menu, edit));
+        menu::context(&output.response).show(|ui| editor_menu(ui, self.menu, edit));
     }
 }
 
@@ -1171,7 +1169,7 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
         }
     }
     if menu.folds {
-        ui.separator();
+        menu::separator(ui);
         for (command, title) in [
             (FoldCommand::Collapse, "editor.menu.fold.collapse"),
             (FoldCommand::Expand, "editor.menu.fold.expand"),
@@ -1185,7 +1183,7 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
         }
     }
     if menu.service == Some("http") {
-        ui.separator();
+        menu::separator(ui);
         for (action, title) in [
             (EditorMenuAction::RunRequest, t!("editor.menu.http.run")),
             (EditorMenuAction::RunAll, t!("http.bar.run_all")),
@@ -1205,7 +1203,7 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
             }
         }
     }
-    ui.separator();
+    menu::separator(ui);
     if menu.service.is_some() && menu.folds {
         for (action, title) in [
             (EditorMenuAction::SaveCopy, t!("query_file.copy")),

@@ -10,6 +10,7 @@ use crate::drop_down::{Choice, DropDown};
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
 use crate::list_row::ListRow;
+use crate::menu;
 use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
@@ -815,7 +816,7 @@ impl App {
                     if response.clicked() {
                         open = Some(row.commit.hash.clone());
                     }
-                    response.context_menu(|ui| {
+                    menu::context(&response).show(|ui| {
                         let target = Target {
                             commit: &row.commit,
                             on_branch: !file_mode && head_line.contains(&row.commit.hash),
@@ -1084,7 +1085,7 @@ fn detail_pane(
             clicks.push(DetailClick::Work);
         }
         let more = ui.add(IconButton::new(MenuIcon::Dots, t!("git.branches.more")));
-        egui::Popup::menu(&more).show(|ui| {
+        menu::below(&more).show(|ui| {
             let stub = commit_stub(commit);
             let target = Target {
                 commit: &stub,

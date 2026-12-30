@@ -7,7 +7,6 @@ use super::{
 use crate::button::{ActionButton, IconButton};
 use crate::card::Card;
 use crate::checkbox::Checkbox;
-use crate::diff_view::bars::menu_row;
 use crate::git::Diff;
 use crate::history;
 use crate::menu;
@@ -330,6 +329,8 @@ impl App {
             .id(popup)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .width(response.rect.width())
+            .gap(crate::theme::menu::GAP)
+            .style(menu::style)
             .show(|ui| {
                 picked = rev_menu(
                     ui,
@@ -607,7 +608,7 @@ fn rev_menu(
         .show(ui, |ui| {
             let working = t!("git.compare.working");
             if working.to_lowercase().contains(&needle)
-                && menu_row(
+                && menu::explained(
                     ui,
                     &working,
                     &t!("git.compare.working_hint"),
@@ -617,7 +618,7 @@ fn rev_menu(
                 picked = Some(Rev::Work);
             }
             if "head".contains(&needle)
-                && menu_row(
+                && menu::explained(
                     ui,
                     "HEAD",
                     &t!("git.compare.head_hint"),
@@ -631,7 +632,7 @@ fn rev_menu(
                 .filter(|name| name.to_lowercase().contains(&needle))
                 .collect();
             if !refs.is_empty() {
-                caption(ui, &t!("git.compare.refs").to_uppercase());
+                menu::caption(ui, &t!("git.compare.refs"));
             }
             for name in refs {
                 let here = *current == Rev::Ref(name.clone());
@@ -646,14 +647,14 @@ fn rev_menu(
                 .take(COMMITS)
                 .collect();
             if !commits.is_empty() {
-                caption(ui, &t!("git.compare.commits").to_uppercase());
+                menu::caption(ui, &t!("git.compare.commits"));
             }
             for commit in &commits {
                 let short = commit.hash.get(..7).unwrap_or(&commit.hash);
                 let hint = format!("{short} \u{b7} {}", ago(commit.time));
                 let subject: String = commit.subject.chars().take(48).collect();
                 let here = *current == Rev::Ref(commit.hash.clone());
-                if menu_row(ui, &subject, &hint, here) {
+                if menu::explained(ui, &subject, &hint, here) {
                     picked = Some(Rev::Ref(commit.hash.clone()));
                 }
             }
@@ -661,7 +662,7 @@ fn rev_menu(
             if commits.is_empty()
                 && typed.len() >= 4
                 && typed.chars().all(|c| c.is_ascii_hexdigit())
-                && menu_row(ui, &t!("git.compare.use", rev = typed), "", false)
+                && menu::explained(ui, &t!("git.compare.use", rev = typed), "", false)
             {
                 picked = Some(Rev::Ref(typed.to_owned()));
             }

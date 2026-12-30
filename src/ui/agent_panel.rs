@@ -327,7 +327,7 @@ impl App {
                     ui.close();
                 }
             }
-            ui.separator();
+            menu::separator(ui);
             if menu::item(ui, t!("agent_panel.new_recipe"))
                 .on_hover_text(t!("agent_panel.new_recipe.tooltip"))
                 .clicked()
@@ -375,7 +375,7 @@ impl App {
             .collect();
         ui.add_enabled_ui(self.workspace.is_some(), |ui| {
             let opener = ui.add(IconButton::new(MenuIcon::Plus, t!("agent_panel.context")));
-            egui::Popup::menu(&opener).show(|ui| {
+            menu::below(&opener).show(|ui| {
                 if menu::item(ui, t!("agent_panel.paste_image"))
                     .on_hover_text(t!("agent_panel.paste_image.tooltip"))
                     .clicked()

@@ -3,7 +3,9 @@ use super::{
     CellChange, Kind, MysqlResult, PAGE, RichText, Source, Tab, TableName, Ui, View, field, value,
 };
 use crate::list_row::ListRow;
+use crate::menu::{self, Item};
 use crate::section::SectionHeader;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{
     badge::{Badge, Tone},
     button::ActionButton,
@@ -556,19 +558,16 @@ impl View {
                             ui.input(|input| input.modifiers.shift),
                         ));
                     }
-                    response.context_menu(|ui| {
-                        if button(ui, "Copy…") {
+                    menu::context(&response).show(|ui| {
+                        if Item::new("Copy…").icon(MenuIcon::Copy).chosen(ui) {
                             action = Some(GridAction::Copy(row, col));
-                            ui.close();
                         }
                         if editable && self.cell_change(row, col).is_some() {
-                            if button(ui, "Edit cell") {
+                            if Item::new("Edit cell").icon(MenuIcon::Pencil).chosen(ui) {
                                 action = Some(GridAction::Edit(row, col, false));
-                                ui.close();
                             }
-                            if button(ui, "Set NULL") {
+                            if Item::new("Set NULL").chosen(ui) {
                                 action = Some(GridAction::Edit(row, col, true));
-                                ui.close();
                             }
                         }
                     });

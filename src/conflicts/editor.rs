@@ -5,7 +5,7 @@ use super::{Click, Info, Labels, shorten};
 use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, focus_ring};
 use crate::diff_view::bars::{counter, picker_width, whitespace_picker};
-use crate::menu;
+use crate::menu::{self, Item};
 use crate::merge::{Column, Look, Side, Which};
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
@@ -174,10 +174,9 @@ fn options_bar(ui: &mut Ui, editor: &mut Editor, clicks: &mut Vec<Click>) {
     let apply = Rect::from_min_size(pos2(x, top), size);
     let id = ui.make_persistent_id("conflicts-apply-plain");
     let response = button.show_at(ui, id, apply);
-    egui::Popup::menu(&response)
+    menu::below(&response)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
         .show(|ui| {
-            ui.set_min_width(230.0);
             let entries = [
                 (Which::All, t!("conflicts.apply_plain.all")),
                 (Which::Local, t!("conflicts.apply_plain.left")),
@@ -185,8 +184,8 @@ fn options_bar(ui: &mut Ui, editor: &mut Editor, clicks: &mut Vec<Click>) {
             ];
             for (which, title) in entries {
                 let count = editor.merge.open_plain_count(which);
-                let text = format!("{title} ({count})");
-                if menu::item_if(ui, count > 0, text).clicked() {
+                let entry = Item::new(title).note(count.to_string());
+                if ui.add_enabled(count > 0, entry).clicked() {
                     clicks.push(Click::ApplyPlain(which));
                 }
             }

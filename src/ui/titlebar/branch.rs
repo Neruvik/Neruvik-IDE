@@ -8,6 +8,7 @@ use super::{Action, press, quiet};
 use crate::button::ActionButton;
 use crate::git::branches::Kind;
 use crate::git::{Standing, ago, operation::Kind as Stopped};
+use crate::menu;
 use crate::theme::{control, radius, text};
 use crate::{App, i18n, pal};
 use egui::{Popup, PopupCloseBehavior, Rect, Ui, pos2, vec2};
@@ -164,7 +165,7 @@ impl App {
         let mut action = match standing {
             Standing::Branch { name, .. } => {
                 let action = self.branch_state(ui, name.as_deref(), standing);
-                menu_list::separator(ui);
+                menu::separator(ui);
                 self.branch_choices(ui, opened).or(action)
             }
             Standing::Stopped {
@@ -184,7 +185,7 @@ impl App {
                 row.show(ui).1.map(|_| Action::ShowChanges)
             }
         };
-        menu_list::separator(ui);
+        menu::separator(ui);
         if matches!(standing, Standing::Branch { .. }) {
             let new = t!("titlebar.branch.new");
             if Row::new(&new).icon(MenuIcon::Plus).show(ui).1.is_some() {
@@ -316,7 +317,7 @@ impl App {
                             } else {
                                 t!("titlebar.branch.remote")
                             };
-                            menu_list::caption(ui, &caption);
+                            menu::caption(ui, &caption);
                         }
                         let when = ago(branch.time);
                         let lead = if branch.current {

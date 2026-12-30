@@ -15,7 +15,7 @@ mod menu_list;
 mod output_tabs;
 pub(crate) mod panel_icons;
 mod panes;
-mod parts;
+pub(crate) mod parts;
 mod problem_card;
 mod problem_rows;
 mod rail;

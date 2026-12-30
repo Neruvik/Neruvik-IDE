@@ -2,8 +2,9 @@
 //! file that `git apply` takes, or to a plain `.diff` text file.
 
 use super::{Change, Path, PathBuf, Status, git, run};
-use crate::checkbox::Checkbox;
-use crate::menu;
+use crate::menu::{self, Item};
+use crate::theme;
+use crate::ui::menu_icons::MenuIcon;
 use std::collections::HashSet;
 
 /// Which pending changes go into the export.
@@ -246,86 +247,92 @@ impl super::App {
         let counts = Counts::of(&self.git.export, status, current.as_deref());
         let totals = self.export_totals(status, current.as_deref());
         let state = &mut self.git.export;
-        ui.set_min_width(250.0);
-        ui.label(
-            egui::RichText::new(t!("git.export.scope"))
-                .strong()
-                .size(12.0)
-                .color(crate::theme::pal().muted),
-        );
+        // The line with the totals takes all the width it can get.
+        ui.set_max_width(260.0);
+        menu::caption(ui, &t!("git.export.scope"));
         let current_label = current
             .as_deref()
             .and_then(Path::file_name)
             .map_or_default(|n| n.to_string_lossy().into_owned());
-        for (scope, label, enabled) in [
+        for (scope, label, note, enabled) in [
             (
                 Scope::All,
-                t!("git.export.all", count = counts.all).into_owned(),
+                t!("git.export.all"),
+                counts.all.to_string(),
                 counts.all > 0,
             ),
             (
                 Scope::Staged,
-                t!("git.export.staged", count = counts.staged).into_owned(),
+                t!("git.export.staged"),
+                counts.staged.to_string(),
                 counts.staged > 0,
             ),
             (
                 Scope::Selected,
-                t!("git.export.selected", count = counts.selected).into_owned(),
+                t!("git.export.selected"),
+                counts.selected.to_string(),
                 counts.selected > 0,
             ),
             (
                 Scope::Current,
-                t!("git.export.current", name = current_label).into_owned(),
+                t!("git.export.current"),
+                current_label,
                 counts.current,
             ),
         ] {
             let on = state.scope == scope;
-            if ui
-                .add_enabled_ui(enabled || on, |ui| menu::radio(ui, on, label))
-                .inner
-                .clicked()
-            {
+            let entry = Item::new(label).note(note).one_of(on);
+            if ui.add_enabled(enabled || on, entry).clicked() {
                 state.scope = scope;
             }
         }
-        ui.add(Checkbox::new(
-            &mut state.untracked,
-            t!("git.export.untracked"),
-        ));
-        ui.separator();
+        menu::separator(ui);
+        menu::option(ui, &mut state.untracked, t!("git.export.untracked"));
+        menu::separator(ui);
         let empty = totals.as_ref().is_ok_and(|t| t.files == 0);
         let mut request = None;
-        for (target, label) in [
-            (Target::Clipboard, t!("git.export.copy")),
-            (Target::Patch, t!("git.export.save_patch")),
-            (Target::Text, t!("git.export.save_text")),
+        for (target, label, icon) in [
+            (
+                Target::Clipboard,
+                t!("git.export.copy"),
+                MenuIcon::ClipboardCopy,
+            ),
+            (
+                Target::Patch,
+                t!("git.export.save_patch"),
+                MenuIcon::FileDiff,
+            ),
+            (Target::Text, t!("git.export.save_text"), MenuIcon::FileDiff),
         ] {
-            if menu::item_if(ui, !empty, label).clicked() {
+            let entry = Item::new(label).icon(icon);
+            if ui.add_enabled(!empty, entry).clicked() {
                 request = Some(Request { target });
                 ui.close();
             }
         }
-        ui.separator();
+        menu::separator(ui);
         match totals {
             Ok(totals) => {
                 ui.horizontal(|ui| {
+                    ui.add_space(theme::menu::END);
                     ui.label(
                         egui::RichText::new(t!("git.export.files", count = totals.files))
                             .size(12.0)
-                            .color(crate::theme::pal().muted),
+                            .color(theme::pal().muted),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(theme::menu::END);
                         ui.label(
                             egui::RichText::new(format!("−{}", totals.removed))
                                 .monospace()
                                 .size(11.5)
-                                .color(crate::theme::pal().error),
+                                .color(theme::pal().error),
                         );
                         ui.label(
                             egui::RichText::new(format!("+{}", totals.added))
                                 .monospace()
                                 .size(11.5)
-                                .color(crate::theme::pal().green),
+                                .color(theme::pal().green),
                         );
                     });
                 });
@@ -334,7 +341,7 @@ impl super::App {
                 ui.label(
                     egui::RichText::new(error)
                         .size(11.5)
-                        .color(crate::theme::pal().error),
+                        .color(theme::pal().error),
                 );
             }
         }

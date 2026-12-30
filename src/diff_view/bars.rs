@@ -3,9 +3,9 @@
 use super::{Caps, Event, Layout, Move, State, Whitespace, crumbs, double_chevron, mode_label};
 use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, IconButton, focus_ring};
-use crate::checkbox::Checkbox;
 use crate::drop_down::MenuField;
 use crate::git::Diff;
+use crate::menu;
 use crate::segmented::Segmented;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
@@ -219,47 +219,6 @@ fn whitespace(ui: &mut Ui, state: &mut State, at: egui::Pos2, room: f32, events:
     }
 }
 
-/// One two-line row of a menu with a check mark on the chosen one. `true` when clicked.
-pub(crate) fn menu_row(ui: &mut Ui, title: &str, hint: &str, selected: bool) -> bool {
-    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, title)
-    });
-    if response.hovered() || selected {
-        let fill = if selected { pal().active } else { pal().hover };
-        ui.painter().rect_filled(row, 6, fill);
-    }
-    let ink = if selected {
-        pal().active_ink
-    } else {
-        pal().ink
-    };
-    if selected {
-        ui.painter().text(
-            pos2(row.left() + 14.0, row.center().y),
-            Align2::CENTER_CENTER,
-            "\u{2713}",
-            FontId::proportional(13.0),
-            ink,
-        );
-    }
-    ui.painter().text(
-        pos2(row.left() + 30.0, row.top() + 12.0),
-        Align2::LEFT_CENTER,
-        title,
-        FontId::proportional(13.0),
-        ink,
-    );
-    ui.painter().text(
-        pos2(row.left() + 30.0, row.top() + 27.0),
-        Align2::LEFT_CENTER,
-        hint,
-        FontId::proportional(11.0),
-        pal().muted,
-    );
-    response.clicked()
-}
-
 fn whitespace_label(mode: Whitespace) -> String {
     format!("{} {}", t!("diff.ws.label"), mode_label(mode))
 }
@@ -344,20 +303,17 @@ pub(crate) fn whitespace_picker(
         ui.set_min_width(250.0);
         for option in Whitespace::ALL {
             let (title, hint) = mode_texts(option);
-            if menu_row(ui, &title, &hint, *mode == option) {
+            if menu::explained(ui, &title, &hint, *mode == option) {
                 *mode = option;
             }
         }
-        ui.separator();
+        menu::separator(ui);
         if let Some(chars) = chars {
-            ui.add(Checkbox::new(chars, t!("diff.ws.chars")));
+            menu::option(ui, chars, t!("diff.ws.chars"));
         }
         if let Some(keep) = keep {
             let mut value = *keep;
-            if ui
-                .add(Checkbox::new(&mut value, t!("diff.ws.remember")))
-                .changed()
-            {
+            if menu::option(ui, &mut value, t!("diff.ws.remember")) {
                 keep_change = Some(value);
             }
         }

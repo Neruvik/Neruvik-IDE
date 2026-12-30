@@ -4,32 +4,24 @@
 use super::menu_icons::MenuIcon;
 use super::parts::{self, Part};
 use crate::button::IconButton;
+use crate::menu;
 use crate::theme::{self, control, radius, row};
 use crate::{pal, theme::text};
 use egui::{
     Color32, Frame, Id, Margin, Popup, PopupCloseBehavior, Rect, RectAlign, Response, Role, Sense,
-    Shadow, Stroke, Ui, WidgetInfo, pos2, vec2,
+    Stroke, Style, Ui, WidgetInfo, pos2, vec2,
 };
 
-/// The room between the window and its rows.
-const INSET: i8 = 6;
-/// The room at the sides of a row.
-const SIDE: f32 = 10.0;
+/// The room at the end of a row.
+const SIDE: f32 = theme::menu::END;
+/// Between the edge of a row and its icon, and between that and the title.
+const BESIDE_ICON: f32 = theme::menu::ICON - control::ICON / 2.0;
 /// The square of the tile with the first letter of a project.
 pub(super) const TILE: f32 = 28.0;
 
-pub(super) fn frame(line: Color32) -> Frame {
-    Frame::new()
-        .fill(pal().panel)
-        .stroke(Stroke::new(1.0_f32, line))
-        .corner_radius(radius::WINDOW)
-        .inner_margin(Margin::same(INSET))
-        .shadow(Shadow {
-            offset: [0, 12],
-            blur: 32,
-            spread: 0,
-            color: Color32::from_black_alpha(if pal().is_light() { 60 } else { 110 }),
-        })
+/// The window of a menu, with a line of this color around it.
+pub(super) fn frame(style: &Style, line: Color32) -> Frame {
+    menu::frame(style).stroke(Stroke::new(1.0_f32, line))
 }
 
 /// Under which end of the control the menu begins.
@@ -58,11 +50,11 @@ pub(super) fn popup<R>(
         .align_alternatives(&[])
         .gap(4.0)
         .width(width)
-        .frame(frame(pal().line))
+        .frame(menu::frame(&response.ctx.global_style()))
         .close_behavior(close)
         .show(|ui| {
-            ui.set_width(width - 2.0 * f32::from(INSET));
-            ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
+            ui.set_width(width - 2.0 * theme::menu::INSET);
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             contents(ui)
         });
     shown.map(|shown| shown.inner)
@@ -70,25 +62,6 @@ pub(super) fn popup<R>(
 
 pub(super) fn is_open(response: &Response) -> bool {
     Popup::is_id_open(&response.ctx, Popup::default_response_id(response))
-}
-
-pub(super) fn caption(ui: &mut Ui, title: &str) {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), row::DENSE), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, title));
-    let format = text::weighted(text::CAPTION, text::SEMIBOLD, pal().muted);
-    let title = parts::text(ui, title, format, rect.width() - 2.0 * SIDE);
-    parts::paint_text(ui, &title, rect.left() + SIDE, rect.center().y);
-}
-
-pub(super) fn separator(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 11.0), Sense::hover());
-    let line = Stroke::new(1.0_f32, pal().line);
-    ui.painter().hline(
-        rect.shrink2(vec2(4.0, 0.0)).x_range(),
-        rect.center().y,
-        line,
-    );
 }
 
 /// How the text at the end of a row looks.
@@ -140,7 +113,7 @@ impl<'a> Row<'a> {
             id: None,
             buttons: Vec::new(),
             selected: false,
-            height: row::NORMAL,
+            height: theme::menu::ROW,
         }
     }
 
@@ -252,7 +225,7 @@ impl<'a> Row<'a> {
             None => ui.allocate_exact_size(size, Sense::click()),
         };
         let name = self.name.as_deref().unwrap_or(self.title);
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
+        response.widget_info(|| WidgetInfo::labeled(Role::MenuItem, ui.is_enabled(), name));
         let fill = if self.selected {
             pal().active
         } else if response.contains_pointer() && ui.is_enabled() {
@@ -263,15 +236,15 @@ impl<'a> Row<'a> {
         ui.painter().rect_filled(rect, radius::SMALL, fill);
         parts::inner_ring(ui, &response, radius::SMALL);
         let y = rect.center().y;
-        let mut left = rect.left() + SIDE;
+        let mut left = rect.left() + BESIDE_ICON;
         if let Some(lead) = &self.lead {
             // Whatever is smaller than an icon lies in the middle of its square.
             let square = lead.width().max(control::ICON);
             lead.paint(ui, left + (square - lead.width()) / 2.0, y);
-            left += square + 10.0;
+            left += square + BESIDE_ICON;
         } else {
             // The titles of all rows begin in one line.
-            left += control::ICON + 10.0;
+            left += control::ICON + BESIDE_ICON;
         }
         // Buttons are the last.
         let buttons = self.buttons.len() as f32 * (control::ROW + 8.0);

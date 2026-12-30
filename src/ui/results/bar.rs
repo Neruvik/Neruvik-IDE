@@ -4,7 +4,7 @@ use super::marks;
 use super::tree::{Counts, Grouping};
 use super::{Act, Facts, ResultsView, run_time, whole_time};
 use crate::button::IconButton;
-use crate::menu;
+use crate::menu::{self, Item};
 use crate::segmented::{Choice, Segmented};
 use crate::testing::{List, Page, Status};
 use crate::text_field::TextField;
@@ -412,10 +412,11 @@ impl ResultsView {
             super::paint_arrow(ui, rect.right_center() - vec2(10.0, 0.0), true, false);
         }
         let mut chosen = None;
-        egui::Popup::menu(&response).show(|ui| {
-            for (grouping, name, _) in &names {
+        menu::below(&response).show(|ui| {
+            for (grouping, name, icon) in &names {
                 let current = *grouping == self.grouping;
-                if menu::choice(ui, current, &**name).clicked() {
+                let entry = Item::new(&**name).icon(*icon).one_of(current);
+                if ui.add(entry).clicked() {
                     chosen = Some(*grouping);
                 }
             }

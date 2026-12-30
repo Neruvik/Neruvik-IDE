@@ -5,6 +5,7 @@ use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
 use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
 use crate::list_row::ListRow;
+use crate::menu::{self, Item};
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::text_field::TextField;
@@ -417,21 +418,13 @@ fn variable_row(
             action = Some(Vars::Make(name.to_owned(), value.text.clone()));
         }
     }
-    response.context_menu(|ui| {
+    menu::context(&response).show(|ui| {
         if secret {
-            if ui
-                .add(ActionButton::secondary(t!("http.secret.forget")).toolbar())
-                .clicked()
-            {
+            if Item::new(t!("http.secret.forget")).chosen(ui) {
                 action = Some(Vars::Forget(name.to_owned()));
-                ui.close();
             }
-        } else if ui
-            .add(ActionButton::secondary(t!("http.secret.make")).toolbar())
-            .clicked()
-        {
+        } else if Item::new(t!("http.secret.make")).chosen(ui) {
             action = Some(Vars::Make(name.to_owned(), value.text.clone()));
-            ui.close();
         }
     });
     response.on_hover_text(format!("{name}\n{shown}\n\n{}", value.source.label()));
