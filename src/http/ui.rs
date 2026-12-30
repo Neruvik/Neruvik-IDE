@@ -11,7 +11,7 @@ use crate::dialog::{self, Answer, Confirm, Surface};
 use crate::drop_down::DropDown;
 use crate::list_row::ListRow;
 use crate::message::Message;
-use crate::theme::{self, control, radius};
+use crate::theme;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
@@ -1520,16 +1520,9 @@ fn request_controls(
         action = Some(Bar::RunAll);
     }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        // The components have no button with a text that stays selected.
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the shared components have no text button that stays selected"
-        )]
-        let panel = egui::Button::new(format!("◧  {}", t!("http.bar.panel")))
-            .small()
-            .corner_radius(radius::SMALL)
-            .selected(panel_open)
-            .min_size(egui::vec2(0.0, control::TOOLBAR));
+        let panel = ActionButton::toggle(t!("http.bar.panel"), panel_open)
+            .toolbar()
+            .icon(MenuIcon::PanelRight);
         if ui
             .add(panel)
             .on_hover_text(t!("http.bar.panel.tooltip"))

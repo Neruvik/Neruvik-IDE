@@ -8,6 +8,7 @@ use super::{
 use crate::badge::Badge;
 use crate::button::{ActionButton, IconButton};
 use crate::drop_down::DropDown;
+use crate::link::Link;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::segmented::Segmented;
@@ -398,9 +399,7 @@ impl Dashboard {
                 )
                 .inner;
             if let Some(label) = region.label("indices")
-                && ui
-                    .add_enabled(region.enabled, egui::Link::new(label))
-                    .clicked()
+                && ui.add_enabled(region.enabled, Link::new(label)).clicked()
             {
                 return region.event("indices", []);
             }
@@ -940,7 +939,7 @@ impl Dashboard {
                 } else {
                     t!("es_dashboard.node_details")
                 };
-                if ui.link(label).clicked() {
+                if ui.add(Link::new(label)).clicked() {
                     self.overview_tab = if details {
                         OverviewTab::Matrix
                     } else {

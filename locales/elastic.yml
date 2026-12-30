@@ -551,6 +551,9 @@ es.indices.inspect:
 es.search.target:
   en: "Indices, aliases or pattern"
   pl: "Indeksy, aliasy lub wzorzec"
+es.search.kind:
+  en: "How the query is written"
+  pl: "Sposób zapisu zapytania"
 es.search.query_string:
   en: "Query string"
   pl: "Query string"

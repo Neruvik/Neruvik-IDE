@@ -3,11 +3,11 @@
 use super::columns::{self, Editor};
 use super::{Click, Info, Labels, shorten};
 use crate::badge::{Badge, Tone};
-use crate::button::{ActionButton, focus_ring};
+use crate::button::ActionButton;
 use crate::diff_view::bars::{counter, picker_width, whitespace_picker};
 use crate::menu::{self, Item};
 use crate::merge::{Column, Look, Side, Which};
-use crate::theme::{control, radius};
+use crate::theme::control;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, FontId, Path, Stroke, Ui, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
@@ -191,55 +191,16 @@ fn options_bar(ui: &mut Ui, editor: &mut Editor, clicks: &mut Vec<Click>) {
             }
         });
     x = apply.right() + control::GAP;
-    // Show base. The components have no button with a text that stays selected.
-    let label = t!("conflicts.show_base");
-    let width = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), FontId::proportional(12.5), pal().ink)
-        .size()
-        .x
-        + 46.0;
-    let base = Rect::from_min_size(pos2(x, top), vec2(width, control::TOOLBAR));
-    let response = ui.interact(
-        base,
-        ui.make_persistent_id("conflicts-show-base"),
-        Sense::click(),
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::Button,
-            true,
-            editor.show_base,
-            label.to_string(),
-        )
-    });
-    let fill = if editor.show_base {
-        pal().active
-    } else if response.hovered() {
-        pal().hover
-    } else {
-        pal().card
-    };
-    ui.painter().rect(
-        base,
-        6,
-        fill,
-        Stroke::new(1.0_f32, pal().line),
-        egui::StrokeKind::Inside,
-    );
-    layers_icon(ui, pos2(base.left() + 16.0, base.center().y), pal().ink);
-    ui.painter().text(
-        pos2(base.left() + 30.0, base.center().y),
-        Align2::LEFT_CENTER,
-        &label,
-        FontId::proportional(12.5),
-        pal().ink,
-    );
-    focus_ring(ui, &response, radius::SMALL);
-    if response.clicked() {
+    let button = ActionButton::toggle(t!("conflicts.show_base"), editor.show_base)
+        .toolbar()
+        .icon(MenuIcon::Layers);
+    let size = vec2(button.width(ui).ceil(), control::TOOLBAR);
+    let base = Rect::from_min_size(pos2(x, top), size);
+    let id = ui.make_persistent_id("conflicts-show-base");
+    if button.show_at(ui, id, base).clicked() {
         clicks.push(Click::ToggleBase);
     }
-    x = base.right() + 8.0;
+    x = base.right() + control::GAP;
     // Whitespace.
     let mut mode = editor.merge.mode();
     let room = 220.0;
@@ -254,23 +215,6 @@ fn options_bar(ui: &mut Ui, editor: &mut Editor, clicks: &mut Vec<Click>) {
         let size = vec2(ui.available_width(), LEGEND);
         let (below, _) = ui.allocate_exact_size(size, Sense::hover());
         legend(ui, below);
-    }
-}
-
-fn layers_icon(ui: &Ui, at: egui::Pos2, color: Color32) {
-    let stroke = Stroke::new(1.2_f32, color);
-    for (shift, extra) in [(-3.5_f32, 0.0_f32), (0.0, 0.0), (3.5, 0.0)] {
-        let _ = extra;
-        ui.painter().add(egui::Shape::line(
-            vec![
-                at + vec2(-6.0, shift),
-                at + vec2(0.0, shift - 3.0),
-                at + vec2(6.0, shift),
-                at + vec2(0.0, shift + 3.0),
-                at + vec2(-6.0, shift),
-            ],
-            stroke,
-        ));
     }
 }
 

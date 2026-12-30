@@ -4,11 +4,13 @@ use super::{
     encoding::{self, Encoding},
     file_badge, fs, language, mpsc, name, open_problem, pal, workspace,
 };
-use crate::button::ActionButton;
+use crate::button::{ActionButton, IconButton};
 use crate::drop_down::{Choice as Listed, DropDown};
 use crate::list_row::ListRow;
+use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::theme::row;
+use crate::ui::menu_icons::MenuIcon;
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
 use std::sync::{
@@ -887,23 +889,13 @@ impl Panel {
     fn kind_row(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         ui.horizontal(|ui| {
-            for (kind, label) in [
+            let kinds = [
                 (Kind::Code, t!("search.kind.code")),
                 (Kind::Files, t!("search.kind.files")),
-            ] {
-                if ui
-                    .add(crate::theme::toggle(
-                        RichText::new(label),
-                        self.kind == kind,
-                        14,
-                    ))
-                    .clicked()
-                    && self.kind != kind
-                {
-                    self.kind = kind;
-                    self.focus = true;
-                    changed = true;
-                }
+            ];
+            if Segmented::new(t!("search.kind"), kinds).show(ui, &mut self.kind) {
+                self.focus = true;
+                changed = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
@@ -1032,28 +1024,15 @@ impl Panel {
             ),
             (&mut options.regex, ".*", t!("search.option.regex.tooltip")),
         ] {
-            if ui
-                .add(crate::theme::toggle(
-                    RichText::new(label).monospace(),
-                    *flag,
-                    8,
-                ))
-                .on_hover_text(hint)
-                .clicked()
-            {
+            let button = ActionButton::toggle(label, *flag).toolbar().name(&*hint);
+            if ui.add(button).on_hover_text(hint).clicked() {
                 *flag = !*flag;
                 changed = true;
             }
         }
-        if ui
-            .add(crate::theme::toggle(
-                RichText::new("⇄").monospace(),
-                self.replace.is_some(),
-                8,
-            ))
-            .on_hover_text(t!("search.replace.toggle.tooltip"))
-            .clicked()
-        {
+        let replace = t!("search.replace.toggle.tooltip");
+        let replace = IconButton::new(MenuIcon::SwapHorizontal, replace);
+        if ui.add(replace.selected(self.replace.is_some())).clicked() {
             self.replace = match self.replace {
                 Some(_) => None,
                 None => Some(String::new()),

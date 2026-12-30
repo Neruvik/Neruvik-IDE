@@ -145,22 +145,6 @@ pub(super) fn lines_height(ui: &Ui, text: &str) -> f32 {
     (rows * height + 16.0).max(CONTROL)
 }
 
-/// Text in the accent color that does something.
-pub(super) fn link(ui: &mut Ui, text: &str) -> Response {
-    let font = FontId::proportional(12.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, pal().accent);
-    let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Link, ui.is_enabled(), text));
-    ui.painter().galley(rect.min, galley, pal().accent);
-    if response.hovered() || response.has_focus() {
-        let stroke = Stroke::new(1.0_f32, pal().accent);
-        ui.painter().hline(rect.x_range(), rect.bottom(), stroke);
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 /// The letters of a kind of target in a square.
 pub(crate) fn badge(ui: &Ui, rect: Rect, letters: &str, bright: bool) {
     let (fill, ink) = if bright {

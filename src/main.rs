@@ -64,6 +64,7 @@ mod inline_agent;
 mod language;
 mod large_file;
 mod leaving;
+mod link;
 mod list_row;
 mod make;
 mod map;

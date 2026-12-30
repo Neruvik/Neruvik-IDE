@@ -262,7 +262,7 @@ impl Marketplace {
                         let ago = crate::git::ago(time);
                         parts::quiet(ui, &t!("plugins.refreshed", ago = ago));
                     }
-                    if parts::link(ui, &t!("marketplace.refresh"), true) {
+                    if parts::footer_action(ui, &t!("marketplace.refresh"), true) {
                         action = Some(market(Task::Refresh));
                     }
                 });
@@ -403,7 +403,11 @@ impl Marketplace {
                     }
                 });
                 parts::footer(ui, |ui| {
-                    if parts::link(ui, &t!("plugins.new_source"), self.view.draft.is_none()) {
+                    if parts::footer_action(
+                        ui,
+                        &t!("plugins.new_source"),
+                        self.view.draft.is_none(),
+                    ) {
                         self.view.draft = Some(Draft::default());
                     }
                 });

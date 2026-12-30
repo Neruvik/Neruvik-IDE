@@ -1,5 +1,5 @@
 use super::{Color32, Context, Stroke};
-use egui::{Button, FontId, RichText, TextStyle, Ui, Widget};
+use egui::{FontId, TextStyle};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The sizes of the text. A component uses one of them, never a size of its own.
@@ -525,53 +525,6 @@ pub fn apply(ctx: &Context, id: &str) {
             .text_styles
             .insert(TextStyle::Button, FontId::proportional(text::BODY));
     });
-}
-
-/// The main action as an icon alone, which is only the button that sends to the agent. For any
-/// other use [`crate::button`].
-pub fn primary(button: Button<'_>) -> impl Widget + '_ {
-    move |ui: &mut Ui| {
-        ui.scope(|ui| {
-            let p = pal();
-            let fill = p.accent;
-            let widgets = &mut ui.visuals_mut().widgets;
-            widgets.inactive.weak_bg_fill = fill;
-            widgets.inactive.bg_stroke = Stroke::NONE;
-            widgets.hovered.weak_bg_fill = fill.lerp_to_gamma(Color32::WHITE, 0.16);
-            widgets.hovered.bg_stroke = Stroke::NONE;
-            widgets.active.weak_bg_fill = fill.lerp_to_gamma(p.on_accent, 0.12);
-            widgets.active.bg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-            widgets.noninteractive.weak_bg_fill = fill;
-            widgets.noninteractive.bg_stroke = Stroke::NONE;
-            for widget in [
-                &mut widgets.inactive,
-                &mut widgets.hovered,
-                &mut widgets.active,
-                &mut widgets.noninteractive,
-            ] {
-                widget.corner_radius = radius::CONTROL.into();
-                widget.fg_stroke.color = p.on_accent;
-            }
-            ui.add(button)
-        })
-        .inner
-    }
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the shared components have no text button that stays selected"
-)]
-pub fn toggle(text: RichText, selected: bool, radius: u8) -> Button<'static> {
-    let p = pal();
-    let button = Button::new(text.color(if selected { p.accent } else { p.muted }))
-        .corner_radius(radius.min(8))
-        .selected(selected);
-    if selected {
-        button.stroke(Stroke::new(1.0_f32, p.accent_line))
-    } else {
-        button
-    }
 }
 
 #[cfg(test)]

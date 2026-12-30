@@ -80,6 +80,9 @@ pub(crate) enum MenuIcon {
     SplitRight,
     SplitDown,
     ClosePane,
+    /// A window with a panel at its right edge.
+    PanelRight,
+    Layers,
 }
 
 /// The icons are drawn on a 16 by 16 grid and scaled to the rectangle.
@@ -527,6 +530,15 @@ fn paint_change(canvas: &Canvas<'_>, icon: MenuIcon) {
             canvas.line(&[(13.0, 3.5), (13.0, 9.0), (3.5, 9.0)]);
             canvas.line(&[(6.5, 6.0), (3.5, 9.0), (6.5, 12.0)]);
         }
+        MenuIcon::PanelRight => {
+            canvas.rect((1.5, 2.5), (14.5, 13.5), 2.0);
+            canvas.line(&[(10.0, 2.5), (10.0, 13.5)]);
+        }
+        MenuIcon::Layers => {
+            canvas.closed(&[(8.0, 1.8), (14.0, 5.0), (8.0, 8.2), (2.0, 5.0)]);
+            canvas.line(&[(2.0, 8.0), (8.0, 11.2), (14.0, 8.0)]);
+            canvas.line(&[(2.0, 11.0), (8.0, 14.2), (14.0, 11.0)]);
+        }
         MenuIcon::ChevronUp => canvas.line(&[(4.0, 10.0), (8.0, 6.0), (12.0, 10.0)]),
         MenuIcon::ChevronDown => canvas.line(&[(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)]),
         MenuIcon::ChevronLeft => canvas.line(&[(10.0, 4.0), (6.0, 8.0), (10.0, 12.0)]),
@@ -729,6 +741,8 @@ mod tests {
             MenuIcon::ChevronDown,
             MenuIcon::ChevronLeft,
             MenuIcon::ChevronRight,
+            MenuIcon::PanelRight,
+            MenuIcon::Layers,
         ];
         let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(16.0, 16.0));
         for icon in icons {

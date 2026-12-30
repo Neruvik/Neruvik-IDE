@@ -5,6 +5,7 @@
 //! lights up its neighbours, a click shows its details, and the legend hides groups.
 
 use crate::button::{ActionButton, IconButton};
+use crate::link::Link;
 use crate::map::{Module, levels};
 use crate::pal;
 use crate::text_field::TextField;
@@ -610,10 +611,7 @@ impl Graph {
                             .color(pal().muted),
                     );
                 });
-                if ui
-                    .link(RichText::new(&module.path).monospace().size(11.5))
-                    .clicked()
-                {
+                if ui.add(Link::new(&module.path).code()).clicked() {
                     action = Some(Action::Open(module.path.clone()));
                 }
                 ui.add_space(6.0);

@@ -4,6 +4,7 @@ use super::{
 };
 use crate::button::{ActionButton, IconButton};
 use crate::card::Card;
+use crate::link::Link;
 use crate::menu;
 use crate::message::Message;
 use crate::text_field::TextField;
@@ -109,7 +110,7 @@ impl App {
                     pal().accent,
                 );
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.hyperlink_to(t!("welcome.community"), COMMUNITY_URL);
+                    ui.add(Link::web(t!("welcome.community"), COMMUNITY_URL));
                 });
             });
         let mut choice = None;

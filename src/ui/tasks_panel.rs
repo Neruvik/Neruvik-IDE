@@ -3,10 +3,13 @@
 
 use crate::button::ActionButton;
 use crate::card::Card;
+use crate::link::Link;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::segmented::{Choice, Segmented};
 use crate::text_field::TextField;
+use crate::theme::control;
+use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{
     App, Context, RichText, Ui, caption, guard, pal, permission,
     tasks::{self, Action, Outcome, State, Task},
@@ -268,7 +271,7 @@ fn details(ui: &mut Ui, task: &Task) {
     if let State::Proposed(address) = &task.state
         && address.contains("://")
     {
-        ui.hyperlink(address);
+        ui.add(Link::web(address, address));
     }
 }
 
@@ -346,13 +349,18 @@ fn buttons(ui: &mut Ui, task: &mut Task) -> Option<Action> {
         State::Conflicts(files) => {
             ui.vertical(|ui| {
                 for (index, file) in files.iter().enumerate() {
-                    if ui
-                        .link(RichText::new(format!("⚠ {file}")).color(pal().amber))
-                        .on_hover_text(t!("tasks_panel.resolve.tooltip"))
-                        .clicked()
-                    {
-                        action = Some(Action::Resolve(index));
-                    }
+                    ui.horizontal(|ui| {
+                        let icon = egui::Vec2::splat(control::ICON);
+                        let (square, _) = ui.allocate_exact_size(icon, egui::Sense::hover());
+                        menu_icons::paint(ui, square, MenuIcon::Warning, pal().amber);
+                        if ui
+                            .add(Link::new(file).code())
+                            .on_hover_text(t!("tasks_panel.resolve.tooltip"))
+                            .clicked()
+                        {
+                            action = Some(Action::Resolve(index));
+                        }
+                    });
                 }
                 ui.horizontal(|ui| {
                     if ui

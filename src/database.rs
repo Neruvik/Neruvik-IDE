@@ -1001,10 +1001,7 @@ impl Panel {
         let enabled = self.engine_enabled(source.kind);
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(
-                    enabled,
-                    egui::Link::new(RichText::new(&source.name).strong().color(pal().ink)),
-                )
+                .add_enabled(enabled, ActionButton::quiet(&source.name).row())
                 .on_hover_text(t!("database.source.tables.tooltip"))
                 .clicked()
             {

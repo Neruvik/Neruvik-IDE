@@ -29,7 +29,12 @@ enum Kind {
     Quiet,
     Danger,
     DangerOutlined,
+    /// Shows something while it is on.
+    Toggle(bool),
 }
+
+mod split;
+pub(crate) use split::SplitButton;
 
 /// Where a button is, which decides its height, padding and font.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -159,6 +164,19 @@ impl Kind {
             Self::Danger => filled(p.error),
             Self::Secondary => outlined(p.ink),
             Self::DangerOutlined => outlined(p.error),
+            Self::Toggle(true) => Look {
+                fill: match touch {
+                    Touch::Hovered => p.active.lerp_to_gamma(p.ink, 0.06),
+                    Touch::None | Touch::Pressed => p.active,
+                },
+                line: p.accent,
+                ink: p.active_ink,
+            },
+            Self::Toggle(false) => outlined(if touch == Touch::Pressed {
+                p.active_ink
+            } else {
+                p.ink
+            }),
             Self::Quiet => Look {
                 ink: p.ink,
                 ..Look::quiet(touch)
@@ -220,6 +238,11 @@ impl ActionButton {
     /// Opens the dialog that confirms destroying something.
     pub(crate) fn danger_outlined(label: impl Into<String>) -> Self {
         Self::new(Kind::DangerOutlined, label)
+    }
+
+    /// Stays pressed while what it shows is `on`. A second click undoes the first.
+    pub(crate) fn toggle(label: impl Into<String>, on: bool) -> Self {
+        Self::new(Kind::Toggle(on), label)
     }
 
     /// The height for a toolbar.
@@ -360,7 +383,10 @@ impl ActionButton {
         let rect = response.rect;
         let enabled = ui.is_enabled() && !self.busy;
         let name = self.name.as_ref().unwrap_or(&self.label);
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+        response.widget_info(|| match self.kind {
+            Kind::Toggle(on) => WidgetInfo::selected(Role::Button, enabled, on, name),
+            _ => WidgetInfo::labeled(Role::Button, enabled, name),
+        });
         if self.busy {
             ui.ctx()
                 .accesskit_node_builder(response.id, egui::accesskit::Node::set_busy);
@@ -411,6 +437,8 @@ pub(crate) struct IconButton {
     icon: MenuIcon,
     name: String,
     size: Size,
+    /// How it stands out, when it is more than an icon in a bar.
+    kind: Option<Kind>,
     tint: Option<Color32>,
     selected: Option<bool>,
     enabled: bool,
@@ -424,6 +452,7 @@ impl IconButton {
             icon,
             name: name.into(),
             size: Size::Toolbar,
+            kind: None,
             tint: None,
             selected: None,
             enabled: true,
@@ -444,6 +473,18 @@ impl IconButton {
     /// Stops what runs.
     pub(crate) fn stop(name: impl Into<String>) -> Self {
         Self::new(MenuIcon::Stop, name).tint(pal().error)
+    }
+
+    /// The main action of a place that has no room for a text, which is only to send to the agent.
+    pub(crate) fn primary(mut self) -> Self {
+        self.kind = Some(Kind::Primary);
+        self
+    }
+
+    /// With an outline, such as what takes the place of the main action while that runs.
+    pub(crate) fn outlined(mut self) -> Self {
+        self.kind = Some(Kind::Secondary);
+        self
     }
 
     /// The height of a form, beside fields and buttons with the normal height.
@@ -506,7 +547,8 @@ impl IconButton {
         });
         if ui.is_rect_visible(response.rect) {
             let touch = Touch::of(&response);
-            let mut look = Look::quiet(touch);
+            let quiet = || Look::quiet(touch);
+            let mut look = self.kind.map_or_else(quiet, |kind| kind.look(touch));
             if self.selected == Some(true) {
                 look = Look {
                     line: pal().accent_line,
