@@ -60,15 +60,17 @@ pub(super) fn grid(
         // Reserve room for the vertical scrollbar in the width budget so the
         // rightmost column stays visible when the body becomes scrollable.
         let available = ui.available_width();
-        let gap = 6.0;
-        let spacing = columns.len().saturating_sub(1) as f32 * gap;
+        // Around each cell and between two columns, as the table lays them out.
+        let table = &ui.visuals().table;
+        let spacing = columns.len() as f32 * table.cell_margin.sum().x
+            + columns.len().saturating_sub(1) as f32 * table.column_stroke.width;
         let minimum = columns.iter().map(|column| column.minimum).sum::<f32>();
         let weight = columns.iter().map(|column| column.weight).sum::<f32>();
         let overhead = spacing + ui.spacing().scroll.allocated_width() + 2.0;
         let overflow = minimum + overhead > available + 0.5;
         let additional = (available - minimum - overhead).max(0.0);
         let draw = |ui: &mut Ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(gap, 1.0);
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 1.0);
             let body_height = visible_rows as f32 * (ROW_HEIGHT + 1.0);
             let mut table = TableBuilder::new(ui)
                 .id_salt("table")
@@ -167,6 +169,39 @@ mod tests {
     use super::*;
     use crate::RunUiQuiet as _;
     use egui::{Context, Pos2, RawInput, Rect, Shape};
+
+    #[test]
+    fn a_table_is_no_wider_than_its_room() {
+        let ctx = Context::default();
+        for width in [900.0, 693.5, 460.0] {
+            let mut sizes = None;
+            for _ in 0..2 {
+                let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 300.0));
+                let input = RawInput {
+                    screen_rect: Some(screen),
+                    ..RawInput::default()
+                };
+                let _ = ctx.run_ui_quiet(input, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        compact(ui);
+                        let room = ui.max_rect().right();
+                        let columns = [105.0, 62.0, 59.0, 44.0, 40.0, 63.0]
+                            .map(|minimum| TableColumn::new("Column", minimum, 1.0));
+                        grid(ui, "test-table-width", &columns, 0, |mut body| {
+                            body.row(ROW_HEIGHT, |mut row| {
+                                for _ in 0..columns.len() {
+                                    row.col(|ui| cell(ui, "12982"));
+                                }
+                            });
+                        });
+                        sizes = Some((ui.min_rect().right(), room));
+                    });
+                });
+            }
+            let (used, room) = sizes.expect("a drawn table");
+            assert!(used <= room + 0.5, "{used} of {room} at {width} points");
+        }
+    }
 
     #[test]
     fn long_cells_preserve_following_columns_when_resizing() {

@@ -83,7 +83,7 @@ pub(super) fn caption(ui: &mut Ui, title: &str) {
 
 pub(super) fn separator(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 11.0), Sense::hover());
-    let line = Stroke::new(1.0_f32, pal().soft_line);
+    let line = Stroke::new(1.0_f32, pal().line);
     ui.painter().hline(
         rect.shrink2(vec2(4.0, 0.0)).x_range(),
         rect.center().y,

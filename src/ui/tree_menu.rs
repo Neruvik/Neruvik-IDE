@@ -319,7 +319,7 @@ pub(super) fn separator(ui: &mut Ui) {
     ui.painter().hline(
         rect.x_range().shrink(2.0),
         rect.center().y,
-        Stroke::new(1.0_f32, pal().soft_line),
+        Stroke::new(1.0_f32, pal().line),
     );
 }
 

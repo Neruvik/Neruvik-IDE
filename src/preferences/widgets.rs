@@ -136,7 +136,11 @@ pub(crate) fn hint_row(
     controls: impl FnOnce(&mut Ui),
 ) {
     let width = ui.available_width().min(COLUMN);
-    let text_height = if hint.is_some() { 35.0 } else { 16.0 };
+    // A hint that wraps makes the row higher. Its height is known once the controls took their
+    // room, so it is that of the last pass, and another pass follows when it changed.
+    let key = ui.make_persistent_id(("setting-text-height", label));
+    let least = if hint.is_some() { 35.0 } else { 16.0 };
+    let text_height = ui.data(|data| data.get_temp(key)).unwrap_or(least);
     let inner = control_height.max(text_height);
     let (rect, _) = ui.allocate_exact_size(vec2(width, inner + 25.0), Sense::hover());
     let band = Rect::from_min_size(rect.min + vec2(0.0, 12.0), vec2(width, inner));
@@ -166,9 +170,16 @@ pub(crate) fn hint_row(
     );
     left.spacing_mut().item_spacing.y = 4.0;
     left.add_space((inner - text_height) / 2.0);
+    let top = left.cursor().top();
     left.label(RichText::new(label).size(13.0).color(pal().ink));
     if let Some(hint) = hint {
         hint.show(&mut left);
+        // Not rounded: that would turn an error of the sum into a point, back and forth.
+        let height = (left.min_rect().bottom() - top).max(least);
+        if (height - text_height).abs() > 1.0 {
+            ui.data_mut(|data| data.insert_temp(key, height));
+            ui.ctx().request_discard("the height of a setting changed");
+        }
     }
     ui.painter().hline(
         rect.x_range(),
@@ -284,4 +295,36 @@ pub(crate) fn inset_block(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         ui.set_max_width(ui.available_width().min(COLUMN));
         Card::new().dense().show(ui, add);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RunUiQuiet as _;
+
+    #[test]
+    fn a_hint_that_wraps_makes_its_row_higher_and_the_row_stays_still() {
+        let ctx = egui::Context::default();
+        let hint = "A hint that is much longer than the room it has. ".repeat(4);
+        for start in [0.0, 0.3, 7.1, 100.7] {
+            let mut heights = Vec::new();
+            for _ in 0..6 {
+                let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+                    ui.set_max_width(300.0);
+                    ui.add_space(start);
+                    let before = ui.cursor().top();
+                    setting_row(ui, &format!("Row {start}"), Some(&hint), 20.0, |_| {});
+                    heights.push(ui.min_rect().bottom() - before);
+                });
+            }
+            let settled = &heights[heights.len() - 4..];
+            assert!(settled[0] > 60.0 + 25.0, "{heights:?}");
+            assert!(
+                settled
+                    .iter()
+                    .all(|height| (height - settled[0]).abs() < 0.01),
+                "{heights:?}"
+            );
+        }
+    }
 }

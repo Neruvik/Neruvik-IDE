@@ -243,8 +243,8 @@ agent_panel.recipes.tooltip:
   en: "Saved prompts: type / in the box to call one"
   pl: "Zapisane prompty: wpisz / w polu, żeby je wywołać"
 agent_panel.context:
-  en: "+ Context"
-  pl: "+ Kontekst"
+  en: "Add Context"
+  pl: "Dodaj kontekst"
 agent_panel.paste_image:
   en: "Paste Image from Clipboard"
   pl: "Wklej obraz ze schowka"
@@ -269,6 +269,9 @@ agent_panel.queue:
 agent_panel.queue.tooltip:
   en: "The agent gets this message when it finishes (Enter)"
   pl: "Agent dostanie tę wiadomość, gdy skończy (Enter)"
+agent_panel.send:
+  en: "Send to Agent"
+  pl: "Wyślij do agenta"
 agent_panel.send.tooltip:
   en: "Send to the agent (Enter, new line: Shift+Enter)"
   pl: "Wyślij do agenta (Enter, nowa linia: Shift+Enter)"
