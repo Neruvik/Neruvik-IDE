@@ -21,6 +21,7 @@ Build new or changed interface from the shared components and the values of `src
 - [Segmented choices](docs/ui/segmented.md): choose a value or a way to show something
 - [Drop-down](docs/ui/drop-down.md): choose one of several options from a list
 - [Text and search field](docs/ui/text-field.md): type a text, filter a list
+- [Panels, toolbars and tooltips](docs/ui/panels.md): the top of a panel, a row of actions, a notice in the editor
 - [Number field and slider](docs/ui/number-field.md): a number between two others
 - [Radio buttons](docs/ui/radio.md): one of a few options that need a sentence each
 - [Choosing from a list](docs/ui/choose.md): a dialog to pick one thing

@@ -2,10 +2,10 @@ use super::editor::{editor_selection, view_id};
 use crate::button::{ActionButton, IconButton};
 use crate::card::Card;
 use crate::chip::Chip;
-use crate::chrome::paint_icon;
 use crate::drop_down::DropDown;
 use crate::menu;
 use crate::message::Message;
+use crate::panel_header::PanelHeader;
 use crate::section::SectionHeader;
 use crate::tabs::{self, TabStrip};
 use crate::theme::control;
@@ -16,6 +16,9 @@ use crate::{
     language, name, pal, proposal, recipes, usage,
 };
 
+/// How wide the choice of the agent is beside the title: without this much room it is left out.
+const LEAST_PICKER: f32 = 75.0;
+const MOST_PICKER: f32 = 150.0;
 /// The mode beside the message: with the other buttons it stays in one row of a panel of the
 /// usual width.
 const MODE_WIDTH: f32 = 108.0;
@@ -26,6 +29,12 @@ fn plan_request() -> String {
         "Lay out the work plan as a numbered list of steps: what to change and in which files, and how to check it. Do not change any files. Write the plan in {}.",
         crate::i18n::answer_language()
     )
+}
+
+enum RecipeAction {
+    /// Puts the call in the message.
+    Call(String),
+    New,
 }
 
 impl App {
@@ -59,38 +68,27 @@ impl App {
     /// Title, agent picker, new conversation and hide, then the Chat and Activity tabs. The ID
     /// of the selected one.
     fn agent_header(&mut self, ui: &mut Ui) -> egui::Id {
-        // A cheap handle clone, so the closures below can borrow self mutably.
-        let atlas = self.icon_atlas.clone();
-        let atlas = atlas.as_ref();
-        Frame::new()
-            .inner_margin(egui::Margin::symmetric(15, 9))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (icon, _) =
-                        ui.allocate_exact_size(egui::vec2(27.0, 27.0), egui::Sense::hover());
-                    ui.painter().rect_filled(icon, 11.0, pal().active);
-                    paint_icon(ui, atlas, 7, icon.center(), 16.0, pal().accent);
-                    ui.label(RichText::new("Agent").strong().size(15.0));
-                    ui.add_space(6.0);
-                    let picker_width = (ui.available_width() - 96.0).clamp(75.0, 150.0);
-                    self.agent_picker(ui, picker_width);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        if !self.preferences.agent_in_tab {
-                            self.panel_buttons(ui, Panel::Agent, &t!("agent_panel.hide"));
-                        }
-                        if ui
-                            .add(IconButton::new(MenuIcon::Plus, t!("agent_panel.new_chat")))
-                            .clicked()
-                        {
-                            self.agent_session += 1;
-                            self.agent_chips.clear();
-                            self.attachment = None;
-                            self.agent_activity = false;
-                        }
-                    });
-                });
-            });
+        let mut new = false;
+        let ((), beside) = PanelHeader::new("Agent").show(ui, |ui| {
+            if !self.preferences.agent_in_tab {
+                self.panel_buttons(ui, Panel::Agent, &t!("agent_panel.hide"));
+            }
+            let button = IconButton::new(MenuIcon::Plus, t!("agent_panel.new_chat"));
+            new = ui.add(button).clicked();
+        });
+        if beside.width() >= LEAST_PICKER {
+            let builder = egui::UiBuilder::new()
+                .max_rect(beside)
+                .layout(egui::Layout::left_to_right(egui::Align::Center));
+            let width = beside.width().min(MOST_PICKER);
+            self.agent_picker(&mut ui.new_child(builder), width);
+        }
+        if new {
+            self.agent_session += 1;
+            self.agent_chips.clear();
+            self.attachment = None;
+            self.agent_activity = false;
+        }
         let tabs = [
             (false, t!("agent_panel.tab_chat")),
             (true, t!("agent_panel.tab_activity")),
@@ -312,39 +310,34 @@ impl App {
         }
     }
 
-    /// The recipes menu: call one, or write a new one.
-    fn recipe_menu(&mut self, ui: &mut Ui) {
-        let recipes: Vec<(String, String)> = self
-            .recipes()
-            .iter()
-            .map(|recipe| (recipe.name.clone(), recipe.title.clone()))
-            .collect();
-        let mut chosen = None;
-        let mut create = false;
-        let recipes_menu = ActionButton::secondary(t!("agent_panel.recipes")).toolbar();
-        let opener = recipes_menu.menu(ui, |ui| {
-            for (name, title) in &recipes {
-                if menu::item(ui, format!("/{name} · {title}")).clicked() {
-                    chosen = Some(name.clone());
-                    ui.close();
-                }
-            }
-            menu::separator(ui);
-            if menu::item(ui, t!("agent_panel.new_recipe"))
-                .on_hover_text(t!("agent_panel.new_recipe.tooltip"))
-                .clicked()
-            {
-                create = true;
+    /// The entries for the recipes: call one, or write a new one.
+    fn recipe_entries(&mut self, ui: &mut Ui) -> Option<RecipeAction> {
+        let mut picked = None;
+        for recipe in self.recipes() {
+            if menu::item(ui, format!("/{} · {}", recipe.name, recipe.title)).clicked() {
+                picked = Some(RecipeAction::Call(recipe.name.clone()));
                 ui.close();
             }
-        });
-        opener.on_hover_text(t!("agent_panel.recipes.tooltip"));
-        if let Some(name) = chosen {
-            self.prompt = format!("/{name} ");
-            ui.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
         }
-        if create {
-            self.new_recipe();
+        menu::separator(ui);
+        if menu::item(ui, t!("agent_panel.new_recipe"))
+            .on_hover_text(t!("agent_panel.new_recipe.tooltip"))
+            .clicked()
+        {
+            picked = Some(RecipeAction::New);
+            ui.close();
+        }
+        picked
+    }
+
+    fn use_recipe(&mut self, ui: &Ui, action: Option<RecipeAction>) {
+        match action {
+            Some(RecipeAction::Call(name)) => {
+                self.prompt = format!("/{name} ");
+                ui.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
+            }
+            Some(RecipeAction::New) => self.new_recipe(),
+            None => {}
         }
     }
 
@@ -352,23 +345,32 @@ impl App {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
             self.composer_submit(ui, ctx);
-            let wrapped = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
             let row = egui::vec2(ui.available_width(), control::TOOLBAR);
-            ui.allocate_ui_with_layout(row, wrapped, |ui| {
-                self.composer_context_menu(ui, ctx);
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(row, layout, |ui| {
+                let recipes = ActionButton::secondary(t!("agent_panel.recipes")).toolbar();
+                let gaps = 2.0 * ui.spacing().item_spacing.x;
+                let taken = control::TOOLBAR + MODE_WIDTH + gaps + recipes.width(ui);
+                // Without room for the button, the recipes are in the menu of the "+".
+                let beside = taken <= ui.available_width();
+                self.composer_context_menu(ui, ctx, !beside);
                 let modes = agent::Mode::ALL.map(|mode| (mode, mode.title()));
                 DropDown::new(t!("agent.mode"), modes)
                     .toolbar()
                     .width(MODE_WIDTH)
                     .show(ui, &mut self.agent_mode);
-                if self.workspace.is_some() {
-                    self.recipe_menu(ui);
+                if beside && self.workspace.is_some() {
+                    let mut picked = None;
+                    let opener = recipes.menu(ui, |ui| picked = self.recipe_entries(ui));
+                    opener.on_hover_text(t!("agent_panel.recipes.tooltip"));
+                    self.use_recipe(ui, picked);
                 }
             });
         });
     }
 
-    fn composer_context_menu(&mut self, ui: &mut Ui, ctx: &Context) {
+    fn composer_context_menu(&mut self, ui: &mut Ui, ctx: &Context, recipes: bool) {
+        let mut recipe = None;
         let attached = |id| self.agent_chips.iter().any(|chip| chip.is_output_of(id));
         let tabs = self.execution.runs.tabs().iter();
         let outputs: Vec<_> = tabs
@@ -413,8 +415,15 @@ impl App {
                         ui.close();
                     }
                 }
+                if recipes {
+                    menu::separator(ui);
+                    let entries = |ui: &mut Ui| self.recipe_entries(ui);
+                    let shown = menu::submenu(ui, t!("agent_panel.recipes"), entries);
+                    recipe = shown.inner.flatten();
+                }
             });
         });
+        self.use_recipe(ui, recipe);
     }
 
     fn composer_submit(&mut self, ui: &mut Ui, ctx: &Context) {

@@ -27,7 +27,8 @@ Code: `src/button.rs`. Icons: `src/ui/menu_icons.rs`. Design: boards "Buttons" a
 - `selected` makes it a switch between two states.
 - `tint` only for a color with a meaning.
 - `primary` is only for sending to the agent. `outlined` is what takes its place, which stops the agent.
-- `hint` when the tooltip has to say more than the name.
+- `hint` when the tooltip has to say more than the name, and `shortcut` for the keys that do the same.
+- A row of actions that may not fit is a [toolbar](panels.md).
 
 ## `SplitButton`: an action and a menu with other ways to do it
 

@@ -28,7 +28,7 @@
     {"expect": {"visible": "Server is already running"}},
     {"click": "Cancel"},
     {"expect": {"visible": "Server (running)", "hidden": "Server is already running"}},
-    {"click": "Run Configuration (Shift+F10)"},
+    {"click": "Run Configuration"},
     {"click": "Restart"},
     {"expect": {"hidden": "Server is already running"}},
     {"expect": {"visible": "Server (running)", "timeout_ms": 20000}},

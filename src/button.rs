@@ -443,6 +443,7 @@ pub(crate) struct IconButton {
     selected: Option<bool>,
     enabled: bool,
     hint: Option<String>,
+    shortcut: Option<egui::KeyboardShortcut>,
 }
 
 impl IconButton {
@@ -457,6 +458,7 @@ impl IconButton {
             selected: None,
             enabled: true,
             hint: None,
+            shortcut: None,
         }
     }
 
@@ -511,6 +513,12 @@ impl IconButton {
         self
     }
 
+    /// The keys that do the same, for the tooltip.
+    pub(crate) fn shortcut(mut self, shortcut: egui::KeyboardShortcut) -> Self {
+        self.shortcut = Some(shortcut);
+        self
+    }
+
     /// Makes it a switch between two states, which a screen reader says too.
     pub(crate) fn selected(mut self, selected: bool) -> Self {
         self.selected = Some(selected);
@@ -561,7 +569,7 @@ impl IconButton {
             self.size.ring(ui, &response);
         }
         let hint = self.hint.as_ref().unwrap_or(&self.name);
-        response.on_hover_text(hint).on_disabled_hover_text(hint)
+        crate::tooltip::tooltip(response, hint, self.shortcut)
     }
 }
 

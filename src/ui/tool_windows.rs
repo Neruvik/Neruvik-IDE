@@ -194,6 +194,10 @@ fn grab(area: Rect, edge: Edge) -> Rect {
     }
 }
 
+/// Hides the panels at the bottom.
+const HIDE_BOTTOM: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::J);
+
 impl App {
     /// The buttons of the panels at one place, for the bar of its edge.
     pub(super) fn slot_buttons(&self, slot: Slot) -> Vec<BarButton<BarItem>> {
@@ -315,10 +319,11 @@ impl App {
         hide: &str,
         own: impl FnOnce(&mut Ui),
     ) {
-        let mut action = ui
-            .add(IconButton::close(hide))
-            .clicked()
-            .then_some(PanelAction::Hide(panel));
+        let mut close = IconButton::close(hide);
+        if self.panels.setup(panel).slot.edge() == Edge::Bottom {
+            close = close.shortcut(HIDE_BOTTOM);
+        }
+        let mut action = ui.add(close).clicked().then_some(PanelAction::Hide(panel));
         action = menu_button(ui, &self.panels, panel, own).or(action);
         self.places.asked.extend(action);
     }
@@ -544,7 +549,10 @@ impl App {
             Panel::Side(page) => {
                 Frame::new()
                     .fill(pal().side)
-                    .inner_margin(9.0)
+                    .inner_margin(egui::Margin {
+                        top: 0,
+                        ..egui::Margin::same(crate::theme::panel::SIDE)
+                    })
                     .show(&mut part, |ui| self.sidebar_page(ui, ctx, page));
             }
             Panel::Agent => {

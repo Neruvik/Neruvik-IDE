@@ -12,8 +12,9 @@ use crate::pal;
 use crate::theme::{control, message, radius, text};
 use crate::ui::menu_icons::{self, MenuIcon};
 
+/// What a message or a notice is about.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Tone {
+pub(crate) enum Tone {
     Info,
     Success,
     Warning,
@@ -21,7 +22,7 @@ enum Tone {
 }
 
 impl Tone {
-    fn look(self) -> (Color32, MenuIcon) {
+    pub(crate) fn look(self) -> (Color32, MenuIcon) {
         match self {
             Self::Info => (pal().accent, MenuIcon::CircleInfo),
             Self::Success => (pal().green, MenuIcon::CircleCheck),
@@ -32,7 +33,7 @@ impl Tone {
 
     /// The role, and whether a screen reader says the message when it shows up. An error
     /// interrupts what it says.
-    fn spoken(self) -> (Kind, Live) {
+    pub(crate) fn spoken(self) -> (Kind, Live) {
         match self {
             Self::Info => (Kind::Note, Live::Off),
             Self::Success | Self::Warning => (Kind::Status, Live::Polite),

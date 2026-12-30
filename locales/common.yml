@@ -78,3 +78,6 @@ choose.nothing:
 choose.clear:
   en: "Clear search"
   pl: "Wyczyść wyszukiwanie"
+toolbar.more:
+  en: "More actions"
+  pl: "Więcej akcji"

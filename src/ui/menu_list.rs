@@ -344,17 +344,17 @@ pub(super) fn filter(ui: &mut Ui, query: &mut String, hint: &str) -> Response {
 }
 
 /// A shortcut as the settings write it: `Ctrl Shift S`, or `⇧⌘S` on macOS.
-pub(super) fn keys(ui: &Ui, shortcut: egui::KeyboardShortcut) -> String {
+pub(crate) fn keys(ui: &Ui, shortcut: egui::KeyboardShortcut) -> String {
     ui.ctx().format_shortcut(&shortcut).replace('+', " ")
 }
 
 /// A key in a small box, such as the shortcut of the search.
-pub(super) fn key_width(ui: &Ui, key: &str) -> f32 {
+pub(crate) fn key_width(ui: &Ui, key: &str) -> f32 {
     parts::plain(ui, key, text::CAPTION, pal().muted).size().x + 10.0
 }
 
 /// Paints the key so that it ends at `right`.
-pub(super) fn paint_key(ui: &Ui, key: &str, right: f32, y: f32) {
+pub(crate) fn paint_key(ui: &Ui, key: &str, right: f32, y: f32) {
     let label = parts::plain(ui, key, text::CAPTION, pal().muted);
     let rect = Rect::from_min_max(
         pos2(right - label.size().x - 10.0, y - 9.0),

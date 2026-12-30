@@ -19,4 +19,4 @@ if Message::error(error).action(retry).show(ui) {
 
 A screen reader says an error at once, and a warning or a success when it is done with what it says. It does not say an `info` on its own, so do not use one for a result.
 
-For a text that a field does not accept, use `text_field::problem`. For a question that has to be answered first, use a [dialog](dialogs.md). A state in a row or a toolbar is a [badge](badges.md) or a plain label.
+For a text that a field does not accept, use `text_field::problem`. For a question that has to be answered first, use a [dialog](dialogs.md). A notice about the open file is an [editor banner](panels.md). A state in a row or a toolbar is a [badge](badges.md) or a plain label.

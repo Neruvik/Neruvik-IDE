@@ -994,6 +994,9 @@ enum Action {
     NewFile,
 }
 
+/// The room for the labels of the form beside its fields.
+const LABELS: f32 = 84.0;
+
 impl Panel {
     /// A data source with its kind and version, and its tables once listed.
     fn source_row(&self, ui: &mut Ui, source: &Source) -> Option<Action> {
@@ -1045,12 +1048,14 @@ impl Panel {
     fn source_form(&mut self, ui: &mut Ui) {
         let engines = &self.engines;
         let draft = &mut self.draft;
+        // In a narrow panel the fields are as wide as the room beside their labels.
+        let width = (ui.available_width() - LABELS).clamp(80.0, 280.0);
         egui::Grid::new("db-form")
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
                 ui.label(t!("database.form.name"));
-                ui.add(TextField::new(&mut draft.name).width(280.0));
+                ui.add(TextField::new(&mut draft.name).width(width));
                 ui.end_row();
                 ui.label(t!("database.form.kind"));
                 let kinds = [Kind::Postgres, Kind::Mysql, Kind::Sqlite];
@@ -1062,14 +1067,14 @@ impl Panel {
                     t!("database.form.kind"),
                     kinds.map(|kind| (kind, kind.title())),
                 )
-                .width(280.0)
+                .width(width)
                 .show(ui, &mut draft.kind);
                 ui.end_row();
                 if draft.kind == Kind::Sqlite {
                     ui.label(t!("database.form.file"));
                     ui.add(
                         TextField::new(&mut draft.path)
-                            .width(280.0)
+                            .width(width)
                             .hint("data/app.db"),
                     );
                     ui.end_row();
@@ -1082,7 +1087,7 @@ impl Panel {
                     (t!("database.form.database"), &mut draft.database, ""),
                 ] {
                     ui.label(label);
-                    ui.add(TextField::new(value).width(280.0).hint(hint));
+                    ui.add(TextField::new(value).width(width).hint(hint));
                     ui.end_row();
                 }
                 ui.label(t!("database.form.tls"));
@@ -1093,14 +1098,14 @@ impl Panel {
                     t!("database.form.tls"),
                     Tls::ALL.map(|mode| (mode, mode.title())),
                 )
-                .width(280.0)
+                .width(width)
                 .show(ui, &mut tls);
                 draft.tls = Some(tls);
                 ui.end_row();
                 ui.label(t!("database.form.password"));
                 ui.add(
                     TextField::new(&mut self.secret)
-                        .width(280.0)
+                        .width(width)
                         .secret(true)
                         .hint(t!("database.form.password.hint")),
                 );

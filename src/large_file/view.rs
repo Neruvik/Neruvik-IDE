@@ -72,13 +72,7 @@ impl LargeFile {
             size = size.as_deref().unwrap_or("…"),
             limit = human_size(MAX_FILE)
         );
-        egui::Frame::new()
-            .fill(pal().amber.gamma_multiply(0.12))
-            .inner_margin(egui::Margin::symmetric(12, 6))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new(notice).size(12.0).color(pal().ink));
-            });
+        let _ = crate::editor_banner::EditorBanner::info(notice).show(ui);
         let rect = ui.available_rect_before_wrap();
         ui.advance_cursor_after_rect(rect);
         let response = ui.interact(rect, id, Sense::click_and_drag());

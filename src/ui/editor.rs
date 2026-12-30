@@ -6,6 +6,7 @@ use crate::button::{ActionButton, IconButton};
 use crate::menu;
 use crate::text_field::TextField;
 use crate::tool_window::{self, ToolWindow};
+use crate::toolbar::{Action, Toolbar};
 use crate::ui::menu_icons::MenuIcon;
 pub(crate) use replace::replace_text;
 pub use view::Layout;
@@ -27,7 +28,7 @@ use crate::tabs::{Tab, TabStrip};
 use crate::theme::{control, tab};
 use crate::undo::Snapshot;
 use crate::{
-    App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
+    App, CCursor, CCursorRange, Context, Document, Duration, FontId, Frame, Instant, Key,
     Operation, Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
     carets::{Caret, Carets},
     chrome, language, name, pal, preferences, search, suggest, tools,
@@ -1124,23 +1125,19 @@ impl App {
         let tab = &self.tabs[index];
         let changed = self.git.mark(&tab.relative).is_some_and(|mark| mark != 'U')
             || (tab.dirty() && self.git.status.is_some());
-        let path = tab
-            .relative
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("   ›   ");
-        let crumbs = if tab.external() {
-            t!(
-                "editor.crumbs.external",
-                path = crate::welcome::display_path(&tab.relative)
-            )
-            .into_owned()
+        let crumbs: Vec<String> = if tab.external() {
+            vec![
+                t!(
+                    "editor.crumbs.external",
+                    path = crate::welcome::display_path(&tab.relative)
+                )
+                .into_owned(),
+            ]
         } else {
-            self.workspace.as_ref().map_or_else(
-                || path.clone(),
-                |workspace| format!("{}   ›   {path}", name(workspace.root())),
-            )
+            let project = self.workspace.as_ref().map(|one| name(one.root()));
+            let path = tab.relative.components();
+            let path = path.map(|part| part.as_os_str().to_string_lossy().into_owned());
+            project.into_iter().chain(path).collect()
         };
         let offered = Offered {
             access: if tab.editable() {
@@ -1158,16 +1155,13 @@ impl App {
                 pane.is_some_and(|pane| pane.previews(&tab.relative))
             }),
         };
-        let mut action = None;
-        let (bar, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 39.0), egui::Sense::hover());
-        let mut inside = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(bar.shrink2(egui::vec2(14.0, 0.0)))
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
-        );
+        let size = egui::vec2(ui.available_width(), crate::theme::panel::HEADER);
+        let (bar, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(bar));
         inside.set_clip_rect(bar.intersect(ui.clip_rect()));
-        action = toolbar_buttons(&mut inside, &offered, &crumbs).or(action);
+        let inner = bar.with_min_x(bar.left() + 14.0);
+        let inner = inner.with_max_x(bar.right() - crate::theme::panel::BUTTON_EDGE);
+        let action = toolbar_in(&mut inside, inner, &offered, &crumbs);
         chrome::bottom_border(ui, bar, pal().soft_line);
         if action.is_some() {
             self.focus_pane(pane);
@@ -1577,7 +1571,18 @@ struct CaretFrame {
 /// Draws a view of a document that can be edited, and keeps its history.
 fn edit_in(ui: &mut Ui, view: &EditorView<'_>, tab: &mut Document) -> Edit {
     let mut carets = std::mem::take(&mut tab.view.carets);
+    let before = editor_selection(ui.ctx(), view.id, &tab.view.folds);
     let edit = view.show_folded(ui, tab, &mut carets);
+    // Without the focus the text edit drops the selection. A menu or a panel that has the focus
+    // now can still ask for it, such as to send it to the agent.
+    if let Some((anchor, head)) = before.filter(|(anchor, head)| anchor != head)
+        && !edit.changed
+        && view.access == Access::Front
+        && editor_selection(ui.ctx(), view.id, &tab.view.folds) == Some((head, head))
+        && !ui.memory(|memory| memory.has_focus(view.id))
+    {
+        set_editor_selection(ui.ctx(), view.id, &tab.view.folds, anchor, head);
+    }
     settle_history(ui.ctx(), view.id, tab, &carets, edit.selection);
     tab.view.carets = carets;
     if edit.changed {
@@ -1976,6 +1981,7 @@ pub(crate) fn tool_tab_rect_id(tool: tools::Tool) -> egui::Id {
     egui::Id::unique(("tool-tab-rect", tool.id()))
 }
 
+#[derive(Clone, Copy)]
 enum ToolbarAction {
     CallHierarchy,
     Attach,
@@ -1985,36 +1991,6 @@ enum ToolbarAction {
     FileHistory,
     Preview,
     PreviewBeside,
-}
-
-/// Whether the toolbar has room for one more button with this label: those that do not fit in a
-/// narrow pane are left out.
-fn toolbar_room(ui: &Ui, label: &str) -> bool {
-    let font = FontId::proportional(12.5);
-    let text = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
-    text.size().x + 2.0 * ui.spacing().button_padding.x + 4.0 <= ui.available_width()
-}
-
-/// A text button of the editor toolbar.
-fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
-    if !toolbar_room(ui, label) {
-        return false;
-    }
-    ui.add(ActionButton::secondary(label).toolbar())
-        .on_hover_text(hint)
-        .clicked()
-}
-
-/// A toggle of the toolbar: a button that is highlighted while what it shows is on.
-fn toolbar_toggle(ui: &mut Ui, on: bool, label: &str, hint: &str) -> bool {
-    if !toolbar_room(ui, label) {
-        return false;
-    }
-    ui.add(ActionButton::toggle(label, on).toolbar())
-        .on_hover_text(hint)
-        .clicked()
 }
 
 /// The toolbar actions that only some files have.
@@ -2032,96 +2008,102 @@ struct Offered {
     preview: Option<bool>,
 }
 
-/// The editor toolbar, laid out right to left, ending with the file's breadcrumbs.
-fn toolbar_buttons(ui: &mut Ui, offered: &Offered, crumbs: &str) -> Option<ToolbarAction> {
-    let mut action = None;
+/// The actions for a file, in the order in which they leave a narrow bar, the last one first.
+fn toolbar(offered: &Offered) -> Toolbar<ToolbarAction> {
+    use ToolbarAction as Does;
+    let mut bar = Toolbar::new(t!("editor.toolbar.name"));
+    let mut add = |action| {
+        let empty = Toolbar::new("");
+        bar = std::mem::replace(&mut bar, empty).action(action);
+    };
     if let Some(on) = offered.preview {
-        if toolbar_text(
-            ui,
-            &t!("editor.toolbar.preview_beside"),
-            &t!("editor.toolbar.preview_beside.tooltip"),
-        ) {
-            action = Some(ToolbarAction::PreviewBeside);
-        }
-        if toolbar_toggle(
-            ui,
-            on,
-            &t!("editor.toolbar.preview"),
-            &t!("editor.toolbar.preview.tooltip"),
-        ) {
-            action = Some(ToolbarAction::Preview);
-        }
+        let hint = t!("editor.toolbar.preview.tooltip");
+        add(Action::new(Does::Preview, t!("editor.toolbar.preview"), hint).toggle(on));
+        let hint = t!("editor.toolbar.preview_beside.tooltip");
+        let beside = t!("editor.toolbar.preview_beside");
+        add(Action::new(Does::PreviewBeside, beside, hint).icon(MenuIcon::SplitRight));
     }
-    if offered.access != Access::Read
-        && toolbar_text(
-            ui,
-            &t!("editor.toolbar.to_agent"),
-            &t!("editor.toolbar.to_agent.tooltip"),
-        )
-    {
-        action = Some(ToolbarAction::Attach);
+    if offered.history {
+        let hint = t!("editor.toolbar.file_history.tooltip");
+        let history = t!("editor.toolbar.file_history");
+        add(Action::new(Does::FileHistory, history, hint).icon(MenuIcon::GitCommit));
     }
-    if offered.access != Access::Read
-        && toolbar_text(
-            ui,
-            &t!("editor.toolbar.explain"),
-            &t!("editor.toolbar.explain.tooltip"),
-        )
-    {
-        action = Some(ToolbarAction::Explain);
+    if let Some(on) = offered.blame {
+        let hint = t!("editor.toolbar.blame.tooltip");
+        add(Action::new(Does::Blame, t!("editor.toolbar.blame"), hint).toggle(on));
     }
-    if offered.trace
-        && toolbar_text(
-            ui,
-            &t!("editor.toolbar.calls"),
-            &t!("editor.toolbar.calls.tooltip"),
-        )
-    {
-        action = Some(ToolbarAction::CallHierarchy);
+    if offered.trace {
+        let hint = t!("editor.toolbar.calls.tooltip");
+        let trace = Action::new(Does::CallHierarchy, t!("editor.toolbar.calls"), hint);
+        let keys = egui::Modifiers::CTRL | egui::Modifiers::ALT;
+        let keys = egui::KeyboardShortcut::new(keys, Key::H);
+        add(trace.icon(MenuIcon::Structure).shortcut(keys));
     }
-    if offered.compare
-        && ui
-            .add(IconButton::new(
-                MenuIcon::GitCompare,
-                t!("editor.toolbar.compare"),
-            ))
-            .clicked()
-    {
-        action = Some(ToolbarAction::Compare);
+    if offered.compare {
+        let compare = Action::new(Does::Compare, t!("editor.toolbar.compare"), "");
+        add(compare.icon(MenuIcon::GitCompare));
     }
-    if let Some(on) = offered.blame
-        && toolbar_toggle(
-            ui,
-            on,
-            &t!("editor.toolbar.blame"),
-            &t!("editor.toolbar.blame.tooltip"),
-        )
-    {
-        action = Some(ToolbarAction::Blame);
+    if offered.access != Access::Read {
+        let hint = t!("editor.toolbar.explain.tooltip");
+        let explain = Action::new(Does::Explain, t!("editor.toolbar.explain"), hint);
+        add(explain.icon(MenuIcon::Sparkles));
+        let hint = t!("editor.toolbar.to_agent.tooltip");
+        let attach = Action::new(Does::Attach, t!("editor.toolbar.to_agent"), hint);
+        add(attach.icon(MenuIcon::ArrowUp).rare());
     }
-    if offered.history
-        && toolbar_text(
-            ui,
-            &t!("editor.toolbar.file_history"),
-            &t!("editor.toolbar.file_history.tooltip"),
-        )
-    {
-        action = Some(ToolbarAction::FileHistory);
-    }
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width().max(0.0), 39.0),
-        egui::Sense::hover(),
-    );
-    paint_clipped(
-        ui,
-        rect,
-        0.0,
-        crumbs,
-        FontId::proportional(12.0),
-        pal().muted,
-    );
-    response.on_hover_text(crumbs);
+    bar
+}
+
+/// The path of the file at the left of `area`, and its actions at the right. The name of the file
+/// is always seen: the actions go into the menu before it is cut.
+fn toolbar_in(
+    ui: &mut Ui,
+    area: egui::Rect,
+    offered: &Offered,
+    crumbs: &[String],
+) -> Option<ToolbarAction> {
+    let least = crumbs
+        .last()
+        .map_or(0.0, |file| crumb_width(ui, &shortened(crumbs, file)));
+    let least = least.min(area.width() * MOST_CRUMBS);
+    let actions = area.with_min_x(area.left() + least + control::GAP);
+    let (action, end) = toolbar(offered).show_at_end(ui, actions);
+    let rect = area.with_max_x(end - control::GAP);
+    // As much of the end of the path as there is room for.
+    let shown = (0..crumbs.len())
+        .map(|from| shortened(crumbs, &crumbs[from..].join(CRUMB)))
+        .find(|text| crumb_width(ui, text) <= rect.width())
+        .or_else(|| crumbs.last().cloned())
+        .unwrap_or_default();
+    let whole = crumbs.join(CRUMB);
+    let response = ui.interact(rect, ui.unique_id().with("crumbs"), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &whole));
+    let font = FontId::proportional(crate::theme::text::SMALL);
+    paint_clipped(ui, rect, 0.0, &shown, font, pal().muted);
+    response.on_hover_text(whole);
     action
+}
+
+/// Between two parts of the path.
+const CRUMB: &str = "   ›   ";
+/// The most of the bar that the name of the file keeps from the actions.
+const MOST_CRUMBS: f32 = 0.6;
+
+/// The end of a path, with "…" for what is left out before it.
+fn shortened(crumbs: &[String], end: &str) -> String {
+    if crumbs.join(CRUMB) == end {
+        end.to_owned()
+    } else {
+        format!("…{CRUMB}{end}")
+    }
+}
+
+fn crumb_width(ui: &Ui, text: &str) -> f32 {
+    let font = FontId::proportional(crate::theme::text::SMALL);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, pal().muted);
+    galley.size().x
 }
 
 #[cfg(test)]
@@ -2850,9 +2832,8 @@ mod caret_tests {
             let ctx = Context::default();
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let _ = toolbar_buttons(ui, &offered, "example.rs");
-                    });
+                    let area = ui.max_rect();
+                    let _ = toolbar_in(ui, area, &offered, &["example.rs".to_owned()]);
                 });
             });
             let label = t!("editor.toolbar.calls");
@@ -2877,9 +2858,8 @@ mod caret_tests {
         let ctx = Context::default();
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let _ = toolbar_buttons(ui, &offered, "example.rs");
-                });
+                let area = ui.max_rect();
+                let _ = toolbar_in(ui, area, &offered, &["example.rs".to_owned()]);
             });
         });
         let labels: Vec<_> = output

@@ -7,6 +7,7 @@ use crate::checkbox::Checkbox;
 use crate::list_row::ListRow;
 use crate::menu::{self, Item};
 use crate::message::Message;
+use crate::panel_header::PanelHeader;
 use crate::section::SectionHeader;
 use crate::text_field::TextField;
 use crate::{App, Color32, Frame, PathBuf, RichText, Ui, chrome::text_cell, language, pal};
@@ -100,29 +101,10 @@ impl App {
     pub(crate) fn http_side_panel(&mut self, ui: &mut Ui) {
         ui.painter().rect_filled(ui.max_rect(), 0.0, pal().side);
         ui.spacing_mut().item_spacing.y = 0.0;
-        Frame::new()
-            .inner_margin(egui::Margin {
-                left: 16,
-                right: 8,
-                top: 5,
-                bottom: 5,
-            })
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("HTTP").size(14.0).strong().color(pal().ink));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let panel = crate::tool_windows::Panel::Http;
-                        self.panel_buttons(ui, panel, &t!("sidebar.hide"));
-                    });
-                });
-            });
-        let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-        ui.painter().hline(
-            line.x_range(),
-            line.center().y,
-            Stroke::new(1.0_f32, pal().soft_line),
-        );
+        PanelHeader::new("HTTP").show(ui, |ui| {
+            let panel = crate::tool_windows::Panel::Http;
+            self.panel_buttons(ui, panel, &t!("sidebar.hide"));
+        });
         let history = Frame::new()
             .inner_margin(egui::Margin {
                 left: 12,
