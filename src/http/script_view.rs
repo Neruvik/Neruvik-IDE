@@ -7,9 +7,11 @@ use super::{
     tabs::Tab,
 };
 use crate::button::ActionButton;
+use crate::empty_state::EmptyState;
 use crate::message::Message;
 use crate::tabs::{self, TabStrip};
 use crate::theme::tab;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, RichText, Ui, language, pal};
 use egui::{FontId, Sense, Stroke, vec2};
 use std::path::PathBuf;
@@ -181,7 +183,9 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let all = tests(&runs);
                 if all.is_empty() && runs.iter().all(|run| run.report.error.is_none()) {
-                    note(ui, &t!("http.tests.none"));
+                    EmptyState::new(MenuIcon::List, t!("http.tests.none"))
+                        .about(t!("http.tests.none.about"))
+                        .show(ui);
                     return;
                 }
                 if !all.is_empty() {

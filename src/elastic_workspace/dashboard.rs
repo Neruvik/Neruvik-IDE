@@ -8,10 +8,12 @@ use super::{
 use crate::badge::Badge;
 use crate::button::{ActionButton, IconButton};
 use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
 use crate::link::Link;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::segmented::Segmented;
+use crate::table;
 use crate::tabs::{self, TabStrip};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{elasticsearch, pal};
@@ -548,7 +550,7 @@ impl Dashboard {
         }
         let matrix = shard_matrix(shards, &self.shard_filter);
         if matrix.is_empty() {
-            ui.label(t!("es.shards.no_match"));
+            EmptyState::new(MenuIcon::Search, t!("es.shards.no_match")).show(ui);
             return;
         }
         let nodes: BTreeSet<_> = matrix
@@ -564,7 +566,7 @@ impl Dashboard {
                 1.0,
             )
         }));
-        columns.push(TableColumn::new(t!("es_dashboard.total"), 48.0, 0.0));
+        columns.push(TableColumn::new(t!("es_dashboard.total"), 48.0, 0.0).numbers());
         grid(ui, "es-shard-matrix", &columns, 0, |mut body| {
             for (index, row) in matrix
                 .iter()
@@ -579,7 +581,10 @@ impl Dashboard {
                     for node in &nodes {
                         cells.col(|ui| shard_cell(ui, row.get(node).map(Vec::as_slice)));
                     }
-                    cells.col(|ui| cell(ui, row.values().map(Vec::len).sum::<usize>().to_string()));
+                    cells.col(|ui| {
+                        let total = row.values().map(Vec::len).sum::<usize>();
+                        table::number(ui, total.to_string());
+                    });
                 });
             }
         });
@@ -959,12 +964,13 @@ impl Dashboard {
             let columns = [
                 TableColumn::new(t!("es_dashboard.col_node"), 87.0, 3.0),
                 TableColumn::new(t!("es_dashboard.col_roles"), 60.0, 2.0),
-                TableColumn::new("JVM", 36.0, 0.0),
-                TableColumn::new("CPU", 36.0, 0.0),
-                TableColumn::new(t!("es_dashboard.disk"), 36.0, 0.0),
-                TableColumn::new("RAM", 36.0, 0.0),
-                TableColumn::new(t!("es_dashboard.col_shards"), 42.0, 0.0),
+                TableColumn::new("JVM", 44.0, 0.0).numbers(),
+                TableColumn::new("CPU", 44.0, 0.0).numbers(),
+                TableColumn::new(t!("es_dashboard.disk"), 44.0, 0.0).numbers(),
+                TableColumn::new("RAM", 44.0, 0.0).numbers(),
+                TableColumn::new(t!("es_dashboard.col_shards"), 50.0, 0.0).numbers(),
             ];
+            let (ctx, rows) = (ui.ctx().clone(), ui.scope_id().with("nodes"));
             grid(
                 ui,
                 "elastic-dashboard-nodes",
@@ -973,21 +979,22 @@ impl Dashboard {
                 |mut body| {
                     let limit = if details { count } else { 5 };
                     for (id, node) in sample.nodes.iter().take(limit) {
+                        let selected = self.selected_node.as_ref() == Some(id);
                         body.row(ROW_HEIGHT, |mut row| {
-                            row.col(|ui| {
-                                let selected = self.selected_node.as_ref() == Some(id);
-                                if layout::name_cell(ui, &node.name, selected, true).clicked() {
-                                    self.selected_node = (!selected).then(|| id.clone());
+                            let chosen = table::pick(&ctx, rows, selected, &mut row, |row| {
+                                let title = table::name(row, &node.name, selected, true);
+                                row.col(|ui| layout::long_cell(ui, &node.roles));
+                                for value in [node.heap, node.cpu, node.disk, node.ram] {
+                                    row.col(|ui| percent_cell(ui, value));
                                 }
+                                row.col(|ui| {
+                                    table::number(ui, indices::display_number(node.shards));
+                                });
+                                title
                             });
-                            row.col(|ui| {
-                                ui.add(egui::Label::new(&node.roles).truncate())
-                                    .on_hover_text(&node.roles);
-                            });
-                            for value in [node.heap, node.cpu, node.disk, node.ram] {
-                                row.col(|ui| percent_cell(ui, value));
+                            if chosen {
+                                self.selected_node = (!selected).then(|| id.clone());
                             }
-                            row.col(|ui| cell(ui, indices::display_number(node.shards)));
                         });
                     }
                 },
@@ -1030,41 +1037,33 @@ fn usage(used: Option<u64>, total: Option<u64>) -> Option<u8> {
 fn index_preview(ui: &mut Ui, preview: &[&Value]) -> Option<String> {
     let columns = [
         TableColumn::new(t!("es.indices.col_index"), 105.0, 4.0),
-        TableColumn::new(t!("es.indices.col_documents"), 62.0, 1.0),
-        TableColumn::new(t!("es.indices.col_size"), 59.0, 1.0),
-        TableColumn::new(t!("es.indices.shards"), 44.0, 0.0),
-        TableColumn::new(t!("es.indices.col_replicas"), 40.0, 0.0),
+        TableColumn::new(t!("es.indices.col_documents"), 72.0, 1.0).numbers(),
+        TableColumn::new(t!("es.indices.col_size"), 62.0, 1.0).numbers(),
+        TableColumn::new(t!("es.indices.shards"), 46.0, 0.0).numbers(),
+        TableColumn::new(t!("es.indices.col_replicas"), 46.0, 0.0).numbers(),
         TableColumn::new(t!("es.indices.col_health"), 63.0, 1.0),
     ];
     let mut index = None;
+    let (ctx, id) = (ui.ctx().clone(), ui.scope_id().with("indices"));
     grid(ui, "es-dashboard-indices", &columns, 0, |mut body| {
         for row in preview {
+            let name = row["index"].as_str().unwrap_or_default();
             body.row(ROW_HEIGHT, |mut cells| {
-                cells.col(|ui| {
-                    let name = row["index"].as_str().unwrap_or_default();
-                    if layout::name_cell(ui, name, false, true).clicked() {
-                        index = Some(name.to_owned());
+                let picked = table::pick(&ctx, id, false, &mut cells, |cells| {
+                    let title = table::name(cells, name, false, true);
+                    let count = |key: &str| indices::display_number(indices::number(&row[key]));
+                    let size = indices::display_size(indices::number(&row["store.size"]));
+                    for value in [count("docs.count"), size, count("pri"), count("rep")] {
+                        cells.col(|ui| {
+                            table::number(ui, value);
+                        });
                     }
+                    cells.col(|ui| indices::health_cell(ui, &row["health"]));
+                    title
                 });
-                cells.col(|ui| {
-                    cell(
-                        ui,
-                        indices::display_number(indices::number(&row["docs.count"])),
-                    );
-                });
-                cells.col(|ui| {
-                    cell(
-                        ui,
-                        indices::display_size(indices::number(&row["store.size"])),
-                    );
-                });
-                for key in ["pri", "rep"] {
-                    cells.col(|ui| cell(ui, indices::display_number(indices::number(&row[key]))));
+                if picked {
+                    index = Some(name.to_owned());
                 }
-                cells.col(|ui| {
-                    let health = row["health"].as_str().unwrap_or("—");
-                    cell(ui, RichText::new(health).color(health_color(health)));
-                });
             });
         }
     });
@@ -1103,18 +1102,13 @@ fn shard_cell(ui: &mut Ui, copies: Option<&[(&str, &str, usize)]>) {
 }
 
 fn percent_cell(ui: &mut Ui, value: Option<u8>) {
-    if let Some(value) = value {
-        let color = if value >= 90 {
-            pal().error
-        } else if value >= 75 {
-            pal().amber
-        } else {
-            pal().ink
-        };
-        cell(ui, RichText::new(format!("{value}%")).color(color));
-    } else {
-        cell(ui, "—");
-    }
+    ui.visuals_mut().override_text_color = match value {
+        Some(90..) => Some(pal().error),
+        Some(75..) => Some(pal().amber),
+        _ => None,
+    };
+    let value = value.map_or_else(|| "—".to_owned(), |value| format!("{value}%"));
+    table::number(ui, value);
 }
 
 fn shard_distribution(ui: &mut Ui, data: &Value) {

@@ -4,11 +4,13 @@
 use super::{
     Scope, is_http_file,
     oauth::{self, Force, Grant, Kept, Used},
-    script_view::{SIDE, heading, note, rule},
+    script_view::{SIDE, heading, rule},
     ui::{TokenRead, TokenRow, TokenStatus},
 };
 use crate::button::ActionButton;
+use crate::empty_state::EmptyState;
 use crate::message::Message;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Context, Frame, PathBuf, RichText, Ui, pal};
 use egui::{FontId, vec2};
 use std::{
@@ -202,7 +204,7 @@ impl App {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if used.is_empty() {
-                    note(ui, &t!("http.auth.none"));
+                    EmptyState::new(MenuIcon::ShieldCheck, t!("http.auth.none")).show(ui);
                     return;
                 }
                 for entry in &used {

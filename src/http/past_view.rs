@@ -9,8 +9,10 @@ use super::{
     view::{LOW_DOCK, header_line, json_line_indented, mono, status_color},
 };
 use crate::button::ActionButton;
+use crate::empty_state::EmptyState;
 use crate::list_row::ListRow;
 use crate::theme::control;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{
     App, Color32, Frame, PathBuf, RichText, Ui,
     chrome::{cut_text, text_cell},
@@ -264,9 +266,9 @@ fn past_rows(ui: &mut Ui, entries: &[&Summary], shown: Option<&std::path::Path>)
         });
     crate::chrome::bottom_border(ui, bar.response.rect, pal().soft_line);
     if entries.is_empty() {
-        Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 8))
-            .show(ui, |ui| note(ui, &t!("http.past.empty")));
+        EmptyState::new(MenuIcon::Cloud, t!("http.past.none"))
+            .about(t!("http.past.empty"))
+            .show(ui);
         return click;
     }
     let area = egui::ScrollArea::vertical()

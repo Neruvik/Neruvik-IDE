@@ -479,15 +479,6 @@ es.indices.status_open:
 es.indices.status_closed:
   en: "Closed"
   pl: "Zamknięty"
-es.indices.sort_name:
-  en: "Name (A–Z)"
-  pl: "Nazwa (A–Z)"
-es.indices.sort_documents:
-  en: "Documents (most first)"
-  pl: "Dokumenty (od największej liczby)"
-es.indices.sort_size:
-  en: "Size (largest first)"
-  pl: "Rozmiar (od największego)"
 es.indices.total_documents:
   en: "Total Documents"
   pl: "Dokumenty łącznie"
@@ -990,9 +981,12 @@ es.search.size:
 es_dashboard.range:
   en: "Time range"
   pl: "Zakres czasu"
-es.indices.order:
-  en: "Order of indices"
-  pl: "Kolejność indeksów"
 es.indices.choose:
   en: "Choose from the indices"
   pl: "Wybierz z indeksów"
+es.indices.none:
+  en: "The cluster has no indices"
+  pl: "Klaster nie ma indeksów"
+es.indices.clear_filter:
+  en: "Clear filter"
+  pl: "Wyczyść filtr"

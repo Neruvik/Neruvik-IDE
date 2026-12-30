@@ -7,6 +7,7 @@ use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::chip::Chip;
 use crate::drop_down::{Choice, DropDown};
+use crate::empty_state::EmptyState;
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
 use crate::list_row::ListRow;
@@ -734,12 +735,47 @@ impl App {
         changed
     }
 
+    /// What the list says when it has no commit: it is read, or nothing is or matches.
+    fn no_commits(&mut self, ui: &mut Ui, searching: bool, more: bool) {
+        if !self.git.loaded || self.git.history_loading {
+            EmptyState::loading(t!("history.loading")).show(ui);
+            return;
+        }
+        let (icon, title) = if searching {
+            (MenuIcon::Search, t!("history.no_match"))
+        } else {
+            (MenuIcon::GitCommit, t!("history.empty"))
+        };
+        let empty = EmptyState::new(icon, title);
+        if more {
+            let older = ActionButton::secondary(t!("history.load_older"));
+            if empty.action(older).show(ui) {
+                self.git.history_limit = self.git.history_limit.max(LIMIT) + LIMIT;
+                self.git.wanted = true;
+            }
+        } else if searching {
+            let clear = ActionButton::secondary(t!("history.clear_search"));
+            if empty.action(clear).show(ui) {
+                self.git.history_search.clear();
+            }
+        } else {
+            empty.show(ui);
+        }
+    }
+
     /// The commits: the graph, or a file's history with its line counts.
     fn history_list(&mut self, ui: &mut Ui, ctx: &Context) {
         let selected = self.git.history_selected.clone();
         ui.add_space(4.0);
         if let Some(error) = &self.git.history_error {
-            Message::error(error).code().show(ui);
+            let retry = ActionButton::secondary(t!("history.retry"));
+            let failed = EmptyState::failed(t!("history.failed"))
+                .about(error)
+                .action(retry);
+            if failed.show(ui) {
+                self.git.history_error = None;
+                self.git.wanted = true;
+            }
             return;
         }
         let searching = !self.git.history_search.trim().is_empty();
@@ -752,20 +788,7 @@ impl App {
             .collect();
         let more = self.git.history.len() >= self.git.history_limit.max(LIMIT);
         if rows.is_empty() {
-            let loaded = self.git.loaded && !self.git.history_loading;
-            let message = if searching && loaded {
-                t!("history.no_match")
-            } else if loaded {
-                t!("history.empty")
-            } else {
-                t!("history.loading")
-            };
-            ui.label(RichText::new(message).color(pal().muted));
-            let older = ActionButton::secondary(t!("history.load_older")).toolbar();
-            if more && loaded && ui.add(older).clicked() {
-                self.git.history_limit = self.git.history_limit.max(LIMIT) + LIMIT;
-                self.git.wanted = true;
-            }
+            self.no_commits(ui, searching, more);
             return;
         }
         let lanes = rows

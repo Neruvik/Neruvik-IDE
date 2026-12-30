@@ -5,10 +5,12 @@
 //! lights up its neighbours, a click shows its details, and the legend hides groups.
 
 use crate::button::{ActionButton, IconButton};
+use crate::empty_state::EmptyState;
 use crate::link::Link;
 use crate::map::{Module, levels};
 use crate::pal;
 use crate::text_field::TextField;
+use crate::ui::menu_icons::MenuIcon;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -304,7 +306,9 @@ impl Graph {
     pub fn show(&mut self, ui: &mut Ui, modules: &[Module]) -> Option<Action> {
         self.prepare(modules);
         if modules.is_empty() {
-            ui.label(RichText::new(t!("map_graph.empty")).color(pal().muted));
+            EmptyState::new(MenuIcon::Structure, t!("map_graph.empty"))
+                .inline()
+                .show(ui);
             return None;
         }
         ui.horizontal(|ui| {

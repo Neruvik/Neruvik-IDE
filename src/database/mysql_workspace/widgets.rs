@@ -13,9 +13,10 @@ use crate::{
     chrome::text_cell,
     message::Message,
     pal,
+    table::{self, Order},
     tabs::{self, TabStrip},
     text_field::TextField,
-    theme::{self, control, row, text},
+    theme::{self, control, text},
 };
 use egui::{Align, Align2, FontId, Layout, ScrollArea, pos2};
 use egui_extras::{Column, TableBuilder};
@@ -546,7 +547,7 @@ impl View {
                 if let Some(row) = row {
                     let selection = self.contains_cell(row, col);
                     let value = self.display_cell(data, row, col);
-                    let label = RichText::new(value.as_deref().unwrap_or("NULL")).monospace();
+                    let label = table::value(value.as_deref());
                     let response = grid_cell(ui, selection, label);
                     crate::button::focus_ring(ui, &response, crate::theme::radius::SMALL);
                     if editable && response.double_clicked() {
@@ -573,15 +574,12 @@ impl View {
                     });
                 } else {
                     let name = &data.columns[col];
-                    let label = match self.sort.filter(|(column, _)| *column == col) {
-                        Some((_, true)) => format!("{name} ↓"),
-                        Some((_, false)) => format!("{name} ↑"),
-                        None => name.clone(),
-                    };
-                    if ui
-                        .add_enabled(can_reload, ActionButton::quiet(label).row())
-                        .clicked()
-                    {
+                    let sorted = self.sort.filter(|(column, _)| *column == col);
+                    let order = sorted.map(|(_, down)| if down { Order::Down } else { Order::Up });
+                    let title = ui
+                        .add_enabled_ui(can_reload, |ui| table::sortable(ui, name, false, order))
+                        .inner;
+                    if title.clicked() {
                         action = Some(GridAction::Sort(col));
                     }
                 }
@@ -653,27 +651,26 @@ enum GridAction {
     Sort(usize),
 }
 
-pub(super) fn metadata(ui: &mut Ui, id: &str, table: &MysqlResult) {
-    if table.rows.is_empty() {
+pub(super) fn metadata(ui: &mut Ui, id: &str, result: &MysqlResult) {
+    if result.rows.is_empty() {
         ui.label("No entries");
     }
-    if table.truncated {
+    if result.truncated {
         ui.label("Result truncated.");
     }
-    grid(ui, id, table, table.rows.len(), |ui, row, col| {
+    grid(ui, id, result, result.rows.len(), |ui, row, col| {
         if let Some(row) = row {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(value(table, row, col).unwrap_or("NULL")).monospace(),
-                )
-                .truncate(),
-            );
+            table::value_cell(ui, value(result, row, col), false);
         } else {
-            ui.strong(table.columns[col].replace('_', " "));
+            table::title(ui, &result.columns[col].replace('_', " "), false);
         }
     });
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "one of the few places that lay out a table"
+)]
 fn grid(
     ui: &mut Ui,
     id: &str,
@@ -686,7 +683,6 @@ fn grid(
         ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
             let mut builder = TableBuilder::new(ui)
                 .id_salt(id)
-                .striped(true)
                 .resizable(true)
                 .max_scroll_height(320.0)
                 .min_scrolled_height(0.0);
@@ -694,13 +690,13 @@ fn grid(
                 builder = builder.column(Column::initial(142.0).at_least(55.0).clip(true));
             }
             builder
-                .header(24.0, |mut head| {
+                .header(theme::table::ROW, |mut head| {
                     for col in 0..table.columns.len() {
                         head.col(|ui| cell(ui, None, col));
                     }
                 })
                 .body(|body| {
-                    body.rows(row::DENSE, count, |mut row| {
+                    body.rows(theme::table::ROW, count, |mut row| {
                         let i = row.index();
                         for col in 0..table.columns.len() {
                             row.col(|ui| cell(ui, Some(i), col));

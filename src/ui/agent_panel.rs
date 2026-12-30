@@ -3,6 +3,7 @@ use crate::button::{ActionButton, IconButton};
 use crate::card::Card;
 use crate::chip::Chip;
 use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
 use crate::menu;
 use crate::message::Message;
 use crate::panel_header::PanelHeader;
@@ -687,7 +688,7 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
         ui.add_space(10.0);
     }
     if turns.is_empty() {
-        ui.label(RichText::new(t!("agent_panel.no_runs")).color(pal().muted));
+        EmptyState::new(MenuIcon::Agent, t!("agent_panel.no_runs")).show(ui);
     }
     for turn in turns.iter().rev() {
         ui.label(RichText::new(&turn.prompt).strong());

@@ -4,9 +4,11 @@
 use super::results::{Act, Facts, fold};
 use crate::button::ActionButton;
 use crate::drop_down::{Choice, DropDown};
+use crate::empty_state::EmptyState;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::testing::{List, Page, Pick, Place, Runner, Source};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Context, RichText, Ui, pal};
 
 /// What was clicked above the results.
@@ -288,12 +290,17 @@ impl App {
         if list.cases.is_empty() {
             if !facts.busy && list.error.is_none() {
                 let button = t!("tests_panel.refresh");
-                let text = match (waits && !list.loaded, there) {
+                let about = match (waits && !list.loaded, there) {
                     (true, true) => t!("tests_panel.ask", button = button),
                     (true, false) => t!("tests_panel.ask_here", button = button),
-                    (false, _) => t!("tests_panel.empty"),
+                    (false, _) => "".into(),
                 };
-                padded(ui, |ui| ui.label(RichText::new(text).color(pal().muted)));
+                let title = if about.is_empty() {
+                    t!("tests_panel.empty")
+                } else {
+                    t!("tests_panel.unlisted")
+                };
+                EmptyState::new(MenuIcon::List, title).about(about).show(ui);
             }
             return act.map(Click::Results);
         }
@@ -344,8 +351,9 @@ impl App {
                     });
                 });
             } else {
-                let text = RichText::new(t!("results.none")).color(pal().muted);
-                padded(ui, |ui| ui.label(text));
+                EmptyState::new(MenuIcon::List, t!("results.none"))
+                    .about(t!("results.none.about"))
+                    .show(ui);
             }
         }
         if let Some(act) = act {

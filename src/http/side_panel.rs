@@ -4,12 +4,14 @@
 use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
 use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
+use crate::empty_state::EmptyState;
 use crate::list_row::ListRow;
 use crate::menu::{self, Item};
 use crate::message::Message;
 use crate::panel_header::PanelHeader;
 use crate::section::SectionHeader;
 use crate::text_field::TextField;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, PathBuf, RichText, Ui, chrome::text_cell, language, pal};
 use egui::{FontId, Rect, Sense, Stroke, vec2};
 
@@ -163,12 +165,7 @@ impl App {
                 )
             });
         let Some((relative, text, cursor)) = file else {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(t!("http.panel.empty"))
-                    .size(12.0)
-                    .color(pal().muted),
-            );
+            EmptyState::new(MenuIcon::Cloud, t!("http.panel.empty")).show(ui);
             return;
         };
         self.scripts_trust_notice(ui, &text);

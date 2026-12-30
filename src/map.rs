@@ -3,11 +3,13 @@
 
 use crate::button::ActionButton;
 use crate::card::Card;
+use crate::empty_state::EmptyState;
 use crate::link::Link;
 use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::tool_window::{self, ToolWindow};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{
     App, Context, Path, PathBuf, RichText, Sidebar, Ui, agent, fs, git, history, map_graph, pal,
     workspace,
@@ -228,7 +230,12 @@ impl App {
             }
             tool_window::rule(ui);
             let Some(map) = &self.views.map else {
-                ui.label(RichText::new(t!("map.empty")).color(pal().muted));
+                if !busy {
+                    EmptyState::new(MenuIcon::Structure, t!("map.none"))
+                        .about(t!("map.empty"))
+                        .inline()
+                        .show(ui);
+                }
                 return;
             };
             ui.add(egui::Label::new(RichText::new(&map.summary).size(13.5)).wrap());

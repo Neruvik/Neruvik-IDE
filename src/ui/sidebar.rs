@@ -1,4 +1,5 @@
 use crate::button::{ActionButton, IconButton};
+use crate::empty_state::open_project;
 use crate::menu;
 use crate::panel_header::PanelHeader;
 use crate::theme;
@@ -284,7 +285,9 @@ impl App {
             self.scratch.open = true;
         }
         let Some(workspace) = &self.workspace else {
-            ui.label(t!("sidebar.scratches.open_project"));
+            if open_project(ui) {
+                self.pick_project(ui.ctx());
+            }
             return;
         };
         let current = self.active.map(|index| self.tabs[index].relative.as_path());

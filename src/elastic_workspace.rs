@@ -36,7 +36,7 @@ use shards::{shard_state_colors, shard_state_index, shards_view};
 use std::borrow::Cow;
 use widgets::{
     card, copyable_text, field, health_color, health_tone, index_target, primary, section_title,
-    show_data, table, table_value, text_cell,
+    show_data,
 };
 
 type RequestResult = Result<(elasticsearch::HttpResponse, u128, indices::Supplement), String>;

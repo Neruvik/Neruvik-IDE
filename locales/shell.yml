@@ -344,9 +344,6 @@ sidebar.scratches.title:
 sidebar.scratches.new:
   en: "New Scratch…"
   pl: "Nowy scratch…"
-sidebar.scratches.open_project:
-  en: "Open a project to create a scratch."
-  pl: "Otwórz projekt, aby utworzyć scratch."
 sidebar.palette.hint:
   en: "Search files or actions…"
   pl: "Szukaj pliku lub akcji…"
@@ -513,8 +510,8 @@ dock.output.empty:
   en: "The output appears after a task runs."
   pl: "Wynik pojawi się po uruchomieniu zadania."
 dock.usages.empty:
-  en: "No locations. Click a symbol and choose Show Usages."
-  pl: "Brak lokalizacji. Kliknij symbol i wybierz Pokaż użycia."
+  en: "Click a symbol and choose Show Usages."
+  pl: "Kliknij symbol i wybierz Pokaż użycia."
 dock.http.empty:
   en: "The response appears after a request from an .http file is sent."
   pl: "Odpowiedź pojawi się po wysłaniu żądania z pliku .http."
@@ -783,3 +780,21 @@ bars.warnings.few:
 bars.warnings.many:
   en: "%{n} warnings"
   pl: "%{n} ostrzeżeń"
+dock.problems.none:
+  en: "No problems"
+  pl: "Brak problemów"
+dock.output.none:
+  en: "No output yet"
+  pl: "Nie ma jeszcze wyniku"
+dock.usages.none:
+  en: "No usages to show"
+  pl: "Brak użyć do pokazania"
+dock.http.none:
+  en: "No response yet"
+  pl: "Nie ma jeszcze odpowiedzi"
+empty.no_project:
+  en: "No project is open"
+  pl: "Żaden projekt nie jest otwarty"
+empty.no_project.about:
+  en: "This panel works with the files of a project."
+  pl: "Ten panel działa na plikach projektu."

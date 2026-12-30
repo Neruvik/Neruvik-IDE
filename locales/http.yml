@@ -228,8 +228,8 @@ http.history.limit.many:
   en: "limit %{n} entries"
   pl: "limit %{n} wpisów"
 http.history.empty:
-  en: "The history is empty. Send a request and it appears here."
-  pl: "Historia jest pusta. Wyślij żądanie, a pojawi się tutaj."
+  en: "Send a request and it appears here."
+  pl: "Wyślij żądanie, a pojawi się tutaj."
 http.history.pick:
   en: "Select an entry to see the request and the response."
   pl: "Wybierz wpis, aby zobaczyć żądanie i odpowiedź."
@@ -420,8 +420,8 @@ http.past.open:
   en: "Show in the HTTP history"
   pl: "Pokaż w historii HTTP"
 http.past.empty:
-  en: "Nothing saved yet. A request with # @no-log is never saved."
-  pl: "Nic jeszcze nie zapisano. Żądanie z # @no-log nigdy nie jest zapisywane."
+  en: "A request with # @no-log is never saved."
+  pl: "Żądanie z # @no-log nigdy nie jest zapisywane."
 http.tab.tests:
   en: "Tests"
   pl: "Testy"
@@ -435,8 +435,8 @@ http.tab.auth:
   en: "Authentication"
   pl: "Uwierzytelnianie"
 http.tests.none:
-  en: "No test ran. Add client.test(\"name\", () => …) to a response handler."
-  pl: "Żaden test nie został uruchomiony. Dodaj client.test(\"nazwa\", () => …) w obsłudze odpowiedzi."
+  en: "No test ran"
+  pl: "Żaden test nie został uruchomiony"
 http.tests.count.one:
   en: "%{n} test"
   pl: "%{n} test"
@@ -501,8 +501,8 @@ http.script.stopped.time_limit:
   en: "Script stopped: the time limit (%{secs} s) was exceeded"
   pl: "Skrypt zatrzymany: przekroczono limit czasu (%{secs} s)"
 http.auth.none:
-  en: "No token was used for this request."
-  pl: "To żądanie nie użyło tokena."
+  en: "No token was used for this request"
+  pl: "To żądanie nie użyło tokena"
 http.tab.access:
   en: "Response tab: %{name}"
   pl: "Karta odpowiedzi: %{name}"
@@ -1074,3 +1074,15 @@ http.history.choose_status:
 http.env.choose:
   en: "Environment"
   pl: "Środowisko"
+http.history.none:
+  en: "No requests yet"
+  pl: "Nie ma jeszcze żądań"
+http.history.no_match:
+  en: "No request matches the filters"
+  pl: "Żadne żądanie nie pasuje do filtrów"
+http.past.none:
+  en: "Nothing saved yet"
+  pl: "Nic jeszcze nie zapisano"
+http.tests.none.about:
+  en: "Add client.test(\"name\", () => …) to a response handler."
+  pl: "Dodaj client.test(\"nazwa\", () => …) w obsłudze odpowiedzi."

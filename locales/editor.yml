@@ -489,8 +489,8 @@ editor.references.title:
   en: "Symbol usages"
   pl: "Użycia symbolu"
 editor.references.empty:
-  en: "No symbol usages found."
-  pl: "Nie znaleziono użyć symbolu."
+  en: "No symbol usages found"
+  pl: "Nie znaleziono użyć symbolu"
 editor.references.pin:
   en: "Open in the Usages panel"
   pl: "Otwórz w panelu Użycia"
@@ -501,8 +501,8 @@ editor.implementations.title:
   en: "Symbol implementations"
   pl: "Implementacje symbolu"
 editor.implementations.empty:
-  en: "No implementations found."
-  pl: "Nie znaleziono implementacji."
+  en: "No implementations found"
+  pl: "Nie znaleziono implementacji"
 editor.implementations.unsupported:
   en: "The language server does not support finding implementations."
   pl: "Serwer językowy nie obsługuje wyszukiwania implementacji."

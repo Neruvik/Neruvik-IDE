@@ -6,9 +6,13 @@ use super::worker::Command;
 use super::{MAX_ROWS, Notice, PAGE_ROWS, Pending, Table, Wait, notify};
 use crate::App;
 use crate::button::ActionButton;
+use crate::empty_state::EmptyState;
 use crate::message::Message;
+use crate::table;
 use crate::theme::message;
 use crate::theme::pal;
+use crate::theme::table::ROW;
+use crate::ui::menu_icons::MenuIcon;
 use egui::{Align, Context, Layout, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use std::path::PathBuf;
@@ -87,50 +91,40 @@ enum Action {
     Cancel,
 }
 
-/// A cell as the result grid shows it; `NULL` stands apart from an empty string.
-fn cell(value: Option<&str>) -> RichText {
-    match value {
-        Some(text) => RichText::new(text).monospace(),
-        None => RichText::new("NULL")
-            .monospace()
-            .italics()
-            .color(pal().muted),
-    }
-}
-
 /// The grid of a result: only the rows in view are laid out.
-fn grid(ui: &mut Ui, table: &Table) {
-    let height = ui.text_style_height(&egui::TextStyle::Monospace) + 6.0;
+#[expect(
+    clippy::disallowed_methods,
+    reason = "one of the few places that lay out a table"
+)]
+fn grid(ui: &mut Ui, result: &Table) {
+    let numbers: Vec<_> = (0..result.columns.len())
+        .map(|at| table::numeric(result.rows.iter().map(|row| row.get(at)?.as_deref())))
+        .collect();
     egui::ScrollArea::horizontal()
         .id_salt("sql-result-columns")
         .show(ui, |ui| {
             let mut builder = TableBuilder::new(ui)
                 .id_salt("sql-result")
-                .striped(true)
                 .resizable(true)
                 .auto_shrink([false, false])
                 // The dock can be lower than the default minimum of 200 points.
                 .min_scrolled_height(0.0)
                 .cell_layout(Layout::left_to_right(Align::Center));
-            for _ in &table.columns {
+            for _ in &result.columns {
                 builder = builder.column(Column::initial(160.0).at_least(40.0).clip(true));
             }
             builder
-                .header(height, |mut header| {
-                    for column in &table.columns {
-                        header.col(|ui| {
-                            ui.label(RichText::new(column).monospace().strong());
-                        });
+                .header(ROW, |mut header| {
+                    for (column, numbers) in result.columns.iter().zip(&numbers) {
+                        header.col(|ui| table::title(ui, column, *numbers));
                     }
                 })
                 .body(|body| {
-                    body.rows(height, table.rows.len(), |mut row| {
-                        let values = &table.rows[row.index()];
-                        for index in 0..table.columns.len() {
+                    body.rows(ROW, result.rows.len(), |mut row| {
+                        let values = &result.rows[row.index()];
+                        for (index, numbers) in numbers.iter().enumerate() {
                             let value = values.get(index).and_then(Option::as_deref);
-                            row.col(|ui| {
-                                ui.add(egui::Label::new(cell(value)).truncate());
-                            });
+                            row.col(|ui| table::value_cell(ui, value, *numbers));
                         }
                     });
                 });
@@ -190,7 +184,11 @@ impl App {
         }
         let output = match &self.db.result {
             None => {
-                ui.label(RichText::new(t!("database.sql.empty")).color(pal().muted));
+                if !busy {
+                    EmptyState::new(MenuIcon::List, t!("database.sql.none"))
+                        .about(t!("database.sql.empty"))
+                        .show(ui);
+                }
                 return action;
             }
             Some(Err(error)) => {

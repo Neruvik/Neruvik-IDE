@@ -1,6 +1,10 @@
 //! The shard summary: a bar of states and the filtered table.
 
-use super::{Color32, RichText, Ui, Value, field, pal, table, text_cell};
+use super::layout::{self, TableColumn};
+use super::{Color32, RichText, Ui, Value, card, field, pal};
+use crate::empty_state::EmptyState;
+use crate::table;
+use crate::ui::menu_icons::MenuIcon;
 
 const SHARD_STATES: [&str; 4] = ["STARTED", "INITIALIZING", "RELOCATING", "UNASSIGNED"];
 
@@ -72,7 +76,7 @@ pub(super) fn shards_view(ui: &mut Ui, data: &Value, filter: &mut String) {
     });
     ui.add(field(filter, &t!("es.shards.filter"), 280.0));
     let query = filter.trim().to_lowercase();
-    let mut matching = shards
+    let matching: Vec<_> = shards
         .iter()
         .filter(|row| {
             query.is_empty()
@@ -82,46 +86,60 @@ pub(super) fn shards_view(ui: &mut Ui, data: &Value, filter: &mut String) {
                         .is_some_and(|text| text.to_lowercase().contains(&query))
                 })
         })
-        .peekable();
-    if matching.peek().is_none() {
-        ui.label(t!("es.shards.no_match"));
+        .collect();
+    if matching.is_empty() {
+        EmptyState::new(MenuIcon::Search, t!("es.shards.no_match")).show(ui);
         return;
     }
-    table(
-        ui,
-        "elastic-shards",
-        &[
-            t!("es.shards.col_index"),
-            t!("es.shards.col_shard"),
-            t!("es.shards.col_type"),
-            t!("es.shards.col_state"),
-            t!("es.shards.col_node"),
-            t!("es.shards.col_documents"),
-            t!("es.shards.col_size"),
-            t!("es.shards.col_reason"),
-        ],
-        |ui| {
-            for row in matching {
-                let name = row["index"].as_str().unwrap_or("—");
-                ui.add_sized([180.0, 20.0], egui::Label::new(name).truncate())
-                    .on_hover_text(name);
-                text_cell(ui, row, "shard");
-                ui.label(match row["prirep"].as_str() {
-                    Some("p") => t!("es.shards.primary"),
-                    Some("r") => t!("es.shards.replica"),
-                    _ => "—".into(),
+    let columns = [
+        TableColumn::new(t!("es.shards.col_index"), 120.0, 3.0),
+        TableColumn::new(t!("es.shards.col_shard"), 44.0, 0.0).numbers(),
+        TableColumn::new(t!("es.shards.col_type"), 62.0, 0.0),
+        TableColumn::new(t!("es.shards.col_state"), 100.0, 0.5),
+        TableColumn::new(t!("es.shards.col_node"), 80.0, 1.0),
+        TableColumn::new(t!("es.shards.col_documents"), 66.0, 0.0).numbers(),
+        TableColumn::new(t!("es.shards.col_size"), 62.0, 0.0).numbers(),
+        TableColumn::new(t!("es.shards.col_reason"), 70.0, 1.0),
+    ];
+    let text = |row: &Value, key: &str| match row[key].as_str() {
+        Some(value) if !value.is_empty() => value.to_owned(),
+        _ => "—".to_owned(),
+    };
+    card(ui, |ui| {
+        layout::grid(
+            ui,
+            "elastic-shards",
+            &columns,
+            matching.len().min(20),
+            |body| {
+                body.rows(layout::ROW_HEIGHT, matching.len(), |mut cells| {
+                    let row = matching[cells.index()];
+                    cells.col(|ui| layout::long_cell(ui, &text(row, "index")));
+                    cells.col(|ui| {
+                        table::number(ui, text(row, "shard"));
+                    });
+                    cells.col(|ui| {
+                        let role = match row["prirep"].as_str() {
+                            Some("p") => t!("es.shards.primary"),
+                            Some("r") => t!("es.shards.replica"),
+                            _ => "—".into(),
+                        };
+                        layout::cell(ui, role);
+                    });
+                    cells.col(|ui| {
+                        table::state(ui, colors[shard_state_index(row)], &text(row, "state"));
+                    });
+                    cells.col(|ui| layout::long_cell(ui, &text(row, "node")));
+                    for key in ["docs", "store"] {
+                        cells.col(|ui| {
+                            table::number(ui, text(row, key));
+                        });
+                    }
+                    cells.col(|ui| layout::long_cell(ui, &text(row, "unassigned.reason")));
                 });
-                ui.label(
-                    RichText::new(row["state"].as_str().unwrap_or("—"))
-                        .color(colors[shard_state_index(row)]),
-                );
-                for key in ["node", "docs", "store", "unassigned.reason"] {
-                    text_cell(ui, row, key);
-                }
-                ui.end_row();
-            }
-        },
-    );
+            },
+        );
+    });
 }
 
 #[cfg(test)]

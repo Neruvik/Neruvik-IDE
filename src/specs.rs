@@ -4,6 +4,7 @@ use super::{
 };
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
+use crate::empty_state::{EmptyState, open_project};
 use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 use std::time::SystemTime;
@@ -283,7 +284,9 @@ impl App {
     pub(super) fn specs_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         self.sidebar_header(ui, crate::Sidebar::Specs, &t!("specs.panel.title"));
         if self.workspace.is_none() {
-            ui.label(t!("specs.panel.open_project"));
+            if open_project(ui) {
+                self.pick_project(ui.ctx());
+            }
             return;
         }
         self.background_tasks(ui, ctx);
@@ -423,7 +426,9 @@ impl App {
     fn spec_list(&mut self, ui: &mut Ui) -> Option<PathBuf> {
         let files = self.spec_files();
         if files.is_empty() {
-            ui.label(RichText::new(t!("specs.list.empty")).color(pal().muted));
+            EmptyState::new(MenuIcon::List, t!("specs.list.empty"))
+                .inline()
+                .show(ui);
             return None;
         }
         if self

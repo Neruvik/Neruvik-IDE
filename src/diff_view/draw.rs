@@ -6,6 +6,7 @@ use super::{
     pull_arrow,
 };
 use crate::button::{ActionButton, focus_ring};
+use crate::empty_state::EmptyState;
 use crate::git::Diff;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
@@ -61,10 +62,7 @@ pub(super) fn body(
         .size()
         .x;
     if built.entries.is_empty() {
-        ui.add_space(20.0);
-        ui.vertical_centered(|ui| {
-            ui.label(egui::RichText::new(t!("git.diff.empty")).color(pal().muted));
-        });
+        EmptyState::new(MenuIcon::GitCompare, t!("git.diff.empty")).show(ui);
         state.built = Some(built);
         return;
     }

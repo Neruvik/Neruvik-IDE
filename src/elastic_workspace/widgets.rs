@@ -38,11 +38,7 @@ pub(super) fn section_title(ui: &mut Ui, title: &str) {
 }
 
 pub(super) fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
-    Card::new().dense().show(ui, |ui| {
-        // Every other row of a table stands out from the card.
-        ui.visuals_mut().faint_bg_color = pal().panel;
-        content(ui)
-    })
+    Card::new().dense().show(ui, |ui| content(ui))
 }
 
 pub(super) fn health_color(status: &str) -> Color32 {
@@ -62,40 +58,6 @@ pub(super) fn health_tone(status: &str) -> Tone {
         "red" => Tone::Error,
         _ => Tone::Neutral,
     }
-}
-
-pub(super) fn table(
-    ui: &mut Ui,
-    id: &str,
-    headers: &[impl AsRef<str>],
-    rows: impl FnOnce(&mut Ui),
-) {
-    card(ui, |ui| {
-        let minimum = (ui.available_width() / headers.len() as f32 - 16.0).clamp(35.0, 170.0);
-        egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
-            egui::Grid::new(id)
-                .striped(true)
-                .num_columns(headers.len())
-                .min_col_width(minimum)
-                .spacing([16.0, 7.0])
-                .show(ui, |ui| {
-                    for header in headers {
-                        ui.label(RichText::new(header.as_ref()).strong().color(pal().muted));
-                    }
-                    ui.end_row();
-                    rows(ui);
-                });
-        });
-    });
-}
-
-pub(super) fn text_cell(ui: &mut Ui, row: &Value, key: &str) {
-    ui.label(
-        row[key]
-            .as_str()
-            .filter(|value| !value.is_empty())
-            .unwrap_or("—"),
-    );
 }
 
 pub(super) fn copyable_text(ui: &mut Ui, id: &str, text: &str) {
@@ -156,9 +118,4 @@ pub(super) fn show_data(ui: &mut Ui, data: &Value) {
             tree(ui, &t!("es.data"), data);
         }
     });
-}
-
-pub(super) fn table_value(ui: &mut Ui, value: &str) {
-    ui.add_sized([128.0, 20.0], egui::Label::new(value).truncate())
-        .on_hover_text(value);
 }
