@@ -388,7 +388,7 @@ impl App {
             } else if clicked.title.clicked() {
                 open = Some(DockClick::Open(location));
             }
-            clicked.title.context_menu(|ui| {
+            menu::context(&clicked.title).show(|ui| {
                 if menu::item(ui, t!("dock.fix_with_agent")).clicked() {
                     if let Some(workspace) = &self.workspace {
                         open = Some(DockClick::Fix(fixes::problem_line(

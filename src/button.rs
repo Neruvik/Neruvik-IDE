@@ -267,7 +267,18 @@ impl ActionButton {
     /// Shows the button, and a menu below it while it is open.
     pub(crate) fn menu(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui)) -> Response {
         let response = ui.add(self);
-        egui::Popup::menu(&response).show(contents);
+        crate::menu::below(&response).show(contents);
+        response
+    }
+
+    /// Shows the button, and below it a small form while it is open. Unlike a menu it stays when
+    /// something in it is clicked; the contents close it with `ui.close()`.
+    pub(crate) fn form(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui)) -> Response {
+        let response = ui.add(self);
+        egui::Popup::from_toggle_button_response(&response)
+            .gap(crate::theme::menu::GAP)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(contents);
         response
     }
 

@@ -6,9 +6,10 @@ use crate::button::{ActionButton, IconButton};
 use crate::carets::Caret;
 use crate::chrome::text_cell;
 use crate::dialog::{self, Surface};
-use crate::diff_view::bars::{self, menu_row, whitespace_picker};
+use crate::diff_view::bars::{self, whitespace_picker};
 use crate::drop_down::MenuField;
 use crate::list_row::ListRow;
+use crate::menu;
 use crate::message::Message;
 use crate::text_field::TextField;
 use crate::theme::{control, row, text};
@@ -17,7 +18,7 @@ use crate::ui::editor::{
 };
 use crate::ui::menu_icons::MenuIcon;
 use crate::undo::Snapshot;
-use crate::{App, Context, FontId, RichText, Stroke, Ui, git, pal};
+use crate::{App, Context, FontId, Stroke, Ui, git, pal};
 use egui::{Align2, Rect, Sense, Vec2, pos2, vec2};
 use neruvik_editor::gutter::ColorRole;
 
@@ -371,12 +372,7 @@ fn version_picker(
         width,
     };
     field.show(&mut child, |ui| {
-        ui.set_min_width(260.0);
-        ui.label(
-            RichText::new(t!("compare.menu_title").to_uppercase())
-                .size(11.0)
-                .color(pal().muted),
-        );
+        menu::caption(ui, &t!("compare.menu_title"));
         let mut entries = vec![
             (Version::Head, t!("compare.head"), t!("compare.head_hint")),
             (
@@ -394,11 +390,11 @@ fn version_picker(
             entries.push((Version::Work, t!("compare.work"), t!("compare.work_hint")));
         }
         for (entry, title, hint) in entries {
-            if menu_row(ui, &title, &hint, *version == entry) {
+            if menu::explained(ui, &title, &hint, *version == entry) {
                 outcome.pick = Some((side, entry));
             }
         }
-        if menu_row(
+        if menu::explained(
             ui,
             &t!("compare.reference"),
             &t!("compare.reference_hint"),
@@ -406,7 +402,7 @@ fn version_picker(
         ) {
             outcome.open = Some((side, false));
         }
-        if menu_row(
+        if menu::explained(
             ui,
             &t!("compare.commit"),
             &t!("compare.commit_hint"),

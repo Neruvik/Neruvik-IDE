@@ -14,7 +14,7 @@
 Build new or changed interface from the shared components and the values of `src/theme.rs`, not from an `egui::Button`, a painted control or literal sizes and colors. Before you add or change a control, read its page, and only that one:
 
 - [Buttons](docs/ui/buttons.md): with a text or an icon, and their icons
-- [Menus](docs/ui/menus.md): the entries of context menus and of the menus of buttons
+- [Menus](docs/ui/menus.md): context menus, the menus of buttons and fields, and their entries
 - [Tabs](docs/ui/tabs.md): switch what one place shows
 - [Bars of panels](docs/ui/bars.md): the buttons at the edges of the window that open panels
 - [Segmented choices](docs/ui/segmented.md): choose a value or a way to show something

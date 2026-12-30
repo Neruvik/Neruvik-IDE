@@ -248,7 +248,7 @@ impl Tree {
 /// What the person chose in the menu of a row, which opens with the right button.
 fn menu_choice(row: &egui::Response, target: &ui::tree_menu::Target<'_>) -> Option<TreeAction> {
     let mut chosen = None;
-    row.context_menu(|ui| chosen = ui::tree_menu::context_menu(ui, target));
+    crate::menu::context(row).show(|ui| chosen = ui::tree_menu::context_menu(ui, target));
     chosen.map(TreeAction::Menu)
 }
 

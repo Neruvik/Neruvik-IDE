@@ -15,7 +15,7 @@ use egui::{
 use crate::button::{focus_ring_in, paint_spinner};
 pub(crate) use crate::choice::Choice;
 use crate::pal;
-use crate::theme::{control, field, list, radius, text};
+use crate::theme::{control, field, list, menu, radius, text};
 use crate::ui::menu_icons::{self, MenuIcon};
 
 /// How long letters that are typed one after another count as the begin of one option.
@@ -247,16 +247,18 @@ impl MenuField<'_> {
         Popup::from_response(&response)
             .open_memory(None)
             .id(popup)
-            .gap(list::GAP)
+            .kind(egui::PopupKind::Menu)
+            .layout(egui::Layout::top_down_justified(egui::Align::Min))
+            .style(crate::menu::style)
+            .gap(menu::GAP)
             .width(self.width)
             .close_behavior(PopupCloseBehavior::CloseOnClick)
             .show(|ui| {
-                ui.set_min_width(self.width - 2.0 * list::INSET);
-                // The menu grows instead, since the field can be narrow.
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                // The menu can be wider, since the field can be narrow.
+                ui.set_min_width(self.width - 2.0 * menu::INSET);
                 ScrollArea::vertical()
-                    .max_height(list::MENU)
-                    .min_scrolled_height(list::MENU)
+                    .max_height(menu::TALLEST)
+                    .min_scrolled_height(menu::TALLEST)
                     .show(ui, menu);
             });
         response

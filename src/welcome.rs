@@ -345,7 +345,7 @@ fn project_card(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     if response.clicked() {
         choice = Some(Choice::Open(path.to_path_buf()));
     }
-    response.context_menu(|ui| {
+    menu::context(&response).show(|ui| {
         if menu::item(ui, t!("common.open")).clicked() {
             choice = Some(Choice::Open(path.to_path_buf()));
             ui.close();

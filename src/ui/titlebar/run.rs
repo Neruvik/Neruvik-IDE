@@ -7,6 +7,7 @@ use super::super::parts::{self, Part, Strip};
 use super::{Action, HEIGHT, press};
 use crate::button::IconButton;
 use crate::execution::{Key, RunId, State, Tab};
+use crate::menu;
 use crate::theme::{control, radius, text};
 use crate::{App, RunConfig, RunTarget, i18n, pal, runs};
 use egui::{Color32, CornerRadius, PopupCloseBehavior, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -587,11 +588,11 @@ impl App {
         let mut action = None;
         let going = self.runs_of_menu(ui);
         if !going.is_empty() {
-            menu_list::caption(ui, &t!("titlebar.run.going"));
+            menu::caption(ui, &t!("titlebar.run.going"));
             for tab in going {
                 action = self.going_row(ui, tab).or(action);
             }
-            menu_list::separator(ui);
+            menu::separator(ui);
         }
         let script = self.active.and_then(|index| self.tabs.get(index));
         if let Some((tab, config)) =
@@ -609,7 +610,7 @@ impl App {
             } else if pressed.is_some() {
                 action = Some(Action::Run(RunTarget::ActiveFile));
             }
-            menu_list::separator(ui);
+            menu::separator(ui);
         }
         if !workspace.runs.is_empty() {
             egui::ScrollArea::vertical()
@@ -620,7 +621,7 @@ impl App {
                         action = picked;
                     }
                 });
-            menu_list::separator(ui);
+            menu::separator(ui);
             let tries = t!("titlebar.run.fix_tries", max = crate::agent::ATTEMPTS);
             let fix = t!("titlebar.run.fix");
             let row = Row::new(&fix)
@@ -699,11 +700,11 @@ impl App {
         let mut action = None;
         for (index, config) in list.iter().enumerate() {
             if index == 0 {
-                menu_list::caption(ui, &t!("titlebar.run.configurations"));
+                menu::caption(ui, &t!("titlebar.run.configurations"));
             }
             if index == own && own > 0 {
-                menu_list::separator(ui);
-                menu_list::caption(ui, &t!("titlebar.run.detected"));
+                menu::separator(ui);
+                menu::caption(ui, &t!("titlebar.run.detected"));
             }
             let chosen = index == self.task;
             let place = self.run_place_with_kind(config.target.as_deref());

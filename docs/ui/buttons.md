@@ -15,7 +15,7 @@ Code: `src/button.rs`. Icons: `src/ui/menu_icons.rs`. Design: boards "Buttons" o
 - `icon` puts a `MenuIcon` before the text. Do not write symbols such as `▶` in the text: a screen reader reads them.
 - `enabled(false)` when it cannot be pressed now; `busy(true)` while what it started runs.
 - `name` when the text alone does not tell a screen reader this button from another one.
-- `menu` when the button opens a menu.
+- `menu` when the button opens a [menu](menus.md), and `form` when it opens a small form with fields.
 - `min_width` makes it wider than its text; `width` measures it before it is laid out.
 - The text stays on one line. Without room it ends with "…" and is shown whole on hover.
 
@@ -53,7 +53,7 @@ if ui.add(IconButton::close(t!("common.close")).row()).clicked() {
 
 ## Not from here
 
-- Entries of menus stay plain `ui.button`: a menu has a look of its own.
+- Entries of menus are described in [Menus](menus.md).
 - The controls of the title bar are described in [Title bar and its menus](title-bar.md).
 - The design has no text button that stays selected and no primary button with only an icon. It has no button joined with an arrow for more choices either; the one that commits, in `src/git/panel.rs`, is the only one. Ask for a design before you add one.
 - Marks in the gutter of a diff or of conflicts belong to the editor and keep its measures.

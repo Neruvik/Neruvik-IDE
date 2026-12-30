@@ -4,7 +4,6 @@
 use super::panel_icons::panel_icon;
 use crate::bars::{self, BarButton, ButtonBar, Side, Used};
 use crate::button::IconButton;
-use crate::checkbox::Checkbox;
 use crate::menu;
 use crate::theme::bar;
 use crate::tool_windows::{Edge, Fit, Panel, Slot, ToolWindows, strip};
@@ -83,7 +82,7 @@ fn arrange_menu(
     let mut action = None;
     let first = menu::submenu(ui, t!("panels.move_to"), |ui| {
         for slot in Slot::ALL {
-            if menu::radio(ui, setup.slot == slot, slot_name(slot)).clicked() {
+            if menu::choice(ui, setup.slot == slot, slot_name(slot)).clicked() {
                 action = Some(PanelAction::Move(panel, slot));
             }
         }
@@ -91,23 +90,20 @@ fn arrange_menu(
     if focus {
         first.response.request_focus();
     }
-    ui.separator();
+    menu::separator(ui);
     for (fit, label) in [
         (Fit::Push, t!("panels.push")),
         (Fit::Cover, t!("panels.cover")),
     ] {
-        if menu::radio(ui, setup.fit == fit, label).clicked() {
+        if menu::choice(ui, setup.fit == fit, label).clicked() {
             action = Some(PanelAction::Fit(panel, fit));
         }
     }
     let mut auto_hide = setup.auto_hide;
-    if ui
-        .add(Checkbox::new(&mut auto_hide, t!("panels.auto_hide")))
-        .clicked()
-    {
+    if menu::option(ui, &mut auto_hide, t!("panels.auto_hide")) {
         action = Some(PanelAction::AutoHide(panel, auto_hide));
     }
-    ui.separator();
+    menu::separator(ui);
     if menu::item(ui, t!("panels.reset")).clicked() {
         action = Some(PanelAction::Reset);
     }
@@ -129,7 +125,7 @@ fn menu_button(
 ) -> Option<PanelAction> {
     let label = t!("panels.options", name = title(panel));
     let response = ui.add(IconButton::new(MenuIcon::Dots, label));
-    egui::Popup::menu(&response)
+    menu::below(&response)
         .show(|ui| {
             own(ui);
             arrange_menu(ui, windows, panel, false)
@@ -169,7 +165,7 @@ fn bar_menu(
         ctx.data_mut(|data| data.remove::<bool>(key));
     }
     let by_keys = ctx.data(|data| data.get_temp::<bool>(key)).is_some();
-    let mut popup = egui::Popup::context_menu(response);
+    let mut popup = menu::context(response);
     if by_keys {
         popup = popup.anchor(response.rect).align(match side {
             Side::Left => egui::RectAlign::RIGHT_START,

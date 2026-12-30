@@ -338,7 +338,7 @@ impl Workbench {
         } else {
             ActionButton::secondary(t!("es_rest.library"))
                 .toolbar()
-                .menu(ui, |ui| {
+                .form(ui, |ui| {
                     ui.set_width(218.0);
                     if self.library(ui, root) {
                         ui.close();
@@ -387,7 +387,7 @@ impl Workbench {
                 .clicked();
             ActionButton::secondary(t!("common.save"))
                 .toolbar()
-                .menu(ui, |ui| {
+                .form(ui, |ui| {
                     if self.save(ui, root) {
                         ui.close();
                     }

@@ -937,17 +937,17 @@ git.export.scope:
   en: "Export scope"
   pl: "Zakres eksportu"
 git.export.all:
-  en: "All changes (%{count})"
-  pl: "Wszystkie zmiany (%{count})"
+  en: "All changes"
+  pl: "Wszystkie zmiany"
 git.export.staged:
-  en: "Staged only (%{count})"
-  pl: "Tylko w poczekalni (%{count})"
+  en: "Staged only"
+  pl: "Tylko w poczekalni"
 git.export.selected:
-  en: "Selected files (%{count})"
-  pl: "Zaznaczone pliki (%{count})"
+  en: "Selected files"
+  pl: "Zaznaczone pliki"
 git.export.current:
-  en: "Current file: %{name}"
-  pl: "Bieżący plik: %{name}"
+  en: "Current file"
+  pl: "Bieżący plik"
 git.export.untracked:
   en: "Include untracked files"
   pl: "Dołącz nieśledzone pliki"
@@ -1654,6 +1654,15 @@ git.branches.push:
 git.branches.delete:
   en: "Delete…"
   pl: "Usuń…"
+git.branches.off.here:
+  en: "This is the branch you are on."
+  pl: "To gałąź, na której jesteś."
+git.branches.off.not_local:
+  en: "Only a local branch can be renamed or pushed."
+  pl: "Nazwę można zmienić tylko gałęzi lokalnej i tylko ją wypchnąć."
+git.branches.off.busy:
+  en: "Finish the Git operation in progress first."
+  pl: "Najpierw zakończ trwającą operację Gita."
 git.branches.copy_name:
   en: "Copy name"
   pl: "Kopiuj nazwę"

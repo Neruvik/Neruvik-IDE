@@ -26,6 +26,9 @@ tree.menu.copy_path.relative:
 tree.menu.paste:
   en: "Paste"
   pl: "Wklej"
+tree.menu.paste.off:
+  en: "Cut or copy a file or a folder first."
+  pl: "Najpierw wytnij lub skopiuj plik albo katalog."
 tree.menu.rename:
   en: "Rename…"
   pl: "Zmień nazwę…"

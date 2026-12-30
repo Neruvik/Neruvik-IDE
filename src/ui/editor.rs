@@ -1971,7 +1971,7 @@ fn dropped(tab: &egui::Response) -> bool {
 /// The context menu of a tab.
 fn tab_menu(tab: &egui::Response, file: bool) -> Option<TabClick> {
     let mut picked = None;
-    tab.context_menu(|ui| {
+    menu::context(tab).show(|ui| {
         if menu::item(ui, t!("editor.tab.close")).clicked() {
             picked = Some(TabClick::Close);
             ui.close();
@@ -1980,7 +1980,7 @@ fn tab_menu(tab: &egui::Response, file: bool) -> Option<TabClick> {
             picked = Some(TabClick::CloseAll);
             ui.close();
         }
-        ui.separator();
+        menu::separator(ui);
         picked = split_entries(ui).or(picked.take());
     });
     picked

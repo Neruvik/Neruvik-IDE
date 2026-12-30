@@ -11,7 +11,7 @@ For one of several options. For two to four short ones, [segmented choices](segm
 - Ten options or more have a search.
 - In the rows of a list give each one a `salt`.
 - `Suggestions` are the options of a [text field](text-field.md) that can also be typed in.
-- `MenuField` opens a menu with a layout of its own, such as rows with two lines. Prefer a `DropDown`.
+- `MenuField` opens a menu with [entries](menus.md) that a list cannot have, such as two lines or a button. Prefer a `DropDown`.
 
 ```rust
 let modes = [AutoSave::Off, AutoSave::AfterDelay].map(|mode| (mode, mode.label()));
