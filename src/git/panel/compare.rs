@@ -7,6 +7,7 @@ use super::{
 use crate::button::{ActionButton, IconButton};
 use crate::card::Card;
 use crate::checkbox::Checkbox;
+use crate::empty_state::EmptyState;
 use crate::git::Diff;
 use crate::history;
 use crate::menu;
@@ -121,7 +122,7 @@ impl App {
                 return;
             }
             None => {
-                ui.spinner();
+                EmptyState::loading(t!("git.compare.reading")).show(ui);
                 return;
             }
         };
@@ -132,15 +133,12 @@ impl App {
         self.list_toolbar(ui, &[], Some(&summary), None);
         if listing.files.is_empty() {
             let (from, to) = self.compare_pair();
-            ui.label(
-                RichText::new(t!(
-                    "git.compare.empty",
-                    from = rev_name(&from).as_str(),
-                    to = rev_name(&to).as_str()
-                ))
-                .color(pal().muted)
-                .size(12.0),
+            let title = t!(
+                "git.compare.empty",
+                from = rev_name(&from).as_str(),
+                to = rev_name(&to).as_str()
             );
+            EmptyState::new(MenuIcon::GitCompare, title).show(ui);
             return;
         }
         let selected = self.git.diff.as_ref().and_then(|diff| diff.path.clone());

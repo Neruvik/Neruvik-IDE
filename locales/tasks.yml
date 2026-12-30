@@ -278,9 +278,6 @@ tasks_panel.discard.start.tooltip:
 specs.panel.title:
   en: "Tasks"
   pl: "Zadania"
-specs.panel.open_project:
-  en: "Open a project."
-  pl: "Otwórz projekt."
 specs.exists:
   en: "%{path} already exists."
   pl: "%{path} już istnieje."
@@ -321,8 +318,8 @@ specs.new.button:
   en: "New Spec"
   pl: "Nowa specyfikacja"
 specs.list.empty:
-  en: "No specs in .neruvik/specs."
-  pl: "Brak specyfikacji w .neruvik/specs."
+  en: "No specs in .neruvik/specs"
+  pl: "Brak specyfikacji w .neruvik/specs"
 specs.verify:
   en: "Check with “%{run}”"
   pl: "Sprawdzaj przez „%{run}”"

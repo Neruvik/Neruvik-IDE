@@ -6,14 +6,14 @@
   "steps": [
     {"open": "src/lib.rs"},
     {"click": "Usages"},
-    {"expect": {"visible": "No locations. Click a symbol and choose Show Usages."}},
+    {"expect": {"visible": "No usages to show"}},
     {"click": "Usages: panel options"},
     {"click": "Move to"},
     {"click": "Left, bottom"},
-    {"expect": {"visible": "No locations. Click a symbol and choose Show Usages."}},
+    {"expect": {"visible": "No usages to show"}},
     {"expect": {"visible": "Project: panel options"}},
     {"click": "Terminal"},
-    {"expect": {"visible": "No locations. Click a symbol and choose Show Usages."}},
+    {"expect": {"visible": "No usages to show"}},
     {"click": "Usages"},
     {"expect": {"hidden": "Usages: panel options", "visible": "Project: panel options"}}
   ]

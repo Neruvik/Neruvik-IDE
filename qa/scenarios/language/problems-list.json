@@ -47,7 +47,7 @@
     },
     {
       "expect": {
-        "visible": "No locations. Click a symbol and choose Show Usages.",
+        "visible": "No usages to show",
         "timeout_ms": 10000
       }
     },

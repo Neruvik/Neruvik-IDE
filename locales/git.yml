@@ -162,14 +162,14 @@ history.refresh:
   en: "Refresh"
   pl: "Odśwież"
 history.no_match:
-  en: "No matching commits."
-  pl: "Brak pasujących commitów."
+  en: "No matching commits"
+  pl: "Brak pasujących commitów"
 history.load_older:
   en: "Load Older Commits"
   pl: "Wczytaj starsze commity"
 history.empty:
-  en: "No commits."
-  pl: "Brak commitów."
+  en: "No commits"
+  pl: "Brak commitów"
 history.loading:
   en: "Loading history…"
   pl: "Wczytywanie historii…"
@@ -285,8 +285,8 @@ shelves.saved_caption:
   en: "Saved"
   pl: "ZAPISANE PÓŁKI"
 shelves.empty:
-  en: "No shelves in .neruvik/shelves."
-  pl: "Brak półek w .neruvik/shelves."
+  en: "Shelved changes are kept in .neruvik/shelves."
+  pl: "Odłożone zmiany trafiają do .neruvik/shelves."
 shelves.summary:
   en: "%{date} · %{count}, %{edited} modified"
   pl: "%{date} · %{count}, %{edited} ze zmianami"
@@ -341,9 +341,6 @@ git.status.pushed:
 git.status.pulled:
   en: "Changes pulled"
   pl: "Pobrano zmiany"
-git.open_project:
-  en: "Open a project."
-  pl: "Otwórz projekt."
 git.shelve_open:
   en: "Shelve Open Files…"
   pl: "Odłóż otwarte pliki…"
@@ -390,8 +387,8 @@ git.change.unstage:
   en: "Unstage"
   pl: "Cofnij dodanie"
 git.no_repository:
-  en: "Git could not read this project's repository."
-  pl: "Git nie odczytał repozytorium tego projektu."
+  en: "Git could not read this project's repository"
+  pl: "Git nie odczytał repozytorium tego projektu"
 git.detached_head:
   en: "detached HEAD"
   pl: "odłączony HEAD"
@@ -1786,3 +1783,21 @@ compare.left.name:
 compare.right.name:
   en: "Version on the right"
   pl: "Wersja po prawej"
+history.failed:
+  en: "Could not read the history"
+  pl: "Nie udało się odczytać historii"
+history.retry:
+  en: "Try again"
+  pl: "Spróbuj ponownie"
+history.clear_search:
+  en: "Clear search"
+  pl: "Wyczyść wyszukiwanie"
+shelves.none:
+  en: "Nothing is shelved"
+  pl: "Nic nie jest odłożone"
+git.reading:
+  en: "Reading the repository…"
+  pl: "Odczytywanie repozytorium…"
+git.compare.reading:
+  en: "Comparing…"
+  pl: "Porównywanie…"

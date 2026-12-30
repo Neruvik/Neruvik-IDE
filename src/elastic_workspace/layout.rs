@@ -1,5 +1,6 @@
 use crate::list_row::ListRow;
 use crate::pal;
+use crate::table::{self, Order};
 use crate::theme;
 use egui::{Align, Color32, FontId, Layout, RichText, ScrollArea, TextStyle, Ui};
 use egui_extras::{Column, TableBody, TableBuilder};
@@ -35,6 +36,14 @@ pub(super) struct TableColumn<'a> {
     label: Cow<'a, str>,
     minimum: f32,
     weight: f32,
+    numbers: bool,
+    title: Title,
+}
+
+enum Title {
+    Plain,
+    /// The rows can be ordered by the column, and have this order by it now.
+    Sortable(Option<Order>),
 }
 
 impl<'a> TableColumn<'a> {
@@ -43,38 +52,73 @@ impl<'a> TableColumn<'a> {
             label: label.into(),
             minimum,
             weight,
+            numbers: false,
+            title: Title::Plain,
         }
+    }
+
+    /// Has numbers, which are at the right: draw them with [`number`].
+    pub(super) fn numbers(mut self) -> Self {
+        self.numbers = true;
+        self
+    }
+
+    /// The rows can be ordered by it, and `order` is the one they have by it now.
+    pub(super) fn sorted(mut self, order: Option<Order>) -> Self {
+        self.title = Title::Sortable(order);
+        self
     }
 }
 
-pub(super) const ROW_HEIGHT: f32 = 23.0;
+pub(super) const ROW_HEIGHT: f32 = theme::table::ROW;
 
+/// The least width of a table with these columns.
+fn least_width(ui: &Ui, columns: &[TableColumn<'_>]) -> f32 {
+    // Around each cell and between two columns, as the table lays them out.
+    let style = &ui.visuals().table;
+    let spacing = columns.len() as f32 * style.cell_margin.sum().x
+        + columns.len().saturating_sub(1) as f32 * style.column_stroke.width;
+    let minimum = columns.iter().map(|column| column.minimum).sum::<f32>();
+    // With the vertical scroll bar, so that the last column stays visible beside it.
+    minimum + spacing + ui.spacing().scroll.allocated_width() + 2.0
+}
+
+/// How many of these columns there is room for, not fewer than `kept`. The others have to be in
+/// the details of the row.
+pub(super) fn fitting(ui: &Ui, columns: &[TableColumn<'_>], kept: usize) -> usize {
+    let room = ui.available_width();
+    (kept..=columns.len())
+        .rev()
+        .find(|count| least_width(ui, &columns[..*count]) <= room)
+        .unwrap_or(kept)
+}
+
+/// Draws a table. Gives back the column whose title was pressed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "one of the few places that lay out a table"
+)]
 pub(super) fn grid(
     ui: &mut Ui,
     id: &str,
     columns: &[TableColumn<'_>],
     visible_rows: usize,
     draw: impl FnOnce(TableBody<'_>),
-) {
+) -> Option<usize> {
+    let mut pressed = None;
     ui.push_id(id, |ui| {
-        // Reserve room for the vertical scrollbar in the width budget so the
-        // rightmost column stays visible when the body becomes scrollable.
         let available = ui.available_width();
-        // Around each cell and between two columns, as the table lays them out.
-        let table = &ui.visuals().table;
-        let spacing = columns.len() as f32 * table.cell_margin.sum().x
-            + columns.len().saturating_sub(1) as f32 * table.column_stroke.width;
-        let minimum = columns.iter().map(|column| column.minimum).sum::<f32>();
+        let least = least_width(ui, columns);
         let weight = columns.iter().map(|column| column.weight).sum::<f32>();
-        let overhead = spacing + ui.spacing().scroll.allocated_width() + 2.0;
-        let overflow = minimum + overhead > available + 0.5;
-        let additional = (available - minimum - overhead).max(0.0);
+        let overflow = least > available + 0.5;
+        let additional = (available - least).max(0.0);
         let draw = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 1.0);
-            let body_height = visible_rows as f32 * (ROW_HEIGHT + 1.0);
-            let mut table = TableBuilder::new(ui)
+            let around = ui.visuals().table.cell_margin.sum().y;
+            let body_height = visible_rows as f32 * (ROW_HEIGHT + around + 1.0);
+            let mut builder = TableBuilder::new(ui)
                 .id_salt("table")
-                .striped(true)
+                .sense(egui::Sense::CLICK)
                 .vscroll(visible_rows > 0)
                 .max_scroll_height(if visible_rows > 0 {
                     body_height
@@ -90,19 +134,21 @@ pub(super) fn grid(
                 } else {
                     0.0
                 };
-                table = table.column(Column::exact(column.minimum + stretch));
+                builder = builder.column(Column::exact(column.minimum + stretch));
             }
-            table
-                .header(25.0, |mut row| {
-                    for column in columns {
+            builder
+                .header(ROW_HEIGHT, |mut row| {
+                    for (index, column) in columns.iter().enumerate() {
                         row.col(|ui| {
-                            cell(
-                                ui,
-                                RichText::new(column.label.as_ref())
-                                    .color(pal().muted)
-                                    .strong()
-                                    .size(11.0),
-                            );
+                            if let Title::Sortable(order) = column.title {
+                                let title =
+                                    table::sortable(ui, &column.label, column.numbers, order);
+                                if title.clicked() {
+                                    pressed = Some(index);
+                                }
+                            } else {
+                                table::title(ui, &column.label, column.numbers);
+                            }
                         });
                     }
                 })
@@ -117,10 +163,17 @@ pub(super) fn grid(
             draw(ui);
         }
     });
+    pressed
 }
 
 pub(super) fn cell(ui: &mut Ui, text: impl Into<egui::WidgetText>) {
     ui.add(egui::Label::new(text).truncate());
+}
+
+/// The same with the whole text in a tooltip.
+pub(super) fn long_cell(ui: &mut Ui, text: &str) {
+    ui.add(egui::Label::new(text).truncate())
+        .on_hover_text(text);
 }
 
 pub(super) fn metric_card(
@@ -153,17 +206,6 @@ pub(super) fn list_item(ui: &mut Ui, text: &str, active: bool) -> egui::Response
     row.line(ui, text, font, theme::row::PADDING)
 }
 
-/// A name in a cell of a table that can be pressed.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the shared components have no cell of a table"
-)]
-pub(super) fn name_cell(ui: &mut Ui, name: &str, selected: bool, enabled: bool) -> egui::Response {
-    let button = egui::Button::new(name).selected(selected);
-    ui.add_enabled(enabled, button.frame(false).truncate())
-        .on_hover_text(name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,7 +229,7 @@ mod tests {
                         let room = ui.max_rect().right();
                         let columns = [105.0, 62.0, 59.0, 44.0, 40.0, 63.0]
                             .map(|minimum| TableColumn::new("Column", minimum, 1.0));
-                        grid(ui, "test-table-width", &columns, 0, |mut body| {
+                        let _ = grid(ui, "test-table-width", &columns, 0, |mut body| {
                             body.row(ROW_HEIGHT, |mut row| {
                                 for _ in 0..columns.len() {
                                     row.col(|ui| cell(ui, "12982"));
@@ -218,7 +260,7 @@ mod tests {
                             TableColumn::new("Documents", 72.0, 1.0),
                             TableColumn::new("Health", 60.0, 1.0),
                         ];
-                        grid(ui, "test-responsive-table", &columns, 0, |mut body| {
+                        let _ = grid(ui, "test-responsive-table", &columns, 0, |mut body| {
                             body.row(ROW_HEIGHT, |mut row| {
                                 row.col(|ui| cell(ui, ".ds-elasticsearch-deprecation-default-with-an-exceptionally-long-index-name-000001"));
                                 row.col(|ui| cell(ui, "12982"));

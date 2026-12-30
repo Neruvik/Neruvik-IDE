@@ -300,8 +300,8 @@ agent_panel.today_in_project:
   en: "Today in this project: %{usage}"
   pl: "Dziś w tym projekcie: %{usage}"
 agent_panel.no_runs:
-  en: "The agent has not run yet."
-  pl: "Brak uruchomień agenta."
+  en: "The agent has not run yet"
+  pl: "Agent nie był jeszcze uruchomiony"
 agent_panel.access_edit:
   en: "changes files"
   pl: "zmienia pliki"

@@ -1,11 +1,12 @@
-use super::layout;
+use super::layout::{self, TableColumn};
 use super::queries::{ResultView, hits, pretty, query_clause, scalar};
-use super::{App, card, copyable_text, field, plugin_view::Region, primary, section_title, table};
+use super::{App, card, copyable_text, field, plugin_view::Region, primary, section_title};
 use crate::drop_down::DropDown;
 use crate::message::Message;
 use crate::pal;
 use crate::section::SectionHeader;
 use crate::segmented::Segmented;
+use crate::table;
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
 use egui::{Context, RichText, Ui};
@@ -501,21 +502,21 @@ fn shard_table(ui: &mut Ui, shards: &[Value]) {
         ui.label(t!("es.analysis.no_profile"));
         return;
     }
-    table(
-        ui,
-        "es-profile-shards",
-        &[
-            t!("es.shards.col_shard"),
-            t!("es.analysis.longest_operation"),
-        ],
-        |ui| {
-            for shard in shards {
-                ui.label(scalar(&shard["id"]));
-                ui.label(nanos(max_operation(shard)));
-                ui.end_row();
-            }
-        },
-    );
+    let columns = [
+        TableColumn::new(t!("es.shards.col_shard"), 140.0, 3.0),
+        TableColumn::new(t!("es.analysis.longest_operation"), 120.0, 1.0).numbers(),
+    ];
+    card(ui, |ui| {
+        layout::grid(ui, "es-profile-shards", &columns, 0, |body| {
+            body.rows(layout::ROW_HEIGHT, shards.len(), |mut row| {
+                let shard = &shards[row.index()];
+                row.col(|ui| layout::long_cell(ui, &scalar(&shard["id"])));
+                row.col(|ui| {
+                    table::number(ui, nanos(max_operation(shard)));
+                });
+            });
+        });
+    });
 }
 
 fn profile_cost(ui: &mut Ui, operation: Option<&Operation<'_>>) {
@@ -538,25 +539,25 @@ fn breakdown(ui: &mut Ui, operation: &Operation<'_>) {
         .filter_map(|(name, time)| Some((name, time.as_u64()?)))
         .collect();
     times.sort_by_key(|(_, time)| std::cmp::Reverse(*time));
-    table(
-        ui,
-        "es-profile-cost",
-        &[
-            t!("es.analysis.operation"),
-            t!("es.queries.time"),
-            t!("es.analysis.calls"),
-        ],
-        |ui| {
-            for (name, time) in times {
-                ui.label(name);
-                ui.label(nanos(Some(time)));
-                ui.label(scalar(
-                    parts.get(&format!("{name}_count")).unwrap_or(&Value::Null),
-                ));
-                ui.end_row();
-            }
-        },
-    );
+    let columns = [
+        TableColumn::new(t!("es.analysis.operation"), 120.0, 3.0),
+        TableColumn::new(t!("es.queries.time"), 90.0, 1.0).numbers(),
+        TableColumn::new(t!("es.analysis.calls"), 60.0, 1.0).numbers(),
+    ];
+    card(ui, |ui| {
+        layout::grid(ui, "es-profile-cost", &columns, 0, |body| {
+            body.rows(layout::ROW_HEIGHT, times.len(), |mut row| {
+                let (name, time) = times[row.index()];
+                let calls = parts.get(&format!("{name}_count")).unwrap_or(&Value::Null);
+                row.col(|ui| layout::long_cell(ui, name));
+                for value in [nanos(Some(time)), scalar(calls)] {
+                    row.col(|ui| {
+                        table::number(ui, value);
+                    });
+                }
+            });
+        });
+    });
 }
 
 fn ranking(ui: &mut Ui, hits: &[Value]) {
@@ -565,25 +566,35 @@ fn ranking(ui: &mut Ui, hits: &[Value]) {
         ui.label(t!("es.search.no_results"));
         return;
     }
-    egui::ScrollArea::vertical()
-        .id_salt("es-profile-ranking")
-        .max_height(300.0)
-        .show(ui, |ui| {
-            table(
-                ui,
-                "es-profile-ranks",
-                &["#", "_id", "_index", "_score"],
-                |ui| {
-                    for (i, hit) in hits.iter().enumerate() {
-                        ui.label((i + 1).to_string());
-                        for key in ["_id", "_index", "_score"] {
-                            ui.label(scalar(&hit[key]));
-                        }
-                        ui.end_row();
+    let columns = [
+        TableColumn::new("#", 30.0, 0.0).numbers(),
+        TableColumn::new("_id", 90.0, 1.0),
+        TableColumn::new("_index", 90.0, 1.0),
+        TableColumn::new("_score", 70.0, 0.0).numbers(),
+    ];
+    card(ui, |ui| {
+        layout::grid(
+            ui,
+            "es-profile-ranks",
+            &columns,
+            hits.len().min(9),
+            |body| {
+                body.rows(layout::ROW_HEIGHT, hits.len(), |mut row| {
+                    let index = row.index();
+                    let hit = &hits[index];
+                    row.col(|ui| {
+                        table::number(ui, (index + 1).to_string());
+                    });
+                    for key in ["_id", "_index"] {
+                        row.col(|ui| layout::long_cell(ui, &scalar(&hit[key])));
                     }
-                },
-            );
-        });
+                    row.col(|ui| {
+                        table::number(ui, scalar(&hit["_score"]));
+                    });
+                });
+            },
+        );
+    });
 }
 
 #[expect(

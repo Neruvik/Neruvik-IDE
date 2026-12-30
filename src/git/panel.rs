@@ -11,6 +11,7 @@ use crate::checkbox;
 use crate::checkbox::Checkbox;
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::MenuField;
+use crate::empty_state::{EmptyState, open_project};
 use crate::list_row::ListRow;
 use crate::menu::{self, Item};
 use crate::message::Message;
@@ -622,12 +623,15 @@ fn branch_row(
     action
 }
 
-fn no_repository(ui: &mut Ui, error: Option<&str>) {
-    ui.label(RichText::new(t!("git.no_repository")).color(pal().muted));
-    if let Some(error) = error {
-        ui.add_space(6.0);
-        Message::error(error).code().show(ui);
-    }
+/// Why there is nothing to show. True to try again.
+fn no_repository(ui: &mut Ui, error: Option<&str>) -> bool {
+    let empty = match error {
+        Some(error) => EmptyState::failed(t!("git.no_repository")).about(error),
+        None => EmptyState::new(MenuIcon::GitBranch, t!("git.no_repository")),
+    };
+    empty
+        .action(ActionButton::secondary(t!("git.refresh")))
+        .show(ui)
 }
 
 impl App {
@@ -647,14 +651,16 @@ impl App {
             self.git.wanted = true;
         }
         if self.workspace.is_none() {
-            ui.label(t!("git.open_project"));
+            if open_project(ui) {
+                self.pick_project(ui.ctx());
+            }
             return;
         }
         let Some(status) = self.git.status.take() else {
             if self.git.loaded {
-                no_repository(ui, self.git.error.as_deref());
+                self.git.wanted |= no_repository(ui, self.git.error.as_deref());
             } else {
-                ui.spinner();
+                EmptyState::loading(t!("git.reading")).show(ui);
             }
             return;
         };
@@ -876,12 +882,7 @@ impl App {
                     click = file_list(ui, &shown, &look, &self.git.collapsed).or(click.take());
                 }
                 if !any {
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(t!("git.changes.empty"))
-                            .color(pal().muted)
-                            .size(12.0),
-                    );
+                    EmptyState::new(MenuIcon::CircleCheck, t!("git.changes.empty")).show(ui);
                 }
             });
         match click {
@@ -1016,12 +1017,7 @@ impl App {
         });
         ui.add_space(6.0);
         if self.git.stashes.is_empty() {
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(t!("git.stash.empty"))
-                    .color(pal().muted)
-                    .size(12.0),
-            );
+            EmptyState::new(MenuIcon::Shelves, t!("git.stash.empty")).show(ui);
             return action;
         }
         let selected = self.git.stash_open.unwrap_or(0);

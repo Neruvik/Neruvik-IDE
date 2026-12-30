@@ -9,11 +9,13 @@ use super::{
 };
 use crate::badge::{Badge, Tone};
 use crate::button::ActionButton;
+use crate::empty_state::EmptyState;
 use crate::link::Link;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::tabs;
 use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{FontId, TextFormat, text::LayoutJob};
 
@@ -302,10 +304,9 @@ impl App {
             return;
         }
         if text.is_empty() {
-            let message = RichText::new(t!("dock.http.empty")).color(pal().muted);
-            Frame::new()
-                .inner_margin(egui::Margin::symmetric(16, 10))
-                .show(ui, |ui| ui.label(message));
+            EmptyState::new(MenuIcon::Cloud, t!("dock.http.none"))
+                .about(t!("dock.http.empty"))
+                .show(ui);
             return;
         }
         let parsed = parse(text);

@@ -20,6 +20,6 @@
     {"expect": {"visible": "Installed version 1.0.0", "hidden": "Install"}},
     {"click": "Search the local catalog"},
     {"type": "another package"},
-    {"expect": {"visible": "No plugins match the search."}}
+    {"expect": {"visible": "No plugins match the search"}}
   ]
 }

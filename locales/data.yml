@@ -63,8 +63,8 @@ database.panel.environment:
   en: "Environment %{environment}"
   pl: "Środowisko %{environment}"
 database.panel.no_sources:
-  en: "No data sources."
-  pl: "Brak źródeł danych."
+  en: "No data sources"
+  pl: "Brak źródeł danych"
 database.panel.new_file:
   en: "New .sql File"
   pl: "Nowy plik .sql"
@@ -189,8 +189,8 @@ http.panel.intro:
   en: "Requests from .http files · project variables %{environment}"
   pl: "Żądania z plików .http · zmienne projektu %{environment}"
 http.panel.empty:
-  en: "No .http files in the project."
-  pl: "Brak plików .http w projekcie."
+  en: "No .http files in the project"
+  pl: "Brak plików .http w projekcie"
 http.panel.new_file:
   en: "New Request File"
   pl: "Nowy plik żądań"
@@ -525,3 +525,6 @@ database.error.plugin_io:
 database.sql.source:
   en: "Data source"
   pl: "Źródło danych"
+database.sql.none:
+  en: "No result yet"
+  pl: "Nie ma jeszcze wyniku"

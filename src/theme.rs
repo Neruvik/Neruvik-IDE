@@ -209,6 +209,36 @@ pub mod message {
     pub const LEAST_TEXT: f32 = 220.0;
 }
 
+/// The measures of [`crate::empty_state`].
+pub mod empty {
+    /// The circle around the icon, and the icon.
+    pub const CIRCLE: f32 = 44.0;
+    pub const ICON: f32 = 20.0;
+    /// How much of the color of quiet text the circle has, so that it shows on any surface.
+    pub const TINT: f32 = 0.14;
+    pub const BELOW_ICON: f32 = 12.0;
+    /// Between the title and the text.
+    pub const GAP: f32 = 4.0;
+    pub const ABOVE_BUTTON: f32 = 12.0;
+    /// Above and below one that is as high as its content.
+    pub const AROUND: f32 = 16.0;
+    /// The widest lines, and the least room beside them.
+    pub const WIDTH: f32 = 320.0;
+    pub const SIDE: f32 = 12.0;
+    /// How long something is read before it says so, in seconds.
+    pub const DELAY: f64 = 0.5;
+}
+
+/// The measures of [`crate::table`].
+pub mod table {
+    /// The rows and the header, without the room around the cells: 28 with it.
+    pub const ROW: f32 = 24.0;
+    /// The room for the arrow of the order.
+    pub const ARROW: f32 = 16.0;
+    pub const DOT: f32 = 8.0;
+    pub const DOT_GAP: f32 = 8.0;
+}
+
 /// The measures of [`crate::panel_header`].
 pub mod panel {
     pub const HEADER: f32 = 40.0;
@@ -528,6 +558,18 @@ pub fn apply(ctx: &Context, id: &str) {
         egui::Visuals::dark()
     };
     visuals.panel_fill = p.base;
+    visuals.table = egui::style::TableStyle {
+        // A soft line under each row is enough.
+        striped: false,
+        header_fill: p.rail,
+        hovered_row_fill: Some(p.hover),
+        selected_row_fill: Some(p.active),
+        header_stroke: Stroke::new(1.0_f32, p.line),
+        row_stroke: Stroke::new(1.0_f32, p.soft_line),
+        resize_stroke: Some(Stroke::new(1.0_f32, p.line)),
+        cell_margin: egui::Margin::symmetric(8, 2),
+        ..egui::style::TableStyle::default()
+    };
     // Menus, popups and dialogs sit on the lightest surface: near white in the light theme.
     visuals.window_fill = p.card;
     visuals.window_stroke = Stroke::new(1.0_f32, p.line);

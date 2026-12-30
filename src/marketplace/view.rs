@@ -7,12 +7,14 @@ use super::worker::Task;
 use super::{Activity, Marketplace, Request};
 use crate::button::ActionButton;
 use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
 use crate::message::Message;
 use crate::number_field::NumberField;
 use crate::plugins::parts::{self, Head, Picked, Row, Switch, Tone};
 use crate::plugins::{Action, Chosen, State, consent, failed, search, title};
 use crate::preferences::widgets::{Hint, hint_row};
 use crate::text_field::TextField;
+use crate::ui::menu_icons::MenuIcon;
 use egui::Ui;
 use neruvik_plugin_api::{targets, ui as plugin_ui};
 use neruvik_plugin_host::Status;
@@ -229,7 +231,7 @@ impl Marketplace {
             return false;
         }
         if !self.ready {
-            ui.spinner();
+            EmptyState::loading(t!("marketplace.loading")).show(ui);
         }
         self.ready
     }
@@ -290,29 +292,14 @@ impl Marketplace {
             egui::vec2(ui.available_width(), height),
             egui::Sense::hover(),
         );
-        parts::pane(ui, rect, "no-sources", |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(height * 0.3);
-                title(ui, &t!("plugins.no_sources"));
-                ui.add_space(10.0);
-                ui.scope(|ui| {
-                    ui.set_max_width(460.0);
-                    parts::quiet(ui, &t!("plugins.no_sources.text"));
-                });
-                ui.add_space(16.0);
-                if ui
-                    .add(ActionButton::primary(t!("marketplace.subscribe")))
-                    .clicked()
-                {
-                    self.view.draft = Some(Draft::default());
-                    return Some(Action::Open(crate::plugins::Tab::Sources));
-                }
-                ui.add_space(8.0);
-                ui.add(ActionButton::secondary(t!("extension.install")))
-                    .clicked()
-                    .then_some(Action::InstallFile)
-            })
-            .inner
+        let subscribe = ActionButton::primary(t!("marketplace.subscribe"));
+        let empty = EmptyState::new(MenuIcon::Layers, t!("plugins.no_sources"))
+            .about(t!("plugins.no_sources.text"))
+            .action(subscribe);
+        let pressed = parts::pane(ui, rect, "no-sources", |ui| empty.show(ui));
+        pressed.then(|| {
+            self.view.draft = Some(Draft::default());
+            Action::Open(crate::plugins::Tab::Sources)
         })
     }
 

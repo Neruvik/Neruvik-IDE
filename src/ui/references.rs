@@ -1,7 +1,9 @@
 //! The editor's location results and the handoff from references to the Usages dock.
 
 use crate::button::ActionButton;
+use crate::empty_state::EmptyState;
 use crate::tool_window::{self, ToolWindow};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Dock, Document, FileText, Location, MAX_FILE, byte_at, language, search};
 use egui::{Context, Pos2, Ui};
 use serde_json::Value;
@@ -125,10 +127,11 @@ impl Peek {
 
     fn show(&mut self, ui: &mut Ui, height: f32, tabs: &[Document]) -> Option<Action> {
         if self.is_empty() {
-            ui.label(match self.kind {
+            let title = match self.kind {
                 Kind::Usages => t!("editor.references.empty"),
                 Kind::Implementations => t!("editor.implementations.empty"),
-            });
+            };
+            EmptyState::new(MenuIcon::Search, title).inline().show(ui);
             return None;
         }
         if self.kind == Kind::Usages {

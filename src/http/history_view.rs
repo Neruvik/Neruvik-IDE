@@ -11,11 +11,13 @@ use super::{
 use crate::badge::{self, Badge};
 use crate::button::ActionButton;
 use crate::drop_down::{Choice, DropDown};
+use crate::empty_state::EmptyState;
 use crate::link::Link;
 use crate::list_row::ListRow;
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
 use crate::theme::tab;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, chrome::text_cell, pal, tools};
 use egui::{Align2, FontId, Sense, Stroke};
 use neruvik::DATA_DIR;
@@ -760,11 +762,13 @@ fn entry_list(
         });
     list_header(ui, all_checked, action);
     if lines.is_empty() {
-        ui.add_space(16.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(RichText::new(t!("http.history.empty")).color(pal().muted));
-        });
+        if view.entries.is_empty() {
+            EmptyState::new(MenuIcon::Cloud, t!("http.history.none"))
+                .about(t!("http.history.empty"))
+                .show(ui);
+        } else {
+            EmptyState::new(MenuIcon::Search, t!("http.history.no_match")).show(ui);
+        }
         return;
     }
     let area = egui::ScrollArea::vertical()

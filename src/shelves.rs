@@ -1,6 +1,7 @@
 use super::{App, Context, Path, PathBuf, RichText, caption, fs, io, pal, workspace};
 use crate::button::{ActionButton, IconButton};
 use crate::dialog::{Answer, Confirm};
+use crate::empty_state::EmptyState;
 use crate::i18n::plural;
 use crate::list_row::ListRow;
 use crate::text_field::TextField;
@@ -373,7 +374,10 @@ impl App {
             shelve = self.shelve_row(ui);
             tool_window::rule(ui);
             if self.shelves.is_empty() {
-                ui.label(RichText::new(t!("shelves.empty")).color(pal().muted));
+                EmptyState::new(MenuIcon::Shelves, t!("shelves.none"))
+                    .about(t!("shelves.empty"))
+                    .inline()
+                    .show(ui);
                 return;
             }
             caption(ui, &t!("shelves.saved_caption"));

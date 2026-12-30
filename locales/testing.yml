@@ -102,8 +102,8 @@ tests_panel.filter.hint:
   en: "Search tests"
   pl: "Szukaj testu"
 tests_panel.empty:
-  en: "No tests."
-  pl: "Brak testów."
+  en: "No tests"
+  pl: "Brak testów"
 tests_panel.open.tooltip:
   en: "%{id}\nClick to open the test"
   pl: "%{id}\nKliknij, aby otworzyć test"
@@ -189,8 +189,8 @@ results.waiting:
   en: "Waiting for the first test…"
   pl: "Czekam na pierwszy test…"
 results.none:
-  en: "No test has a result. The console has what the program wrote."
-  pl: "Żaden test nie ma wyniku. W konsoli jest to, co wypisał program."
+  en: "No test has a result"
+  pl: "Żaden test nie ma wyniku"
 results.tree:
   en: "Test results"
   pl: "Wyniki testów"
@@ -648,8 +648,8 @@ map.title:
   en: "Project Map"
   pl: "Mapa projektu"
 map.empty:
-  en: "There is no map yet. The agent will describe the project's modules and the dependencies between them; the result goes to .neruvik/map.json."
-  pl: "Mapy jeszcze nie ma. Agent opisze moduły projektu i zależności między nimi; wynik trafi do .neruvik/map.json."
+  en: "The agent will describe the project's modules and the dependencies between them; the result goes to .neruvik/map.json."
+  pl: "Agent opisze moduły projektu i zależności między nimi; wynik trafi do .neruvik/map.json."
 map.refresh:
   en: "Refresh Map"
   pl: "Odśwież mapę"
@@ -699,8 +699,8 @@ map_graph.group_other:
   en: "Other"
   pl: "Inne"
 map_graph.empty:
-  en: "The map has no modules."
-  pl: "Mapa nie ma modułów."
+  en: "The map has no modules"
+  pl: "Mapa nie ma modułów"
 map_graph.search.hint:
   en: "Search modules…"
   pl: "Szukaj modułu…"
@@ -749,3 +749,12 @@ map.behind.many:
 testing.fix_label:
   en: "Fix test: %{name}"
   pl: "Napraw test: %{name}"
+tests_panel.unlisted:
+  en: "The tests are not listed yet"
+  pl: "Lista testów nie jest jeszcze pobrana"
+results.none.about:
+  en: "The console has what the program wrote."
+  pl: "W konsoli jest to, co wypisał program."
+map.none:
+  en: "There is no map yet"
+  pl: "Mapy jeszcze nie ma"

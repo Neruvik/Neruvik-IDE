@@ -6,6 +6,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::card::Card;
+use crate::empty_state::EmptyState;
 use crate::menu;
 use crate::message::Message;
 use crate::tabs::{Tab, TabStrip};
@@ -318,7 +319,7 @@ pub(super) fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Opt
     let mut action = None;
     let lines = match &review.diff {
         None => {
-            ui.spinner();
+            EmptyState::loading(t!("review.changes.loading")).show(ui);
             return None;
         }
         Some(Err(error)) => {

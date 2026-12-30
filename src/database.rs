@@ -1,8 +1,10 @@
 use crate::button::ActionButton;
 use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
 use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::text_field::TextField;
+use crate::ui::menu_icons::MenuIcon;
 use neruvik_database::driver;
 #[cfg(all(test, feature = "sqlite"))]
 use neruvik_database::open;
@@ -836,7 +838,9 @@ impl App {
             );
             ui.add_space(6.0);
             if sources.is_empty() {
-                ui.label(RichText::new(t!("database.panel.no_sources")).color(pal().muted));
+                EmptyState::new(MenuIcon::Layers, t!("database.panel.no_sources"))
+                    .inline()
+                    .show(ui);
             }
             for source in &sources {
                 if let Some(clicked) = self.db.source_row(ui, source) {

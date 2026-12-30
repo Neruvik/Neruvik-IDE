@@ -1,4 +1,5 @@
 use crate::button::{ActionButton, IconButton};
+use crate::empty_state::EmptyState;
 use crate::list_row::ListRow;
 use crate::menu;
 use crate::panel_header::PanelHeader;
@@ -307,7 +308,9 @@ impl App {
             }
             Dock::Process(Stream::Output) => {
                 let Some(tab) = self.execution.runs.shown_mut() else {
-                    ui.label(RichText::new(t!("dock.output.empty")).color(pal().muted));
+                    EmptyState::new(MenuIcon::Play, t!("dock.output.none"))
+                        .about(t!("dock.output.empty"))
+                        .show(ui);
                     return None;
                 };
                 let (id, tests) = (tab.id, tab.tests.is_some());
@@ -322,7 +325,10 @@ impl App {
             }
             Dock::Usages => {
                 if self.usages.is_empty() {
-                    ui.label(t!("dock.usages.empty"));
+                    EmptyState::new(MenuIcon::Search, t!("dock.usages.none"))
+                        .about(t!("dock.usages.empty"))
+                        .show(ui);
+                    return None;
                 }
                 let mut open = None;
                 for location in &self.usages {
@@ -347,9 +353,9 @@ impl App {
     fn problem_list(&self, ui: &mut Ui) -> Option<DockClick> {
         let entries: Vec<_> = self.diagnostic_entries().collect();
         if entries.is_empty() {
-            Frame::new()
-                .inner_margin(egui::Margin::symmetric(16, 10))
-                .show(ui, |ui| ui.label(t!("dock.problems.empty")));
+            EmptyState::new(MenuIcon::CircleCheck, t!("dock.problems.none"))
+                .about(t!("dock.problems.empty"))
+                .show(ui);
             return None;
         }
         let (errors, warnings) = self.problem_counts();

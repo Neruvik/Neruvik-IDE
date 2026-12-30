@@ -5,10 +5,12 @@ use crate::button::ActionButton;
 use crate::card::Card;
 use crate::checkbox::switch;
 use crate::chrome::cut_text;
+use crate::empty_state::EmptyState;
 use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::preferences::widgets::{Hint, hint_row, paint_semibold};
 use crate::runs::card::{badge, group_caption};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Frame, RichText, Ui, pal};
 use egui::{Align, Align2, Layout, Rect, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
@@ -160,8 +162,7 @@ pub(crate) fn list<K: Clone + PartialEq>(
                 .inner_margin(egui::Margin::symmetric(8, 8))
                 .show(ui, |ui| {
                     if groups.iter().all(|(_, rows)| rows.is_empty()) {
-                        ui.add_space(8.0);
-                        quiet(ui, empty);
+                        EmptyState::new(MenuIcon::Search, empty).show(ui);
                     }
                     for (index, (title, rows)) in groups.iter().enumerate() {
                         if rows.is_empty() {
@@ -207,6 +208,7 @@ pub(crate) fn footer_action(ui: &mut Ui, text: &str, enabled: bool) -> bool {
 }
 
 /// Small text in the quiet color.
+#[cfg(feature = "marketplace")]
 pub(crate) fn quiet(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal().muted)).wrap());
 }

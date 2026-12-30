@@ -45,8 +45,8 @@ marketplace.search:
   en: "Search the local catalog"
   pl: "Szukaj w katalogu lokalnym"
 marketplace.no_results:
-  en: "No plugins match the search."
-  pl: "Brak wtyczek pasujących do wyszukiwania."
+  en: "No plugins match the search"
+  pl: "Brak wtyczek pasujących do wyszukiwania"
 marketplace.unavailable:
   en: "The marketplace needs a user configuration directory."
   pl: "Katalog wtyczek wymaga katalogu ustawień użytkownika."
@@ -158,3 +158,6 @@ marketplace.update_notice:
 marketplace.error.refresh:
   en: "The catalog refresh ended unexpectedly. Try Refresh catalogs again."
   pl: "Odświeżanie katalogów zakończyło się nieoczekiwanie. Spróbuj ponownie."
+marketplace.loading:
+  en: "Reading the catalogs…"
+  pl: "Odczytywanie katalogów…"

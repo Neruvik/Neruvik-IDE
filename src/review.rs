@@ -3,9 +3,11 @@ use super::{
     TryRecvError, Ui, Value, agent, gitlab, language, mpsc, pal, tools, workspace,
 };
 use crate::button::ActionButton;
+use crate::empty_state::EmptyState;
 use crate::link::Link;
 use crate::message::Message;
 use crate::tabs;
+use crate::ui::menu_icons::MenuIcon;
 
 mod assist;
 mod model;
@@ -432,12 +434,17 @@ impl App {
             });
             ui.add_space(6.0);
             match &self.reviews.pulls {
-                None => {}
+                None if self.reviews.jobs.is_empty() => {}
+                None => {
+                    EmptyState::loading(t!("review.panel.loading")).show(ui);
+                }
                 Some(Err(error)) => {
-                    Message::error(error).show(ui);
+                    let retry = ActionButton::secondary(t!("review.panel.retry"));
+                    let failed = EmptyState::failed(t!("review.panel.failed"));
+                    refresh |= failed.about(error).action(retry).show(ui);
                 }
                 Some(Ok(pulls)) if pulls.is_empty() => {
-                    ui.label(RichText::new(t!("review.panel.empty")).color(pal().muted));
+                    EmptyState::new(MenuIcon::GitMerge, t!("review.panel.empty")).show(ui);
                 }
                 Some(Ok(pulls)) => {
                     egui::ScrollArea::vertical()

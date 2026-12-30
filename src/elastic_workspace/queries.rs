@@ -6,7 +6,9 @@ use super::{
 use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, IconButton};
 use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
 use crate::message::Message;
+use crate::table;
 use crate::tabs::{self, Tab, TabStrip};
 use crate::theme::control;
 use crate::ui::menu_icons::MenuIcon;
@@ -862,11 +864,13 @@ fn hits_table(ui: &mut Ui, body: &Value, controls: &mut ResultControls) {
     let hits = hits(body);
     if hits.is_empty() {
         let total = &body["hits"]["total"];
-        if total == 0 || (total["value"] == 0 && total["relation"] != "gte") {
-            ui.strong(t!("es.queries.no_matches"));
+        let none = total == 0 || (total["value"] == 0 && total["relation"] != "gte");
+        let title = if none {
+            t!("es.queries.no_matches")
         } else {
-            ui.label(t!("es.search.no_results"));
-        }
+            t!("es.search.no_results")
+        };
+        EmptyState::new(MenuIcon::Search, title).inline().show(ui);
     } else {
         hit_controls(ui, controls, hits.len());
         let mut rows: Vec<_> = hits.iter().enumerate().collect();
@@ -886,8 +890,8 @@ fn hits_table(ui: &mut Ui, body: &Value, controls: &mut ResultControls) {
             .collect();
         let has_highlights = hits.iter().any(|hit| hit["highlight"].is_object());
         let mut columns = vec![
-            layout::TableColumn::new("#", 22.0, 0.0),
-            layout::TableColumn::new("_score", 50.0, 0.0),
+            layout::TableColumn::new("#", 26.0, 0.0).numbers(),
+            layout::TableColumn::new("_score", 62.0, 0.0).numbers(),
             layout::TableColumn::new("_id", 65.0, 0.5),
             layout::TableColumn::new("_index", 90.0, 1.0),
         ];
@@ -906,30 +910,35 @@ fn hits_table(ui: &mut Ui, body: &Value, controls: &mut ResultControls) {
             columns.push(layout::TableColumn::new("highlight", 120.0, 3.0));
         }
         let shown = rows.len().min(controls.shown);
+        let (ctx, id) = (ui.ctx().clone(), ui.scope_id().with("es-query-hits"));
         layout::grid(ui, "es-query-hits", &columns, shown.min(8), |body| {
             body.rows(layout::ROW_HEIGHT, shown, |mut row| {
                 let i = row.index();
                 let (index, hit) = rows[i];
-                row.col(|ui| layout::cell(ui, (i + 1).to_string()));
-                row.col(|ui| hit_cell(ui, &hit["_score"]));
-                row.col(|ui| {
-                    let selected = controls.selected == Some(index);
-                    if layout::name_cell(ui, &scalar(&hit["_id"]), selected, true)
-                        .on_hover_text(t!("es.queries.inspect"))
-                        .clicked()
-                    {
-                        controls.selected = (!selected).then_some(index);
+                let selected = controls.selected == Some(index);
+                let chosen = table::pick(&ctx, id, selected, &mut row, |row| {
+                    row.col(|ui| {
+                        table::number(ui, (i + 1).to_string());
+                    });
+                    row.col(|ui| {
+                        table::number(ui, scalar(&hit["_score"]));
+                    });
+                    let title = table::name(row, &scalar(&hit["_id"]), selected, true)
+                        .on_hover_text(t!("es.queries.inspect"));
+                    row.col(|ui| hit_cell(ui, &hit["_index"]));
+                    if fields.is_empty() {
+                        row.col(|ui| hit_cell(ui, &hit["_source"]));
                     }
+                    for field in &fields {
+                        row.col(|ui| hit_cell(ui, &hit["_source"][field]));
+                    }
+                    if has_highlights {
+                        row.col(|ui| highlight_cell(ui, &hit["highlight"]));
+                    }
+                    title
                 });
-                row.col(|ui| hit_cell(ui, &hit["_index"]));
-                if fields.is_empty() {
-                    row.col(|ui| hit_cell(ui, &hit["_source"]));
-                }
-                for field in &fields {
-                    row.col(|ui| hit_cell(ui, &hit["_source"][field]));
-                }
-                if has_highlights {
-                    row.col(|ui| highlight_cell(ui, &hit["highlight"]));
+                if chosen {
+                    controls.selected = (!selected).then_some(index);
                 }
             });
         });

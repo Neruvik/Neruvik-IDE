@@ -216,8 +216,8 @@ review.panel.refresh:
   en: "Refresh"
   pl: "Odśwież"
 review.panel.empty:
-  en: "No open PRs / MRs."
-  pl: "Brak otwartych PR / MR."
+  en: "No open PRs / MRs"
+  pl: "Brak otwartych PR / MR"
 review.panel.draft:
   en: "Draft"
   pl: "Szkic"
@@ -347,3 +347,15 @@ review.diff.comments.many:
 proposal.new_file:
   en: "(new file)"
   pl: "(nowy plik)"
+review.panel.loading:
+  en: "Reading the requests…"
+  pl: "Odczytywanie listy…"
+review.panel.failed:
+  en: "Could not read the list"
+  pl: "Nie udało się odczytać listy"
+review.panel.retry:
+  en: "Try again"
+  pl: "Spróbuj ponownie"
+review.changes.loading:
+  en: "Reading the changes…"
+  pl: "Odczytywanie zmian…"

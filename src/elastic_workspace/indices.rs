@@ -3,7 +3,7 @@ use super::{
     App, Context, RichText, Ui, Value, card, concrete_index,
     document::SourceJson,
     elasticsearch, field, health_color,
-    layout::{ROW_HEIGHT, TableColumn, cell, column, grid, metric_card},
+    layout::{ROW_HEIGHT, TableColumn, cell, column, grid, long_cell, metric_card},
     pal,
     plugin_view::Region,
     primary, show_data,
@@ -11,7 +11,9 @@ use super::{
 use crate::button::{ActionButton, IconButton};
 use crate::dialog::{self, Answer, Confirm, Surface};
 use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
 use crate::section::SectionHeader;
+use crate::table::{self, Order};
 use crate::tabs::{self, TabStrip};
 use crate::ui::editor::{Source, syntax_for};
 use crate::ui::menu_icons::MenuIcon;
@@ -85,6 +87,7 @@ pub(super) struct View {
     filter: String,
     status: Status,
     sort: Sort,
+    order: Order,
     page: usize,
     page_size: PageSize,
     selected: Option<String>,
@@ -133,11 +136,11 @@ enum Sort {
 }
 
 impl Sort {
-    fn label(self) -> Cow<'static, str> {
+    /// Names go from A, and numbers from the largest one. A second click reverses that.
+    fn first(self) -> Order {
         match self {
-            Self::Name => t!("es.indices.sort_name"),
-            Self::Documents => t!("es.indices.sort_documents"),
-            Self::Size => t!("es.indices.sort_size"),
+            Self::Name => Order::Up,
+            Self::Documents | Self::Size => Order::Down,
         }
     }
 }
@@ -348,7 +351,15 @@ impl View {
             };
             (Reverse(number), row["index"].as_str())
         });
+        if self.order != self.sort.first() {
+            rows.reverse();
+        }
         rows
+    }
+
+    /// The order of the rows by this column, if they are ordered by it.
+    fn order_of(&self, sort: Sort) -> Option<Order> {
+        (self.sort == sort).then_some(self.order)
     }
 }
 
@@ -440,7 +451,7 @@ impl View {
     }
 
     fn filters(&mut self, ui: &mut Ui) {
-        let before = (self.status, self.sort);
+        let before = self.status;
         let filter_changed = ui
             .add(field(&mut self.filter, &t!("es.indices.filter"), 215.0))
             .changed();
@@ -450,9 +461,7 @@ impl View {
         DropDown::new(&*state, states)
             .shown(format!("{state} · {}", self.status.label()))
             .show(ui, &mut self.status);
-        let sorts = [Sort::Name, Sort::Documents, Sort::Size].map(|sort| (sort, sort.label()));
-        DropDown::new(t!("es.indices.order"), sorts).show(ui, &mut self.sort);
-        if filter_changed || before != (self.status, self.sort) {
+        if filter_changed || before != self.status {
             self.page = 0;
         }
     }
@@ -464,8 +473,8 @@ impl View {
         let rows = self.rows_for_display();
         let len = rows.len();
         if len == 0 {
-            ui.label(t!("es.indices.no_match"));
             self.page = 0;
+            self.nothing(ui);
             return None;
         }
         let page_size = self.page_size.0;
@@ -474,83 +483,106 @@ impl View {
         let end = (start + page_size).min(len);
         let mut selected = None;
         let columns = [
-            TableColumn::new(t!("es.indices.col_index"), 125.0, 4.0),
-            TableColumn::new(t!("es.indices.col_state"), 53.0, 1.0),
-            TableColumn::new(t!("es.indices.col_documents"), 62.0, 1.0),
-            TableColumn::new(t!("es.indices.col_size"), 64.0, 1.0),
-            TableColumn::new(t!("es.indices.col_primaries"), 42.0, 0.0),
-            TableColumn::new(t!("es.indices.col_replicas"), 42.0, 0.0),
-            TableColumn::new(t!("es.indices.col_health"), 57.0, 0.0),
+            TableColumn::new(t!("es.indices.col_index"), 125.0, 4.0)
+                .sorted(self.order_of(Sort::Name)),
+            TableColumn::new(t!("es.indices.col_state"), 74.0, 1.0),
+            TableColumn::new(t!("es.indices.col_documents"), 82.0, 1.0)
+                .numbers()
+                .sorted(self.order_of(Sort::Documents)),
+            TableColumn::new(t!("es.indices.col_size"), 70.0, 1.0)
+                .numbers()
+                .sorted(self.order_of(Sort::Size)),
+            TableColumn::new(t!("es.indices.col_primaries"), 50.0, 0.0).numbers(),
+            TableColumn::new(t!("es.indices.col_replicas"), 50.0, 0.0).numbers(),
+            TableColumn::new(t!("es.indices.col_health"), 66.0, 0.0),
             TableColumn::new(t!("es_rest.example.aliases"), 65.0, 1.0),
             TableColumn::new(t!("es.indices.data_stream"), 77.0, 1.0),
         ];
-        card(ui, |ui| {
-            grid(ui, "elastic-indices", &columns, 0, |mut body| {
+        let (ctx, id) = (ui.ctx().clone(), ui.scope_id().with("elastic-indices"));
+        let pressed = card(ui, |ui| {
+            // The aliases and the data stream are in the details too.
+            let shown = layout::fitting(ui, &columns, 7);
+            grid(ui, "elastic-indices", &columns[..shown], 0, |mut body| {
                 for row in &rows[start..end] {
                     body.row(ROW_HEIGHT, |mut cells| {
-                        if let Some(name) = self.row(&mut cells, row) {
+                        if let Some(name) = self.row(&ctx, id, &mut cells, (row, shown)) {
                             selected = Some(name.to_owned());
                         }
                     });
                 }
-            });
+            })
         });
         self.page = page;
+        let sorts = [Sort::Name, Sort::Documents, Sort::Size];
+        let titles = [0, 2, 3];
+        if let Some(at) = pressed.and_then(|at| titles.iter().position(|title| *title == at)) {
+            self.order = match self.order_of(sorts[at]) {
+                Some(Order::Up) => Order::Down,
+                Some(Order::Down) => Order::Up,
+                None => sorts[at].first(),
+            };
+            self.sort = sorts[at];
+            self.page = 0;
+        }
         self.pagination(ui, start, end, len);
         selected
     }
 
+    /// No index is there, or none matches the filter.
+    fn nothing(&mut self, ui: &mut Ui) {
+        if self.rows.is_empty() {
+            EmptyState::new(MenuIcon::Layers, t!("es.indices.none")).show(ui);
+            return;
+        }
+        let clear = ActionButton::secondary(t!("es.indices.clear_filter"));
+        let empty = EmptyState::new(MenuIcon::Search, t!("es.indices.no_match")).action(clear);
+        if empty.show(ui) {
+            self.filter.clear();
+            self.status = Status::All;
+        }
+    }
+
     fn row<'a>(
         &self,
+        ctx: &Context,
+        id: egui::Id,
         cells: &mut egui_extras::TableRow<'_, '_>,
-        row: &'a Value,
+        (row, shown): (&'a Value, usize),
     ) -> Option<&'a str> {
         let name = row["index"].as_str().unwrap_or_default();
-        let mut picked = false;
-        cells.col(|ui| {
-            picked = layout::name_cell(
-                ui,
-                name,
-                self.selected.as_deref() == Some(name),
-                concrete_index(name),
-            )
-            .clicked();
-        });
-        cells.col(|ui| status_label(ui, row));
-        cells.col(|ui| cell(ui, display_number(number(&row["docs.count"]))));
-        cells.col(|ui| cell(ui, display_size(number(&row["store.size"]))));
-        for field in ["pri", "rep"] {
-            cells.col(|ui| cell(ui, display_number(number(&row[field]))));
-        }
-        cells.col(|ui| {
-            let health = row["health"]
-                .as_str()
-                .filter(|health| !health.is_empty())
-                .unwrap_or("—");
-            cell(ui, RichText::new(health).color(health_color(health)));
-        });
-        let metadata = self.metadata.get(name);
-        let alias_names = aliases(metadata).collect::<Vec<_>>().join(", ");
-        let unavailable = t!("es.indices.unavailable");
-        let alias = if metadata.is_none() {
-            unavailable.as_ref()
-        } else if alias_names.is_empty() {
-            "—"
-        } else {
-            alias_names.as_str()
-        };
-        cells.col(|ui| {
-            ui.add(egui::Label::new(alias).truncate())
-                .on_hover_text(alias);
-        });
-        cells.col(|ui| {
+        let selected = self.selected.as_deref() == Some(name);
+        let enabled = concrete_index(name);
+        let picked = table::pick(ctx, id, selected, cells, |cells| {
+            let title = table::name(cells, name, selected, enabled);
+            cells.col(|ui| status_label(ui, row));
+            let count = |key: &str| display_number(number(&row[key]));
+            let size = display_size(number(&row["store.size"]));
+            for value in [count("docs.count"), size, count("pri"), count("rep")] {
+                cells.col(|ui| {
+                    table::number(ui, value);
+                });
+            }
+            cells.col(|ui| health_cell(ui, &row["health"]));
+            let metadata = self.metadata.get(name);
+            let unavailable = t!("es.indices.unavailable");
+            let names = aliases(metadata).collect::<Vec<_>>().join(", ");
+            let alias = match metadata {
+                None => unavailable.as_ref(),
+                Some(_) if names.is_empty() => "—",
+                Some(_) => names.as_str(),
+            };
+            if shown > 7 {
+                cells.col(|ui| long_cell(ui, alias));
+            }
             let stream = metadata.map_or(unavailable.as_ref(), |value| {
                 setting_text(&value["data_stream"])
             });
-            ui.add(egui::Label::new(stream).truncate())
-                .on_hover_text(stream);
+            if shown > 8 {
+                cells.col(|ui| long_cell(ui, stream));
+            }
+            title
         });
-        picked.then_some(name)
+        (picked && enabled).then_some(name)
     }
 
     fn pagination(&mut self, ui: &mut Ui, start: usize, end: usize, count: usize) {
@@ -619,9 +651,17 @@ fn status_label(ui: &mut Ui, row: &Value) {
         } else {
             pal().muted
         };
-        cell(ui, RichText::new(status.label()).color(color));
+        table::state(ui, color, &status.label());
     } else {
-        ui.label("—");
+        cell(ui, "—");
+    }
+}
+
+/// The health of an index: a dot and a word, or a dash when it is not known.
+pub(super) fn health_cell(ui: &mut Ui, health: &Value) {
+    match health.as_str() {
+        Some(health) if !health.is_empty() => table::state(ui, health_color(health), health),
+        _ => cell(ui, "—"),
     }
 }
 
@@ -731,6 +771,8 @@ impl View {
                     .collect::<Vec<_>>()
                     .join(", ")
             });
+        let name = self.selected.as_deref().unwrap_or_default();
+        let stream = self.metadata.get(name).unwrap_or(&Value::Null);
         let fields = [
             (
                 t!("es.indices.col_primaries"),
@@ -752,6 +794,10 @@ impl View {
                 } else {
                     alias_names
                 },
+            ),
+            (
+                t!("es.indices.data_stream"),
+                setting_text(&stream["data_stream"]).into(),
             ),
             (
                 t!("es.indices.ilm"),
@@ -815,7 +861,7 @@ impl Details {
             return;
         };
         let columns = [
-            TableColumn::new(t!("es.shards.col_shard"), 44.0, 0.0),
+            TableColumn::new(t!("es.shards.col_shard"), 44.0, 0.0).numbers(),
             TableColumn::new(t!("es.shards.col_node"), 90.0, 3.0),
             TableColumn::new(t!("es.shards.col_type"), 56.0, 1.0),
             TableColumn::new(t!("es.shards.col_state"), 68.0, 1.0),
@@ -829,24 +875,22 @@ impl Details {
                 |mut body| {
                     for row in rows {
                         body.row(ROW_HEIGHT, |mut cells| {
-                            cells.col(|ui| cell(ui, setting_text(&row["shard"])));
+                            cells.col(|ui| {
+                                table::number(ui, setting_text(&row["shard"]));
+                            });
                             cells.col(|ui| {
                                 let node = setting_text(&row["node"]);
-                                ui.add(egui::Label::new(node).truncate())
-                                    .on_hover_text(node);
+                                long_cell(ui, node);
                             });
                             cells.col(|ui| cell(ui, shard_role(row)));
                             cells.col(|ui| {
-                                cell(
-                                    ui,
-                                    RichText::new(setting_text(&row["state"]))
-                                        .color(shard_color(row)),
-                                );
+                                let state = setting_text(&row["state"]);
+                                table::state(ui, shard_color(row), state);
                             });
                         });
                     }
                 },
-            );
+            )
         });
         ui.label(t!("es.indices.shard_count", count = rows.len()));
     }
@@ -1360,6 +1404,7 @@ mod tests {
         view.filter = "LOGS Current".into();
         view.status = Status::Open;
         view.sort = Sort::Size;
+        view.order = Order::Down;
         let names = view
             .rows_for_display()
             .into_iter()

@@ -1,15 +1,17 @@
 //! Searching documents: the search bar, the request it builds and the list of hits.
 
-use super::layout;
+use super::layout::{self, TableColumn};
 use super::{
     App, Call, Context, DocumentEdit, Panel, Ui, Value, card, field, index_target, json, primary,
-    queries, section_title, table, table_value,
+    queries, section_title,
 };
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
 use crate::section::SectionHeader;
 use crate::segmented::Segmented;
+use crate::table;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 use neruvik_plugin_api::elastic::{Page, concrete_index, valid_search_target};
@@ -207,7 +209,9 @@ impl Panel {
                 ));
             }
             if hits.is_empty() {
-                ui.label(t!("es.search.no_results"));
+                EmptyState::new(MenuIcon::Search, t!("es.search.no_results"))
+                    .inline()
+                    .show(ui);
                 return;
             }
             self.column_picker(ui, hits);
@@ -302,34 +306,37 @@ impl Panel {
     }
 
     fn hit_list(&mut self, ui: &mut Ui, hits: &[Value]) {
-        let mut headers = vec!["_id", "_index"];
-        headers.extend(self.columns.iter().map(String::as_str));
+        let mut columns = vec![
+            TableColumn::new("_id", 100.0, 1.0),
+            TableColumn::new("_index", 100.0, 1.0),
+        ];
+        let fields = self.columns.iter().map(String::as_str);
+        columns.extend(fields.map(|name| TableColumn::new(name, 100.0, 1.0)));
         let mut picked = None;
-        egui::ScrollArea::vertical()
-            .id_salt("elastic-hit-list")
-            .max_height(380.0)
-            .show(ui, |ui| {
-                table(ui, "elastic-hits", &headers, |ui| {
-                    for hit in hits {
-                        let id = hit["_id"].as_str().unwrap_or_default();
-                        let index = hit["_index"].as_str().unwrap_or_default();
-                        let selected = self.document_id == id && self.selected_index == index;
-                        if layout::name_cell(ui, id, selected, true).clicked() {
-                            picked = Some(hit);
-                        }
-                        table_value(ui, index);
+        let (ctx, id) = (ui.ctx().clone(), ui.scope_id().with("elastic-hits"));
+        card(ui, |ui| {
+            layout::grid(ui, "elastic-hits", &columns, hits.len().min(12), |body| {
+                body.rows(layout::ROW_HEIGHT, hits.len(), |mut row| {
+                    let hit = &hits[row.index()];
+                    let name = hit["_id"].as_str().unwrap_or_default();
+                    let index = hit["_index"].as_str().unwrap_or_default();
+                    let selected = self.document_id == name && self.selected_index == index;
+                    let chosen = table::pick(&ctx, id, selected, &mut row, |row| {
+                        let title = table::name(row, name, selected, true);
+                        row.col(|ui| layout::long_cell(ui, index));
                         for name in &self.columns {
                             let value = &hit["_source"][name];
-                            if let Some(text) = value.as_str() {
-                                table_value(ui, text);
-                            } else {
-                                table_value(ui, &value.to_string());
-                            }
+                            let text = value.as_str().map_or_else(|| value.to_string(), Into::into);
+                            row.col(|ui| layout::long_cell(ui, &text));
                         }
-                        ui.end_row();
+                        title
+                    });
+                    if chosen {
+                        picked = Some(hit);
                     }
                 });
             });
+        });
         if let Some(hit) = picked {
             self.select_document(hit);
         }
