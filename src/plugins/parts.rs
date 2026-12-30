@@ -208,6 +208,7 @@ pub(crate) fn footer_action(ui: &mut Ui, text: &str, enabled: bool) -> bool {
 }
 
 /// Small text in the quiet color.
+#[cfg(feature = "marketplace")]
 pub(crate) fn quiet(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal().muted)).wrap());
 }
