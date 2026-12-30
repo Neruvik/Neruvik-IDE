@@ -410,7 +410,8 @@ fn edge_areas(ctx: &Context) {
 /// The rows of a long list, of which only the ones in sight are laid out. They follow each other
 /// without a gap: `ScrollArea::show_rows` counts the rows that fit with the spacing `ui` has when
 /// it is called, so a list that drops the spacing only inside would leave the end of the view
-/// empty.
+/// empty. The area takes no more than the room there is: by default `egui` gives it at least 64
+/// points, and in a low panel the rows would cover what is below them.
 pub fn show_rows<R>(
     ui: &mut Ui,
     area: egui::ScrollArea,
@@ -419,7 +420,9 @@ pub fn show_rows<R>(
     add_rows: impl FnOnce(&mut Ui, std::ops::Range<usize>) -> R,
 ) -> egui::scroll_area::ScrollAreaOutput<R> {
     let spacing = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
-    let output = area.show_rows(ui, height, count, add_rows);
+    let output = area
+        .min_scrolled_height(0.0)
+        .show_rows(ui, height, count, add_rows);
     ui.spacing_mut().item_spacing.y = spacing;
     output
 }
@@ -752,6 +755,25 @@ mod resize_tests {
                 "{x},{y}"
             );
         }
+    }
+
+    #[test]
+    fn rows_stay_in_a_low_panel() {
+        let ctx = Context::default();
+        let mut taken = 0.0;
+        for _ in 0..2 {
+            let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+                ui.set_max_height(30.0);
+                let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                let output = show_rows(ui, area, 20.0, 50, |ui, range| {
+                    for _ in range {
+                        ui.allocate_space(egui::vec2(40.0, 20.0));
+                    }
+                });
+                taken = output.inner_rect.height();
+            });
+        }
+        assert!(taken <= 30.0, "{taken}");
     }
 
     #[test]

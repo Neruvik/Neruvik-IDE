@@ -4,7 +4,7 @@ use super::columns::{self, Editor};
 use super::{Click, Info, Labels, shorten};
 use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, focus_ring};
-use crate::diff_view::bars::{counter, whitespace_picker};
+use crate::diff_view::bars::{counter, picker_width, whitespace_picker};
 use crate::menu;
 use crate::merge::{Column, Look, Side, Which};
 use crate::theme::{control, radius};
@@ -14,6 +14,8 @@ use egui::{Align2, Rect, Sense, pos2, vec2};
 
 const BAR: f32 = 44.0;
 const OPTIONS: f32 = 42.0;
+/// The row of the legend where it does not fit beside the options.
+const LEGEND: f32 = 26.0;
 const HEADERS: f32 = 44.0;
 const FOOTER: f32 = 54.0;
 
@@ -241,11 +243,19 @@ fn options_bar(ui: &mut Ui, editor: &mut Editor, clicks: &mut Vec<Click>) {
     x = base.right() + 8.0;
     // Whitespace.
     let mut mode = editor.merge.mode();
-    whitespace_picker(ui, pos2(x, rect.top() + 6.0), 220.0, &mut mode, None, None);
+    let room = 220.0;
+    whitespace_picker(ui, pos2(x, rect.top() + 6.0), room, &mut mode, None, None);
     if mode != editor.merge.mode() {
         clicks.push(Click::Whitespace(mode));
     }
-    legend(ui, rect);
+    let taken = x + picker_width(ui, mode, room) + control::GAP;
+    if rect.right() - legend_width(ui) >= taken {
+        legend(ui, rect);
+    } else {
+        let size = vec2(ui.available_width(), LEGEND);
+        let (below, _) = ui.allocate_exact_size(size, Sense::hover());
+        legend(ui, below);
+    }
 }
 
 fn layers_icon(ui: &Ui, at: egui::Pos2, color: Color32) {
@@ -265,26 +275,45 @@ fn layers_icon(ui: &Ui, at: egui::Pos2, color: Color32) {
     }
 }
 
+/// What the legend explains, from the right edge.
+const LEGEND_ENTRIES: [(Look, &str); 4] = [
+    (Look::Conflict, "conflicts.legend.conflict"),
+    (Look::Deleted, "conflicts.legend.deleted"),
+    (Look::Added, "conflicts.legend.added"),
+    (Look::Changed, "conflicts.legend.changed"),
+];
+/// Between the right edge and the legend, from the swatch to its label, and between two entries.
+const LEGEND_EDGE: f32 = 16.0;
+const LEGEND_SWATCH: f32 = 20.0;
+const LEGEND_GAP: f32 = 12.0;
+
+fn legend_label(ui: &Ui, key: &str) -> std::sync::Arc<egui::Galley> {
+    let font = FontId::proportional(crate::theme::text::SMALL);
+    ui.painter()
+        .layout_no_wrap(t!(key).into_owned(), font, pal().muted)
+}
+
+/// The room the legend takes from the right edge.
+fn legend_width(ui: &Ui) -> f32 {
+    let entries = LEGEND_ENTRIES
+        .iter()
+        .map(|(_, key)| legend_label(ui, key).size().x + LEGEND_SWATCH + LEGEND_GAP)
+        .sum::<f32>();
+    LEGEND_EDGE + entries
+}
+
 /// The colours of the legend, from the right edge.
 fn legend(ui: &Ui, rect: Rect) {
-    let mut right = rect.right() - 16.0;
-    for (look, key) in [
-        (Look::Conflict, "conflicts.legend.conflict"),
-        (Look::Deleted, "conflicts.legend.deleted"),
-        (Look::Added, "conflicts.legend.added"),
-        (Look::Changed, "conflicts.legend.changed"),
-    ] {
-        let label = t!(key);
-        let galley =
-            ui.painter()
-                .layout_no_wrap(label.to_string(), FontId::proportional(12.0), pal().muted);
+    let mut right = rect.right() - LEGEND_EDGE;
+    for (look, key) in LEGEND_ENTRIES {
+        let galley = legend_label(ui, key);
         right -= galley.size().x;
         ui.painter().galley(
             pos2(right, rect.center().y - galley.size().y / 2.0),
             galley,
             pal().muted,
         );
-        right -= 20.0;
+        right -= LEGEND_SWATCH;
         let swatch = Rect::from_min_size(pos2(right, rect.center().y - 6.0), vec2(14.0, 12.0));
         let color = match look {
             Look::Changed => pal().blue,
@@ -293,7 +322,7 @@ fn legend(ui: &Ui, rect: Rect) {
             Look::Conflict => pal().error,
         };
         ui.painter().rect_filled(swatch, 3, tint(color, 0.6));
-        right -= 12.0;
+        right -= LEGEND_GAP;
     }
 }
 

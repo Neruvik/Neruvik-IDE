@@ -26,7 +26,7 @@
     {"click": "Run Lint once"},
     {"expect": {"visible": "Lint (failed)", "timeout_ms": 20000}},
     {"expect": {"visible": "unused variable"}},
-    {"click": "+ Context"},
+    {"click": "Add Context"},
     {"click": "Attach Output: Suite"},
     {"click": "Ask about the code…"},
     {"type": "Why?"},

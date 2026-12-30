@@ -1,5 +1,5 @@
 use super::editor::{editor_selection, view_id};
-use crate::button::{ActionButton, IconButton};
+use crate::button::{ActionButton, IconButton, focus_ring};
 use crate::card::Card;
 use crate::chip::Chip;
 use crate::chrome::paint_icon;
@@ -8,12 +8,17 @@ use crate::menu;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::tabs::{self, TabStrip};
+use crate::theme::{control, radius};
 use crate::tool_windows::Panel;
-use crate::ui::menu_icons::MenuIcon;
+use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{
     AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stroke, Ui, agent, byte_at,
     language, name, pal, proposal, recipes, usage,
 };
+
+/// The mode beside the message: with the other buttons it stays in one row of a panel of the
+/// usual width.
+const MODE_WIDTH: f32 = 108.0;
 
 /// What the Plan mode adds to the request.
 fn plan_request() -> String {
@@ -345,11 +350,14 @@ impl App {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
             self.composer_submit(ui, ctx);
-            ui.horizontal_wrapped(|ui| {
+            let wrapped = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
+            let row = egui::vec2(ui.available_width(), control::TOOLBAR);
+            ui.allocate_ui_with_layout(row, wrapped, |ui| {
                 self.composer_context_menu(ui, ctx);
                 let modes = agent::Mode::ALL.map(|mode| (mode, mode.title()));
                 DropDown::new(t!("agent.mode"), modes)
-                    .width(100.0)
+                    .toolbar()
+                    .width(MODE_WIDTH)
                     .show(ui, &mut self.agent_mode);
                 if self.workspace.is_some() {
                     self.recipe_menu(ui);
@@ -366,45 +374,44 @@ impl App {
             .map(|tab| (tab.id, tab.title()))
             .collect();
         ui.add_enabled_ui(self.workspace.is_some(), |ui| {
-            ActionButton::secondary(t!("agent_panel.context"))
-                .toolbar()
-                .menu(ui, |ui| {
-                    if menu::item(ui, t!("agent_panel.paste_image"))
-                        .on_hover_text(t!("agent_panel.paste_image.tooltip"))
-                        .clicked()
+            let opener = ui.add(IconButton::new(MenuIcon::Plus, t!("agent_panel.context")));
+            egui::Popup::menu(&opener).show(|ui| {
+                if menu::item(ui, t!("agent_panel.paste_image"))
+                    .on_hover_text(t!("agent_panel.paste_image.tooltip"))
+                    .clicked()
+                {
+                    self.paste_image();
+                    ui.close();
+                }
+                if menu::item(ui, t!("agent_panel.attach_image")).clicked() {
+                    self.pick_images();
+                    ui.close();
+                }
+                if let Some(index) = self.active {
+                    if menu::item(ui, t!("agent_panel.attach_selection")).clicked() {
+                        self.attach_editor(ctx, index);
+                        ui.close();
+                    }
+                    let file = agent::Chip::File(self.tabs[index].relative.clone());
+                    if !self.agent_chips.contains(&file)
+                        && menu::item(ui, t!("agent_panel.attach_file")).clicked()
                     {
-                        self.paste_image();
+                        self.agent_chips.push(file);
                         ui.close();
                     }
-                    if menu::item(ui, t!("agent_panel.attach_image")).clicked() {
-                        self.pick_images();
+                }
+                for (run, name) in outputs {
+                    let label = t!("agent_panel.attach_output", name = name);
+                    if menu::item(ui, label).clicked() {
+                        self.agent_chips.push(agent::Chip::Output {
+                            run,
+                            name,
+                            kept: None,
+                        });
                         ui.close();
                     }
-                    if let Some(index) = self.active {
-                        if menu::item(ui, t!("agent_panel.attach_selection")).clicked() {
-                            self.attach_editor(ctx, index);
-                            ui.close();
-                        }
-                        let file = agent::Chip::File(self.tabs[index].relative.clone());
-                        if !self.agent_chips.contains(&file)
-                            && menu::item(ui, t!("agent_panel.attach_file")).clicked()
-                        {
-                            self.agent_chips.push(file);
-                            ui.close();
-                        }
-                    }
-                    for (run, name) in outputs {
-                        let label = t!("agent_panel.attach_output", name = name);
-                        if menu::item(ui, label).clicked() {
-                            self.agent_chips.push(agent::Chip::Output {
-                                run,
-                                name,
-                                kept: None,
-                            });
-                            ui.close();
-                        }
-                    }
-                });
+                }
+            });
         });
     }
 
@@ -413,10 +420,9 @@ impl App {
             clippy::disallowed_methods,
             reason = "the design has no primary button with only an icon"
         )]
-        let send = egui::Button::new(RichText::new("↑").size(17.0))
+        let send = egui::Button::new("")
             .small()
-            .corner_radius(7)
-            .min_size(egui::vec2(29.0, 29.0));
+            .min_size(egui::Vec2::splat(control::TOOLBAR));
         if self.agent_job.is_some() {
             if ui
                 .add(ActionButton::secondary(t!("agent_panel.stop")).toolbar())
@@ -434,15 +440,23 @@ impl App {
             {
                 self.send_agent(ctx);
             }
-        } else if ui
-            .add_enabled(
-                !self.prompt.trim().is_empty() && self.workspace.is_some(),
-                crate::theme::primary(send),
-            )
-            .on_hover_text(t!("agent_panel.send.tooltip"))
-            .clicked()
-        {
-            self.send_agent(ctx);
+        } else {
+            let ready = !self.prompt.trim().is_empty() && self.workspace.is_some();
+            let response = ui.add_enabled(ready, crate::theme::primary(send));
+            let name = t!("agent_panel.send");
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, ready, name.as_ref())
+            });
+            let alpha = if ready { 1.0 } else { control::DISABLED };
+            let icon = egui::Vec2::splat(control::ICON);
+            let square = egui::Rect::from_center_size(response.rect.center(), icon);
+            let ink = pal().on_accent.gamma_multiply(alpha);
+            menu_icons::paint(ui, square, MenuIcon::ArrowUp, ink);
+            focus_ring(ui, &response, radius::CONTROL);
+            let tip = t!("agent_panel.send.tooltip");
+            if response.on_hover_text(tip).clicked() {
+                self.send_agent(ctx);
+            }
         }
     }
 

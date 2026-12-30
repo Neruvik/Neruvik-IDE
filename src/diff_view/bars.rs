@@ -269,7 +269,7 @@ fn whitespace_shown(mode: Whitespace) -> String {
 }
 
 /// How wide the whitespace button is when it has this much room.
-fn picker_width(ui: &Ui, mode: Whitespace, room: f32) -> f32 {
+pub(crate) fn picker_width(ui: &Ui, mode: Whitespace, room: f32) -> f32 {
     let wide = MenuField::wide(ui, &whitespace_shown(mode));
     wide.max(150.0).min(room)
 }

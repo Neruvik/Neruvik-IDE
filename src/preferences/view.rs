@@ -306,6 +306,17 @@ struct Actions {
     session: bool,
 }
 
+/// The margin at the sides of a page `width` wide: less of it where the settings need the room.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "clamped to what the type holds"
+)]
+fn page_margin(width: f32) -> i8 {
+    ((width - widgets::NARROWEST) / 2.0)
+        .floor()
+        .clamp(16.0, 40.0) as i8
+}
+
 impl App {
     /// The settings view, in the area of the editor.
     pub(crate) fn settings_view(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -331,19 +342,21 @@ impl App {
         } else {
             COLUMN
         };
+        // Measured outside the scroll area, whose room changes by a point with what it held in the
+        // last frame: the controls at the right edge would move back and forth.
+        let room_across = ui.available_width().floor();
+        let side = page_margin(room_across);
+        let width = (room_across - 2.0 * f32::from(side)).clamp(widgets::NARROWEST, column);
         scroll.show(ui, |ui| {
             Frame::new()
                 .inner_margin(egui::Margin {
-                    left: 40,
-                    right: 40,
+                    left: side,
+                    right: side,
                     top: 28,
                     bottom: 28,
                 })
                 .show(ui, |ui| {
-                    ui.set_max_width(
-                        ui.available_width()
-                            .clamp(super::widgets::NARROWEST, column),
-                    );
+                    ui.set_max_width(width);
                     ui.spacing_mut().item_spacing.y = 0.0;
                     actions = self.settings_page(ui, ctx, room);
                 });
@@ -668,7 +681,7 @@ impl App {
                 max: *FONT_SIZES.end(),
                 decimals: 0,
                 suffix: " px",
-                width: 52.0,
+                width: 64.0,
             };
             let (_, typed) = number_field(ui, &spec, &mut prefs.font_size);
             if typed {
@@ -1168,7 +1181,13 @@ fn shortcuts_table(ui: &mut Ui, query: &str) {
         );
         for (x, text, size, color, mono) in [
             (16.0, keys.as_str(), 12.0, pal().accent, true),
-            (240.0, &**label, 13.0, pal().ink, false),
+            (
+                240.0_f32.min(width * 0.42),
+                &**label,
+                13.0,
+                pal().ink,
+                false,
+            ),
         ] {
             let cell = Rect::from_min_max(pos2(row.left() + x, row.top()), row.max);
             let mut child = ui.new_child(
@@ -1178,7 +1197,8 @@ fn shortcuts_table(ui: &mut Ui, query: &str) {
                     .layout(Layout::left_to_right(Align::Center)),
             );
             let text = RichText::new(text).size(size).color(color);
-            child.label(if mono { text.monospace() } else { text });
+            let text = if mono { text.monospace() } else { text };
+            child.add(egui::Label::new(text).truncate());
         }
     }
     ui.painter().rect_stroke(

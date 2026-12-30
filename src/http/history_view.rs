@@ -1059,11 +1059,11 @@ fn detail_footer(ui: &mut Ui, detail: &Detail, action: &mut Option<Action>) {
 
 fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
     let Some(detail) = view.detail.clone() else {
-        ui.add_space(24.0);
-        ui.horizontal(|ui| {
-            ui.add_space(20.0);
-            ui.label(RichText::new(t!("http.history.pick")).color(pal().muted));
-        });
+        Frame::new()
+            .inner_margin(egui::Margin::symmetric(20, 24))
+            .show(ui, |ui| {
+                ui.label(RichText::new(t!("http.history.pick")).color(pal().muted));
+            });
         return;
     };
     let summary = &detail.summary;

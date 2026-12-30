@@ -474,6 +474,7 @@ pub fn apply(ctx: &Context, id: &str) {
     }
     // The hints of empty fields.
     visuals.weak_text_color = Some(p.muted);
+    visuals.hyperlink_color = p.accent;
     visuals.selection.bg_fill = p.active;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
     visuals.text_cursor.stroke.color = p.accent;
