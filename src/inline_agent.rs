@@ -6,6 +6,7 @@ use crate::button::ActionButton;
 use crate::card::Card;
 use crate::message::Message;
 use crate::text_field::TextField;
+use crate::tool_window::ToolWindow;
 use crate::{
     App, Context, Key, RichText,
     agent::{self, Access, Engine},
@@ -257,14 +258,9 @@ impl App {
         }
         let mut click = None;
         let mut open = true;
-        egui::Window::new(t!("inline_agent.title"))
-            .id(egui::Id::unique("inline-agent"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_width(560.0)
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 90.0])
-            .show(ctx, |ui| click = self.inline_body(ui));
+        ToolWindow::new("inline-agent", t!("inline_agent.title"), 592.0)
+            .top(90.0)
+            .show(ctx, &mut open, |ui| click = self.inline_body(ui));
         if !open || click == Some(InlineClick::Close) {
             self.inline.close();
             self.focus_editor = true;

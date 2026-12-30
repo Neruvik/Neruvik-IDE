@@ -1,9 +1,14 @@
-use super::{
-    App, Context, Frame, Path, PathBuf, RichText, Stroke, caption, fs, io, pal, workspace,
-};
-use crate::button::ActionButton;
+use super::{App, Context, Path, PathBuf, RichText, caption, fs, io, pal, workspace};
+use crate::button::{ActionButton, IconButton};
+use crate::dialog::{Answer, Confirm};
 use crate::i18n::plural;
+use crate::list_row::ListRow;
 use crate::text_field::TextField;
+use crate::theme::{control, row, text};
+use crate::tool_window::{self, ToolWindow};
+use crate::ui::menu_icons::MenuIcon;
+use crate::ui::parts;
+use egui::{Align, FontId, Layout, Sense, TextFormat, Ui, UiBuilder, vec2};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -315,6 +320,41 @@ impl App {
         }
     }
 
+    /// The name of a new shelf, and the button that makes it. True when that was pressed.
+    fn shelve_row(&mut self, ui: &mut Ui) -> bool {
+        let files = self.tabs.len();
+        let label = t!("shelves.shelve", count = plural("common.files", files));
+        let button = ActionButton::primary(label).enabled(files > 0);
+        ui.horizontal(|ui| {
+            ui.add(
+                TextField::new(&mut self.shelf_name)
+                    .hint(t!("shelves.name.hint"))
+                    .width(ui.available_width() - button.width(ui).ceil() - control::GAP),
+            );
+            ui.add(button)
+                .on_hover_text(t!("shelves.shelve.tooltip"))
+                .clicked()
+        })
+        .inner
+    }
+
+    /// Asks before a shelf is deleted, whose changes are nowhere else. The one to delete.
+    fn confirm_delete(&mut self, ctx: &Context) -> Option<usize> {
+        let index = self.shelf_to_delete?;
+        let Some(stored) = self.shelves.get(index) else {
+            self.shelf_to_delete = None;
+            return None;
+        };
+        let title = t!("shelves.delete.title", name = stored.shelf.name);
+        let answer = Confirm::new("delete-shelf", title, t!("shelves.delete"))
+            .danger()
+            .show(ctx, |ui| {
+                ui.label(RichText::new(t!("shelves.delete.text")).color(pal().muted));
+            })?;
+        self.shelf_to_delete = None;
+        (answer == Answer::Confirm).then_some(index)
+    }
+
     pub(super) fn shelves_window(&mut self, ctx: &Context) {
         if !self.shelves_open {
             return;
@@ -322,98 +362,36 @@ impl App {
         let mut open = true;
         let mut shelve = false;
         let mut restore = None;
-        let mut remove = None;
-        egui::Window::new(t!("shelves.title"))
-            .id(egui::Id::unique("shelves"))
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([560.0, 340.0])
-            .collapsible(false)
-            .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(pal().panel)
-                    .corner_radius(12.0)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .inner_margin(14.0),
-            )
-            .show(ctx, |ui| {
-                caption(ui, &t!("shelves.shelve_caption"));
-                ui.horizontal(|ui| {
-                    ui.add(
-                        TextField::new(&mut self.shelf_name)
-                            .hint(t!("shelves.name.hint"))
-                            .width(300.0),
-                    );
-                    let files = self.tabs.len();
-                    shelve = ui
-                        .add_enabled(
-                            files > 0,
-                            ActionButton::primary(t!(
-                                "shelves.shelve",
-                                count = plural("common.files", files)
-                            )),
-                        )
-                        .on_hover_text(t!("shelves.shelve.tooltip"))
-                        .clicked();
-                });
-                ui.add_space(12.0);
-                caption(ui, &t!("shelves.saved_caption"));
-                if self.shelves.is_empty() {
-                    ui.label(RichText::new(t!("shelves.empty")).color(pal().muted));
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt("shelves")
-                    .max_height(230.0)
-                    .show(ui, |ui| {
-                        for (index, stored) in self.shelves.iter().enumerate() {
-                            let shelf = &stored.shelf;
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(&shelf.name).color(pal().ink));
-                                    let edited = shelf
-                                        .files
-                                        .iter()
-                                        .filter(|entry| entry.text != entry.base)
-                                        .count();
-                                    ui.label(
-                                        RichText::new(t!(
-                                            "shelves.summary",
-                                            date = date(shelf.created),
-                                            count = plural("common.files", shelf.files.len()),
-                                            edited = edited
-                                        ))
-                                        .small()
-                                        .color(pal().muted),
-                                    );
-                                });
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui
-                                            .add(
-                                                ActionButton::secondary(t!("shelves.delete")).row(),
-                                            )
-                                            .clicked()
-                                        {
-                                            remove = Some(index);
-                                        }
-                                        if ui
-                                            .add(
-                                                ActionButton::secondary(t!("shelves.unshelve"))
-                                                    .row(),
-                                            )
-                                            .clicked()
-                                        {
-                                            restore = Some(index);
-                                        }
-                                    },
-                                );
-                            });
-                            ui.separator();
+        let mut remove: Option<usize> = None;
+        let window = ToolWindow::new("shelves", t!("shelves.title"), 560.0);
+        let window = if self.shelves.is_empty() {
+            window
+        } else {
+            window.beside(self.shelves.len().to_string())
+        };
+        window.show(ctx, &mut open, |ui| {
+            shelve = self.shelve_row(ui);
+            tool_window::rule(ui);
+            if self.shelves.is_empty() {
+                ui.label(RichText::new(t!("shelves.empty")).color(pal().muted));
+                return;
+            }
+            caption(ui, &t!("shelves.saved_caption"));
+            egui::ScrollArea::vertical()
+                .id_salt("shelves")
+                .max_height(LIST)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (index, stored) in self.shelves.iter().enumerate() {
+                        match shelf_row(ui, index, &stored.shelf) {
+                            Some(Click::Restore) => restore = Some(index),
+                            Some(Click::Delete) => self.shelf_to_delete = Some(index),
+                            None => {}
                         }
-                    });
-            });
+                    }
+                });
+        });
+        remove = self.confirm_delete(ctx).or(remove);
         if shelve {
             self.shelve();
         }
@@ -431,6 +409,52 @@ impl App {
         }
         self.shelves_open = open;
     }
+}
+
+/// The height of the list of shelves, before it scrolls.
+const LIST: f32 = 280.0;
+
+enum Click {
+    Restore,
+    Delete,
+}
+
+fn shelf_row(ui: &mut Ui, index: usize, shelf: &Shelf) -> Option<Click> {
+    let look = ListRow::new().height(row::TALL).sense(Sense::hover());
+    let (rect, _) = look.show(ui, &shelf.name);
+    let mut line = ui.new_child(
+        UiBuilder::new()
+            .id_salt(("shelf", index))
+            .max_rect(rect.shrink2(vec2(row::PADDING, 0.0)))
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    let mut click = None;
+    let delete = IconButton::new(MenuIcon::Trash, t!("shelves.delete")).row();
+    if line.add(delete).clicked() {
+        click = Some(Click::Delete);
+    }
+    let restore = ActionButton::secondary(t!("shelves.unshelve")).row();
+    if line.add(restore).clicked() {
+        click = Some(Click::Restore);
+    }
+    let changed = |entry: &&Entry| entry.text != entry.base;
+    let about = t!(
+        "shelves.summary",
+        date = date(shelf.created),
+        count = plural("common.files", shelf.files.len()),
+        edited = shelf.files.iter().filter(changed).count()
+    );
+    let room = line.available_width();
+    for (content, size, color, y) in [
+        (shelf.name.as_str(), text::BODY, pal().ink, -8.0),
+        (&*about, text::SMALL, pal().muted, 9.0),
+    ] {
+        let format = TextFormat::simple(FontId::proportional(size), color);
+        let shown = parts::text(ui, content, format, room);
+        let left = rect.left() + row::PADDING;
+        parts::paint_text(ui, &shown, left, rect.center().y + y);
+    }
+    click
 }
 
 #[cfg(test)]

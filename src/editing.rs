@@ -9,6 +9,7 @@ use super::{
 use crate::dialog::{Answer, Confirm};
 use crate::language::Range;
 use crate::text_field::{TextField, problem};
+use crate::tool_window::ToolWindow;
 use crate::ui::menu_icons::MenuIcon;
 use std::io;
 
@@ -536,35 +537,30 @@ impl App {
         if self.goto.open {
             let lines = self.active.map_or(0, |index| self.tabs[index].line_count());
             let mut go = None;
-            egui::Window::new(t!("editing.goto.title"))
-                .id(egui::Id::unique("goto_line"))
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label(t!("editing.goto.prompt", lines = lines));
-                    // A new window's invisible sizing pass may drop keyboard focus.
-                    if self.goto.focus && !ui.is_sizing_pass() {
-                        self.goto.focus = false;
-                        ctx.memory_mut(|memory| {
-                            memory.request_focus(egui::Id::unique("neruvik-goto"));
-                        });
-                    }
-                    let target = parse_line(&self.goto.text);
-                    let wrong = !self.goto.text.trim().is_empty() && target.is_none();
-                    let input = ui.add(
-                        TextField::new(&mut self.goto.text)
-                            .id(egui::Id::unique("neruvik-goto"))
-                            .width(220.0)
-                            .invalid(wrong),
-                    );
-                    if wrong {
-                        problem(ui, &input, &t!("editing.goto.invalid"));
-                    }
-                    if input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-                        go = Some(target);
-                    }
-                });
+            let window = ToolWindow::new("goto_line", t!("editing.goto.title"), 300.0).top(98.0);
+            window.show(ctx, &mut self.goto.open, |ui| {
+                ui.label(t!("editing.goto.prompt", lines = lines));
+                // A new window's invisible sizing pass may drop keyboard focus.
+                if self.goto.focus && !ui.is_sizing_pass() {
+                    self.goto.focus = false;
+                    ctx.memory_mut(|memory| {
+                        memory.request_focus(egui::Id::unique("neruvik-goto"));
+                    });
+                }
+                let target = parse_line(&self.goto.text);
+                let wrong = !self.goto.text.trim().is_empty() && target.is_none();
+                let input = ui.add(
+                    TextField::new(&mut self.goto.text)
+                        .id(egui::Id::unique("neruvik-goto"))
+                        .invalid(wrong),
+                );
+                if wrong {
+                    problem(ui, &input, &t!("editing.goto.invalid"));
+                }
+                if input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                    go = Some(target);
+                }
+            });
             match go {
                 Some(Some(position)) => {
                     self.goto.open = false;

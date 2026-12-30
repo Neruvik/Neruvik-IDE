@@ -7,6 +7,7 @@ use crate::link::Link;
 use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
+use crate::tool_window::{self, ToolWindow};
 use crate::{
     App, Context, Path, PathBuf, RichText, Sidebar, Ui, agent, fs, git, history, map_graph, pal,
     workspace,
@@ -218,40 +219,31 @@ impl App {
         let mut click = None;
         let busy = self.agent_running(&agent::Purpose::Map);
         let idle = self.agent_job.is_none();
-        let screen = ctx.content_rect().size();
-        egui::Window::new(t!("map.title"))
-            .id(egui::Id::unique("project-map"))
-            .open(&mut open)
-            .default_size([
-                1040.0_f32.min(screen.x - 48.0),
-                720.0_f32.min(screen.y - 96.0),
-            ])
-            .max_size([(screen.x - 48.0).max(320.0), (screen.y - 96.0).max(240.0)])
-            .constrain(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                click = self.map_toolbar(ui, busy, idle);
-                if let Some(error) = &self.views.map_error {
-                    Message::error(error).show(ui);
+        let size = egui::vec2(1040.0, 720.0);
+        let window = ToolWindow::resizable("project-map", t!("map.title"), size);
+        window.show(ctx, &mut open, |ui| {
+            click = self.map_toolbar(ui, busy, idle);
+            if let Some(error) = &self.views.map_error {
+                Message::error(error).show(ui);
+            }
+            tool_window::rule(ui);
+            let Some(map) = &self.views.map else {
+                ui.label(RichText::new(t!("map.empty")).color(pal().muted));
+                return;
+            };
+            ui.add(egui::Label::new(RichText::new(&map.summary).size(13.5)).wrap());
+            ui.add_space(8.0);
+            if self.views.map_list {
+                if let Some(path) = module_list(ui, &map.modules) {
+                    click = Some(MapClick::Open(path));
                 }
-                ui.separator();
-                let Some(map) = &self.views.map else {
-                    ui.label(RichText::new(t!("map.empty")).color(pal().muted));
-                    return;
-                };
-                ui.add(egui::Label::new(RichText::new(&map.summary).size(13.5)).wrap());
-                ui.add_space(8.0);
-                if self.views.map_list {
-                    if let Some(path) = module_list(ui, &map.modules) {
-                        click = Some(MapClick::Open(path));
-                    }
-                } else if let Some(action) = self.views.map_graph.show(ui, &map.modules) {
-                    click = Some(match action {
-                        map_graph::Action::Open(path) => MapClick::Open(path),
-                        map_graph::Action::Ask(question) => MapClick::Ask(question),
-                    });
-                }
-            });
+            } else if let Some(action) = self.views.map_graph.show(ui, &map.modules) {
+                click = Some(match action {
+                    map_graph::Action::Open(path) => MapClick::Open(path),
+                    map_graph::Action::Ask(question) => MapClick::Ask(question),
+                });
+            }
+        });
         self.views.map_open = open;
         match click {
             Some(MapClick::Generate) => self.generate_map(ctx),

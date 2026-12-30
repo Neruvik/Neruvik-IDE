@@ -272,9 +272,6 @@ shelves.status.not_opened:
 shelves.title:
   en: "Shelves"
   pl: "Półki"
-shelves.shelve_caption:
-  en: "SHELVE OPEN FILES"
-  pl: "ODŁÓŻ OTWARTE PLIKI"
 shelves.name.hint:
   en: "Name (optional)"
   pl: "Nazwa (opcjonalnie)"
@@ -285,7 +282,7 @@ shelves.shelve.tooltip:
   en: "Saves the tabs with unsaved changes and the cursor position, then closes them"
   pl: "Zapisuje karty z niezapisanymi zmianami i pozycją kursora, potem je zamyka"
 shelves.saved_caption:
-  en: "SAVED SHELVES"
+  en: "Saved"
   pl: "ZAPISANE PÓŁKI"
 shelves.empty:
   en: "No shelves in .neruvik/shelves."
@@ -293,6 +290,12 @@ shelves.empty:
 shelves.summary:
   en: "%{date} · %{count}, %{edited} modified"
   pl: "%{date} · %{count}, %{edited} ze zmianami"
+shelves.delete.title:
+  en: "Delete the shelf “%{name}”?"
+  pl: "Usunąć półkę „%{name}”?"
+shelves.delete.text:
+  en: "Its unsaved changes are kept nowhere else."
+  pl: "Jej niezapisanych zmian nie ma nigdzie indziej."
 shelves.delete:
   en: "Delete"
   pl: "Usuń"

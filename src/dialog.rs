@@ -112,6 +112,7 @@ impl Surface {
             settled: true,
             ..Form::default()
         };
+        #[expect(clippy::disallowed_methods, reason = "this is the shared dialog")]
         let window = egui::Window::new(self.name.as_str())
             .id(self.id)
             .title_bar(false)

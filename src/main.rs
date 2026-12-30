@@ -111,6 +111,7 @@ mod text_field;
 mod theme;
 #[cfg(test)]
 mod timing;
+mod tool_window;
 mod tool_windows;
 mod tools;
 mod trace;
@@ -417,6 +418,8 @@ struct App {
     preferences_search: String,
     exclusion_form: exclusions::Form,
     shelves_open: bool,
+    /// The shelf whose deletion waits for an answer.
+    shelf_to_delete: Option<usize>,
     shelves: Vec<shelves::Stored>,
     shelf_name: String,
     window_changed: Option<Instant>,
@@ -608,6 +611,7 @@ impl App {
             preferences_search: String::new(),
             exclusion_form: exclusions::Form::default(),
             shelves_open: false,
+            shelf_to_delete: None,
             shelves: Vec::new(),
             shelf_name: String::new(),
             window_changed: None,

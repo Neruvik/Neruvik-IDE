@@ -179,6 +179,11 @@ impl App {
         tool: Tool,
         margin: f32,
     ) -> Option<egui::Window<'static>> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the page of a tab is as large as the tab"
+        )]
+        let window = egui::Window::new(tool.title());
         if self.tool != Some(tool) {
             return None;
         }
@@ -186,7 +191,7 @@ impl App {
         // The window's size is its content's: the frame's margin comes on top of it, so the
         // content gets the editor area less the margin and the window fits the area exactly.
         Some(
-            egui::Window::new(tool.title())
+            window
                 .id(tool.window())
                 .title_bar(false)
                 .fixed_pos(rect.min)

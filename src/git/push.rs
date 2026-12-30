@@ -10,6 +10,7 @@ use crate::dialog;
 use crate::drop_down::DropDown;
 use crate::message::Message;
 use crate::text_field::TextField;
+use crate::tool_window::ToolWindow;
 use crate::ui::menu_icons::{self, MenuIcon};
 
 /// Where the dialog is in its life.
@@ -490,6 +491,13 @@ fn output(ui: &mut egui::Ui, text: &str) {
         });
 }
 
+impl super::Panel {
+    /// True when the output of hooks was open.
+    pub(crate) fn close_hook_output(&mut self) -> bool {
+        self.hook_output.take().is_some()
+    }
+}
+
 impl App {
     /// Open the push dialog for the current branch.
     pub(super) fn open_push_dialog(&mut self) {
@@ -592,13 +600,11 @@ impl App {
             return;
         };
         let mut open = true;
-        egui::Window::new(t!("git.hooks.title"))
-            .id(egui::Id::unique("git-hook-output"))
-            .collapsible(false)
-            .open(&mut open)
-            .default_width(520.0)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| output(ui, text));
+        ToolWindow::new("git-hook-output", t!("git.hooks.title"), 552.0).show(
+            ctx,
+            &mut open,
+            |ui| output(ui, text),
+        );
         if !open {
             self.git.hook_output = None;
         }
