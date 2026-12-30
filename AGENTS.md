@@ -23,6 +23,8 @@ Build new or changed interface from the shared components and the values of `src
 - [Text and search field](docs/ui/text-field.md): type a text, filter a list
 - [Number field and slider](docs/ui/number-field.md): a number between two others
 - [Radio buttons](docs/ui/radio.md): one of a few options that need a sentence each
+- [Choosing from a list](docs/ui/choose.md): a dialog to pick one thing
+- [The question of an agent](docs/ui/agent-question.md): a card where the agent is
 - [Checkbox and switch](docs/ui/checkbox.md): turn an option or a setting on or off
 - [Messages](docs/ui/messages.md): say what went wrong, what is done or what to know
 - [Badges and chips](docs/ui/badges.md): a count or a state on a pill, and something added that can be removed

@@ -177,8 +177,8 @@ titlebar.agent.button:
   en: "Agent Panel"
   pl: "Panel agenta"
 titlebar.agent.consent:
-  en: "Consent"
-  pl: "Zgoda"
+  en: "Agent waits"
+  pl: "Agent czeka"
 titlebar.agent.open:
   en: "Show or hide the agent"
   pl: "Pokaż lub ukryj agenta"

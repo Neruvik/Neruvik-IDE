@@ -453,22 +453,38 @@ pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
 
 /// The requests of a file, in order.
 pub fn summaries(text: &str) -> Vec<Summary> {
+    summaries_from(text).map(|(_, summary)| summary).collect()
+}
+
+/// The request that is sent from `line`, as [`super::request_at`] finds it.
+pub fn summary_at(text: &str, line: usize) -> Option<Summary> {
+    let mut all: Vec<_> = summaries_from(text).collect();
+    let at = all.iter().rposition(|(start, _)| *start <= line);
+    (!all.is_empty()).then(|| all.swap_remove(at.unwrap_or(0)).1)
+}
+
+/// The requests of a file, each with the line its block starts at.
+fn summaries_from(text: &str) -> impl Iterator<Item = (usize, Summary)> {
     blocks(text)
-        .iter()
-        .filter_map(|block| split(block).map(|parts| (block, parts)))
+        .into_iter()
+        .filter_map(|block| split(&block).map(|parts| (block, parts)))
         .enumerate()
-        .map(|(index, (block, parts))| Summary {
-            name: if block.name.is_empty() {
-                parts.target.clone()
-            } else {
-                block.name.clone()
-            },
-            method: parts.method,
-            target: parts.target,
-            line: parts.line,
-            index: index + 1,
+        .map(|(index, (block, parts))| {
+            (
+                block.start,
+                Summary {
+                    name: if block.name.is_empty() {
+                        parts.target.clone()
+                    } else {
+                        block.name
+                    },
+                    method: parts.method,
+                    target: parts.target,
+                    line: parts.line,
+                    index: index + 1,
+                },
+            )
         })
-        .collect()
 }
 
 /// The lines (from zero) of every request line in a file.
@@ -487,6 +503,16 @@ pub fn variables(text: &str) -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_request_of_a_line_is_the_one_of_its_block() {
+        let text = "### One\nGET /one\n\n### Two\n# a note\nPOST /two\n";
+        let target = |line| summary_at(text, line).map(|request| request.target);
+        for (line, wanted) in [(0, "/one"), (2, "/one"), (4, "/two"), (9, "/two")] {
+            assert_eq!(target(line).as_deref(), Some(wanted), "{line}");
+        }
+        assert!(summary_at("# nothing\n", 0).is_none());
+    }
 
     #[test]
     fn requests_read_methods_urls_and_continuation_lines() {

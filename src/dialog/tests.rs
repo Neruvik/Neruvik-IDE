@@ -199,31 +199,3 @@ fn a_screen_reader_hears_what_the_dialog_is() {
         let _ = dialog.get_by_role_and_label(Role::Button, "Do it");
     }
 }
-
-#[test]
-fn a_question_beside_the_work_leaves_the_keyboard_alone() {
-    let mut harness = Harness::builder()
-        .with_size(vec2(700.0, 400.0))
-        .build_ui_state(
-            |ui, (text, answer): &mut (String, Option<Answer>)| {
-                let label = ui.label("Text").id;
-                ui.add(egui::TextEdit::multiline(text).id(Id::unique("field")))
-                    .labelled_by(label);
-                let question = Confirm::new("test-beside", "Allow it?", "Allow").beside();
-                *answer = answer.or(question.show(ui.ctx(), |_| {}));
-            },
-            (String::new(), None),
-        );
-    harness
-        .ctx
-        .memory_mut(|memory| memory.request_focus(Id::unique("field")));
-    harness.run();
-    harness.event(egui::Event::Text("more".into()));
-    harness.key_press(egui::Key::Enter);
-    harness.run();
-    assert_eq!(*harness.state(), ("more\n".to_owned(), None));
-    let dialog = harness.get_by_role_and_label(egui::accesskit::Role::Dialog, "Allow it?");
-    dialog.get_by_label("Allow").click();
-    harness.run();
-    assert_eq!(harness.state().1, Some(Answer::Confirm));
-}

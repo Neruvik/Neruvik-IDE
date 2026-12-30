@@ -19,6 +19,7 @@ mod carets;
 mod checkbox;
 mod chip;
 mod choice;
+mod choose;
 mod chrome;
 mod code_actions;
 mod commit;
@@ -854,6 +855,7 @@ impl App {
             return;
         };
         agent::finish_feed(turn, &root);
+        turn.asks.clear();
         turn.result = Some(result);
         if let Some(run) = turn.usage {
             match usage::record(&root, &run) {
@@ -1115,7 +1117,6 @@ impl App {
         self.hunks_window(ctx);
         self.conflict_window(ctx);
         self.agent_windows(ctx);
-        self.permission_window(ctx);
         self.inline_window(ctx);
         self.poll_git(ctx);
         self.auto_save_tabs(ctx);

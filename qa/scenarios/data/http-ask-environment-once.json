@@ -1,0 +1,80 @@
+{
+  "name": "Do not ask for the environment again after the choice",
+  "feature": "data.http",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET ${HTTP}/{{place}}\n",
+    "http-client.env.json": "{\"dev\": {\"place\": \"users\"}, \"prod\": {\"place\": \"posts\"}}\n"
+  },
+  "http": {
+    "GET /users": {
+      "body": [
+        {
+          "name": "Ada"
+        }
+      ]
+    },
+    "GET /posts": {
+      "body": []
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click": "No environment"
+    },
+    {
+      "click": "Select environment before run"
+    },
+    {
+      "frames": 3
+    },
+    {
+      "click": "Send"
+    },
+    {
+      "expect": {
+        "visible": "Send in which environment?"
+      }
+    },
+    {
+      "click": "Do not ask again for this file"
+    },
+    {
+      "keys": "ArrowDown"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "hidden": "Send in which environment?"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Response headers, 3",
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "click": "Send"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "expect": {
+        "hidden": "Send in which environment?"
+      }
+    }
+  ]
+}

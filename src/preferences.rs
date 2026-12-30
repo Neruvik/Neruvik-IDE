@@ -273,6 +273,7 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("Enter", "prefs.shortcut.find_next"),
     ("Shift F10", "prefs.shortcut.run"),
     ("Mod J", "prefs.shortcut.toggle_panel"),
+    ("Mod Shift A", "prefs.shortcut.agent_question"),
     ("Mod Enter", "prefs.shortcut.execute"),
     (
         "prefs.shortcut_keys.arrows_in_terminal",

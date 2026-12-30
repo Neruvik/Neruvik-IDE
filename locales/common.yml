@@ -69,3 +69,12 @@ number.more:
 number.less:
   en: "one less"
   pl: "o jeden mniej"
+choose.filter:
+  en: "Filter"
+  pl: "Filtruj"
+choose.nothing:
+  en: "Nothing has “%{text}” in its name."
+  pl: "Nic nie ma „%{text}” w nazwie."
+choose.clear:
+  en: "Clear search"
+  pl: "Wyczyść wyszukiwanie"
