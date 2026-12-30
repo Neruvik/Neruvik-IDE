@@ -20,7 +20,7 @@ fn side_frame(labels: bool) -> (f32, egui::Frame) {
 }
 
 impl App {
-    /// The bar at the left: the panels above and below, the search, Elasticsearch and settings.
+    /// The bar at the left: the panels above and below, the search and settings.
     pub(crate) fn rail(&mut self, root: &mut Ui) {
         let ctx = &root.ctx().clone();
         let labels = !self.preferences.navigation_icons_only || self.icon_atlas.is_none();
@@ -42,13 +42,18 @@ impl App {
         self.bar_used(used, Side::Left, ctx);
     }
 
-    /// The bar at the right, always without labels.
+    /// The bar at the right, always without labels. It is only there with a panel in it.
     pub(crate) fn right_rail(&mut self, root: &mut Ui) {
         let ctx = &root.ctx().clone();
+        let above = self.slot_buttons(Slot::RightTop);
+        let below = self.slot_buttons(Slot::RightBottom);
+        if above.is_empty() && below.is_empty() {
+            return;
+        }
         let buttons = ButtonBar::new(t!("bars.right"), Side::Right)
             .labels(false)
-            .group(self.slot_buttons(Slot::RightTop))
-            .group(self.slot_buttons(Slot::RightBottom));
+            .group(above)
+            .group(below);
         let (width, frame) = side_frame(false);
         let used = egui::Panel::right("rail-right")
             .exact_size(width)
@@ -62,17 +67,12 @@ impl App {
     /// The buttons of the left bar that open something else than a panel.
     fn rail_actions(&self) -> Vec<BarButton<BarItem>> {
         let search = BarButton::new(BarItem::Search, PanelIcon::Strip(1), t!("rail.search"));
-        let elastic = BarButton::new(BarItem::Elastic, PanelIcon::Strip(3), "Elastic")
-            .lit(self.tool == Some(tools::Tool::Elasticsearch));
-        let mut buttons = vec![search.lit(self.search.open)];
-        buttons.extend(self.preferences.elasticsearch_enabled.then_some(elastic));
-        buttons
+        vec![search.lit(self.search.open)]
     }
 
     /// Does what the button of a bar that has no panel is for.
     pub(super) fn open_from_bar(&mut self, item: BarItem, ctx: &Context) {
         match item {
-            BarItem::Elastic => self.open_elastic_workspace(ctx),
             BarItem::Search => {
                 if self.search.open {
                     self.search.open = false;

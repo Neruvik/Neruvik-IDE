@@ -57,6 +57,7 @@ enum Action {
     ShowRun(RunId),
     Select(usize),
     EditRuns,
+    ShowPanel(Dock),
     /// The list of configurations was opened.
     Detect,
     Agent,
@@ -323,6 +324,7 @@ impl App {
             }
             Action::Select(index) => self.choose_run(index),
             Action::EditRuns => self.open_run_editor(),
+            Action::ShowPanel(dock) => self.show_panel(dock.into()),
             Action::Detect => {
                 self.detect_soon();
                 ctx.request_repaint();

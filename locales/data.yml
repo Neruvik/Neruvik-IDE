@@ -528,3 +528,6 @@ database.sql.source:
 database.sql.none:
   en: "No result yet"
   pl: "Nie ma jeszcze wyniku"
+database.panel.elasticsearch:
+  en: "Open Elasticsearch"
+  pl: "Otwórz Elasticsearch"

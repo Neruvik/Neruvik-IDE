@@ -117,7 +117,7 @@ const BOTTOM: f32 = 224.0;
 
 /// Every panel with its name in the preferences and the place it has at first, in the order of
 /// their icons.
-const PANELS: [(Panel, &str, Slot); 20] = [
+const PANELS: [(Panel, &str, Slot); 14] = [
     (Panel::Side(Sidebar::Project), "project", Slot::LeftTop),
     (Panel::Side(Sidebar::Git), "git", Slot::LeftTop),
     (Panel::Side(Sidebar::Reviews), "reviews", Slot::LeftTop),
@@ -131,26 +131,49 @@ const PANELS: [(Panel, &str, Slot); 20] = [
     ),
     (Panel::Dock(Dock::Problems), "problems", Slot::BottomLeft),
     (Panel::Dock(Dock::History), "history", Slot::BottomLeft),
-    (Panel::Dock(Dock::Branches), "branches", Slot::BottomLeft),
     (Panel::Dock(Dock::Tests), "tests", Slot::BottomLeft),
     (Panel::Dock(Dock::Debug), "debug", Slot::BottomLeft),
-    (
-        Panel::Dock(Dock::Process(Stream::Output)),
-        "output",
-        Slot::BottomLeft,
-    ),
     (Panel::Dock(Dock::Make), "make", Slot::BottomLeft),
-    (
-        Panel::Dock(Dock::Elasticsearch),
-        "elasticsearch_result",
-        Slot::BottomLeft,
-    ),
-    (Panel::Dock(Dock::Http), "http_result", Slot::BottomLeft),
-    (Panel::Dock(Dock::Sql), "sql_result", Slot::BottomLeft),
     (Panel::Dock(Dock::Usages), "usages", Slot::BottomLeft),
     (Panel::Agent, "agent", Slot::RightTop),
-    (Panel::Http, "http", Slot::RightTop),
 ];
+
+/// The output of the programs that ran.
+const OUTPUT: Dock = Dock::Process(Stream::Output);
+
+/// What tests, programs, requests and queries gave.
+pub(crate) const RESULTS: Panel = Panel::Dock(Dock::Tests);
+/// The commits and the branches.
+pub(crate) const HISTORY: Panel = Panel::Dock(Dock::History);
+/// Databases, Elasticsearch and what the project has for HTTP requests.
+pub(crate) const DATA: Panel = Panel::Side(Sidebar::Databases);
+
+/// The panels that share one place, one button and one header, as the tabs of it. The first one
+/// stands for all of them: only it is in [`PANELS`].
+const GROUPS: [&[Panel]; 3] = [
+    &[
+        RESULTS,
+        Panel::Dock(OUTPUT),
+        Panel::Dock(Dock::Http),
+        Panel::Dock(Dock::Elasticsearch),
+        Panel::Dock(Dock::Sql),
+    ],
+    &[HISTORY, Panel::Dock(Dock::Branches)],
+    &[DATA, Panel::Http],
+];
+
+/// The panel that stands for the group this one is in, or the panel itself.
+fn home(panel: Panel) -> Panel {
+    let group = GROUPS.iter().find(|group| group.contains(&panel));
+    group.map_or(panel, |group| group[0])
+}
+
+/// The tabs of the panel that a group shares.
+pub(crate) fn tabs_of(panel: Panel) -> &'static [Panel] {
+    let home = home(panel);
+    let group = GROUPS.iter().find(|group| group[0] == home);
+    group.copied().unwrap_or_default()
+}
 
 /// What the person set for one panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,7 +233,10 @@ pub(crate) struct ToolWindows {
     /// In the order of their icons.
     setups: Vec<Setup>,
     sizes: Sizes,
+    /// Of a group, the panel that stands for it.
     open: Vec<Panel>,
+    /// The tabs in front of the groups whose first tab is not.
+    fronts: Vec<Panel>,
     /// What was open at the bottom when it was last closed.
     last_bottom: Vec<Panel>,
     /// The bottom edge takes all the room of the editor.
@@ -263,10 +289,10 @@ impl ToolWindows {
             setups,
             sizes,
             open: Vec::new(),
+            fronts: Vec::new(),
             last_bottom: Vec::new(),
             maximized: false,
         };
-        windows.show(Panel::Agent);
         windows.show(Sidebar::Project);
         windows
     }
@@ -296,14 +322,16 @@ impl ToolWindows {
         let open = std::mem::take(&mut self.open);
         *self = Self {
             open: Vec::new(),
+            fronts: std::mem::take(&mut self.fronts),
             ..Self::restored(&Saved::default())
         };
         for panel in open {
-            self.show(panel);
+            self.open(panel);
         }
     }
 
     pub(crate) fn setup(&self, panel: Panel) -> Setup {
+        let panel = home(panel);
         let found = self.setups.iter().find(|setup| setup.panel == panel);
         found.copied().unwrap_or(Setup {
             panel,
@@ -323,8 +351,31 @@ impl ToolWindows {
         here.map(|setup| setup.panel).collect()
     }
 
+    /// Whether a panel is on screen: of a group, also whether its tab is in front.
     pub(crate) fn shows(&self, panel: impl Into<Panel>) -> bool {
-        self.open.contains(&panel.into())
+        let panel = panel.into();
+        self.is_there(panel) && self.front(panel) == panel
+    }
+
+    /// Whether a panel, or the group that it is in, is open.
+    pub(crate) fn is_there(&self, panel: Panel) -> bool {
+        self.open.contains(&home(panel))
+    }
+
+    /// The tab in front of the group that a panel is in. Elsewhere the panel itself.
+    pub(crate) fn front(&self, panel: Panel) -> Panel {
+        let home = home(panel);
+        let mut fronts = self.fronts.iter().copied();
+        let front = fronts.find(|front| self::home(*front) == home);
+        front.unwrap_or(home)
+    }
+
+    /// Puts a tab in front of its group, which stays open or closed.
+    pub(crate) fn bring(&mut self, panel: Panel) {
+        self.fronts.retain(|front| home(*front) != home(panel));
+        if home(panel) != panel {
+            self.fronts.push(panel);
+        }
     }
 
     /// The panel that is open at a place.
@@ -343,13 +394,21 @@ impl ToolWindows {
     }
 
     /// Opens a panel at its place, instead of the one that is open there.
+    /// Of a group it opens the panel that they share, with this tab in front.
     pub(crate) fn show(&mut self, panel: impl Into<Panel>) {
         let panel = panel.into();
+        self.bring(panel);
+        self.open(panel);
+    }
+
+    /// The same without choosing the tab of a group.
+    pub(crate) fn open(&mut self, panel: Panel) {
+        let panel = home(panel);
         if self.open.contains(&panel) {
             return;
         }
         if let Some(other) = self.open_at(self.setup(panel).slot) {
-            self.hide(other);
+            self.close(other);
         }
         self.open.push(panel);
     }
@@ -362,9 +421,18 @@ impl ToolWindows {
         }
     }
 
+    /// Closes a panel. A tab of a group closes it only while it is in front.
     pub(crate) fn hide(&mut self, panel: impl Into<Panel>) {
         let panel = panel.into();
-        if self.shows(panel) && self.setup(panel).slot.edge() == Edge::Bottom {
+        if self.shows(panel) {
+            self.close(panel);
+        }
+    }
+
+    /// Closes a panel, or the group that it is in.
+    pub(crate) fn close(&mut self, panel: Panel) {
+        let panel = home(panel);
+        if self.is_there(panel) && self.setup(panel).slot.edge() == Edge::Bottom {
             self.last_bottom = vec![panel];
         }
         self.open.retain(|open| *open != panel);
@@ -407,7 +475,7 @@ impl ToolWindows {
             last.push(Dock::Process(Stream::Terminal).into());
         }
         for panel in last {
-            self.show(panel);
+            self.open(panel);
         }
     }
 
@@ -420,8 +488,8 @@ impl ToolWindows {
         let Some(at) = self.setups.iter().position(|setup| setup.panel == panel) else {
             return;
         };
-        let open = self.shows(panel);
-        self.hide(panel);
+        let open = self.is_there(panel);
+        self.close(panel);
         let mut setup = self.setups.remove(at);
         setup.slot = slot;
         let to = before
@@ -429,7 +497,7 @@ impl ToolWindows {
             .unwrap_or(self.setups.len());
         self.setups.insert(to, setup);
         if open {
-            self.show(panel);
+            self.open(panel);
         }
     }
 
@@ -680,6 +748,7 @@ mod tests {
         assert_eq!(windows.size(Edge::Left, 1000.0), 600.0);
         windows.set_size(Edge::Left, 1.0);
         assert_eq!(windows.size(Edge::Left, 1000.0), 212.0);
+        windows.show(Panel::Agent);
         windows.set_size(Edge::Left, 700.0);
         windows.set_size(Edge::Right, 570.0);
         assert_eq!(windows.pushed_width(Edge::Left, 2000.0), 700.0);

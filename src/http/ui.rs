@@ -251,6 +251,14 @@ pub struct Panel {
 }
 
 impl Panel {
+    /// Whether an answer, a run of requests or a stream can be shown.
+    pub(crate) fn has_result(&self) -> bool {
+        !self.result.is_empty()
+            || self.batch.is_some()
+            || self.stream.is_some()
+            || self.socket.is_some()
+    }
+
     /// Says what the request of `result` spoke, and for GraphQL reads the errors of the
     /// response once, so that drawing a frame does not parse it again.
     pub(super) fn show_protocol(&mut self, protocol: super::Protocol) {

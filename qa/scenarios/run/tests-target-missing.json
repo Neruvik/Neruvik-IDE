@@ -106,7 +106,13 @@
   },
   "steps": [
     {
-      "click": "Tests"
+      "keys": "Mod+K"
+    },
+    {
+      "type": "Show tests"
+    },
+    {
+      "click": "Show tests"
     },
     {
       "expect": {

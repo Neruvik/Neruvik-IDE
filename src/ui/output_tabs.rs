@@ -1,11 +1,12 @@
-//! The tabs of the Output panel: one for each run, with its state, and what can be done with the
-//! one that is shown.
+//! The tabs of the panels that share a place at the bottom: the history with the branches, and the
+//! results. Each run has its own one, with its state and what can be done with it.
 
 use crate::button::IconButton;
 use crate::execution::{RunId, State};
 use crate::tabs::{Tab, TabStrip};
 use crate::theme::{control, text};
-use crate::{App, Color32, Context, FontId, Stroke, Ui, chrome, pal};
+use crate::tool_windows::{Panel, RESULTS, tabs_of};
+use crate::{App, Color32, Context, Dock, FontId, Stream, Stroke, Ui, chrome, pal};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
 /// Beside the words that say the state.
@@ -13,10 +14,22 @@ const GAP: f32 = 6.0;
 /// The panel has to be this wide to say the state in words.
 const ROOMY: f32 = 460.0;
 
+/// What a tab shows.
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
+enum Item {
+    Run(RunId),
+    /// Something that there is only one of.
+    View(Dock),
+}
+
+/// The output of the programs that ran.
+const OUTPUT: Dock = Dock::Process(Stream::Output);
+
 /// What the person asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Click {
     Show(RunId),
+    View(Dock),
     Close(RunId),
     Again(RunId),
     Stop(RunId),
@@ -82,14 +95,14 @@ fn mark(ui: &Ui, at: Pos2, state: State) {
     }
 }
 
-fn run_tab(entry: &Entry) -> Tab<Option<RunId>> {
+fn run_tab(entry: &Entry) -> Tab<Option<Item>> {
     let state = entry.state;
     let name = t!(
         "dock.run.tab",
         name = entry.title,
         state = entry.state_name()
     );
-    let tab = Tab::new(Some(entry.id), entry.title.clone())
+    let tab = Tab::new(Some(Item::Run(entry.id)), entry.title.clone())
         .about(entry.id)
         .icon(move |ui, center, _| mark(ui, center, state))
         .name(name.clone())
@@ -102,9 +115,16 @@ fn run_tab(entry: &Entry) -> Tab<Option<RunId>> {
     }
 }
 
-/// The tabs on the left, and the buttons of the shown run on the right. Also the shown tab.
-fn strip(ui: &mut Ui, entries: &[Entry]) -> (Option<Click>, egui::Id) {
+/// The tabs on the left, and the buttons of the shown run on the right. Also the shown tab. The
+/// runs are where the output is among the `views`.
+fn strip(
+    ui: &mut Ui,
+    name: &str,
+    entries: &[Entry],
+    (front, views): (Dock, &[Dock]),
+) -> (Option<Click>, egui::Id) {
     let shown = entries.iter().find(|entry| entry.shown);
+    let shown = shown.filter(|_| front == OUTPUT);
     // A run with tests has its buttons in the bar of the results.
     let buttons = shown.filter(|entry| !entry.tests);
     let state = buttons
@@ -116,14 +136,26 @@ fn strip(ui: &mut Ui, entries: &[Entry]) -> (Option<Click>, egui::Id) {
         });
     let words = state.as_ref().map_or(0.0, |state| state.size().x + GAP);
     let room = buttons.map_or(0.0, |_| 2.0 * (control::TOOLBAR + 2.0) + words + GAP);
-    let mut value = shown.map(|entry| entry.id);
-    let tabs = entries.iter().map(run_tab);
-    let strip = TabStrip::new(t!("dock.run.tabs"), tabs)
-        .room(room)
-        .show(ui, &mut value);
-    let mut click = strip.closed.flatten().map(Click::Close);
+    let mut value = Some(shown.map_or(Item::View(front), |entry| Item::Run(entry.id)));
+    let mut tabs = Vec::new();
+    for view in views {
+        if *view == OUTPUT && !entries.is_empty() {
+            tabs.extend(entries.iter().map(run_tab));
+        } else {
+            let title = super::dock::dock_title(*view);
+            tabs.push(Tab::new(Some(Item::View(*view)), title).about(view));
+        }
+    }
+    let strip = TabStrip::new(name, tabs).room(room).show(ui, &mut value);
+    let mut click = match strip.closed.flatten() {
+        Some(Item::Run(id)) => Some(Click::Close(id)),
+        _ => None,
+    };
     if strip.pressed {
-        click = click.or(value.map(Click::Show));
+        click = click.or(value.map(|value| match value {
+            Item::Run(id) => Click::Show(id),
+            Item::View(dock) => Click::View(dock),
+        }));
     }
     if let Some(entry) = buttons {
         let bar = strip.rest;
@@ -165,12 +197,24 @@ fn shown_buttons(ui: &mut Ui, bar: Rect, entry: &Entry) -> Option<Click> {
 }
 
 impl App {
-    /// Draws the tabs of the runs, and does what was clicked in them. Gives the shown tab.
-    pub(super) fn output_tabs(&mut self, ui: &mut Ui, ctx: &Context) -> Option<egui::Id> {
+    /// Draws the tabs of the panel that `front` shares with others, and does what was clicked in
+    /// them. Gives the shown tab.
+    pub(super) fn dock_tabs(&mut self, ui: &mut Ui, ctx: &Context, front: Dock) -> egui::Id {
+        let results = tabs_of(RESULTS).contains(&front.into());
+        let (name, views) = if results {
+            // The one in front stays, even with nothing in it.
+            let there = self.result_docks();
+            let docks = tabs_of(RESULTS).iter().copied().filter_map(dock_of);
+            let docks = docks.filter(|dock| *dock == front || there.contains(dock));
+            (t!("dock.tab.results"), docks.collect::<Vec<_>>())
+        } else {
+            let docks = tabs_of(front.into()).iter().copied().filter_map(dock_of);
+            (t!("dock.tab.history"), docks.collect())
+        };
         let runs = &self.execution.runs;
         let shown = runs.shown().map(|tab| tab.id);
-        let entries: Vec<_> = runs
-            .tabs()
+        let tabs = if results { runs.tabs() } else { &[] };
+        let entries: Vec<_> = tabs
             .iter()
             .map(|tab| Entry {
                 id: tab.id,
@@ -182,18 +226,26 @@ impl App {
                 tests: tab.tests.is_some(),
             })
             .collect();
-        if entries.is_empty() {
-            return None;
-        }
-        let (click, selected) = strip(ui, &entries);
+        let (click, selected) = strip(ui, &name, &entries, (front, &views));
         match click {
-            Some(Click::Show(id)) => self.execution.runs.show(id),
+            Some(Click::Show(id)) => {
+                self.execution.runs.show(id);
+                self.panels.show(OUTPUT);
+            }
+            Some(Click::View(dock)) => self.show_panel(dock.into()),
             Some(Click::Close(id)) => self.close_run(id),
             Some(Click::Again(id)) => self.run_again(id, ctx),
             Some(Click::Stop(id)) => self.execution.runs.stop_for_good(id),
             None => {}
         }
-        Some(selected)
+        selected
+    }
+}
+
+fn dock_of(panel: Panel) -> Option<Dock> {
+    match panel {
+        Panel::Dock(dock) => Some(dock),
+        _ => None,
     }
 }
 
@@ -222,7 +274,9 @@ mod tests {
         let mut harness = Harness::builder()
             .with_size(vec2(320.0, 60.0))
             .build_ui_state(
-                move |ui, clicks: &mut Vec<Click>| clicks.extend(strip(ui, &entries).0),
+                move |ui, clicks: &mut Vec<Click>| {
+                    clicks.extend(strip(ui, "Results", &entries, (OUTPUT, &[OUTPUT])).0);
+                },
                 Vec::new(),
             );
         harness.run();

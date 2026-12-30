@@ -19,6 +19,7 @@
     {"prompt_contains": "expected 180, got 190", "answer": "Repaired."}
   ],
   "steps": [
+    {"click": "Agent Panel"},
     {"click": "Suite"},
     {"click": "Run Suite once"},
     {"expect": {"visible": "Suite (failed)", "timeout_ms": 20000}},

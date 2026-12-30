@@ -20,6 +20,9 @@
   ],
   "steps": [
     {
+      "click": "Agent Panel"
+    },
+    {
       "click": "Ask"
     },
     {

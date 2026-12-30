@@ -45,7 +45,10 @@
       "keys": "Mod+J"
     },
     {
-      "click": "Elastic"
+      "click": "Data"
+    },
+    {
+      "click": "Open Elasticsearch"
     },
     {
       "expect": {

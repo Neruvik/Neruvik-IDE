@@ -5,7 +5,6 @@
   "modes": ["headless"],
   "steps": [
     {"open": "src/lib.rs"},
-    {"click": "Hide Agent panel"},
     {"keys": "Mod+Comma"},
     {"keys": "Mod+Backslash"},
     {"expect": {"visible": "Search settings and shortcuts", "panes": ["src/lib.rs"]}},

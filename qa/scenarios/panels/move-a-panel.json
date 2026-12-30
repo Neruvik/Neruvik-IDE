@@ -5,16 +5,16 @@
   "modes": ["headless"],
   "steps": [
     {"open": "src/lib.rs"},
-    {"click": "Usages"},
-    {"expect": {"visible": "No usages to show"}},
-    {"click": "Usages: panel options"},
+    {"click": "Problems"},
+    {"expect": {"visible": "No problems"}},
+    {"click": "Problems: panel options"},
     {"click": "Move to"},
     {"click": "Left, bottom"},
-    {"expect": {"visible": "No usages to show"}},
+    {"expect": {"visible": "No problems"}},
     {"expect": {"visible": "Project: panel options"}},
     {"click": "Terminal"},
-    {"expect": {"visible": "No usages to show"}},
-    {"click": "Usages"},
-    {"expect": {"hidden": "Usages: panel options", "visible": "Project: panel options"}}
+    {"expect": {"visible": "No problems"}},
+    {"click": "Problems"},
+    {"expect": {"hidden": "Problems: panel options", "visible": "Project: panel options"}}
   ]
 }

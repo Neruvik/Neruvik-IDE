@@ -92,7 +92,8 @@
   ],
   "steps": [
     {"keys": "Mod+J"},
-    {"click": "Elastic"},
+    {"click": "Data"},
+    {"click": "Open Elasticsearch"},
     {"expect": {"visible": "qa-cluster"}},
     {"click": "Query Analysis"},
     {"click": "Query DSL"},
@@ -106,7 +107,7 @@
     {"type": "Manage Plugins"},
     {"click": "Manage Plugins"},
     {"click": "Restart"},
-    {"click": "Elastic"},
+    {"click": "Open Elasticsearch"},
     {"click": "Routing (optional)"},
     {"type": "qa-route"},
     {"expect": {"hidden": "matched: true"}},

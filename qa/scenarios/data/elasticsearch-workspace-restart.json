@@ -27,7 +27,8 @@
   "modes": ["headless"],
   "steps": [
     {"keys": "Mod+J"},
-    {"click": "Elastic"},
+    {"click": "Data"},
+    {"click": "Open Elasticsearch"},
     {"expect": {"visible": "reload-qa"}},
     {"click": "List"},
     {"click": "All indices"},
@@ -43,7 +44,7 @@
     {"type": "Manage Plugins"},
     {"click": "Manage Plugins"},
     {"click": "Restart"},
-    {"click": "Elastic"},
+    {"click": "Open Elasticsearch"},
     {"click": "Index Operations"},
     {"expect": {"visible": "Actions for products"}},
     {"click": "Refresh Index"},

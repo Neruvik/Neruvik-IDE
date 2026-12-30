@@ -1,0 +1,101 @@
+{
+  "name": "An answer brings the panel with the results, and they and the data are tabs of one panel",
+  "feature": "project.panels",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET ${HTTP}/users\n"
+  },
+  "http": {
+    "GET /users": {
+      "body": [
+        {
+          "name": "Ada"
+        }
+      ]
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "caret": [
+        2,
+        1
+      ]
+    },
+    {
+      "frames": 5
+    },
+    {
+      "expect": {
+        "visible": "Problems",
+        "hidden": "Results"
+      }
+    },
+    {
+      "expect": {
+        "hidden": "Hide Agent panel"
+      }
+    },
+    {
+      "keys": "Mod+Enter"
+    },
+    {
+      "expect": {
+        "visible": "Response headers, 3"
+      }
+    },
+    {
+      "click": "Results"
+    },
+    {
+      "expect": {
+        "hidden": "Response headers, 3",
+        "visible": "Results"
+      }
+    },
+    {
+      "click": "Results"
+    },
+    {
+      "expect": {
+        "visible": "Response headers, 3"
+      }
+    },
+    {
+      "click": "Data"
+    },
+    {
+      "click": "HTTP panel"
+    },
+    {
+      "expect": {
+        "visible": "Open HTTP history"
+      }
+    },
+    {
+      "click": "Databases"
+    },
+    {
+      "expect": {
+        "visible": "Save Source",
+        "hidden": "Open HTTP history"
+      }
+    },
+    {
+      "click": "Agent Panel"
+    },
+    {
+      "expect": {
+        "visible": "Hide Agent panel"
+      }
+    }
+  ]
+}

@@ -263,6 +263,9 @@ rail.search:
 rail.tasks:
   en: "Tasks"
   pl: "Zadania"
+rail.data:
+  en: "Data"
+  pl: "Dane"
 rail.databases:
   en: "Databases"
   pl: "Bazy"
@@ -521,6 +524,9 @@ dock.tab.problems:
 dock.tab.history:
   en: "History"
   pl: "Historia"
+dock.tab.results:
+  en: "Results"
+  pl: "Wyniki"
 dock.tab.tests:
   en: "Tests"
   pl: "Testy"
@@ -530,15 +536,6 @@ dock.tab.debug:
 dock.tab.output:
   en: "Output"
   pl: "Wynik"
-dock.tab.elastic:
-  en: "ES Result"
-  pl: "Wynik ES"
-dock.tab.http:
-  en: "HTTP Result"
-  pl: "Wynik HTTP"
-dock.tab.sql:
-  en: "SQL Result"
-  pl: "Wynik SQL"
 dock.tab.usages:
   en: "Usages"
   pl: "Użycia"
@@ -798,3 +795,9 @@ empty.no_project:
 empty.no_project.about:
   en: "This panel works with the files of a project."
   pl: "Ten panel działa na plikach projektu."
+sidebar.action.tests:
+  en: "Show tests"
+  pl: "Pokaż testy"
+sidebar.action.debugger:
+  en: "Show debugger"
+  pl: "Pokaż debugger"

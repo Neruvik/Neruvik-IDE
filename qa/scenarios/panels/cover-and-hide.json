@@ -4,6 +4,7 @@
   "fixture": "rust-basic",
   "modes": ["headless"],
   "steps": [
+    {"click": "Agent Panel"},
     {"open": "src/lib.rs"},
     {"click": "Agent: panel options"},
     {"click": "Cover the editor"},
@@ -13,7 +14,7 @@
     {"expect": {"visible": "Agent: panel options"}},
     {"click_text": {"at": [1, 1]}},
     {"expect": {"hidden": "Agent: panel options"}},
-    {"click": "Agent"},
+    {"click": "Agent Panel"},
     {"expect": {"visible": "Agent: panel options"}}
   ]
 }
