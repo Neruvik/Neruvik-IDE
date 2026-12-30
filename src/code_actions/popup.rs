@@ -3,6 +3,7 @@
 use super::{CodeActions, title};
 use crate::App;
 use crate::menu::{self, Item};
+use crate::tool_window;
 use egui::{Context, Key};
 
 impl App {
@@ -40,31 +41,24 @@ impl App {
             return;
         }
         let mut choose = None;
-        egui::Window::new(t!("code_actions.title"))
-            .id(egui::Id::unique("code-actions"))
-            .fixed_pos(caret + egui::vec2(0.0, 4.0))
-            .constrain(true)
-            .title_bar(false)
-            .movable(false)
-            .resizable(false)
-            .frame(menu::frame(&ctx.global_style()))
-            .show(ctx, |ui| {
-                menu::style(ui.style_mut());
-                menu::caption(ui, &t!("code_actions.header"));
-                egui::ScrollArea::vertical()
-                    .max_height(262.0)
-                    .show(ui, |ui| {
-                        for (index, action) in self.code_actions.items.iter().enumerate() {
-                            let (label, preferred) = title(action);
-                            let entry = Item::new(label)
-                                .strong(preferred)
-                                .highlighted(index == self.code_actions.index);
-                            if ui.add(entry).clicked() {
-                                choose = Some(index);
-                            }
+        let title_of_list = t!("code_actions.title");
+        tool_window::at_caret(ctx, "code-actions", &title_of_list, caret, |ui| {
+            menu::style(ui.style_mut());
+            menu::caption(ui, &t!("code_actions.header"));
+            egui::ScrollArea::vertical()
+                .max_height(262.0)
+                .show(ui, |ui| {
+                    for (index, action) in self.code_actions.items.iter().enumerate() {
+                        let (label, preferred) = title(action);
+                        let entry = Item::new(label)
+                            .strong(preferred)
+                            .highlighted(index == self.code_actions.index);
+                        if ui.add(entry).clicked() {
+                            choose = Some(index);
                         }
-                    });
-            });
+                    }
+                });
+        });
         if let Some(index) = choose {
             self.run_code_action(index);
         }

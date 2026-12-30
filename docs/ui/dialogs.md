@@ -12,4 +12,4 @@ Except for `.beside()`, both cover the window, close with Escape and give the ke
 
 The buttons are at the bottom right, in the order of the system: Cancel before the action on macOS and Linux, after it on Windows. `Confirm` does this; in a `Surface` take the order from `from_right`. Only options, such as a checkbox, may be at the left of that row.
 
-A list to pick one from, such as the environment of a request, has `ListRow`s and only Cancel at the bottom. Windows that stay open to show something, such as the output of hooks, are no dialogs.
+A list to pick one from, such as the environment of a request, has `ListRow`s and only Cancel at the bottom. Windows that stay open to show something, such as the output of hooks, are [tool windows](tool-windows.md).

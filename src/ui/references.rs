@@ -1,8 +1,9 @@
 //! The editor's location results and the handoff from references to the Usages dock.
 
 use crate::button::ActionButton;
-use crate::{App, Dock, Document, FileText, Location, MAX_FILE, byte_at, language, pal, search};
-use egui::{Context, Frame, Pos2, Stroke, Ui, Vec2};
+use crate::tool_window::{self, ToolWindow};
+use crate::{App, Dock, Document, FileText, Location, MAX_FILE, byte_at, language, search};
+use egui::{Context, Pos2, Ui};
 use serde_json::Value;
 use std::{
     borrow::Cow,
@@ -92,7 +93,6 @@ impl App {
             return;
         };
         let mut visible = true;
-        let mut action = None;
         let screen = ctx.content_rect();
         let width = (screen.width() - 24.0).clamp(100.0, 480.0);
         let tabs = &self.tabs;
@@ -100,25 +100,12 @@ impl App {
             Kind::Usages => t!("editor.references.title"),
             Kind::Implementations => t!("editor.implementations.title"),
         };
-        egui::Window::new(title)
-            .id(egui::Id::unique("references-peek"))
-            .open(&mut visible)
-            .fixed_pos(anchor + Vec2::new(0.0, 4.0))
-            .constrain(true)
-            .default_width(width)
-            .resizable(false)
-            .collapsible(false)
-            .frame(
-                Frame::new()
-                    .fill(pal().panel)
-                    .corner_radius(10.0)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .inner_margin(8.0),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(width);
-                action = peek.show(ui, (screen.height() * 0.4).min(275.0), tabs);
-            });
+        let window = ToolWindow::new("references-peek", title, width).caret(anchor);
+        let action = window
+            .show(ctx, &mut visible, |ui| {
+                peek.show(ui, (screen.height() * 0.4).min(275.0), tabs)
+            })
+            .flatten();
         if action.is_some() || !visible {
             ctx.request_repaint();
         }
@@ -151,7 +138,7 @@ impl Peek {
             {
                 return Some(Action::Pin);
             }
-            ui.separator();
+            tool_window::rule(ui);
         }
         ui.spacing_mut().item_spacing.y = 2.0;
         let mut action = None;

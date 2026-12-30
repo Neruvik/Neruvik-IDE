@@ -5,6 +5,7 @@ mod view_state;
 use crate::button::{ActionButton, IconButton};
 use crate::menu;
 use crate::text_field::TextField;
+use crate::tool_window::{self, ToolWindow};
 use crate::ui::menu_icons::MenuIcon;
 pub(crate) use replace::replace_text;
 pub use view::Layout;
@@ -1233,20 +1234,14 @@ impl App {
                 return;
             };
             let mut visible = true;
-            egui::Window::new(t!("editor.docs.title"))
-                .open(&mut visible)
-                .id(egui::Id::unique("language-popup"))
-                .fixed_pos(caret + egui::vec2(0.0, 4.0))
-                .constrain(true)
-                .collapsible(false)
-                .default_width(370.0)
-                .show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(240.0)
-                        .show(ui, |ui| {
-                            crate::documentation::show(ui, &mut self.markdown, parts);
-                        });
-                });
+            let window = ToolWindow::new("language-popup", t!("editor.docs.title"), 402.0);
+            window.caret(caret).show(ctx, &mut visible, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        crate::documentation::show(ui, &mut self.markdown, parts);
+                    });
+            });
             if !visible {
                 self.reset_suggestions();
             }
@@ -1260,54 +1255,43 @@ impl App {
         // Without room for both side by side the documentation goes below the list.
         let beside = ctx.content_rect().width() >= width + DOCS_WIDTH + 48.0;
         let mut choose = None;
-        egui::Window::new(t!("editor.completion.title"))
-            .id(egui::Id::unique("completion-popup"))
-            .fixed_pos(caret + egui::vec2(0.0, 4.0))
-            .constrain(true)
-            .title_bar(false)
-            .movable(false)
-            .resizable(false)
-            .frame(popup_frame())
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let documented = completion
-                    .documented
-                    .as_ref()
-                    .filter(|documented| !documented.parts.is_empty());
-                let mut list = |ui: &mut Ui| {
+        let title = t!("editor.completion.title");
+        tool_window::at_caret(ctx, "completion-popup", &title, caret, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let documented = completion
+                .documented
+                .as_ref()
+                .filter(|documented| !documented.parts.is_empty());
+            let mut list = |ui: &mut Ui| {
+                ui.set_width(width);
+                choose = completion_list(ui, completion, scroll_to_selection);
+            };
+            let mut docs = |ui: &mut Ui, width: f32| {
+                if let Some(documented) = documented {
                     ui.set_width(width);
-                    choose = completion_list(ui, completion, scroll_to_selection);
-                };
-                let mut docs = |ui: &mut Ui, width: f32| {
-                    if let Some(documented) = documented {
-                        ui.set_width(width);
-                        egui::ScrollArea::vertical()
-                            .id_salt(("completion-docs", completion.index))
-                            .max_height(262.0)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                crate::documentation::show(
-                                    ui,
-                                    &mut self.markdown,
-                                    &documented.parts,
-                                );
-                            });
-                    }
-                };
-                if documented.is_none() {
-                    list(ui);
-                } else if beside {
-                    ui.horizontal_top(|ui| {
-                        ui.vertical(&mut list);
-                        ui.separator();
-                        ui.vertical(|ui| docs(ui, DOCS_WIDTH));
-                    });
-                } else {
-                    list(ui);
-                    ui.separator();
-                    docs(ui, width);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("completion-docs", completion.index))
+                        .max_height(262.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            crate::documentation::show(ui, &mut self.markdown, &documented.parts);
+                        });
                 }
-            });
+            };
+            if documented.is_none() {
+                list(ui);
+            } else if beside {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(&mut list);
+                    ui.separator();
+                    ui.vertical(|ui| docs(ui, DOCS_WIDTH));
+                });
+            } else {
+                list(ui);
+                ui.separator();
+                docs(ui, width);
+            }
+        });
         if let Some(index) = choose {
             self.insert_completion(index);
         }
@@ -1351,20 +1335,6 @@ impl App {
 
 /// The width of the documentation shown with the completion list.
 const DOCS_WIDTH: f32 = 340.0;
-
-fn popup_frame() -> Frame {
-    Frame::new()
-        .fill(pal().panel)
-        .corner_radius(10.0)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .inner_margin(5.0)
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 6],
-            blur: 18,
-            spread: 0,
-            color: Color32::from_black_alpha(90),
-        })
-}
 
 /// The suggestions; the one clicked is returned.
 fn completion_list(ui: &mut Ui, completion: &crate::Completion, scroll: bool) -> Option<usize> {

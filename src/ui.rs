@@ -379,27 +379,59 @@ impl App {
             Key::F12 => self.request(Operation::Definition, ctx, false),
             // The key is taken before a menu could see it.
             Key::Escape if egui::Popup::is_any_open(ctx) => egui::Popup::close_all(ctx),
-            Key::Escape => {
-                if let Some(view) = self.editor_view_mut() {
-                    view.carets.collapse();
-                }
-                self.palette.open = false;
-                self.search.open = false;
-                self.scratch.open = false;
-                self.goto.open = false;
-                self.rename.open = false;
-                if self.find.open {
-                    self.find.open = false;
-                    self.focus_editor = true;
-                }
-                if self.inline.open {
-                    self.inline.close();
-                    self.focus_editor = true;
-                }
-                self.reset_suggestions();
-            }
+            Key::Escape => self.escape(),
             _ => {}
         }
+    }
+
+    /// Ends one thing after the other: what is typed in, then a window beside the work.
+    fn escape(&mut self) {
+        if self.nothing_to_dismiss() && self.close_tool_window() {
+            self.focus_editor = true;
+            return;
+        }
+        if let Some(view) = self.editor_view_mut() {
+            view.carets.collapse();
+        }
+        self.palette.open = false;
+        self.search.open = false;
+        self.scratch.open = false;
+        self.goto.open = false;
+        self.rename.open = false;
+        if self.find.open {
+            self.find.open = false;
+            self.focus_editor = true;
+        }
+        if self.inline.open {
+            self.inline.close();
+            self.focus_editor = true;
+        }
+        self.reset_suggestions();
+    }
+
+    /// Whether Escape has no use for what is typed in now.
+    fn nothing_to_dismiss(&self) -> bool {
+        let view = self.active.map(|index| &self.tabs[index].view);
+        let in_text = view.is_some_and(|view| {
+            view.carets.is_multi() || view.hover.is_some() || !view.completion.items.is_empty()
+        });
+        let typed = self.palette.open || self.search.open || self.scratch.open;
+        let asked = self.goto.open || self.rename.open || self.find.open || self.inline.open;
+        !in_text && !typed && !asked && self.references.is_none()
+    }
+
+    /// Closes one window that stays open beside the work, if there is one.
+    fn close_tool_window(&mut self) -> bool {
+        if self.git.close_hook_output() || self.views.meaning.take().is_some() {
+            return true;
+        }
+        let windows = [
+            &mut self.views.explain_open,
+            &mut self.shelves_open,
+            &mut self.views.map_open,
+        ];
+        let open = windows.into_iter().find(|open| **open);
+        open.is_some_and(std::mem::take)
     }
 
     /// Closes the tab in front, splits its pane, or moves the focus to another pane.

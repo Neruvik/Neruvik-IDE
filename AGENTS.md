@@ -28,6 +28,7 @@ Build new or changed interface from the shared components and the values of `src
 - [List rows](docs/ui/list-rows.md): the rows of lists and trees
 - [Cards](docs/ui/cards.md): one thing among others on a surface of its own, which can be pressed
 - [Dialogs](docs/ui/dialogs.md): questions, forms and other modal windows
+- [Tool windows](docs/ui/tool-windows.md): windows that stay open beside the work, and popups at the caret
 - [Title bar and its menus](docs/ui/title-bar.md): the controls of the bar, menus with captions and rows, the search
 - [Values](docs/ui/values.md): text sizes, roundings, heights, colors and the keyboard focus
 

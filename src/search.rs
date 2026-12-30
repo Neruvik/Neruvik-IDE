@@ -1,6 +1,6 @@
 use super::{
-    App, Context, Document, Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, Path,
-    PathBuf, Receiver, RichText, Stroke, TextFormat, TryRecvError, Ui, Workspace, chrome,
+    App, Context, Document, Duration, FontId, HashMap, Instant, Key, LayoutJob, Path, PathBuf,
+    Receiver, RichText, TextFormat, TryRecvError, Ui, Workspace, chrome,
     encoding::{self, Encoding},
     file_badge, fs, language, mpsc, name, open_problem, pal, workspace,
 };
@@ -10,6 +10,7 @@ use crate::list_row::ListRow;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::theme::row;
+use crate::tool_window::{self, ToolWindow};
 use crate::ui::menu_icons::MenuIcon;
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
@@ -767,21 +768,15 @@ impl App {
         self.poll_search();
         let mut visible = true;
         let mut chosen = None;
-        egui::Window::new(t!("search.window.title"))
-            .id(egui::Id::unique("project_search"))
-            .open(&mut visible)
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
-            .default_width(720.0)
-            .collapsible(false)
-            .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(pal().panel)
-                    .corner_radius(12.0)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .inner_margin(10.0),
-            )
-            .show(ctx, |ui| chosen = self.search_body(ui, ctx));
+        let shortcut = if cfg!(target_os = "macos") {
+            "⌘ Shift F"
+        } else {
+            "Ctrl Shift F"
+        };
+        ToolWindow::new("project_search", t!("search.window.title"), 760.0)
+            .beside(shortcut)
+            .top(98.0)
+            .show(ctx, &mut visible, |ui| chosen = self.search_body(ui, ctx));
         self.search.open &= visible;
         if !self.search.open {
             self.search.running = None;
@@ -799,12 +794,10 @@ impl App {
         let atlas = icons.as_ref();
         let panel = &mut self.search;
         let mut changed = panel.kind_row(ui);
-        ui.add_space(6.0);
         changed |= panel.query_row(ui);
         let replace_now = panel.kind == Kind::Code && panel.replace_row(ui);
-        ui.add_space(4.0);
         let (filters_changed, choose_directory) = panel.filter_row(ui);
-        ui.separator();
+        tool_window::rule(ui);
         if changed || filters_changed {
             self.restart_search(ctx);
         }
@@ -823,8 +816,7 @@ impl App {
         } else {
             clicked
         };
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        tool_window::footer(ui, |ui| {
             let status = ui.label(
                 RichText::new(panel.status(indexing))
                     .size(11.0)
@@ -897,17 +889,6 @@ impl Panel {
                 self.focus = true;
                 changed = true;
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(if cfg!(target_os = "macos") {
-                        "⌘ Shift F"
-                    } else {
-                        "Ctrl Shift F"
-                    })
-                    .size(11.0)
-                    .color(pal().muted),
-                );
-            });
         });
         changed
     }
@@ -941,7 +922,6 @@ impl Panel {
         };
         let mut replace_now = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("→").monospace().color(pal().muted));
             let field = ui.add(
                 TextField::new(replacement)
                     .hint(if regex {
