@@ -1,0 +1,24 @@
+{
+  "name": "A number outside the range is refused, and the setting stays as it was",
+  "feature": "interface.number",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"keys": "Mod+Comma"},
+    {"click": "Interface and code"},
+    {"click": "Maximum open editor tabs"},
+    {"keys": "Mod+A"},
+    {"type": "0"},
+    {"keys": "Enter"},
+    {"expect": {"visible": "From 1 to 500."}},
+    {"click": "Maximum open editor tabs"},
+    {"keys": "Mod+A"},
+    {"type": "7"},
+    {"keys": "Enter"},
+    {"expect": {"hidden": "From 1 to 500.", "values": {"Maximum open editor tabs": "7"}}},
+    {"click": "Editor"},
+    {"click": "Font size: one more"},
+    {"expect": {"visible": "Font size: one less"}}
+  ]
+}

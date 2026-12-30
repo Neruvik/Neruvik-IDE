@@ -74,9 +74,9 @@ tasks_panel.clear_finished.tooltip:
 tasks_panel.paste.hint:
   en: "Paste a task list, one per line; each gets its own worktree and agent"
   pl: "Wklej listę zadań, po jednym w linii; każde dostanie własny worktree i agenta"
-tasks_panel.parallel.suffix:
-  en: " at once"
-  pl: " naraz"
+tasks_panel.parallel.label:
+  en: "Tasks at once"
+  pl: "Zadań naraz"
 tasks_panel.parallel.tooltip:
   en: "How many agents work at once (each builds and tests separately)"
   pl: "Ilu agentów pracuje jednocześnie (każdy buduje i testuje osobno)"
@@ -86,6 +86,15 @@ tasks_panel.queue:
 tasks_panel.status.settings_save_failed:
   en: "Saving settings: %{error}"
   pl: "Zapis ustawień: %{error}"
+tasks_panel.outcome.title:
+  en: "When a task is done"
+  pl: "Gdy zadanie jest gotowe"
+tasks_panel.outcome.merge_long:
+  en: "Merge into the branch"
+  pl: "Scal z gałęzią"
+tasks_panel.outcome.pr_long:
+  en: "Open a pull request"
+  pl: "Otwórz pull request"
 tasks_panel.outcome.merge:
   en: "Merge"
   pl: "Scal"

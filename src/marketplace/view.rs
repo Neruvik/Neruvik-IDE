@@ -8,9 +8,10 @@ use super::{Activity, Marketplace, Request};
 use crate::button::ActionButton;
 use crate::drop_down::DropDown;
 use crate::message::Message;
+use crate::number_field::NumberField;
 use crate::plugins::parts::{self, Head, Picked, Row, Switch, Tone};
 use crate::plugins::{Action, Chosen, State, consent, failed, search, title};
-use crate::preferences::widgets::{Hint, Number, hint_row, number_field};
+use crate::preferences::widgets::{Hint, hint_row};
 use crate::text_field::TextField;
 use egui::Ui;
 use neruvik_plugin_api::{targets, ui as plugin_ui};
@@ -389,16 +390,10 @@ impl Marketplace {
         let picked = parts::pane(ui, left, "sources", |ui| {
             parts::list(ui, &groups, name.as_ref(), &empty, 2, |ui| {
                 parts::footer(ui, |ui| {
-                    ui.label(egui::RichText::new(t!("marketplace.hours")).size(13.0));
-                    let field = Number {
-                        id: "refresh-hours",
-                        min: 1,
-                        max: 168,
-                        decimals: 0,
-                        suffix: " h",
-                        width: 40.0,
-                    };
-                    if number_field(ui, &field, &mut hours).1 {
+                    let label = t!("marketplace.hours");
+                    ui.label(egui::RichText::new(&*label).size(13.0));
+                    let field = NumberField::new(&*label, 1..=168, 1).unit("h");
+                    if field.toolbar().show(ui, &mut hours) {
                         action = Some(market(Task::Hours(hours)));
                     }
                 });
