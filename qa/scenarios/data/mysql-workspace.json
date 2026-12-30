@@ -16,7 +16,7 @@
     {"expect": {"visible": "Allow this plugin to run?", "timeout_ms": 20000}},
     {"click": "Allow and run"},
     {"expect": {"visible": "Running"}},
-    {"click": "Databases"},
+    {"click": "Data"},
     {"click": "Workspace MySQL"},
     {"expect": {"visible": "mysql_workspace_qa", "timeout_ms": 20000}},
     {"click": "mysql_workspace_qa"},

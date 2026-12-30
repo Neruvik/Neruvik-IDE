@@ -6,7 +6,6 @@
   "modes": ["headless"],
   "steps": [
     {"open": "notes.md"},
-    {"click": "Hide Agent panel"},
     {"click": "Preview beside"},
     {"expect": {"panes": ["notes.md", "notes.md"]}},
     {"expect": {"visible": "Notes"}},

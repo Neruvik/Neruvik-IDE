@@ -112,6 +112,10 @@ pub struct Session {
     pub run_detected: Option<String>,
     /// The runner of the test explorer and where its tests run.
     pub(crate) tests: crate::testing::Choice,
+    /// Whether the agent was open. None in a project that was never opened, or was closed by a
+    /// version that did not keep it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<bool>,
     /// Commands typed in the Polecenia mode of the terminal, oldest first.
     pub terminal_history: Vec<String>,
 }

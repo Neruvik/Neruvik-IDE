@@ -5,6 +5,7 @@ use super::super::menu_icons::MenuIcon;
 use super::super::menu_list::{self, Pressed, Row, Side};
 use super::super::parts::{self, Part, Strip};
 use super::{Action, HEIGHT, press};
+use crate::Dock;
 use crate::button::IconButton;
 use crate::execution::{Key, RunId, State, Tab};
 use crate::menu;
@@ -638,6 +639,23 @@ impl App {
         let edit = t!("titlebar.run.edit");
         if Row::new(&edit).icon(MenuIcon::Pencil).show(ui).1.is_some() {
             action = Some(Action::EditRuns);
+        }
+        menu::separator(ui);
+        for (label, icon, dock) in [
+            (
+                t!("sidebar.action.tests"),
+                MenuIcon::CircleCheck,
+                Dock::Tests,
+            ),
+            (
+                t!("sidebar.action.debugger"),
+                MenuIcon::PlayInBackground,
+                Dock::Debug,
+            ),
+        ] {
+            if Row::new(&label).icon(icon).show(ui).1.is_some() {
+                action = Some(Action::ShowPanel(dock));
+            }
         }
         action
     }

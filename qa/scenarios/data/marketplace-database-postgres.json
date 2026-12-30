@@ -20,7 +20,7 @@
     {"expect": {"visible": "Allow this plugin to run?", "hidden": "Running", "timeout_ms": 20000}},
     {"click": "Allow and run"},
     {"expect": {"visible": "Running"}},
-    {"click": "Databases"},
+    {"click": "Data"},
     {"click": "Saved postgres source"},
     {"expect": {"visible": "public.marketplace_qa"}},
     {"open": "initial.sql"},

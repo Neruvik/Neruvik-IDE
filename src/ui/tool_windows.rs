@@ -5,8 +5,10 @@ use super::panel_icons::panel_icon;
 use crate::bars::{self, BarButton, ButtonBar, Side, Used};
 use crate::button::IconButton;
 use crate::menu;
+use crate::panel_header::PanelHeader;
+use crate::tabs::{self, Tab, TabStrip};
 use crate::theme::bar;
-use crate::tool_windows::{Edge, Fit, Panel, Slot, ToolWindows, strip};
+use crate::tool_windows::{DATA, Edge, Fit, Panel, RESULTS, Slot, ToolWindows, strip, tabs_of};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Context, Dock, FontId, Frame, Sidebar, Stream, Stroke, Ui, i18n, pal};
 use egui::{Id, LayerId, Order, Pos2, Rect, Response, Sense, vec2};
@@ -45,14 +47,15 @@ pub(crate) struct Places {
     asked: Vec<PanelAction>,
 }
 
-/// The name of a panel.
+/// The name of a panel. That of a group is not the name of its first tab.
 pub(super) fn title(panel: Panel) -> Cow<'static, str> {
     match panel {
         Panel::Side(Sidebar::Project) => t!("rail.project"),
         Panel::Side(Sidebar::Git) => Cow::Borrowed("Git"),
         Panel::Side(Sidebar::Reviews) => Cow::Borrowed("PR"),
         Panel::Side(Sidebar::Specs) => t!("rail.tasks"),
-        Panel::Side(Sidebar::Databases) => t!("rail.databases"),
+        DATA => t!("rail.data"),
+        RESULTS => t!("dock.tab.results"),
         Panel::Side(Sidebar::Scratches) => t!("rail.scratches"),
         Panel::Agent => Cow::Borrowed("Agent"),
         Panel::Http => Cow::Borrowed("HTTP"),
@@ -107,7 +110,7 @@ fn arrange_menu(
     if menu::item(ui, t!("panels.reset")).clicked() {
         action = Some(PanelAction::Reset);
     }
-    if windows.shows(panel) && menu::item(ui, t!("panels.hide")).clicked() {
+    if windows.is_there(panel) && menu::item(ui, t!("panels.hide")).clicked() {
         action = Some(PanelAction::Hide(panel));
     }
     if action.is_some() {
@@ -138,7 +141,6 @@ fn menu_button(
 pub(super) enum BarItem {
     Panel(Panel),
     Search,
-    Elastic,
     Settings,
 }
 
@@ -208,7 +210,7 @@ impl App {
 
     fn panel_button(&self, panel: Panel) -> BarButton<BarItem> {
         let name = title(panel);
-        let open = self.panels.shows(panel);
+        let open = self.panels.is_there(panel);
         let button = BarButton::new(BarItem::Panel(panel), panel_icon(panel), &*name);
         let button = button.panel(open, panel_id(panel));
         match panel {
@@ -254,19 +256,73 @@ impl App {
         }
     }
 
-    /// Whether a panel has anything to show in this project. An open one always has its icon.
+    /// The results that there are, as the tabs of their panel.
+    pub(super) fn result_docks(&self) -> Vec<Dock> {
+        let there = |dock: Dock| match dock {
+            Dock::Tests => self.tests.runner.is_some(),
+            Dock::Process(Stream::Output) => !self.execution.runs.tabs().is_empty(),
+            Dock::Http => self.http.has_result(),
+            Dock::Elasticsearch => !self.elastic.result.is_empty(),
+            Dock::Sql => self.db.has_result(),
+            _ => false,
+        };
+        let docks = tabs_of(RESULTS).iter().filter_map(|panel| match panel {
+            Panel::Dock(dock) => Some(*dock),
+            _ => None,
+        });
+        docks.filter(|dock| there(*dock)).collect()
+    }
+
+    /// Opens a panel from its button, or closes it. The results open at one that there is.
+    fn toggle_panel(&mut self, panel: Panel) {
+        if self.panels.is_there(panel) {
+            self.panels.close(panel);
+            return;
+        }
+        if panel == RESULTS {
+            let there = self.result_docks();
+            let front = self.panels.front(panel);
+            if let Some(first) = there.first()
+                && !there.iter().any(|dock| Panel::Dock(*dock) == front)
+            {
+                self.panels.bring((*first).into());
+            }
+        }
+        self.show_panel(self.panels.front(panel));
+    }
+
+    /// Shows a panel that the person asked for, with what it needs to have read.
+    pub(crate) fn show_panel(&mut self, panel: Panel) {
+        self.panels.show(panel);
+        match panel {
+            Panel::Dock(Dock::Process(Stream::Terminal)) => self.shell.focus = true,
+            Panel::Dock(Dock::Tests) => self.tests.enter(),
+            Panel::Side(Sidebar::Git) | Panel::Dock(Dock::History | Dock::Branches) => {
+                self.git.wanted = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a panel has anything to show in this project. An open one always has its icon,
+    /// except the agent: its button is in the title bar.
     fn has_icon(&self, panel: Panel) -> bool {
-        if panel == Panel::Agent && self.tools.contains(&crate::tools::Tool::Agent) {
+        if panel == Panel::Agent {
             return false;
         }
         let make = || {
             let targets = self.make.as_ref();
             targets.is_some_and(|targets| !targets.is_empty())
         };
-        self.panels.shows(panel)
+        self.panels.is_there(panel)
             || match panel {
+                RESULTS => !self.result_docks().is_empty(),
+                Panel::Dock(Dock::Usages) => !self.usages.is_empty(),
+                Panel::Dock(Dock::Debug) => {
+                    let debugger = &self.debugger;
+                    debugger.session.is_some() || debugger.building || debugger.error.is_some()
+                }
                 Panel::Dock(Dock::Make) => make(),
-                Panel::Dock(Dock::Elasticsearch) => self.preferences.elasticsearch_enabled,
                 _ => true,
             }
     }
@@ -274,22 +330,11 @@ impl App {
     fn arrange_panel(&mut self, action: PanelAction) {
         match action {
             PanelAction::Toggle(panel) => {
-                let open = self.panels.toggle(panel);
-                if panel == Dock::Process(Stream::Terminal).into() {
-                    self.shell.focus = open;
-                }
-                if open && panel == Dock::Tests.into() {
-                    self.tests.enter();
-                }
-                self.git.wanted |= open
-                    && matches!(
-                        panel,
-                        Panel::Side(Sidebar::Git) | Panel::Dock(Dock::History | Dock::Branches)
-                    );
+                self.toggle_panel(panel);
                 return;
             }
             PanelAction::Hide(panel) => {
-                self.panels.hide(panel);
+                self.panels.close(panel);
                 return;
             }
             PanelAction::Move(panel, slot) => self.panels.move_to(panel, slot, None),
@@ -378,7 +423,7 @@ impl App {
             .map(|(panel, _)| *panel)
             .collect();
         for panel in left {
-            self.panels.hide(panel);
+            self.panels.close(panel);
         }
     }
 
@@ -546,6 +591,10 @@ impl App {
         part.set_clip_rect(rect.intersect(ui.clip_rect()));
         let ctx = &ui.ctx().clone();
         match panel {
+            DATA => {
+                part.painter().rect_filled(rect, 0.0, pal().side);
+                self.data_panel(&mut part, ctx);
+            }
             Panel::Side(page) => {
                 Frame::new()
                     .fill(pal().side)
@@ -559,12 +608,42 @@ impl App {
                 part.painter().rect_filled(rect, 0.0, pal().agent);
                 self.agent_panel(&mut part, ctx);
             }
-            Panel::Http => self.http_side_panel(&mut part),
-            Panel::Dock(dock) => {
+            Panel::Dock(_) => {
                 part.painter().rect_filled(rect, 0.0, pal().terminal);
-                self.dock_panel(&mut part, ctx, dock);
+                if let Panel::Dock(dock) = self.panels.front(panel) {
+                    self.dock_panel(&mut part, ctx, dock);
+                }
             }
+            // A tab of the data.
+            Panel::Http => {}
         }
+    }
+
+    /// The data sources, and what the project has for HTTP requests.
+    fn data_panel(&mut self, ui: &mut Ui, ctx: &Context) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        PanelHeader::new(&title(DATA)).show(ui, |ui| {
+            self.panel_buttons(ui, DATA, &t!("sidebar.hide"));
+        });
+        let mut front = self.panels.front(DATA);
+        let tabs = [
+            Tab::new(DATA, t!("rail.databases")),
+            Tab::new(Panel::Http, "HTTP"),
+        ];
+        let strip = TabStrip::new(title(DATA), tabs).show(ui, &mut front);
+        if strip.pressed {
+            self.panels.bring(front);
+        }
+        tabs::panel(ui, strip.selected, |ui| {
+            if front == Panel::Http {
+                self.http_side_panel(ui);
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("data-sources")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.database_panel(ui, ctx));
+            }
+        });
     }
 
     /// The inner side of an edge, by which its size is changed.
@@ -806,12 +885,12 @@ fn cover_id(panel: Panel) -> Id {
 mod tests {
     use super::*;
     use crate::RunUiQuiet as _;
+    use crate::tool_windows::HISTORY;
     use egui::{Event, Modifiers, PointerButton, pos2};
     use std::{fs, io};
 
     const TERMINAL: Panel = Panel::Dock(Dock::Process(Stream::Terminal));
     const PROBLEMS: Panel = Panel::Dock(Dock::Problems);
-    const BRANCHES: Panel = Panel::Dock(Dock::Branches);
     const PROJECT: Panel = Panel::Side(Sidebar::Project);
 
     struct Harness {
@@ -935,7 +1014,7 @@ mod tests {
     #[test]
     fn an_icon_opens_and_closes_its_panel() -> io::Result<()> {
         let mut harness = Harness::new()?;
-        for panel in [BRANCHES, PROBLEMS, Panel::Http, Panel::Side(Sidebar::Git)] {
+        for panel in [HISTORY, PROBLEMS, DATA, Panel::Side(Sidebar::Git)] {
             harness.click(harness.icon(panel));
             assert!(harness.app.panels.shows(panel), "{panel:?}");
         }
@@ -999,12 +1078,14 @@ mod tests {
         let mut harness = Harness::new()?;
         harness
             .app
-            .arrange_panel(PanelAction::Move(BRANCHES, Slot::BottomRight));
+            .arrange_panel(PanelAction::Move(HISTORY, Slot::BottomRight));
         harness.app.panels.show(PROBLEMS);
         harness.rest();
         let icon = |panel| harness.app.icon_rect(panel).expect("an icon");
-        let (left, right) = (icon(PROBLEMS), icon(BRANCHES));
+        let (left, right) = (icon(PROBLEMS), icon(HISTORY));
         assert_eq!(left.y_range(), right.y_range());
+        harness.app.panels.show(Panel::Agent);
+        harness.rest();
         for panel in [PROJECT, PROBLEMS, Panel::Agent] {
             assert!(harness.rect(panel).bottom() <= left.top(), "{panel:?}");
         }
@@ -1025,10 +1106,10 @@ mod tests {
         assert!((above.bottom() - below.top()).abs() < 1.0);
         assert!(harness.icon(PROBLEMS).x < 80.0, "the icon is at the left");
         // Dropped on another icon it goes before it.
-        harness.drag(harness.icon(PROBLEMS), harness.icon(BRANCHES));
+        harness.drag(harness.icon(PROBLEMS), harness.icon(HISTORY));
         let icons = harness.app.panels.icons(Slot::BottomLeft);
         let at = |panel| icons.iter().position(|other| *other == panel);
-        assert_eq!(at(PROBLEMS).map(|at| at + 1), at(BRANCHES));
+        assert_eq!(at(PROBLEMS).map(|at| at + 1), at(HISTORY));
         assert_eq!(harness.rect(PROJECT), whole);
         // In the middle of the window nothing changes.
         harness.drag(harness.icon(PROBLEMS), pos2(700.0, 300.0));
@@ -1097,32 +1178,55 @@ mod tests {
         assert!((after - before.width() - 90.0).abs() < 4.0, "{after}");
         harness
             .app
-            .arrange_panel(PanelAction::Move(BRANCHES, Slot::BottomRight));
-        harness.app.panels.show(BRANCHES);
+            .arrange_panel(PanelAction::Move(HISTORY, Slot::BottomRight));
+        harness.app.panels.show(HISTORY);
         harness.app.panels.show(PROBLEMS);
         harness.rest();
         let line = harness.rect(PROBLEMS).right_center();
         harness.drag(line, line - vec2(150.0, 0.0));
         let left = harness.rect(PROBLEMS);
         assert!((line.x - left.right() - 150.0).abs() < 4.0, "{left}");
-        assert_eq!(left.right(), harness.rect(BRANCHES).left());
+        assert_eq!(left.right(), harness.rect(HISTORY).left());
         Ok(())
     }
 
     #[test]
-    fn the_http_panel_gets_wider_and_narrower_than_it_starts() -> io::Result<()> {
+    fn the_panels_of_a_group_are_tabs_of_one() -> io::Result<()> {
         let mut harness = Harness::new()?;
+        // No result yet, and nothing to stop at.
+        let hidden = [RESULTS, Panel::Dock(Dock::Usages), Panel::Dock(Dock::Debug)];
+        for panel in hidden.into_iter().chain([Panel::Agent]) {
+            assert!(harness.app.icon_rect(panel).is_none(), "{panel:?}");
+        }
+        harness.app.http.result = "HTTP/1.1 200 OK\n\n{}".into();
+        harness.rest();
+        harness.click(harness.icon(RESULTS));
+        assert!(
+            harness.app.panels.shows(Dock::Http),
+            "the one that there is"
+        );
+        assert_eq!(harness.app.result_docks(), [Dock::Http]);
+        harness.app.panels.show(Dock::Sql);
+        harness.rest();
+        assert!(harness.app.panels.is_there(RESULTS) && !harness.app.panels.shows(Dock::Http));
+        harness.app.panels.hide(Dock::Http);
+        assert!(
+            harness.app.panels.shows(Dock::Sql),
+            "another one is in front"
+        );
+        harness.click(harness.icon(RESULTS));
+        assert!(!harness.app.panels.is_there(RESULTS));
+
+        // The button opens the tab that was in front.
         harness.app.panels.show(Panel::Http);
         harness.rest();
-        let start = harness.rect(Panel::Http);
-        let line = pos2(start.left() + 2.0, 400.0);
-        harness.drag(line, line - vec2(150.0, 0.0));
-        let wide = harness.rect(Panel::Http);
-        assert!(wide.width() > start.width() + 140.0, "{wide}");
-        let line = pos2(wide.left() + 2.0, 400.0);
-        harness.drag(line, line + vec2(400.0, 0.0));
-        let narrow = harness.rect(Panel::Http);
-        assert!(narrow.width() < start.width() - 30.0, "{narrow}");
+        assert!(
+            harness.rect(DATA).left() < 100.0,
+            "with the panels at the left"
+        );
+        harness.click(harness.icon(DATA));
+        harness.click(harness.icon(DATA));
+        assert!(harness.app.panels.shows(Panel::Http));
         Ok(())
     }
 
@@ -1158,8 +1262,8 @@ mod tests {
         };
         // The bottom is closed with its project, and a side stays open.
         harness.app.panels.move_to(TESTS, Slot::RightTop, None);
+        harness.app.show_panel(TESTS);
         harness.rest();
-        harness.click(harness.icon(TESTS));
         settle(&mut harness);
         harness.app.open_project(next.path(), &harness.ctx);
         settle(&mut harness);
@@ -1188,7 +1292,7 @@ mod tests {
         let (side, bottom) = (harness.rect(PROJECT), harness.rect(PROBLEMS));
         assert!(side.bottom() <= bottom.top() + 1.0);
         assert!(bottom.left() <= side.left());
-        assert!(bottom.right() >= harness.rect(Panel::Agent).right());
+        assert!(bottom.right() >= 1399.0);
         assert!(harness.editor().bottom() <= bottom.top());
         // Covering, it lies over the sides and leaves them their room.
         harness.app.panels.set_fit(PROBLEMS, Fit::Cover);

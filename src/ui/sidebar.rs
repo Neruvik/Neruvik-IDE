@@ -171,12 +171,7 @@ impl App {
         };
         ui.add_space(4.0);
         let mut map = false;
-        let mut elastic = false;
         ui.horizontal_wrapped(|ui| {
-            elastic = self.preferences.elasticsearch_enabled
-                && ui
-                    .add(ActionButton::secondary("Elasticsearch").toolbar())
-                    .clicked();
             map = ui
                 .add(ActionButton::secondary(t!("sidebar.project.map")).toolbar())
                 .on_hover_text(t!("sidebar.project.map_tooltip"))
@@ -239,9 +234,6 @@ impl App {
         if command == Some(ProjectAction::Close) {
             self.close_project();
             return;
-        }
-        if elastic {
-            self.open_elastic_workspace(ctx);
         }
         if map {
             self.open_map();
@@ -509,6 +501,8 @@ impl App {
             SearchItem::NewRecipe,
             SearchItem::CloseProject,
             SearchItem::Shelves,
+            SearchItem::Tests,
+            SearchItem::Debugger,
             SearchItem::Settings,
         ];
         results.extend(actions.into_iter().filter(|action| {
@@ -541,6 +535,8 @@ impl App {
                 ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
             }
             SearchItem::Shelves => self.open_shelves(),
+            SearchItem::Tests => self.show_panel(crate::Dock::Tests.into()),
+            SearchItem::Debugger => self.show_panel(crate::Dock::Debug.into()),
             SearchItem::Settings => self.open_preferences(preferences::Page::Editor),
             SearchItem::SearchMeaning(query) => self.search_meaning(query, ctx),
             SearchItem::SearchCode(query) => self.open_project_search(ctx, Some(query)),
@@ -630,6 +626,8 @@ pub(super) enum SearchItem {
     /// A recipe by name and title, to call from the agent's prompt.
     Recipe(String, String),
     Shelves,
+    Tests,
+    Debugger,
     Settings,
     SearchCode(String),
     SearchMeaning(String),
@@ -650,6 +648,8 @@ impl SearchItem {
             Self::NewRecipe => t!("sidebar.action.new_recipe"),
             Self::Recipe(..) => t!("sidebar.action.recipe"),
             Self::Shelves => t!("sidebar.action.shelves"),
+            Self::Tests => t!("sidebar.action.tests"),
+            Self::Debugger => t!("sidebar.action.debugger"),
             Self::Settings => t!("rail.settings"),
             Self::SearchMeaning(_) => t!("sidebar.action.search_meaning"),
             Self::SearchCode(_) => t!("sidebar.action.search_code"),
@@ -669,6 +669,8 @@ impl SearchItem {
             Self::ProjectMap => MenuIcon::Directory,
             Self::Recipe(..) | Self::SearchMeaning(_) => MenuIcon::Agent,
             Self::Shelves => MenuIcon::Shelves,
+            Self::Tests => MenuIcon::CircleCheck,
+            Self::Debugger => MenuIcon::PlayInBackground,
             Self::SearchCode(_) => MenuIcon::Search,
         }
     }
@@ -714,6 +716,8 @@ impl SearchItem {
             | Self::NewRecipe
             | Self::Recipe(..)
             | Self::Shelves
+            | Self::Tests
+            | Self::Debugger
             | Self::SearchMeaning(_)
             | Self::SearchCode(_) => app.workspace.is_some(),
             Self::Save => app.active.is_some(),

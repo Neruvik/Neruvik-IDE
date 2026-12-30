@@ -4,6 +4,7 @@
   "fixture": "rust-basic",
   "modes": ["headless"],
   "steps": [
+    {"click": "Agent Panel"},
     {"open": "src/lib.rs"},
     {"keys": "Mod+Comma"},
     {"click": "Interface and code"},

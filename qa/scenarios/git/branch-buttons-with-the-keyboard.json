@@ -8,6 +8,9 @@
   ],
   "steps": [
     {
+      "click": "History"
+    },
+    {
       "click": "Branches"
     },
     {

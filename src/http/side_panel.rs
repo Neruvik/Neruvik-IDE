@@ -8,7 +8,6 @@ use crate::empty_state::EmptyState;
 use crate::list_row::ListRow;
 use crate::menu::{self, Item};
 use crate::message::Message;
-use crate::panel_header::PanelHeader;
 use crate::section::SectionHeader;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
@@ -99,14 +98,8 @@ fn footer_buttons(ui: &mut Ui) -> Option<Footer> {
 }
 
 impl App {
-    /// The HTTP panel.
+    /// The tab HTTP of the data.
     pub(crate) fn http_side_panel(&mut self, ui: &mut Ui) {
-        ui.painter().rect_filled(ui.max_rect(), 0.0, pal().side);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        PanelHeader::new("HTTP").show(ui, |ui| {
-            let panel = crate::tool_windows::Panel::Http;
-            self.panel_buttons(ui, panel, &t!("sidebar.hide"));
-        });
         let history = Frame::new()
             .inner_margin(egui::Margin {
                 left: 12,

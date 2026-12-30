@@ -12,7 +12,7 @@ use super::problem_rows;
 use crate::output_links::{Link, Links};
 use crate::tabs;
 use crate::theme;
-use crate::tool_windows::{Edge, Panel};
+use crate::tool_windows::{Edge, Panel, tabs_of};
 use crate::{
     App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
     chrome, fixes, language, make, pal, testing, workspace,
@@ -101,12 +101,11 @@ impl App {
         self.open_at(Path::new(&link.file), position);
     }
 
-    /// The title of a result panel, then its menu, maximize and hide on the right. The runs have
-    /// their tabs in place of the title; this gives the selected one.
+    /// The title of a result panel, then its menu, maximize and hide on the right. Panels that share
+    /// a place have their tabs instead of the title; this gives the selected one.
     fn dock_header(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) -> Option<egui::Id> {
         let panel = Panel::Dock(dock);
-        let runs = dock == Dock::Process(Stream::Output) && !self.execution.runs.tabs().is_empty();
-        if !runs {
+        if tabs_of(panel).is_empty() {
             PanelHeader::new(&dock_title(dock)).show(ui, |ui| self.dock_buttons(ui, panel));
             return None;
         }
@@ -120,7 +119,7 @@ impl App {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.add_space(5.0);
                     self.dock_buttons(ui, panel);
-                    selected = self.output_tabs(ui, ctx);
+                    selected = Some(self.dock_tabs(ui, ctx, dock));
                 },
             );
         });
@@ -604,9 +603,9 @@ pub(super) fn dock_title(dock: Dock) -> Cow<'static, str> {
         Dock::Branches => t!("dock.tab.branches"),
         Dock::Process(Stream::Output) => t!("dock.tab.output"),
         Dock::Make => Cow::Borrowed("Make"),
-        Dock::Elasticsearch => t!("dock.tab.elastic"),
-        Dock::Http => t!("dock.tab.http"),
-        Dock::Sql => t!("dock.tab.sql"),
+        Dock::Elasticsearch => Cow::Borrowed("Elasticsearch"),
+        Dock::Http => Cow::Borrowed("HTTP"),
+        Dock::Sql => Cow::Borrowed("SQL"),
         Dock::Usages => t!("dock.tab.usages"),
     }
 }

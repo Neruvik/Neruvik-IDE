@@ -2,6 +2,7 @@
 
 use crate::exclusions::{Form, Found};
 use crate::leaving::Way;
+use crate::tool_windows::Panel;
 use crate::workspace::RunConfig;
 use crate::{
     App, Closing, Dock, Document, Execution, Project, Session, Settings, Stream, Tree, Workspace,
@@ -141,7 +142,12 @@ type Moved = Option<Result<(), String>>;
 fn look_at_project(path: &Path) -> io::Result<(PathBuf, Settings, Session)> {
     let (root, folder) = Project::look(path)?;
     let settings = read_named(&root, &folder.join("config.json"))?;
-    let session = read_named(&root, &folder.join("session.json"))?;
+    let path = folder.join("session.json");
+    let mut session: Session = read_named(&root, &path)?;
+    if session.agent.is_none() && path.exists() {
+        // The agent was always open before this was kept.
+        session.agent = Some(true);
+    }
     Ok((root, settings, session))
 }
 
@@ -408,7 +414,7 @@ impl App {
         self.configure_plugins();
         #[cfg(feature = "marketplace")]
         self.enable_engines();
-        self.panels.show_at_bottom(Dock::Process(Stream::Terminal));
+        self.first_panels(session.agent == Some(true));
         self.status = match moved {
             None => String::new(),
             Some(Ok(())) => t!("app.status.kern_moved").into_owned(),
@@ -493,6 +499,16 @@ impl App {
         self.remember_recent(root);
     }
 
+    /// The panels that a project opens with: the agent only if it was open in it before.
+    fn first_panels(&mut self, agent: bool) {
+        self.panels.show_at_bottom(Dock::Process(Stream::Terminal));
+        if agent {
+            self.panels.show(Panel::Agent);
+        } else {
+            self.panels.hide(Panel::Agent);
+        }
+    }
+
     /// Chooses the configuration that was chosen when the project was closed.
     fn restore_choice(&mut self, session: &Session, list: &[RunConfig]) {
         let chosen = session.run.clone().map(|name| runs::Chosen {
@@ -545,6 +561,10 @@ impl App {
                 run: chosen.as_ref().map(|chosen| chosen.name.clone()),
                 run_detected: chosen.and_then(|chosen| chosen.detected),
                 tests: self.tests.choice.clone(),
+                agent: Some(
+                    self.panels.shows(Panel::Agent)
+                        || self.tools.contains(&crate::tools::Tool::Agent),
+                ),
                 terminal_history: self.command_history.entries().to_vec(),
             };
             if let Err(error) =
@@ -597,6 +617,38 @@ impl App {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn the_agent_is_hidden_in_a_new_project_and_kept_as_it_was_later() -> io::Result<()> {
+        let (new, old) = (tempfile::tempdir()?, tempfile::tempdir()?);
+        // One that was closed by a version that always had the agent open.
+        fs::create_dir_all(old.path().join(".neruvik"))?;
+        fs::write(old.path().join(".neruvik/session.json"), "{}")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.preferences_path = None;
+        editor.language_servers = false;
+        editor.open_project(old.path(), &ctx);
+        assert!(editor.panels.shows(Panel::Agent));
+        editor.open_project(new.path(), &ctx);
+        assert!(!editor.panels.shows(Panel::Agent));
+        for open in [true, false] {
+            if open {
+                editor.panels.show(Panel::Agent);
+            } else {
+                editor.panels.hide(Panel::Agent);
+            }
+            editor.persist_session();
+            let mut again = App::new(&ctx, None);
+            again.recent_path = None;
+            again.preferences_path = None;
+            again.language_servers = false;
+            again.open_project(new.path(), &ctx);
+            assert_eq!(again.panels.shows(Panel::Agent), open);
+        }
+        Ok(())
+    }
 
     #[test]
     fn scratch_and_open_tabs_survive_reopening_the_project() -> io::Result<()> {

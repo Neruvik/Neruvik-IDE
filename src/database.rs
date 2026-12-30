@@ -244,6 +244,11 @@ pub struct Panel {
 }
 
 impl Panel {
+    /// Whether a query runs, or one gave rows or an error.
+    pub(crate) fn has_result(&self) -> bool {
+        self.result.is_some() || self.pending.is_some()
+    }
+
     /// The host of an engine, to see what its worker does.
     pub(super) fn engine_host(&self, kind: Kind) -> &neruvik_plugin_host::Host {
         self.engines.host(kind)
@@ -824,10 +829,16 @@ impl App {
     }
 
     pub(super) fn database_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, Sidebar::Databases, &t!("database.panel.title"));
+        ui.spacing_mut().item_spacing.y = 2.0;
         let sources = self.database_sources();
         let mut action = None;
+        let mut elastic = false;
         Frame::new().inner_margin(12.0).show(ui, |ui| {
+            if self.preferences.elasticsearch_enabled {
+                let button = ActionButton::secondary(t!("database.panel.elasticsearch")).toolbar();
+                elastic = ui.add(button).clicked();
+                ui.add_space(8.0);
+            }
             ui.label(
                 RichText::new(t!(
                     "database.panel.environment",
@@ -882,6 +893,9 @@ impl App {
                     .color(pal().muted),
             );
         });
+        if elastic {
+            self.open_elastic_workspace(ctx);
+        }
         match action {
             Some(Action::Tables(source)) if source.kind == Kind::Mysql => {
                 self.open_mysql_workspace(&source, ctx);

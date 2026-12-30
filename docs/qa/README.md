@@ -39,7 +39,7 @@ there too. Tests and debug builds read the variable, so `cargo run` with it show
 release builds ignore it.
 
 The Marketplace database scenarios sign a catalog from the staged native
-engine binaries. They use the Databases panel to connect to a saved source and
+engine binaries. They use the Data panel to connect to a saved source and
 run SQL before and after disabling and reactivating the engine. SQLite runs
 against a temporary project file. To include the PostgreSQL and MySQL scenarios
 in `NERUVIK_QA_FILTER=marketplace-database`, set

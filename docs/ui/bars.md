@@ -6,6 +6,16 @@ The bars at the left, right and bottom of the window hold buttons that open and 
 
 A new panel does not draw its button. Add it to `Panel` and `PANELS` in `src/tool_windows.rs`, with an icon in `src/ui/panel_icons.rs` and a title in `src/ui/tool_windows.rs`.
 
+Before that, see whether it belongs to a panel that is there. Panels in one of the `GROUPS` of `src/tool_windows.rs` share a place, a button and a header with their tabs:
+
+- **Results**: what tests, programs, requests and queries gave. Add a new kind of result here, and to `result_docks`.
+- **History**: the commits and the branches.
+- **Data**: the databases, Elasticsearch and HTTP.
+
+`show` opens the shared panel with the asked tab in front, and `shows` is only true for that one. `is_there`, `open` and `close` are about the shared panel, whatever its tab.
+
+A panel that is empty most of the time has a button only while it has something to show: add it to `has_icon`, and give people another way to open it, such as an action in the search. The agent has its button in the title bar and none in a bar. The bar at the right is not there while it has no button.
+
 ## `ButtonBar` and `BarButton`
 
 - `ButtonBar::new(name, side)`. The name says to a screen reader which bar it is, such as "Panels at the left".
