@@ -11,6 +11,7 @@ use crate::empty_state::EmptyState;
 use crate::message::Message;
 use crate::tabs::{self, TabStrip};
 use crate::theme::tab;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, RichText, Ui, language, pal};
 use egui::{FontId, Sense, Stroke, vec2};
@@ -50,7 +51,7 @@ pub(super) fn failed_tab(runs: &[Run]) -> Option<Tab> {
 pub(super) fn heading(ui: &mut Ui, text: impl Into<String>) {
     ui.label(
         RichText::new(text.into())
-            .size(11.0)
+            .size(text::CAPTION)
             .strong()
             .color(pal().muted),
     );
@@ -58,7 +59,7 @@ pub(super) fn heading(ui: &mut Ui, text: impl Into<String>) {
 
 pub(super) fn mono(text: impl Into<String>, color: Color32) -> RichText {
     RichText::new(text.into())
-        .font(FontId::monospace(12.0))
+        .font(FontId::monospace(text::SMALL))
         .color(color)
 }
 
@@ -204,7 +205,7 @@ impl App {
                             right: SIDE,
                         })
                         .show(ui, |ui| {
-                            ui.label(RichText::new(summary).size(12.0).color(pal().muted));
+                            ui.label(RichText::new(summary).size(text::SMALL).color(pal().muted));
                         });
                     for (index, test) in all.iter().enumerate() {
                         test_row(ui, test, index == 0);
@@ -286,7 +287,7 @@ impl App {
                                 ui.label(RichText::new("✓").color(pal().green));
                                 ui.label(
                                     RichText::new(t!(key, ms = ms))
-                                        .size(12.0)
+                                        .size(text::SMALL)
                                         .color(pal().muted),
                                 );
                             });
@@ -319,7 +320,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(t!("http.script.errors_note"))
-                            .size(12.0)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     );
                 });
@@ -337,7 +338,7 @@ pub(super) fn note(ui: &mut Ui, text: &str) {
             right: SIDE,
         })
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(12.0).color(pal().muted));
+            ui.label(RichText::new(text).size(text::SMALL).color(pal().muted));
         });
 }
 
@@ -450,11 +451,11 @@ fn test_row(ui: &mut Ui, test: &TestResult, first: bool) {
                 };
                 ui.label(RichText::new(icon).color(color));
                 ui.add_space(8.0);
-                let name = RichText::new(&test.name).size(13.0).color(pal().ink);
+                let name = RichText::new(&test.name).size(text::BODY).color(pal().ink);
                 ui.label(if failed { name.strong() } else { name });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let time = format!("{} ms", test.elapsed_ms);
-                    ui.label(RichText::new(time).size(12.0).color(pal().muted));
+                    ui.label(RichText::new(time).size(text::SMALL).color(pal().muted));
                 });
             });
             if failed {
@@ -462,7 +463,7 @@ fn test_row(ui: &mut Ui, test: &TestResult, first: bool) {
                     ui.add_space(22.0);
                     ui.label(
                         RichText::new(failure_text(test))
-                            .size(12.0)
+                            .size(text::SMALL)
                             .color(pal().error),
                     );
                 });

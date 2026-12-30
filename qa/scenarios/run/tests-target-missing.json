@@ -123,11 +123,11 @@
       }
     },
     {
-      "click": "Run All"
+      "click": "Run all"
     },
     {
       "expect": {
-        "visible": "The tests did not run: The run target no longer exists\nChoose another run target above, or change this one in Run Configurations.",
+        "visible": "The tests did not run: The run target no longer exists\nChoose another run target above, or change this one in Run configurations.",
         "hidden": "Run testAdds",
         "timeout_ms": 20000
       }

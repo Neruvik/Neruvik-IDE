@@ -27,7 +27,7 @@ testing.file_outside:
   en: "%{file} is not in a mapped directory of the project, so it cannot be opened. Add a pair of paths to the run target."
   pl: "%{file} nie leży w zmapowanym katalogu projektu, więc nie można go otworzyć. Dodaj parę ścieżek w miejscu uruchomienia."
 testing.error.target:
-  en: "The tests did not run: %{problem}\nChoose another run target above, or change this one in Run Configurations."
+  en: "The tests did not run: %{problem}\nChoose another run target above, or change this one in Run configurations."
   pl: "Testy nie działały: %{problem}\nWybierz wyżej inne miejsce uruchomienia albo zmień je w konfiguracjach uruchamiania."
 testing.phpunit.missing:
   en: "%{program} does not exist where the tests run. Install the packages of the project there with `composer install`. If the project does not have PHPUnit yet, add it with `composer require --dev phpunit/phpunit`."
@@ -90,13 +90,13 @@ tests_panel.run_suite:
   en: "Run suite %{name}"
   pl: "Uruchom zestaw %{name}"
 tests_panel.run_all:
-  en: "Run All"
+  en: "Run all"
   pl: "Uruchom wszystkie"
 tests_panel.run_failed:
-  en: "Run Failed (%{count})"
+  en: "Run failed (%{count})"
   pl: "Uruchom nieudane (%{count})"
 tests_panel.refresh:
-  en: "Refresh List"
+  en: "Refresh list"
   pl: "Odśwież listę"
 tests_panel.filter.hint:
   en: "Search tests"
@@ -111,7 +111,7 @@ tests_panel.run_one.tooltip:
   en: "Run this test"
   pl: "Uruchom ten test"
 tests_panel.fix:
-  en: "Fix with Agent"
+  en: "Fix with agent"
   pl: "Napraw z agentem"
 tests_panel.fix.tooltip:
   en: "The agent fixes the code in Execute mode; you review the changes before keeping them"
@@ -126,7 +126,7 @@ tests_panel.here:
   en: "on this computer"
   pl: "na tym komputerze"
 tests_panel.targets:
-  en: "Run Configurations…"
+  en: "Run configurations…"
   pl: "Konfiguracje uruchamiania…"
 tests_panel.running:
   en: "%{runner} is running"
@@ -201,10 +201,10 @@ results.group:
   en: "Group by"
   pl: "Grupowanie"
 results.previous_failure:
-  en: "Previous Failure"
+  en: "Previous failure"
   pl: "Poprzedni błąd"
 results.next_failure:
-  en: "Next Failure"
+  en: "Next failure"
   pl: "Następny błąd"
 results.run:
   en: "Run"
@@ -276,10 +276,10 @@ results.page:
   en: "%{page} page"
   pl: "Strona: %{page}"
 results.stop:
-  en: "Stop Tests"
+  en: "Stop tests"
   pl: "Zatrzymaj testy"
 results.again:
-  en: "Run Again"
+  en: "Run again"
   pl: "Uruchom ponownie"
 results.done_of:
   en: "%{done} of %{all}"
@@ -333,10 +333,10 @@ results.details.untold:
   en: "The program ended before it said why this test failed."
   pl: "Program zakończył działanie, zanim podał, dlaczego ten test się nie powiódł."
 results.run_chosen:
-  en: "Run This Test"
+  en: "Run this test"
   pl: "Uruchom ten test"
 results.run_chosen_group:
-  en: "Run This Group"
+  en: "Run this group"
   pl: "Uruchom tę grupę"
 results.open_group:
   en: "Expand %{name}"
@@ -399,13 +399,13 @@ debug_panel.debug:
   en: "Debug"
   pl: "Debuguj"
 debug_panel.step_over:
-  en: "Step Over"
+  en: "Step over"
   pl: "Przeskocz"
 debug_panel.step_into:
-  en: "Step Into"
+  en: "Step into"
   pl: "Wejdź"
 debug_panel.step_out:
-  en: "Step Out"
+  en: "Step out"
   pl: "Wyjdź"
 debug_panel.pause:
   en: "Pause"
@@ -492,19 +492,19 @@ trace.error.server:
   en: "Server error"
   pl: "Błąd serwera"
 trace.title:
-  en: "Execution Trace"
+  en: "Execution trace"
   pl: "Ślad wykonania"
 trace.title_named:
-  en: "Execution Trace · %{name}"
+  en: "Execution trace · %{name}"
   pl: "Ślad wykonania · %{name}"
 trace.page.calls:
-  en: "Call Tree"
+  en: "Call tree"
   pl: "Drzewo wywołań"
 trace.page.data:
-  en: "Data Flow"
+  en: "Data flow"
   pl: "Przepływ danych"
 trace.page.compare:
-  en: "Before and After"
+  en: "Before and after"
   pl: "Przed i po zmianie"
 trace.baseline:
   en: "Compare with"
@@ -645,16 +645,16 @@ map.error.save:
   en: "Saving the map: %{error}"
   pl: "Zapis mapy: %{error}"
 map.title:
-  en: "Project Map"
+  en: "Project map"
   pl: "Mapa projektu"
 map.empty:
   en: "The agent will describe the project's modules and the dependencies between them; the result goes to .neruvik/map.json."
   pl: "Agent opisze moduły projektu i zależności między nimi; wynik trafi do .neruvik/map.json."
 map.refresh:
-  en: "Refresh Map"
+  en: "Refresh map"
   pl: "Odśwież mapę"
 map.generate:
-  en: "Generate Map"
+  en: "Generate map"
   pl: "Wygeneruj mapę"
 map.generate.tooltip:
   en: "The agent reads the project (read-only)"
@@ -672,7 +672,7 @@ map.view.graph:
   en: "Graph"
   pl: "Graf"
 map.ask:
-  en: "Ask Agent"
+  en: "Ask agent"
   pl: "Zapytaj agenta"
 map.ask.tooltip:
   en: "The answer appears in the Agent panel"
@@ -705,7 +705,7 @@ map_graph.search.hint:
   en: "Search modules…"
   pl: "Szukaj modułu…"
 map_graph.fit:
-  en: "Fit View"
+  en: "Fit view"
   pl: "Dopasuj widok"
 map_graph.relayout:
   en: "Re-layout"

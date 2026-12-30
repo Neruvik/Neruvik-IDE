@@ -11,8 +11,8 @@
   "steps": [
     {"keys": "Mod+P"},
     {"keys": "Mod+A"},
-    {"type": "Manage Plugins"},
-    {"click": "Manage Plugins"},
+    {"type": "Manage plugins"},
+    {"click": "Manage plugins"},
     {"expect": {"visible": "BUNDLED WITH NERUVIK"}},
     {"expect": {"values": {"Enable Docker": "true", "Enable File watching": "true", "Enable Framework detection": "true", "Enable WSL": "false"}}},
     {"click": "File watching"},

@@ -6,6 +6,7 @@ use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::empty_state::{EmptyState, open_project};
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use std::time::SystemTime;
 
@@ -353,7 +354,7 @@ impl App {
             ui.label(
                 RichText::new(t!("specs.tasks.empty"))
                     .color(pal().muted)
-                    .size(12.0),
+                    .size(text::SMALL),
             );
         }
         let mut click = None;
@@ -403,7 +404,7 @@ impl App {
         ui.label(
             RichText::new(t!("specs.new.intro"))
                 .color(pal().muted)
-                .size(12.0),
+                .size(text::SMALL),
         );
         ui.add_space(6.0);
         let input = ui.add(TextField::new(&mut self.specs.title).hint(t!("specs.new.hint")));
@@ -475,7 +476,7 @@ impl App {
                 ui.label(
                     RichText::new(t!("specs.verify.none"))
                         .color(pal().muted)
-                        .size(11.5),
+                        .size(text::SMALL),
                 );
             }
         }
@@ -556,7 +557,7 @@ fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskC
                 click = Some(TaskClick::Background);
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                let mut label = RichText::new(&task.text).size(12.5);
+                let mut label = RichText::new(&task.text).size(text::SMALL);
                 if task.done {
                     label = label.color(pal().muted).strikethrough();
                 }

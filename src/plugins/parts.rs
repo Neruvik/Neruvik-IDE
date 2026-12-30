@@ -10,6 +10,7 @@ use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::preferences::widgets::{Hint, hint_row, paint_semibold};
 use crate::runs::card::{badge, group_caption};
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Frame, RichText, Ui, pal};
 use egui::{Align, Align2, Layout, Rect, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
@@ -210,7 +211,7 @@ pub(crate) fn footer_action(ui: &mut Ui, text: &str, enabled: bool) -> bool {
 /// Small text in the quiet color.
 #[cfg(feature = "marketplace")]
 pub(crate) fn quiet(ui: &mut Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal().muted)).wrap());
+    ui.add(egui::Label::new(RichText::new(text).size(text::SMALL).color(pal().muted)).wrap());
 }
 
 /// The letters that stand for a plugin: the first ones of its first two words.
@@ -249,7 +250,7 @@ impl<K: Clone> Row<K> {
         }
         let square = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(28.0, 28.0));
         badge(ui, square, &letters(&self.name), chosen);
-        let small = FontId::proportional(12.0);
+        let small = FontId::proportional(text::SMALL);
         if !self.note.is_empty() {
             let at = pos2(right, rect.center().y);
             let ink = pal().muted;
@@ -263,7 +264,7 @@ impl<K: Clone> Row<K> {
             (false, true) => pal().muted,
             (false, false) => pal().ink,
         };
-        let font = FontId::proportional(13.0);
+        let font = FontId::proportional(text::BODY);
         let name = cut_text(ui, &self.name, right - left, font.clone(), ink);
         let at = pos2(left, rect.top() + 14.0);
         if chosen && !name.elided {
@@ -312,13 +313,17 @@ impl Head<'_> {
         let texts = Rect::from_min_max(rect.min + vec2(52.0, 1.0), pos2(edge, rect.bottom()));
         let mut left = ui.new_child(UiBuilder::new().id_salt("head-text").max_rect(texts));
         left.spacing_mut().item_spacing.y = 3.0;
-        let name = RichText::new(self.name).size(16.0).color(pal().ink);
+        let name = RichText::new(self.name)
+            .size(text::HEADING)
+            .color(pal().ink);
         left.add(egui::Label::new(name).truncate());
-        let meta = RichText::new(self.meta).size(12.0).color(pal().muted);
+        let meta = RichText::new(self.meta)
+            .size(text::SMALL)
+            .color(pal().muted);
         left.add(egui::Label::new(meta).truncate());
         ui.add_space(12.0);
         if !self.about.is_empty() {
-            let about = RichText::new(self.about).size(13.0).color(pal().ink);
+            let about = RichText::new(self.about).size(text::BODY).color(pal().ink);
             ui.add(egui::Label::new(about).wrap());
             ui.add_space(12.0);
         }
@@ -338,9 +343,9 @@ pub(crate) fn value(ui: &mut Ui, label: &str, hint: Option<&str>, value: &str, m
     let most = ui.available_width() * 0.6;
     hint_row(ui, label, hint.map(Hint::quiet), 16.0, |ui| {
         let font = if mono {
-            FontId::monospace(12.0)
+            FontId::monospace(text::SMALL)
         } else {
-            FontId::proportional(13.0)
+            FontId::proportional(text::BODY)
         };
         let galley = cut_text(ui, value, most, font, pal().muted);
         let elided = galley.elided;

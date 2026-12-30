@@ -21,7 +21,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "php-cli (Docker)"},
     {"expect": {"values": {"Container": "neruvik-php-cli-1"}, "timeout_ms": 20000}},
     {"click": "New from an image"},

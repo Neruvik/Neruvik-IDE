@@ -18,7 +18,7 @@ welcome.subtitle:
   en: "Open a project folder to get started."
   pl: "Otwórz katalog projektu, aby zacząć."
 welcome.open_project:
-  en: "Open Project…"
+  en: "Open project…"
   pl: "Otwórz projekt…"
 welcome.search_hint:
   en: "Search recent projects"
@@ -27,5 +27,5 @@ welcome.no_matches:
   en: "No matching projects."
   pl: "Brak pasujących projektów."
 welcome.remove:
-  en: "Remove from List"
+  en: "Remove from list"
   pl: "Usuń z listy"

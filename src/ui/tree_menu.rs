@@ -1,6 +1,7 @@
 //! The context menu of the project tree and the field that names a new or renamed entry.
 
 use crate::menu::{self, Item};
+use crate::theme::text;
 use std::path::{Path, PathBuf};
 
 use egui::{Key, Sense, Stroke, TextEdit, Ui};
@@ -522,7 +523,7 @@ pub(crate) fn edit_row(
     )]
     let name = TextEdit::singleline(&mut edit.text)
         .id(id)
-        .font(FontId::proportional(13.0))
+        .font(FontId::proportional(text::BODY))
         .hint_text(if directory {
             t!("tree.edit.folder_hint")
         } else {
@@ -542,7 +543,11 @@ pub(crate) fn edit_row(
         select_stem(ui.ctx(), id, &edit.text);
     }
     if let Some(message) = &edit.error {
-        ui.label(egui::RichText::new(message).size(11.0).color(pal().error));
+        ui.label(
+            egui::RichText::new(message)
+                .size(text::CAPTION)
+                .color(pal().error),
+        );
     }
     if response.changed() {
         edit.error = None;

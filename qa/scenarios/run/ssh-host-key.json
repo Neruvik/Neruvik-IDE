@@ -20,15 +20,15 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "server (SSH)"},
     {"expect": {"visible": "server: failed", "timeout_ms": 20000}},
     {"expect": {"visible": "The key of the host new is not known yet. Trust it only if its fingerprint is the right one: SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc", "timeout_ms": 20000}},
-    {"click": "Show Fingerprint"},
+    {"click": "Show fingerprint"},
     {"expect": {"visible": "SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc (not confirmed)", "timeout_ms": 20000}},
-    {"expect": {"visible": "Trust This Key", "timeout_ms": 20000}},
-    {"click": "Trust This Key"},
-    {"expect": {"visible": "server: ready", "timeout_ms": 20000, "hidden": "Trust This Key"}},
+    {"expect": {"visible": "Trust this key", "timeout_ms": 20000}},
+    {"click": "Trust this key"},
+    {"expect": {"visible": "server: ready", "timeout_ms": 20000, "hidden": "Trust this key"}},
     {"expect": {"visible": "SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc (known)", "timeout_ms": 20000}}
   ]
 }

@@ -1,6 +1,6 @@
 _version: 2
 search.window.title:
-  en: "Search in Project"
+  en: "Search in project"
   pl: "Wyszukiwanie w projekcie"
 search.kind:
   en: "What to search"
@@ -96,10 +96,10 @@ search.query.code_hint:
   en: "Code to find"
   pl: "Szukany fragment kodu"
 search.replace.all:
-  en: "Replace All (%{count})"
+  en: "Replace all (%{count})"
   pl: "Zamień wszystko (%{count})"
 search.replace.all_truncated:
-  en: "Replace All (%{count}+)"
+  en: "Replace all (%{count}+)"
   pl: "Zamień wszystko (%{count}+)"
 search.replace.hint_regex:
   en: "Replace with ($1 inserts a group)"
@@ -114,16 +114,16 @@ search.replace.toggle.tooltip:
   en: "Replace in files"
   pl: "Zamień w plikach"
 search.scope.project:
-  en: "Whole Project"
+  en: "Whole project"
   pl: "Cały projekt"
 search.scope.open_tabs:
-  en: "Open Tabs"
+  en: "Open tabs"
   pl: "Otwarte karty"
 search.scope.directory:
   en: "Directory"
   pl: "Folder"
 search.scope.choose_directory:
-  en: "Choose Directory…"
+  en: "Choose directory…"
   pl: "Wybierz folder…"
 search.scope.directory_outside:
   en: "Choose a directory inside the current project."

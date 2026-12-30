@@ -9,6 +9,7 @@ use crate::http::history::{Hunk, diff_lines};
 use crate::output_links::Links;
 use crate::testing::failure::{self, Kind, Part};
 use crate::testing::{Case, Pick, Runner, Status};
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{RichText, Ui, pal};
 use egui::{Align, FontId, Layout, Role, WidgetInfo, vec2};
@@ -106,7 +107,7 @@ impl Details {
             .flatten()
             .filter(|part| !part.is_empty())
             .collect();
-        let font = FontId::monospace(12.0);
+        let font = FontId::monospace(text::SMALL);
         let place = RichText::new(place.join(" · "))
             .font(font)
             .color(pal().muted);
@@ -129,7 +130,7 @@ impl Details {
         mut links: Option<&mut Links>,
         facts: &Facts,
     ) -> Option<Act> {
-        let small = FontId::monospace(12.5);
+        let small = FontId::monospace(text::SMALL);
         let styles = &mut ui.style_mut().text_styles;
         styles.insert(egui::TextStyle::Monospace, small);
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -296,13 +297,16 @@ fn heading(
             if let Some(time) = time {
                 state = format!("{state} · {}", test_time(time));
             }
-            let state = RichText::new(state).size(12.0).color(pal().muted);
+            let state = RichText::new(state).size(text::SMALL).color(pal().muted);
             let name = match &key.1 {
                 Some(set) => format!("{} · {}", case.name(), super::set_label(set)),
                 None => case.name().to_owned(),
             };
             let name = name.replace('\n', "⏎");
-            let name = RichText::new(name).size(14.5).strong().color(pal().ink);
+            let name = RichText::new(name)
+                .size(text::HEADING)
+                .strong()
+                .color(pal().ink);
             // The state gives way before the name does.
             let room = ui.available_width();
             let label = egui::Label::new(name).truncate();
@@ -330,7 +334,7 @@ pub(super) fn pick(case: &Case, set: Option<String>) -> Pick {
 
 fn title(ui: &mut Ui, text: &str) {
     ui.add_space(4.0);
-    let text = RichText::new(text).size(12.0).strong();
+    let text = RichText::new(text).size(text::SMALL).strong();
     ui.label(text.color(pal().muted));
 }
 
@@ -400,7 +404,9 @@ fn difference(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         for (sign, name, color) in [('−', name, pal().green), ('+', other, pal().error)] {
-            let text = RichText::new(format!("{sign} {name}")).size(12.0).strong();
+            let text = RichText::new(format!("{sign} {name}"))
+                .size(text::SMALL)
+                .strong();
             ui.label(text.color(color));
         }
     });
@@ -474,7 +480,12 @@ pub(super) fn nothing_chosen(
             marks::paint(ui, rect.center(), 2.0, status, color);
         }
         ui.add_space(6.0);
-        ui.label(RichText::new(title).size(14.5).strong().color(pal().ink));
+        ui.label(
+            RichText::new(title)
+                .size(text::HEADING)
+                .strong()
+                .color(pal().ink),
+        );
         ui.label(RichText::new(text).color(pal().muted));
         if let Some(again) = again {
             ui.add_space(6.0);

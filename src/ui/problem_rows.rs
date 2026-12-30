@@ -51,9 +51,13 @@ pub(super) fn summary(
         ui.spacing_mut().item_spacing.x = 0.0;
         for (at, part) in parts.iter().enumerate() {
             if at > 0 {
-                ui.label(RichText::new("   ·   ").size(12.5).color(pal().muted));
+                ui.label(
+                    RichText::new("   ·   ")
+                        .size(text::SMALL)
+                        .color(pal().muted),
+                );
             }
-            let text = RichText::new(part).size(12.5);
+            let text = RichText::new(part).size(text::SMALL);
             ui.label(if at == 0 {
                 text.strong().color(pal().ink)
             } else {

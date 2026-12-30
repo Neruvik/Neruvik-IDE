@@ -70,10 +70,10 @@ ssh.host_key.revoked:
   en: "%{fingerprint} (revoked!)"
   pl: "%{fingerprint} (unieważniony!)"
 ssh.fingerprint:
-  en: "Show Fingerprint"
+  en: "Show fingerprint"
   pl: "Pokaż odcisk"
 ssh.trust:
-  en: "Trust This Key"
+  en: "Trust this key"
   pl: "Zaufaj temu kluczowi"
 ssh.directory:
   en: "Project directory on the host"

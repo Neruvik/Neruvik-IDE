@@ -3,6 +3,7 @@
 
 use crate::card::Card;
 use crate::message::Message;
+use crate::theme::text;
 use crate::{Color32, FontId, RichText, Stroke, Ui, pal};
 use egui::{Align, Layout, Rect, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
@@ -23,11 +24,11 @@ pub(crate) fn page_header(ui: &mut Ui, crumbs: &[String], title: &str, subtitle:
             ui.spacing_mut().item_spacing.x = 8.0;
             for (index, crumb) in crumbs.iter().enumerate() {
                 if index > 0 {
-                    ui.label(RichText::new("›").size(12.0).color(pal().muted));
+                    ui.label(RichText::new("›").size(text::SMALL).color(pal().muted));
                 }
                 let last = index + 1 == crumbs.len();
                 let ink = if last { pal().ink } else { pal().muted };
-                ui.label(RichText::new(crumb).size(12.0).color(ink));
+                ui.label(RichText::new(crumb).size(text::SMALL).color(ink));
             }
         });
         let galley = ui.painter().layout_no_wrap(
@@ -45,7 +46,7 @@ pub(crate) fn page_header(ui: &mut Ui, crumbs: &[String], title: &str, subtitle:
             FontId::proportional(crate::theme::text::TITLE),
             pal().ink,
         );
-        ui.label(RichText::new(subtitle).size(13.0).color(pal().muted));
+        ui.label(RichText::new(subtitle).size(text::BODY).color(pal().muted));
     });
 }
 
@@ -91,7 +92,7 @@ impl<'a> Hint<'a> {
 
     fn show(self, ui: &mut Ui) {
         let ink = pal().muted;
-        let label = egui::Label::new(RichText::new(self.text).size(12.0).color(ink));
+        let label = egui::Label::new(RichText::new(self.text).size(text::SMALL).color(ink));
         let label = if self.single { label.truncate() } else { label };
         let Some(color) = self.dot else {
             ui.add(label);
@@ -170,7 +171,7 @@ pub(crate) fn hint_row(
     left.spacing_mut().item_spacing.y = 4.0;
     left.add_space((inner - text_height) / 2.0);
     let top = left.cursor().top();
-    left.label(RichText::new(label).size(13.0).color(pal().ink));
+    left.label(RichText::new(label).size(text::BODY).color(pal().ink));
     if let Some(hint) = hint {
         hint.show(&mut left);
         // Not rounded: that would turn an error of the sum into a point, back and forth.

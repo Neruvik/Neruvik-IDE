@@ -8,6 +8,7 @@ use super::{
 use crate::button::{ActionButton, focus_ring};
 use crate::empty_state::EmptyState;
 use crate::git::Diff;
+use crate::theme::text;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Stroke, Ui, pal};
@@ -55,7 +56,7 @@ pub(super) fn body(
     let Some(built) = state.built.take() else {
         return;
     };
-    let font = FontId::monospace(13.0);
+    let font = FontId::monospace(text::CODE);
     let char_width = ui
         .painter()
         .layout_no_wrap("0".into(), font, pal().ink)
@@ -157,7 +158,7 @@ pub(super) fn body(
                             rect.center(),
                             Align2::CENTER_CENTER,
                             t!("diff.binary"),
-                            FontId::proportional(13.0),
+                            FontId::proportional(text::BODY),
                             pal().muted,
                         );
                     }
@@ -358,7 +359,7 @@ fn file_row(ui: &Ui, rect: Rect, diff: &Diff, file: usize) {
         pos2(rect.left() + 14.0, rect.center().y),
         Align2::LEFT_CENTER,
         &diff.files[file].path,
-        FontId::monospace(12.5),
+        FontId::monospace(text::SMALL),
         pal().ink,
     );
 }
@@ -407,7 +408,7 @@ fn hunk_header(
         result = Some(hunk);
     }
     let mut cursor = rect.left() + 38.0;
-    let mono = FontId::monospace(12.0);
+    let mono = FontId::monospace(text::SMALL);
     let galley = ui
         .painter()
         .layout_no_wrap(shown.header_range(), mono, pal().muted);
@@ -427,7 +428,7 @@ fn hunk_header(
         pos2(cursor, rect.center().y),
         Align2::LEFT_CENTER,
         note,
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         if whitespace_only {
             pal().muted
         } else {
@@ -509,7 +510,7 @@ fn number(ui: &Ui, right: f32, y: f32, value: Option<usize>) {
             pos2(right, y),
             Align2::RIGHT_CENTER,
             value,
-            FontId::monospace(12.0),
+            FontId::monospace(text::SMALL),
             pal().muted,
         );
     }
@@ -525,7 +526,7 @@ fn sign(ui: &Ui, x: f32, y: f32, kind: Kind) {
         pos2(x, y),
         Align2::CENTER_CENTER,
         mark,
-        FontId::monospace(13.0),
+        FontId::monospace(text::CODE),
         color,
     );
 }
@@ -652,7 +653,7 @@ fn pair_row(
 
 /// The text of a row, with changed words marked and, if asked, blanks made visible.
 fn text(ui: &Ui, clip: Rect, at: egui::Pos2, paint: &Paint<'_>, row: &Row) {
-    let font = FontId::monospace(13.0);
+    let font = FontId::monospace(text::CODE);
     let mut job = LayoutJob::default();
     let word = match row.kind {
         Kind::Removed => paint.colors.word_removed,

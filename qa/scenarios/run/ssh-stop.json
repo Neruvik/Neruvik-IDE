@@ -21,7 +21,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "PHPUnit (server)"},
     {"click": "Run"},
     {"click": "Console page"},

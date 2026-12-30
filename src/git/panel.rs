@@ -18,6 +18,7 @@ use crate::section::{self, SectionHeader};
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
 use crate::theme::row;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use std::collections::{BTreeMap, HashSet};
 
@@ -284,7 +285,7 @@ fn paint_badge(ui: &Ui, center: egui::Pos2, mark: char) {
         center,
         egui::Align2::CENTER_CENTER,
         shown,
-        FontId::monospace(10.5),
+        FontId::monospace(text::CAPTION),
         color,
     );
 }
@@ -325,14 +326,14 @@ fn paint_stat(ui: &Ui, right: f32, center_y: f32, added: usize, removed: usize) 
     let minus = clipped(
         ui,
         &format!("−{removed}"),
-        FontId::monospace(11.0),
+        FontId::monospace(text::CAPTION),
         pal().error,
         60.0,
     );
     let plus = clipped(
         ui,
         &format!("+{added}"),
-        FontId::monospace(11.0),
+        FontId::monospace(text::CAPTION),
         pal().green,
         60.0,
     );
@@ -404,7 +405,7 @@ fn file_row(
     } else {
         pal().ink
     };
-    let text = clipped(ui, &file_name, FontId::proportional(13.0), ink, room);
+    let text = clipped(ui, &file_name, FontId::proportional(text::BODY), ink, room);
     let end = paint_text(ui, text, x, center_y);
     if flat {
         let parent = change.path.parent().filter(|p| !p.as_os_str().is_empty());
@@ -414,7 +415,7 @@ fn file_row(
                 let galley = clipped(
                     ui,
                     &parent.display().to_string(),
-                    FontId::proportional(11.5),
+                    FontId::proportional(text::SMALL),
                     pal().muted,
                     right - end - 14.0,
                 );
@@ -465,10 +466,16 @@ fn dir_row(
     paint_folder(ui, egui::pos2(x + 8.0, center_y));
     x += 24.0;
     let count = files.len().to_string();
-    let count_galley = clipped(ui, &count, FontId::proportional(11.5), pal().muted, 40.0);
+    let count_galley = clipped(
+        ui,
+        &count,
+        FontId::proportional(text::SMALL),
+        pal().muted,
+        40.0,
+    );
     let count_width = count_galley.size().x;
     let room = rect.right() - x - count_width - 14.0;
-    let text = clipped(ui, label, FontId::proportional(13.0), pal().ink, room);
+    let text = clipped(ui, label, FontId::proportional(text::BODY), pal().ink, room);
     paint_text(ui, text, x, center_y);
     paint_text(ui, count_galley, rect.right() - count_width - 8.0, center_y);
     if row.clicked() {
@@ -614,18 +621,18 @@ impl App {
             }
             if let Some((text, (added, removed))) = summary {
                 ui.add_space(4.0);
-                ui.label(RichText::new(text).size(12.0).color(pal().muted));
+                ui.label(RichText::new(text).size(text::SMALL).color(pal().muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("−{removed}"))
                             .monospace()
-                            .size(11.5)
+                            .size(text::SMALL)
                             .color(pal().error),
                     );
                     ui.label(
                         RichText::new(format!("+{added}"))
                             .monospace()
-                            .size(11.5)
+                            .size(text::SMALL)
                             .color(pal().green),
                     );
                 });
@@ -636,7 +643,7 @@ impl App {
             } else {
                 t!("git.view.list.label")
             };
-            ui.label(RichText::new(label).size(12.0).color(pal().muted));
+            ui.label(RichText::new(label).size(text::SMALL).color(pal().muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(status) = export {
                     let button = ui.add(IconButton::new(MenuIcon::Share, t!("git.export.tooltip")));
@@ -1190,7 +1197,7 @@ fn stash_row(ui: &mut Ui, entry: &stash::Stash, selected: bool) -> egui::Respons
     let number = clipped(
         ui,
         &format!("{{{}}}", entry.index),
-        FontId::monospace(11.0),
+        FontId::monospace(text::CAPTION),
         pal().muted,
         50.0,
     );
@@ -1207,7 +1214,7 @@ fn stash_row(ui: &mut Ui, entry: &stash::Stash, selected: bool) -> egui::Respons
     } else {
         pal().ink
     };
-    let text = clipped(ui, &title, FontId::proportional(13.0), ink, room);
+    let text = clipped(ui, &title, FontId::proportional(text::BODY), ink, room);
     paint_text(ui, text, rect.left() + 36.0, rect.top() + 15.0);
     let branch = entry.branch.as_deref().unwrap_or_default();
     let detail = if branch.is_empty() {
@@ -1218,7 +1225,7 @@ fn stash_row(ui: &mut Ui, entry: &stash::Stash, selected: bool) -> egui::Respons
     let galley = clipped(
         ui,
         &detail,
-        FontId::proportional(11.5),
+        FontId::proportional(text::SMALL),
         pal().muted,
         rect.width() - 50.0,
     );

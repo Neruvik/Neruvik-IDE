@@ -5,6 +5,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::message::Message;
+use crate::theme::text;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::io::{Read, Write};
 use std::sync::{
@@ -13,7 +14,7 @@ use std::sync::{
 };
 
 const SCROLLBACK: usize = 5000;
-const FONT: f32 = 12.5;
+const FONT: f32 = text::SMALL;
 /// Output bursts are coalesced into at most one repaint per this delay.
 const REPAINT_DELAY: std::time::Duration = std::time::Duration::from_millis(8);
 
@@ -506,7 +507,7 @@ impl App {
                 area.right_bottom() - egui::vec2(8.0, 6.0),
                 egui::Align2::RIGHT_BOTTOM,
                 t!("pty.exited"),
-                FontId::proportional(11.5),
+                FontId::proportional(text::SMALL),
                 pal().muted,
             );
         }

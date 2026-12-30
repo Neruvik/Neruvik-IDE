@@ -14,7 +14,7 @@
     {"keys": "Shift+F10"},
     {"expect": {"status_contains": "ubuntu: Only on Windows", "hidden": "› git --version", "timeout_ms": 20000}},
     {"click": "Version"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "ubuntu (WSL)"},
     {"expect": {"visible": "Only on Windows. Configurations of this target will not run.", "timeout_ms": 20000}},
     {"expect": {"visible": "Ubuntu-24.04"}},

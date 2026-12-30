@@ -15,6 +15,7 @@ use crate::empty_state::EmptyState;
 use crate::section::SectionHeader;
 use crate::table::{self, Order};
 use crate::tabs::{self, TabStrip};
+use crate::theme::text;
 use crate::ui::editor::{Source, syntax_for};
 use crate::ui::menu_icons::MenuIcon;
 use egui::{FontId, ScrollArea};
@@ -623,7 +624,11 @@ impl View {
 }
 
 fn index_heading(ui: &mut Ui) {
-    ui.label(RichText::new(t!("es.page.indices")).strong().size(19.0));
+    ui.label(
+        RichText::new(t!("es.page.indices"))
+            .strong()
+            .size(text::TITLE),
+    );
 }
 
 fn metric_grid(ui: &mut Ui, metrics: &[(Cow<'static, str>, String); 6]) {
@@ -723,8 +728,10 @@ impl View {
         let Some(name) = &self.selected else { return };
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::Label::new(RichText::new(name).strong().size(15.0)).truncate())
-                    .on_hover_text(name);
+                ui.add(
+                    egui::Label::new(RichText::new(name).strong().size(text::HEADING)).truncate(),
+                )
+                .on_hover_text(name);
                 if let Some(row) = self.selected_row() {
                     status_label(ui, row);
                 }
@@ -955,7 +962,7 @@ fn shard_color(row: &Value) -> egui::Color32 {
 
 impl App {
     pub(super) fn elastic_indices_ui(&mut self, ui: &mut Ui, ctx: &Context) {
-        let font = FontId::monospace(13.0);
+        let font = FontId::monospace(text::CODE);
         let highlighting = Source {
             syntax: syntax_for(&self.syntax, Path::new("index.json")),
             syntax_set: &self.syntax,
@@ -1327,9 +1334,9 @@ mod tests {
         let ctx = Context::default();
         let metrics = [
             ("Indices".into(), "11".into()),
-            ("Total Documents".into(), "65".into()),
-            ("Total Size".into(), "185.78 KB".into()),
-            ("Active Shards".into(), "23 / 24".into()),
+            ("Total documents".into(), "65".into()),
+            ("Total size".into(), "185.78 KB".into()),
+            ("Active shards".into(), "23 / 24".into()),
             ("Replicas".into(), "1".into()),
             ("Average Size".into(), "16.89 KB".into()),
         ];

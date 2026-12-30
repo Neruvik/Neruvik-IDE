@@ -20,7 +20,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "PHPUnit (server)"},
     {"click": "Run"},
     {"expect": {"visible": "The connection to the host build was lost. The program may still be running there. Neruvik does not start it again.", "timeout_ms": 20000, "hidden": "Started again"}},

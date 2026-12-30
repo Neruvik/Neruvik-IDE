@@ -4,6 +4,7 @@
 use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::theme::row;
+use crate::theme::text;
 use crate::toolbar::{Action, Toolbar};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
@@ -148,7 +149,7 @@ fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
     let mut click = None;
     ui.label(
         RichText::new(t!("debug_panel.call_stack"))
-            .size(11.0)
+            .size(text::CAPTION)
             .strong()
             .color(pal().muted),
     );
@@ -158,7 +159,7 @@ fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
             for (index, frame) in session.frames.iter().enumerate() {
                 let selected = index == session.frame;
                 let text = frame_text(frame);
-                let font = egui::FontId::monospace(12.0);
+                let font = egui::FontId::monospace(text::SMALL);
                 // A frame outside of the project has no place to go to.
                 let row = ListRow::new()
                     .selected(selected)
@@ -175,7 +176,7 @@ fn variables_column(ui: &mut Ui, session: &Session) -> Option<Click> {
     let mut click = None;
     ui.label(
         RichText::new(t!("debug_panel.variables"))
-            .size(11.0)
+            .size(text::CAPTION)
             .strong()
             .color(pal().muted),
     );
@@ -186,11 +187,13 @@ fn variables_column(ui: &mut Ui, session: &Session) -> Option<Click> {
                 ui.horizontal(|ui| {
                     ui.add_space(variable.depth as f32 * 14.0);
                     let text = if variable.kind == "scope" {
-                        RichText::new(variable_text(variable)).strong().size(12.0)
+                        RichText::new(variable_text(variable))
+                            .strong()
+                            .size(text::SMALL)
                     } else {
                         RichText::new(variable_text(variable))
                             .monospace()
-                            .size(12.0)
+                            .size(text::SMALL)
                     };
                     let response = ui.add(
                         egui::Label::new(text)
@@ -214,7 +217,7 @@ fn variables_column(ui: &mut Ui, session: &Session) -> Option<Click> {
 fn output_column(ui: &mut Ui, session: &Session) {
     ui.label(
         RichText::new(t!("debug_panel.output", program = session.program))
-            .size(11.0)
+            .size(text::CAPTION)
             .strong()
             .color(pal().muted),
     );
@@ -223,7 +226,7 @@ fn output_column(ui: &mut Ui, session: &Session) {
         .stick_to_bottom(true)
         .show(ui, |ui| {
             ui.add(
-                egui::Label::new(RichText::new(&session.output).monospace().size(11.5))
+                egui::Label::new(RichText::new(&session.output).monospace().size(text::SMALL))
                     .selectable(true)
                     .wrap(),
             );

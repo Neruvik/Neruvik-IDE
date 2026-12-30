@@ -3,6 +3,7 @@ use super::{
     Ui, diff_view, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
 };
 use crate::dialog::{Answer, Confirm};
+use crate::theme::text;
 use std::process::{Command, Stdio};
 
 pub mod branches;
@@ -802,7 +803,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(t!("git.guard.allow_hint"))
-                        .size(11.5)
+                        .size(text::SMALL)
                         .color(pal().muted),
                 );
             });

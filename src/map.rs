@@ -8,6 +8,7 @@ use crate::link::Link;
 use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::tool_window::{self, ToolWindow};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
@@ -238,7 +239,7 @@ impl App {
                 }
                 return;
             };
-            ui.add(egui::Label::new(RichText::new(&map.summary).size(13.5)).wrap());
+            ui.add(egui::Label::new(RichText::new(&map.summary).size(text::BODY)).wrap());
             ui.add_space(8.0);
             if self.views.map_list {
                 if let Some(path) = module_list(ui, &map.modules) {
@@ -295,7 +296,7 @@ impl App {
                 } else {
                     pal().muted
                 };
-                ui.label(RichText::new(note).size(12.0).color(color));
+                ui.label(RichText::new(note).size(text::SMALL).color(color));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let options = [(false, t!("map.view.graph")), (true, t!("map.view.list"))];
@@ -369,7 +370,7 @@ fn module_list(ui: &mut Ui, modules: &[Module]) -> Option<String> {
                 if !module.depends.is_empty() {
                     ui.label(
                         RichText::new(t!("map.uses", names = module.depends.join(", ")))
-                            .size(11.5)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     );
                 }

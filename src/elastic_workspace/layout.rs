@@ -2,6 +2,7 @@ use crate::list_row::ListRow;
 use crate::pal;
 use crate::table::{self, Order};
 use crate::theme;
+use crate::theme::text;
 use egui::{Align, Color32, FontId, Layout, RichText, ScrollArea, TextStyle, Ui};
 use egui_extras::{Column, TableBody, TableBuilder};
 use std::borrow::Cow;
@@ -13,10 +14,10 @@ pub(super) fn compact(ui: &mut Ui) {
     style.spacing.button_padding = egui::vec2(7.0, 3.0);
     style
         .text_styles
-        .insert(TextStyle::Body, FontId::proportional(12.0));
+        .insert(TextStyle::Body, FontId::proportional(text::SMALL));
     style
         .text_styles
-        .insert(TextStyle::Button, FontId::proportional(12.0));
+        .insert(TextStyle::Button, FontId::proportional(text::SMALL));
     style.visuals.faint_bg_color = pal().card;
 }
 
@@ -185,10 +186,21 @@ pub(super) fn metric_card(
 ) {
     super::card(ui, |ui| {
         ui.set_min_height(60.0);
-        ui.add(egui::Label::new(RichText::new(title).color(pal().muted).size(11.0)).truncate())
-            .on_hover_text(title);
-        ui.add(egui::Label::new(RichText::new(value).color(color).size(17.0).strong()).truncate())
-            .on_hover_text(value);
+        ui.add(
+            egui::Label::new(RichText::new(title).color(pal().muted).size(text::CAPTION))
+                .truncate(),
+        )
+        .on_hover_text(title);
+        ui.add(
+            egui::Label::new(
+                RichText::new(value)
+                    .color(color)
+                    .size(text::HEADING)
+                    .strong(),
+            )
+            .truncate(),
+        )
+        .on_hover_text(value);
         if let Some(progress) = progress {
             ui.add(
                 egui::ProgressBar::new(f32::from(progress) / 100.0)

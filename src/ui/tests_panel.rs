@@ -267,7 +267,9 @@ impl App {
                     .id_salt("tests-said")
                     .max_height(140.0)
                     .show(ui, |ui| {
-                        let text = RichText::new(said).monospace().size(11.5);
+                        let text = RichText::new(said)
+                            .monospace()
+                            .size(crate::theme::text::SMALL);
                         ui.add(egui::Label::new(text).selectable(true).extend());
                     });
             });

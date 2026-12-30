@@ -166,7 +166,7 @@
       "click": "PHPUnit"
     },
     {
-      "click": "Edit Configurations…"
+      "click": "Edit configurations…"
     },
     {
       "expect": {

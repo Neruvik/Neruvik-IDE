@@ -8,6 +8,7 @@ use crate::git::Diff;
 use crate::menu;
 use crate::segmented::Segmented;
 use crate::theme::control;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Stroke, Ui, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
@@ -25,7 +26,7 @@ pub(super) fn title(
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR), Sense::hover());
     let painter = ui.painter();
     let mut x = rect.left() + 14.0;
-    let mono = FontId::monospace(13.0);
+    let mono = FontId::monospace(text::CODE);
     let text = |x: &mut f32, value: &str, color: Color32, font: &FontId| {
         let galley = painter.layout_no_wrap(value.to_owned(), font.clone(), color);
         painter.galley(
@@ -42,9 +43,14 @@ pub(super) fn title(
         Some(path) => {
             let (dir, name) = crumbs(path);
             text(&mut x, &dir, pal().muted, &mono);
-            text(&mut x, &name, pal().ink, &FontId::monospace(13.5));
+            text(&mut x, &name, pal().ink, &FontId::monospace(text::BODY));
         }
-        None => text(&mut x, &diff.title, pal().ink, &FontId::proportional(13.5)),
+        None => text(
+            &mut x,
+            &diff.title,
+            pal().ink,
+            &FontId::proportional(text::BODY),
+        ),
     }
     x += 10.0;
     text(&mut x, &format!("+{}", diff.added), pal().green, &mono);
@@ -351,9 +357,11 @@ pub(crate) fn counter(
             step = Some(direction);
         }
     }
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), pal().muted);
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::proportional(text::SMALL),
+        pal().muted,
+    );
     *right -= galley.size().x + 4.0;
     ui.painter().galley(
         pos2(*right, top + 15.0 - galley.size().y / 2.0),
@@ -373,9 +381,9 @@ pub(super) fn side_labels(ui: &mut Ui, diff: &Diff) {
     let half = rect.width() / 2.0;
     for (index, (name, note)) in [left, right].into_iter().enumerate() {
         let x = rect.left() + half * index as f32 + 14.0;
-        let galley = ui
-            .painter()
-            .layout_no_wrap(name.clone(), FontId::monospace(12.0), pal().ink);
+        let galley =
+            ui.painter()
+                .layout_no_wrap(name.clone(), FontId::monospace(text::SMALL), pal().ink);
         let width = galley.size().x;
         ui.painter().galley(
             pos2(x, rect.center().y - galley.size().y / 2.0),
@@ -386,7 +394,7 @@ pub(super) fn side_labels(ui: &mut Ui, diff: &Diff) {
             pos2(x + width + 10.0, rect.center().y),
             Align2::LEFT_CENTER,
             note,
-            FontId::proportional(12.0),
+            FontId::proportional(text::SMALL),
             pal().muted,
         );
     }
@@ -423,9 +431,11 @@ fn arrow_hint(ui: &Ui, at: egui::Pos2, room: f32, kind: Move) {
         Move::ToWork { .. } => t!("diff.hint_move"),
         Move::Apply => t!("diff.hint_apply"),
     };
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_string(), FontId::proportional(12.0), pal().muted);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_string(),
+        FontId::proportional(text::SMALL),
+        pal().muted,
+    );
     let width = galley.size().x + 40.0;
     if width > room {
         return;

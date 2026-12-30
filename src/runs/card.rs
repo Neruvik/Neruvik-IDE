@@ -4,6 +4,7 @@
 use crate::card::Card;
 use crate::preferences::widgets::paint_semibold;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::{Color32, FontId, RichText, Stroke, Ui, pal};
 use egui::{Align, Align2, Layout, Rect, Response, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
@@ -26,14 +27,14 @@ pub(super) fn card(ui: &mut Ui, title: &str, note: &str, rows: impl FnOnce(&mut 
             ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
         response.widget_info(|| WidgetInfo::labeled(Role::Heading, true, title));
         let (left, right) = (rect.left_center(), rect.right_center());
-        let font = FontId::proportional(13.0);
+        let font = FontId::proportional(text::BODY);
         let left = left + vec2(PAD, 0.0);
         paint_semibold(ui, left, Align2::LEFT_CENTER, title, font, pal().ink);
         ui.painter().text(
             right - vec2(PAD, 0.0),
             Align2::RIGHT_CENTER,
             note,
-            FontId::proportional(12.0),
+            FontId::proportional(text::SMALL),
             pal().muted,
         );
         rows(ui);
@@ -84,10 +85,10 @@ pub(crate) fn row(
     left.spacing_mut().item_spacing.y = 3.0;
     // A label beside a field of several lines stands at its first one.
     left.add_space((inner.min(text.max(CONTROL)) - text) / 2.0);
-    let ink = RichText::new(label).size(13.0).color(pal().ink);
+    let ink = RichText::new(label).size(text::BODY).color(pal().ink);
     left.add(egui::Label::new(ink).truncate());
     if let Some((hint, color)) = hint {
-        let text = RichText::new(hint).size(12.0).color(color);
+        let text = RichText::new(hint).size(text::SMALL).color(color);
         left.add(egui::Label::new(text).truncate());
     }
 }
@@ -154,14 +155,14 @@ pub(crate) fn badge(ui: &Ui, rect: Rect, letters: &str, bright: bool) {
     };
     ui.painter()
         .rect(rect, 7.0, fill, line(), egui::StrokeKind::Inside);
-    let font = FontId::proportional(13.0);
+    let font = FontId::proportional(text::BODY);
     paint_semibold(ui, rect.center(), Align2::CENTER_CENTER, letters, font, ink);
 }
 
 /// The caption over a list or a group of cards.
 pub(crate) fn group_caption(ui: &mut Ui, text: &str) {
     let format = egui::TextFormat {
-        font_id: FontId::proportional(11.0),
+        font_id: FontId::proportional(text::CAPTION),
         extra_letter_spacing: 0.8,
         color: pal().muted,
         ..Default::default()

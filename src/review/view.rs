@@ -11,6 +11,7 @@ use crate::menu;
 use crate::message::Message;
 use crate::tabs::{Tab, TabStrip};
 use crate::text_field::TextField;
+use crate::theme::text;
 
 /// A request to the forge CLI and what to report when it succeeds.
 pub(super) type Post = (Kind, Vec<String>);
@@ -201,7 +202,7 @@ pub(super) fn summary_box(
     ui.label(
         RichText::new(t!("review.summary.title"))
             .color(pal().muted)
-            .size(12.0),
+            .size(text::SMALL),
     );
     ui.add(
         TextField::new(&mut review.body)
@@ -371,7 +372,7 @@ pub(super) fn changes_page(ui: &mut Ui, review: &mut Review, height: f32) -> Opt
                     if comments > 0 {
                         ui.label(
                             RichText::new(crate::i18n::plural("review.diff.comments", comments))
-                                .size(11.5)
+                                .size(text::SMALL)
                                 .color(pal().accent),
                         );
                     }
@@ -436,7 +437,7 @@ fn resolve_buttons(ui: &mut Ui, (thread, resolved): &(String, bool)) -> Option<(
     if *resolved {
         ui.label(
             RichText::new(t!("review.comments.resolved"))
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().green),
         );
         compact(ui, t!("review.comments.reopen")).then(|| (thread.clone(), false))
@@ -478,7 +479,7 @@ pub(super) fn comments_page(
                     ui.label(
                         RichText::new(format!("{}{line}", root.path))
                             .monospace()
-                            .size(12.0)
+                            .size(text::SMALL)
                             .color(pal().accent),
                     );
                     for comment in std::iter::once(root).chain(replies.iter().copied()) {
@@ -488,7 +489,7 @@ pub(super) fn comments_page(
                     if root.line.is_none() {
                         ui.label(
                             RichText::new(t!("review.comments.outdated"))
-                                .size(11.5)
+                                .size(text::SMALL)
                                 .color(pal().muted),
                         );
                     }

@@ -12,8 +12,8 @@
   "steps": [
     {"keys": "Mod+P"},
     {"keys": "Mod+A"},
-    {"type": "Manage Plugins"},
-    {"click": "Manage Plugins"},
+    {"type": "Manage plugins"},
+    {"click": "Manage plugins"},
     {"click": "Catalog"},
     {"expect": {"visible": "SDK Echo Fixture", "timeout_ms": 20000}},
     {"click": "Install"},

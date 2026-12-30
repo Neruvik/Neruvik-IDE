@@ -1,6 +1,7 @@
 use super::{App, Context, DocumentEdit, RichText, Stroke, Ui, Value, card, pal};
 use crate::button::ActionButton;
 use crate::tabs::{self, TabStrip};
+use crate::theme::text;
 use crate::ui::editor::{Highlight, Source, syntax_for};
 use egui::{Align, FontId, Frame, Label, Layout, Margin, ScrollArea, WidgetText};
 use std::path::Path;
@@ -58,7 +59,7 @@ impl Preview {
             .title
             .as_deref()
             .map_or_else(|| t!("es.preview.document", id = self.id), Into::into);
-        ui.label(RichText::new(&*title).strong().size(24.0));
+        ui.label(RichText::new(&*title).strong().size(text::TITLE));
         ui.label(
             RichText::new(format!("{} / {}", self.index, self.id))
                 .monospace()
@@ -234,7 +235,7 @@ impl App {
             return;
         };
         ui.add_space(8.0);
-        let font = FontId::monospace(13.0);
+        let font = FontId::monospace(text::CODE);
         let highlighting = Source {
             syntax: syntax_for(&self.syntax, Path::new("document.json")),
             syntax_set: &self.syntax,

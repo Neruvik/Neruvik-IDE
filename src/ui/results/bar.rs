@@ -9,6 +9,7 @@ use crate::segmented::{Choice, Segmented};
 use crate::testing::{List, Page, Status};
 use crate::text_field::TextField;
 use crate::theme::control;
+use crate::theme::text;
 use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{Color32, Stroke, Ui, pal};
 use egui::{Align, FontId, Layout, Rect, Role, Sense, WidgetInfo, pos2, vec2};
@@ -114,7 +115,7 @@ impl Summary {
     /// Draws it from the right, as much of it as fits.
     fn show(&self, ui: &mut Ui, room: f32) {
         let layout = |text: &str, color| {
-            let font = FontId::proportional(12.5);
+            let font = FontId::proportional(text::SMALL);
             ui.painter().layout_no_wrap(text.to_owned(), font, color)
         };
         let text = layout(&self.text, self.color);
@@ -318,7 +319,7 @@ impl ResultsView {
         let mut chip = |ui: &mut Ui, status: Status, count: usize, hidden: &mut bool| {
             let shown = !*hidden && count > 0;
             let ink = if shown { pal().ink } else { pal().muted };
-            let font = FontId::proportional(12.5);
+            let font = FontId::proportional(text::SMALL);
             let galley = ui.painter().layout_no_wrap(count.to_string(), font, ink);
             let size = vec2(galley.size().x + 34.0, 26.0);
             let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -383,7 +384,7 @@ impl ResultsView {
         let Some((_, name, icon)) = shown else {
             return;
         };
-        let font = FontId::proportional(12.5);
+        let font = FontId::proportional(text::SMALL);
         let text = if in_words { name.as_ref() } else { "" };
         let galley = ui
             .painter()

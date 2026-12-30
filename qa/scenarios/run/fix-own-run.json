@@ -19,7 +19,7 @@
     {"prompt_contains": "expected 180, got 190", "answer": "Repaired."}
   ],
   "steps": [
-    {"click": "Agent Panel"},
+    {"click": "Agent panel"},
     {"click": "Suite"},
     {"click": "Run Suite once"},
     {"expect": {"visible": "Suite (failed)", "timeout_ms": 20000}},
@@ -27,14 +27,14 @@
     {"click": "Run Lint once"},
     {"expect": {"visible": "Lint (failed)", "timeout_ms": 20000}},
     {"expect": {"visible": "unused variable"}},
-    {"click": "Add Context"},
-    {"click": "Attach Output: Suite"},
+    {"click": "Add context"},
+    {"click": "Attach output: Suite"},
     {"click": "Ask about the code…"},
     {"type": "Why?"},
     {"keys": "Enter"},
     {"expect": {"answer_contains": "off by ten", "timeout_ms": 20000}},
     {"click": "Suite (failed)"},
-    {"click": "Fix with Agent"},
+    {"click": "Fix with agent"},
     {"click": "Lint (failed)"},
     {"expect": {"status_contains": "did not fix “Suite” in 3 attempts", "timeout_ms": 30000}},
     {"expect": {"visible": "unused variable"}}

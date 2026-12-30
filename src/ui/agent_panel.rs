@@ -10,6 +10,7 @@ use crate::panel_header::PanelHeader;
 use crate::section::SectionHeader;
 use crate::tabs::{self, TabStrip};
 use crate::theme::control;
+use crate::theme::text;
 use crate::tool_windows::Panel;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
@@ -231,7 +232,7 @@ impl App {
                                 String::new()
                             }
                         ))
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                     );
                 });
@@ -286,7 +287,7 @@ impl App {
         if matches.is_empty() {
             ui.label(
                 RichText::new(t!("agent_panel.no_recipe"))
-                    .size(12.0)
+                    .size(text::SMALL)
                     .color(pal().muted),
             );
             return;
@@ -702,7 +703,7 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
             .map_or_else(String::new, |usage| format!(" · {}", usage.label()));
         ui.label(
             RichText::new(format!("{} · {access}{cost}", turn.engine))
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         let outcome = turn.result.as_ref().map_or_else(
@@ -743,7 +744,7 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn, waits: bool) {
         if turn.images > 0 {
             ui.label(
                 RichText::new(t!("agent_panel.images", n = turn.images))
-                    .size(11.5)
+                    .size(text::SMALL)
                     .color(pal().muted),
             );
         }
@@ -780,12 +781,16 @@ fn chat_turn(ui: &mut Ui, turn: &AgentTurn, waits: bool) {
     }
     if let Some(usage) = turn.usage {
         ui.add_space(4.0);
-        ui.label(RichText::new(usage.label()).size(11.0).color(pal().muted))
-            .on_hover_text(t!(
-                "agent_panel.tokens_in_out",
-                input = usage.input,
-                output = usage.output
-            ));
+        ui.label(
+            RichText::new(usage.label())
+                .size(text::CAPTION)
+                .color(pal().muted),
+        )
+        .on_hover_text(t!(
+            "agent_panel.tokens_in_out",
+            input = usage.input,
+            output = usage.output
+        ));
     }
     if let Some(status) = turn.result.as_ref().filter(|status| !status.success()) {
         ui.add_space(4.0);
@@ -822,7 +827,7 @@ fn steps(ui: &mut Ui, turn: &AgentTurn) {
                     egui::Label::new(
                         RichText::new(step)
                             .monospace()
-                            .size(11.5)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     )
                     .truncate(),

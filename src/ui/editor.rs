@@ -5,6 +5,7 @@ mod view_state;
 use crate::button::{ActionButton, IconButton};
 use crate::menu;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::tool_window::{self, ToolWindow};
 use crate::toolbar::{Action, Toolbar};
 use crate::ui::menu_icons::MenuIcon;
@@ -128,7 +129,7 @@ impl App {
                     t!("editor.empty.open_project"),
                 )
             };
-            ui.label(RichText::new(hint).size(15.0).color(pal().muted));
+            ui.label(RichText::new(hint).size(text::HEADING).color(pal().muted));
             ui.add_space(12.0);
             let shortcut = match (project, cfg!(target_os = "macos")) {
                 (false, _) => "",
@@ -1438,7 +1439,7 @@ fn completion_row(
         badge_rect.center(),
         egui::Align2::CENTER_CENTER,
         badge,
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         color,
     );
     let text_rect = egui::Rect::from_min_max(
@@ -1453,7 +1454,7 @@ fn completion_row(
         ),
         egui::Align2::LEFT_CENTER,
         label,
-        FontId::monospace(13.0),
+        FontId::monospace(text::CODE),
         pal().ink,
     );
     if !detail.is_empty() {
@@ -1461,7 +1462,7 @@ fn completion_row(
             egui::pos2(text_rect.left(), rect.center().y + 9.0),
             egui::Align2::LEFT_CENTER,
             detail,
-            FontId::proportional(11.0),
+            FontId::proportional(text::CAPTION),
             pal().muted,
         );
     }

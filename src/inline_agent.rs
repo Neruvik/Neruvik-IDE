@@ -6,6 +6,7 @@ use crate::button::ActionButton;
 use crate::card::Card;
 use crate::message::Message;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::tool_window::ToolWindow;
 use crate::{
     App, Context, Key, RichText,
@@ -288,7 +289,7 @@ impl App {
                 name(&self.inline.path),
                 crate::i18n::plural("inline_agent.lines", lines)
             ))
-            .size(11.5)
+            .size(text::SMALL)
             .color(pal().muted),
         );
         let input = ui.add_enabled(
@@ -321,7 +322,7 @@ impl App {
                 }
                 ui.label(
                     RichText::new(t!("inline_agent.enter_hint"))
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                 );
             });
@@ -368,7 +369,12 @@ fn diff_view(ui: &mut egui::Ui, old: &str, new: &str) {
                     Some('-') => pal().error,
                     _ => pal().muted,
                 };
-                ui.label(RichText::new(line).monospace().size(12.0).color(color));
+                ui.label(
+                    RichText::new(line)
+                        .monospace()
+                        .size(text::SMALL)
+                        .color(color),
+                );
             }
         });
     });

@@ -330,7 +330,7 @@ fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Ou
                 pos2(rect.left() + 10.0, rect.center().y),
                 Align2::LEFT_CENTER,
                 format!("\u{bb}  {}", t!("compare.hint")),
-                FontId::proportional(12.0),
+                FontId::proportional(text::SMALL),
                 pal().muted,
             );
         }
@@ -446,9 +446,9 @@ fn labels(ui: &mut Ui, compare: &Compare, dirty: bool) {
         ),
     ];
     for (x, name, note) in pieces {
-        let galley = ui
-            .painter()
-            .layout_no_wrap(name, FontId::proportional(12.0), pal().ink);
+        let galley =
+            ui.painter()
+                .layout_no_wrap(name, FontId::proportional(text::SMALL), pal().ink);
         let width = galley.size().x;
         ui.painter().galley(
             pos2(x, rect.center().y - galley.size().y / 2.0),
@@ -459,7 +459,7 @@ fn labels(ui: &mut Ui, compare: &Compare, dirty: bool) {
             pos2(x + width + 10.0, rect.center().y),
             Align2::LEFT_CENTER,
             note,
-            FontId::proportional(12.0),
+            FontId::proportional(text::SMALL),
             pal().muted,
         );
     }

@@ -8,6 +8,7 @@ use crate::exclusions::{Change, Exclusion, Kind};
 use crate::file_kind::{self, FileKind};
 use crate::text_field::TextField;
 use crate::theme::control;
+use crate::theme::text;
 use crate::{App, Color32, Context, FontId, RichText, Stroke, Ui, Workspace, caption, pal};
 use egui::{Rect, Role, Sense, Vec2, WidgetInfo, pos2, vec2};
 
@@ -46,8 +47,8 @@ impl App {
         if paths.is_empty() && patterns.is_empty() {
             inset_block(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
-                ui.label(RichText::new(t!("exclusions.empty")).size(13.0));
-                let hint = RichText::new(t!("exclusions.empty.hint")).size(12.0);
+                ui.label(RichText::new(t!("exclusions.empty")).size(text::BODY));
+                let hint = RichText::new(t!("exclusions.empty.hint")).size(text::SMALL);
                 ui.label(hint.color(pal().muted));
             });
             ui.add_space(24.0);
@@ -71,7 +72,7 @@ impl App {
             .collect();
         let always = always.join(", ");
         let always = t!("exclusions.always", names = always);
-        ui.label(RichText::new(always).size(12.0).color(pal().muted));
+        ui.label(RichText::new(always).size(text::SMALL).color(pal().muted));
         if let Some(exclusion) = removed {
             self.change_exclusions(Change::Remove(exclusion), ctx);
         }
@@ -85,7 +86,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             let label = t!("exclusions.add");
-            let font = FontId::proportional(13.0);
+            let font = FontId::proportional(text::BODY);
             let text = ui
                 .painter()
                 .layout_no_wrap(label.clone().into_owned(), font, pal().ink);
@@ -111,7 +112,7 @@ impl App {
             Some(refusal) => (refusal.to_string(), pal().error),
             None => (t!("exclusions.syntax").into_owned(), pal().muted),
         };
-        ui.label(RichText::new(text).size(12.0).color(color));
+        ui.label(RichText::new(text).size(text::SMALL).color(color));
         add
     }
 
@@ -150,7 +151,7 @@ impl App {
         let response = IconButton::close(label).show_at(ui, id, remove);
         let mut right = remove.left() - 6.0;
         if let Some((detail, color)) = &row.detail {
-            let font = FontId::proportional(12.0);
+            let font = FontId::proportional(text::SMALL);
             let anchor = egui::Align2::RIGHT_CENTER;
             let drawn = ui
                 .painter()

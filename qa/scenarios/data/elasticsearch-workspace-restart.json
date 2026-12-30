@@ -41,13 +41,13 @@
     {"click": "Shards"},
     {"expect": {"visible": "product-node"}},
     {"keys": "Mod+P"},
-    {"type": "Manage Plugins"},
-    {"click": "Manage Plugins"},
+    {"type": "Manage plugins"},
+    {"click": "Manage plugins"},
     {"click": "Restart"},
     {"click": "Open Elasticsearch"},
-    {"click": "Index Operations"},
+    {"click": "Index operations"},
     {"expect": {"visible": "Actions for products"}},
-    {"click": "Refresh Index"},
+    {"click": "Refresh index"},
     {"expect": {"visible": "HTTP 409"}},
     {"expect": {"visible": "Shards · products", "hidden": "archive"}}
   ]

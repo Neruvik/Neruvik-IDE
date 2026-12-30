@@ -15,6 +15,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::{App, Color32, Context, Frame, RichText, Ui, pal};
 use egui::{FontId, text::LayoutJob};
 use std::time::Duration;
@@ -146,7 +147,7 @@ impl App {
     fn socket_rows(ui: &mut Ui, view: &View) {
         if view.dropped() > 0 {
             let text = t!("http.ws.dropped", shown = view.items.len(), n = view.count);
-            let text = RichText::new(text).size(11.5).color(pal().muted);
+            let text = RichText::new(text).size(text::SMALL).color(pal().muted);
             Frame::new()
                 .inner_margin(egui::Margin::symmetric(16, 4))
                 .show(ui, |ui| ui.label(text));
@@ -196,7 +197,7 @@ impl App {
 
 /// `● Connected · ws://host/chat · 00:42 · 6 messages`, as far as it fits.
 fn status_facts(ui: &mut Ui, view: &View, label: &str, color: Color32) {
-    let size = 12.5;
+    let size = text::SMALL;
     ui.label(RichText::new("●").size(size).color(color));
     ui.label(
         RichText::new(label)
@@ -319,7 +320,7 @@ pub(super) fn message_row(ui: &mut Ui, item: &Item) {
         egui::pos2(rect.left() + TIME_X, middle),
         egui::Align2::LEFT_CENTER,
         time_text(item.at),
-        FontId::monospace(11.5),
+        FontId::monospace(text::SMALL),
         pal().muted,
     );
     let (symbol, color) = arrow(item);
@@ -327,7 +328,7 @@ pub(super) fn message_row(ui: &mut Ui, item: &Item) {
         egui::pos2(rect.left() + ARROW_X, middle),
         egui::Align2::CENTER_CENTER,
         symbol,
-        FontId::proportional(14.0),
+        FontId::proportional(text::BODY),
         color,
     );
     let text_color = if matches!(item.kind, Kind::Text | Kind::Binary) {
@@ -336,8 +337,11 @@ pub(super) fn message_row(ui: &mut Ui, item: &Item) {
         pal().muted
     };
     let width = (rect.width() - SIZE_WIDTH - TEXT_X).max(40.0);
-    let mut job =
-        LayoutJob::simple_singleline(item.preview.clone(), FontId::monospace(12.5), text_color);
+    let mut job = LayoutJob::simple_singleline(
+        item.preview.clone(),
+        FontId::monospace(text::SMALL),
+        text_color,
+    );
     job.wrap = egui::text::TextWrapping {
         max_width: width,
         max_rows: 1,
@@ -354,7 +358,7 @@ pub(super) fn message_row(ui: &mut Ui, item: &Item) {
         egui::pos2(rect.right() - 16.0, middle),
         egui::Align2::RIGHT_CENTER,
         websocket::size_text(item.size),
-        FontId::monospace(11.5),
+        FontId::monospace(text::SMALL),
         pal().muted,
     );
     painter.hline(

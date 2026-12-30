@@ -12,6 +12,7 @@ use crate::git::operation::{self, Conflict, Conflicted, Versions};
 use crate::message::Message;
 use crate::proposal;
 use crate::theme::control;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Path, Stroke, Ui, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
@@ -305,7 +306,7 @@ fn card(
         pos2(rect.left() + 56.0, rect.top() + 24.0),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(14.0),
+        FontId::proportional(text::BODY),
         pal().ink,
     );
     let note = if card.present {
@@ -322,7 +323,7 @@ fn card(
         pos2(rect.left() + 56.0, rect.top() + 42.0),
         Align2::LEFT_CENTER,
         shorten(&sub, rect.width() / 7.0),
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         pal().muted,
     );
     let body = Rect::from_min_max(
@@ -367,14 +368,14 @@ fn deleted_body(ui: &Ui, body: Rect, label: &str, _hash: &str, card: &Card) {
         pos2(body.center().x, body.top() + 92.0),
         Align2::CENTER_CENTER,
         t!("conflicts.deletion.absent", side = label),
-        FontId::proportional(12.5),
+        FontId::proportional(text::SMALL),
         pal().muted,
     );
     ui.painter().text(
         pos2(body.left() + 14.0, body.top() + 150.0),
         Align2::LEFT_CENTER,
         t!("conflicts.deletion.why"),
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         pal().muted,
     );
     commit_lines(ui, body, body.top() + 172.0, card.commit.as_ref());
@@ -389,21 +390,21 @@ fn commit_lines(ui: &Ui, body: Rect, top: f32, commit: Option<&Commit>) {
         pos2(body.left() + 14.0, top),
         Align2::LEFT_CENTER,
         &commit.hash,
-        FontId::monospace(12.5),
+        FontId::monospace(text::SMALL),
         pal().accent,
     );
     ui.painter().text(
         pos2(body.left() + 14.0, top + 22.0),
         Align2::LEFT_CENTER,
         shorten(&commit.subject, body.width() / 7.0),
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         pal().ink,
     );
     ui.painter().text(
         pos2(body.left() + 14.0, top + 42.0),
         Align2::LEFT_CENTER,
         format!("{} \u{b7} {}", commit.author, ago(commit.time)),
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         pal().muted,
     );
 }
@@ -413,7 +414,7 @@ fn modified_body(ui: &Ui, body: Rect, card: &Card) {
         pos2(body.left() + 14.0, body.top() + 18.0),
         Align2::LEFT_CENTER,
         t!("conflicts.deletion.since_base"),
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         pal().muted,
     );
     let minus = format!("\u{2212}{}", card.removed);
@@ -422,7 +423,7 @@ fn modified_body(ui: &Ui, body: Rect, card: &Card) {
     for (text, color) in [(minus, pal().error), (plus, pal().green)] {
         let galley = ui
             .painter()
-            .layout_no_wrap(text, FontId::monospace(12.0), color);
+            .layout_no_wrap(text, FontId::monospace(text::SMALL), color);
         right -= galley.size().x;
         ui.painter().galley(
             pos2(right, body.top() + 18.0 - galley.size().y / 2.0),
@@ -459,7 +460,7 @@ fn modified_body(ui: &Ui, body: Rect, card: &Card) {
             pos2(band.left() + 24.0, band.center().y),
             Align2::RIGHT_CENTER,
             number,
-            FontId::monospace(12.0),
+            FontId::monospace(text::SMALL),
             pal().muted,
         );
         let sign_color = match line.sign {
@@ -471,14 +472,14 @@ fn modified_body(ui: &Ui, body: Rect, card: &Card) {
             pos2(band.left() + 34.0, band.center().y),
             Align2::LEFT_CENTER,
             line.sign,
-            FontId::monospace(12.5),
+            FontId::monospace(text::SMALL),
             sign_color,
         );
         painter.text(
             pos2(band.left() + 52.0, band.center().y),
             Align2::LEFT_CENTER,
             &line.text,
-            FontId::monospace(12.5),
+            FontId::monospace(text::SMALL),
             pal().ink,
         );
         y += LINE;
@@ -527,7 +528,7 @@ fn links(
     for (label, click) in entries {
         let galley = ui.painter().layout_no_wrap(
             label.to_string(),
-            FontId::proportional(12.5),
+            FontId::proportional(text::SMALL),
             pal().accent,
         );
         let area =
@@ -546,8 +547,11 @@ fn links(
         };
         ui.painter().galley(
             pos2(area.left(), rect.center().y - galley.size().y / 2.0),
-            ui.painter()
-                .layout_no_wrap(label.to_string(), FontId::proportional(12.5), color),
+            ui.painter().layout_no_wrap(
+                label.to_string(),
+                FontId::proportional(text::SMALL),
+                color,
+            ),
             color,
         );
         x = area.right() + 16.0;

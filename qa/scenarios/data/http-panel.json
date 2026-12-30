@@ -24,7 +24,7 @@
       }
     },
     {
-      "click": "New Request File"
+      "click": "New request file"
     },
     {
       "expect": {

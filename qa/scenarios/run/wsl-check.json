@@ -21,7 +21,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "one (WSL)"},
     {"expect": {"visible": "There is no distribution Fedora on this computer.", "timeout_ms": 20000}},
     {"click": "two (WSL)"},

@@ -7,6 +7,7 @@ use crate::button::ActionButton;
 use crate::checkbox::Checkbox;
 use crate::message::Message;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::{
     App, Context, RichText, Ui,
     agent::{self, Access, Engine},
@@ -198,7 +199,7 @@ pub fn assist_box(ui: &mut Ui, assist: &mut Assist, diff_ready: bool) -> Option<
                         let label = ui.label(
                             RichText::new(place)
                                 .monospace()
-                                .size(12.0)
+                                .size(text::SMALL)
                                 .color(pal().accent),
                         );
                         keep.labelled_by(label.id);

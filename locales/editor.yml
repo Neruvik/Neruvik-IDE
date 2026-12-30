@@ -51,10 +51,10 @@ editing.status.rename_needs_cursor:
   en: "Put the cursor on a symbol name to rename it."
   pl: "Ustaw kursor na nazwie symbolu, aby ją zmienić."
 editing.goto.title:
-  en: "Go to Line"
+  en: "Go to line"
   pl: "Przejdź do wiersza"
 editing.rename.title:
-  en: "Rename Symbol"
+  en: "Rename symbol"
   pl: "Zmień nazwę symbolu"
 editing.goto.prompt:
   en: "Line or line:column (1–%{lines})"
@@ -141,10 +141,10 @@ code_actions.error.missing_text:
   en: "the server returned an edit without replacement text"
   pl: "serwer zwrócił zmianę bez tekstu zastępczego"
 code_actions.title:
-  en: "Quick Fixes"
+  en: "Quick fixes"
   pl: "Szybkie poprawki"
 code_actions.header:
-  en: "💡 Quick Fixes"
+  en: "💡 Quick fixes"
   pl: "💡 Szybkie poprawki"
 app.status.usage_save_failed:
   en: "Saving agent usage: %{error}"
@@ -159,7 +159,7 @@ inline_agent.status.changed:
   en: "The agent changed a fragment of %{name} — save if it looks right."
   pl: "Agent zmienił fragment %{name} — zapisz, jeśli pasuje."
 inline_agent.title:
-  en: "Agent in the Editor"
+  en: "Agent in the editor"
   pl: "Agent w edytorze"
 inline_agent.lines.one:
   en: "%{n} line"
@@ -204,16 +204,16 @@ single.reload.tooltip:
   en: "Discards changes and reads the file from disk"
   pl: "Odrzuca zmiany i czyta plik z dysku"
 single.unsaved.title:
-  en: "Unsaved Changes"
+  en: "Unsaved changes"
   pl: "Niezapisane zmiany"
 single.unsaved.message:
   en: "The file has unsaved changes."
   pl: "Plik ma niezapisane zmiany."
 single.unsaved.back:
-  en: "Back to File"
+  en: "Back to file"
   pl: "Wróć do pliku"
 single.unsaved.close:
-  en: "Close Without Saving"
+  en: "Close without saving"
   pl: "Zamknij bez zapisu"
 language.error.bad_path:
   en: "Invalid LSP path"
@@ -246,7 +246,7 @@ images.error.incomplete:
   en: "The clipboard returned an incomplete image."
   pl: "Schowek podał niepełny obraz."
 pty.retry:
-  en: "Try Again"
+  en: "Try again"
   pl: "Spróbuj ponownie"
 pty.exited:
   en: "The shell has exited · Enter starts a new one"
@@ -285,7 +285,7 @@ app.error.binary:
   en: "Binary file"
   pl: "Plik binarny"
 app.error.changed_on_disk:
-  en: "The file changed on disk. Use Discard Changes to load the current version."
+  en: "The file changed on disk. Use Discard changes to load the current version."
   pl: "Plik zmienił się na dysku. Użyj Odrzuć zmiany, aby wczytać aktualną wersję."
 app.error.not_a_file:
   en: "This is not a regular file"
@@ -339,13 +339,13 @@ editor.empty.open_file:
   en: "Open a file from the project"
   pl: "Otwórz plik z projektu"
 editor.empty.find_file:
-  en: "Find File"
+  en: "Find file"
   pl: "Szukaj pliku"
 editor.empty.open_folder:
   en: "Open a folder to get started"
   pl: "Otwórz katalog, aby zacząć"
 editor.empty.open_project:
-  en: "Open Project"
+  en: "Open project"
   pl: "Otwórz projekt"
 editor.run.execute:
   en: "Run ⌘/Ctrl+Enter"
@@ -357,7 +357,7 @@ editor.http.send.tooltip:
   en: "Sends the request the cursor is in"
   pl: "Wysyła żądanie, w którym stoi kursor"
 editor.tab.close_all:
-  en: "Close All File Tabs"
+  en: "Close all file tabs"
   pl: "Zamknij wszystkie karty plików"
 editor.tab.confirm_close:
   en: "Some files have unsaved changes. Close without saving? File tabs to close: %{count}"
@@ -366,7 +366,7 @@ editor.tab.close_changed:
   en: "Files changed during confirmation. Try closing the tabs again."
   pl: "Pliki zmieniły się podczas potwierdzania. Spróbuj ponownie zamknąć karty."
 editor.tab.close:
-  en: "Close Tab"
+  en: "Close tab"
   pl: "Zamknij kartę"
 editor.tabs:
   en: "Editor tabs"
@@ -399,25 +399,25 @@ editor.suggest.timeout:
   en: "Claude Code did not answer within %{seconds} s"
   pl: "Claude Code nie odpowiedział w ciągu %{seconds} s"
 editor.menu.usages:
-  en: "Show Usages"
+  en: "Show usages"
   pl: "Pokaż użycia"
 editor.menu.definition:
-  en: "Go to Definition"
+  en: "Go to definition"
   pl: "Przejdź do definicji"
 editor.menu.implementation:
-  en: "Find Implementations"
+  en: "Find implementations"
   pl: "Znajdź implementacje"
 editor.menu.hover:
-  en: "Type and Documentation"
+  en: "Type and documentation"
   pl: "Typ i dokumentacja"
 editor.menu.call_hierarchy:
-  en: "Execution Trace"
+  en: "Execution trace"
   pl: "Ślad wykonania"
 editor.menu.quick_fixes:
-  en: "💡 Quick Fixes (Ctrl+.)"
+  en: "💡 Quick fixes (Ctrl+.)"
   pl: "💡 Szybkie poprawki (Ctrl+.)"
 editor.menu.format:
-  en: "Format Document (Shift+Alt+F)"
+  en: "Format document (Shift+Alt+F)"
   pl: "Formatuj dokument (Shift+Alt+F)"
 editor.fold.hidden_lines.one:
   en: "… %{n} line"
@@ -429,34 +429,34 @@ editor.fold.hidden_lines.many:
   en: "… %{n} lines"
   pl: "… %{n} linii"
 editor.menu.fold.collapse:
-  en: "Fold Block (Ctrl+−)"
+  en: "Fold block (Ctrl+−)"
   pl: "Zwiń blok (Ctrl+−)"
 editor.menu.fold.expand:
-  en: "Unfold Block (Ctrl+=)"
+  en: "Unfold block (Ctrl+=)"
   pl: "Rozwiń blok (Ctrl+=)"
 editor.menu.fold.collapse_all:
-  en: "Fold All (Ctrl+Shift+−)"
+  en: "Fold all (Ctrl+Shift+−)"
   pl: "Zwiń wszystkie (Ctrl+Shift+−)"
 editor.menu.fold.expand_all:
-  en: "Unfold All (Ctrl+Shift+=)"
+  en: "Unfold all (Ctrl+Shift+=)"
   pl: "Rozwiń wszystkie (Ctrl+Shift+=)"
 editor.menu.inline_agent:
-  en: "✦ Agent: Rewrite Fragment (Ctrl+I)"
+  en: "✦ Agent: Rewrite fragment (Ctrl+I)"
   pl: "✦ Agent: zmień fragment (Ctrl+I)"
 editor.menu.completions:
   en: "Completions"
   pl: "Podpowiedzi"
 editor.menu.save_file:
-  en: "Save File"
+  en: "Save file"
   pl: "Zapisz plik"
 editor.menu.reload_file:
-  en: "Reload File"
+  en: "Reload file"
   pl: "Wczytaj plik ponownie"
 editor.toolbar.name:
   en: "File"
   pl: "Plik"
 editor.toolbar.to_agent:
-  en: "To Agent"
+  en: "To agent"
   pl: "Do agenta"
 editor.toolbar.to_agent.tooltip:
   en: "Attach the selection to the conversation with the agent"
@@ -537,13 +537,13 @@ editor.preview.empty:
   en: "Nothing to preview yet."
   pl: "Nie ma jeszcze nic do podglądu."
 panes.split_right:
-  en: "Split Right"
+  en: "Split right"
   pl: "Podziel w prawo"
 panes.split_down:
-  en: "Split Down"
+  en: "Split down"
   pl: "Podziel w dół"
 panes.close:
-  en: "Close Pane"
+  en: "Close pane"
   pl: "Zamknij panel"
 panes.no_room:
   en: "There is no room to split this pane."

@@ -10,6 +10,7 @@ use crate::drop_down::DropDown;
 use crate::history::CommitChoice;
 use crate::message::Message;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Color32, Margin, Rect, Sense, vec2};
 use std::collections::HashMap;
@@ -338,7 +339,7 @@ fn confirm_window(ctx: &Context, confirm: Confirm) -> Answer {
         ui.label(
             RichText::new(format!("{}  {}", confirm.short, confirm.subject))
                 .monospace()
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         ui.add_space(8.0);
@@ -373,7 +374,7 @@ fn reword_window(ctx: &Context, mut reword: Reword, root: Option<std::path::Path
         ui.label(
             RichText::new(reword.short.clone())
                 .monospace()
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         ui.add_space(8.0);
@@ -417,7 +418,7 @@ fn name_window(ctx: &Context, mut named: Name) -> Answer {
         ui.label(
             RichText::new(named.short.clone())
                 .monospace()
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         ui.add_space(8.0);
@@ -717,7 +718,7 @@ fn rebase_header(ui: &mut Ui, state: &Rebase) -> bool {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     ui.label(
                         RichText::new(t!("git.rewrite.rebase.title"))
-                            .size(16.0)
+                            .size(text::HEADING)
                             .strong()
                             .color(pal().ink),
                     );
@@ -758,14 +759,14 @@ fn rebase_list(ui: &mut Ui, state: &mut Rebase) {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(t!("git.rewrite.rebase.action").to_uppercase())
-                    .size(11.0)
+                    .size(text::CAPTION)
                     .strong()
                     .color(pal().muted),
             );
             ui.add_space(96.0);
             ui.label(
                 RichText::new(t!("git.rewrite.rebase.commits").to_uppercase())
-                    .size(11.0)
+                    .size(text::CAPTION)
                     .strong()
                     .color(pal().muted),
             );
@@ -975,7 +976,12 @@ fn rebase_message(ui: &mut Ui, state: &mut Rebase) {
                     },
                     pal().purple,
                 );
-                ui.label(RichText::new(title).strong().size(14.0).color(pal().ink));
+                ui.label(
+                    RichText::new(title)
+                        .strong()
+                        .size(text::BODY)
+                        .color(pal().ink),
+                );
             });
             ui.add(egui::Label::new(RichText::new(hint).color(pal().muted)).wrap());
             let default = state.default_message(head);

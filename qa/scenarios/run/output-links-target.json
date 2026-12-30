@@ -20,7 +20,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "Run"},
     {"expect": {"visible": "Open Cargo.toml, line 4", "timeout_ms": 20000}},
     {"expect": {"visible": "#1 /usr/share/php/src/lib.rs(4): g()", "hidden": "Open src/lib.rs, line 4"}},

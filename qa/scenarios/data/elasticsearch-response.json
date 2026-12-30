@@ -91,7 +91,7 @@
       }
     },
     {
-      "click": "New Query"
+      "click": "New query"
     },
     {
       "expect": {

@@ -15,6 +15,7 @@ use crate::run_targets::paths::is_absolute;
 use crate::run_targets::plugins::Absence;
 use crate::run_targets::session::{Look, Trigger};
 use crate::run_targets::{Proposed, Secret, Target};
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, RichText, Stroke, Ui, pal};
 use egui::{Align, Layout, Rect, Role, Sense, WidgetInfo, pos2, vec2};
@@ -264,7 +265,7 @@ impl Editor {
         let look = self.session.look(id);
         if look.is_some_and(Look::checking) {
             let note = RichText::new(t!("targets.checking"));
-            ui.label(note.size(12.0).color(pal().muted));
+            ui.label(note.size(text::SMALL).color(pal().muted));
             return None;
         }
         let text = if failed {
@@ -385,7 +386,7 @@ impl Editor {
             }
             for (field, value) in &values {
                 row(ui, field, None, 32.0, |ui| {
-                    let text = RichText::new(value).monospace().size(13.0);
+                    let text = RichText::new(value).monospace().size(text::BODY);
                     let label = egui::Label::new(text.color(pal().muted));
                     ui.add(label.truncate().selectable(true));
                 });
@@ -410,7 +411,7 @@ impl Editor {
         card(ui, &t!("targets.proposed"), &note, |ui| {
             for Proposed { label, value, .. } in &proposed {
                 row(ui, label, None, 16.0, |ui| {
-                    let text = RichText::new(value).monospace().size(13.0);
+                    let text = RichText::new(value).monospace().size(text::BODY);
                     ui.add(egui::Label::new(text.color(pal().ink)).truncate());
                 });
             }
@@ -750,7 +751,7 @@ impl Editor {
                 } else {
                     pair.origin.clone()
                 };
-                let origin = RichText::new(origin).size(12.0).color(pal().muted);
+                let origin = RichText::new(origin).size(text::SMALL).color(pal().muted);
                 ui.add(egui::Label::new(origin).truncate());
             });
         });
@@ -779,7 +780,7 @@ impl Editor {
         if let Some(refused) = &draft.refused {
             bare_row(ui, 32.0, |ui| {
                 let text = RichText::new(refused);
-                ui.label(text.size(12.0).color(pal().error));
+                ui.label(text.size(text::SMALL).color(pal().error));
             });
         }
         if cancel {

@@ -1,6 +1,6 @@
 _version: 2
 extension.heading:
-  en: "VS Code Extensions"
+  en: "VS Code extensions"
   pl: "Rozszerzenia VS Code"
 extension.install:
   en: "Install VSIX…"

@@ -993,10 +993,10 @@ http.response.find.none:
   en: "No matches"
   pl: "Brak wyników"
 http.response.find.previous:
-  en: "Previous Match"
+  en: "Previous match"
   pl: "Poprzednie trafienie"
 http.response.find.next:
-  en: "Next Match"
+  en: "Next match"
   pl: "Następne trafienie"
 http.response.open_file:
   en: "Open file"

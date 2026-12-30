@@ -83,7 +83,7 @@
       "click": "Tests page"
     },
     {
-      "click": "Run Failed (2)"
+      "click": "Run failed (2)"
     },
     {
       "expect": {

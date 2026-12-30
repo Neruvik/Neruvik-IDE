@@ -455,7 +455,7 @@ pub const PALETTES: [Palette; 4] = [
         soft_line: rgb(49, 47, 44),
         purple: rgb(206, 172, 214),
         blue: rgb(163, 196, 214),
-        comment: rgb(150, 142, 132),
+        comment: rgb(151, 143, 133),
         current_line: rgb(44, 40, 36),
     },
     Palette {
@@ -466,25 +466,25 @@ pub const PALETTES: [Palette; 4] = [
         side: rgb(56, 58, 60),
         rail: rgb(49, 51, 53),
         line: rgb(81, 81, 81),
-        accent: rgb(104, 151, 187),
+        accent: rgb(138, 174, 202),
         accent_line: rgb(80, 110, 142),
         on_accent: rgb(21, 28, 36),
-        muted: rgb(150, 150, 150),
-        amber: rgb(204, 120, 50),
-        green: rgb(106, 135, 89),
-        error: rgb(255, 107, 104),
+        muted: rgb(170, 170, 170),
+        amber: rgb(218, 156, 104),
+        green: rgb(152, 177, 137),
+        error: rgb(255, 135, 133),
         ink: rgb(187, 187, 187),
         card: rgb(60, 63, 65),
         hover: rgb(75, 80, 82),
         active: rgb(33, 66, 131),
-        active_ink: rgb(104, 151, 187),
+        active_ink: rgb(148, 182, 207),
         agent: rgb(49, 51, 53),
         panel: rgb(55, 57, 59),
         terminal: rgb(43, 43, 43),
         soft_line: rgb(55, 55, 55),
         purple: rgb(152, 118, 170),
         blue: rgb(255, 198, 109),
-        comment: rgb(128, 128, 128),
+        comment: rgb(154, 154, 154),
         current_line: rgb(50, 50, 50),
     },
     Palette {
@@ -499,8 +499,8 @@ pub const PALETTES: [Palette; 4] = [
         accent_line: rgb(159, 178, 242),
         on_accent: rgb(255, 255, 255),
         muted: rgb(95, 103, 120),
-        amber: rgb(178, 106, 18),
-        green: rgb(30, 138, 76),
+        amber: rgb(158, 94, 16),
+        green: rgb(27, 125, 69),
         error: rgb(200, 54, 54),
         ink: rgb(31, 36, 48),
         card: rgb(255, 255, 255),
@@ -513,7 +513,7 @@ pub const PALETTES: [Palette; 4] = [
         soft_line: rgb(228, 231, 238),
         purple: rgb(122, 63, 194),
         blue: rgb(31, 111, 181),
-        comment: rgb(138, 146, 164),
+        comment: rgb(101, 110, 130),
         current_line: rgb(238, 242, 255),
     },
 ];
@@ -600,7 +600,8 @@ pub fn apply(ctx: &Context, id: &str) {
     visuals.weak_text_color = Some(p.muted);
     visuals.hyperlink_color = p.accent;
     visuals.selection.bg_fill = p.active;
-    visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
+    // Also the text of a selected row.
+    visuals.selection.stroke = Stroke::new(1.0_f32, p.active_ink);
     visuals.text_cursor.stroke.color = p.accent;
     visuals.disabled_alpha = control::DISABLED;
     ctx.set_theme(if p.is_light() {
@@ -612,9 +613,15 @@ pub fn apply(ctx: &Context, id: &str) {
         style.visuals = visuals;
         style.spacing.button_padding = egui::vec2(control::PADDING, control::PADDING_Y);
         style.spacing.interact_size.y = control::HEIGHT;
-        style
-            .text_styles
-            .insert(TextStyle::Button, FontId::proportional(text::BODY));
+        for (name, font) in [
+            (TextStyle::Heading, FontId::proportional(text::HEADING)),
+            (TextStyle::Body, FontId::proportional(text::BODY)),
+            (TextStyle::Button, FontId::proportional(text::BODY)),
+            (TextStyle::Small, FontId::proportional(text::CAPTION)),
+            (TextStyle::Monospace, FontId::monospace(text::CODE)),
+        ] {
+            style.text_styles.insert(name, font);
+        }
     });
 }
 
@@ -632,5 +639,73 @@ mod tests {
         assert!(PALETTES[..3].iter().all(|p| !p.is_light()));
         let ids: std::collections::HashSet<_> = PALETTES.iter().map(|p| p.id).collect();
         assert_eq!(ids.len(), PALETTES.len());
+    }
+
+    /// The contrast of two colors, from 1 to 21, as WCAG measures it.
+    fn contrast(first: Color32, second: Color32) -> f32 {
+        let light = |color: Color32| {
+            let color = egui::Rgba::from(color);
+            0.2126 * color.r() + 0.7152 * color.g() + 0.0722 * color.b() + 0.05
+        };
+        let (first, second) = (light(first), light(second));
+        first.max(second) / first.min(second)
+    }
+
+    #[test]
+    fn text_can_be_read_on_the_surfaces_it_is_used_on() {
+        let mut low = Vec::new();
+        for p in &PALETTES {
+            for (name, ink, surfaces) in [
+                ("ink", p.ink, [p.base, p.chrome]),
+                ("muted", p.muted, [p.base, p.chrome]),
+                ("accent", p.accent, [p.base, p.chrome]),
+                ("green", p.green, [p.base, p.chrome]),
+                ("amber", p.amber, [p.base, p.chrome]),
+                ("error", p.error, [p.base, p.chrome]),
+                ("comment", p.comment, [p.base, p.current_line]),
+                ("active_ink", p.active_ink, [p.active, p.active]),
+            ] {
+                for surface in surfaces {
+                    let contrast = contrast(ink, surface);
+                    if contrast < 4.45 {
+                        low.push(format!("{} {name}: {contrast:.2}", p.name));
+                    }
+                }
+            }
+        }
+        assert!(low.is_empty(), "{low:#?}");
+    }
+
+    /// The editor and the preview have a size that the person sets, and tests may use any.
+    #[test]
+    fn sizes_of_text_come_from_here() {
+        let literal =
+            regex::Regex::new(r"\.size\([0-9.]+\)|FontId::\w+\([0-9.]+\)").expect("regex");
+        let tests = regex::Regex::new(r"#\[cfg\(test\)\]\s+mod \w+ \{").expect("regex");
+        let mut found = Vec::new();
+        let mut stack = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(dir).expect("source directory") {
+                let path = entry.expect("source entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path
+                    .file_stem()
+                    .is_some_and(|name| name.to_string_lossy().ends_with("tests"))
+                {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("source file");
+                let code = tests.split(&text).next().unwrap_or_default();
+                for (number, line) in code.lines().enumerate() {
+                    if literal.is_match(line) {
+                        found.push(format!("{}:{}", path.display(), number + 1));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "use theme::text:\n{}", found.join("\n"));
     }
 }

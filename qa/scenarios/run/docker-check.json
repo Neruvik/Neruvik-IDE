@@ -19,7 +19,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "php-cli (Docker)"},
     {"expect": {"timeout_ms": 20000, "visible": "php-cli: failed"}},
     {"expect": {"visible": "The container neruvik-db-1 is stopped.", "timeout_ms": 20000}},

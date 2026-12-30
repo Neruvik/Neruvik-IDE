@@ -3,6 +3,7 @@
 
 use crate::button::ActionButton;
 use crate::chip::Chip;
+use crate::theme::text;
 use crate::{App, RichText, images::Image, pal};
 use egui::Ui;
 use std::path::Path;
@@ -95,7 +96,7 @@ impl App {
             } else {
                 t!("agent_inputs.queue")
             };
-            ui.label(RichText::new(title).size(11.5).color(pal().muted));
+            ui.label(RichText::new(title).size(text::SMALL).color(pal().muted));
             if self.queue_paused {
                 resume = ui
                     .add(ActionButton::secondary(t!("agent_inputs.resume")).row())

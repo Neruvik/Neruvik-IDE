@@ -66,7 +66,7 @@
       "click": "products"
     },
     {
-      "click": "Index Operations"
+      "click": "Index operations"
     },
     {
       "expect": {
@@ -97,7 +97,7 @@
     },
     {
       "expect": {
-        "visible": "Refresh Index"
+        "visible": "Refresh index"
       }
     },
     {

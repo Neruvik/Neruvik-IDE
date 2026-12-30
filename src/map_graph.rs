@@ -10,6 +10,7 @@ use crate::link::Link;
 use crate::map::{Module, levels};
 use crate::pal;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -333,7 +334,7 @@ impl Graph {
             ui.add(
                 egui::Label::new(
                     RichText::new(t!("map_graph.help"))
-                        .size(11.5)
+                        .size(text::SMALL)
                         .color(pal().muted),
                 )
                 .truncate(),
@@ -535,7 +536,7 @@ impl Graph {
                     center + Vec2::new(0.0, radius + 3.0),
                     egui::Align2::CENTER_TOP,
                     &modules[at].name,
-                    FontId::proportional(12.0),
+                    FontId::proportional(text::SMALL),
                     pal().ink,
                 );
             }
@@ -549,7 +550,7 @@ impl Graph {
             let hidden = self.hidden.contains(&group);
             let text = ui.painter().layout_no_wrap(
                 name.clone(),
-                FontId::proportional(12.0),
+                FontId::proportional(text::SMALL),
                 if hidden { pal().muted } else { pal().ink },
             );
             let row = Rect::from_min_size(at, Vec2::new(text.size().x + 26.0, 20.0));
@@ -597,7 +598,7 @@ impl Graph {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&module.name).strong().size(15.0));
+                    ui.label(RichText::new(&module.name).strong().size(text::HEADING));
                     if ui
                         .add(IconButton::close(t!("map_graph.details.close")).row())
                         .clicked()
@@ -611,7 +612,7 @@ impl Graph {
                         .circle_filled(dot.center(), 5.0, group_color(self.group[at]));
                     ui.label(
                         RichText::new(&self.group_names[self.group[at]])
-                            .size(12.0)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     );
                 });
@@ -640,7 +641,7 @@ impl Graph {
                         continue;
                     }
                     ui.add_space(8.0);
-                    ui.label(RichText::new(title).size(12.0).color(pal().muted));
+                    ui.label(RichText::new(title).size(text::SMALL).color(pal().muted));
                     ui.horizontal_wrapped(|ui| {
                         for other in list {
                             if ui.add(ActionButton::secondary(&modules[other].name).row()).clicked() {

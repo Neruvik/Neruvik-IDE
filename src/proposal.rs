@@ -4,6 +4,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::message::Message;
+use crate::theme::text;
 use serde::Deserialize;
 
 const CONTEXT: usize = 3;
@@ -297,17 +298,17 @@ impl App {
                     ui.label(
                         RichText::new(file.path.display().to_string())
                             .monospace()
-                            .size(12.0),
+                            .size(text::SMALL),
                     );
                     ui.label(
                         RichText::new(format!("+{added}"))
                             .color(pal().green)
-                            .size(12.0),
+                            .size(text::SMALL),
                     );
                     ui.label(
                         RichText::new(format!("−{removed}"))
                             .color(pal().error)
-                            .size(12.0),
+                            .size(text::SMALL),
                     );
                 });
             }

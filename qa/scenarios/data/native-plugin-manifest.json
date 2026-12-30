@@ -8,8 +8,8 @@
   "steps": [
     {"keys": "Mod+P"},
     {"keys": "Mod+A"},
-    {"type": "Manage Plugins"},
-    {"click": "Manage Plugins"},
+    {"type": "Manage plugins"},
+    {"click": "Manage plugins"},
     {"expect": {"visible": "The plugin requests a permission that its registration does not allow."}}
   ]
 }

@@ -14,6 +14,9 @@ Code: `src/theme.rs`. Design: boards "Foundations" on the page **Components** of
 | `badge`, `chip`, `message`, `section`, `card` | The measures of badges, chips, messages, section headers and cards |
 | `control` | Controls: `HEIGHT` in forms, `TOOLBAR`, `ROW`, and the gaps and icons in them |
 
+- A test finds sizes of text that are written in a module. The code in the editor and the preview of Markdown have sizes of their own.
+- Labels are in sentence case: "Open file", not "Open File". Names keep their capital letters, and a test has the list of them.
+- Colors of text have a contrast of at least 4.5:1 on the surfaces they are used on, which a test measures for every theme.
 - Colors come from `pal()` by their role, such as `accent` or `error`.
 - Everything that can be pressed shows the keyboard focus. The components do it; for another control call `button::focus_ring`, or `button::focus_ring_in` where there is no room around it.
 - The text editor, the diff and the conflict view keep their own measures for lines and gutters.

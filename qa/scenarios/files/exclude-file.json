@@ -6,7 +6,7 @@
   "steps": [
     {"click": "src"},
     {"right_click": "lib.rs"},
-    {"click": "Mark File As"},
+    {"click": "Mark file as"},
     {"click": "Excluded"},
     {"keys": "Mod+P"},
     {"type": "lib.rs"},
@@ -14,8 +14,8 @@
     {"keys": "Escape"},
     {"expect": {"visible": "lib.rs"}},
     {"right_click": "lib.rs"},
-    {"click": "Mark File As"},
-    {"click": "Show Exclusions…"},
+    {"click": "Mark file as"},
+    {"click": "Show exclusions…"},
     {"expect": {"visible": "Remove exclusion: src/lib.rs"}}
   ]
 }

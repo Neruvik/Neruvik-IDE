@@ -12,6 +12,7 @@ use crate::button::ActionButton;
 use crate::empty_state::EmptyState;
 use crate::list_row::ListRow;
 use crate::theme::control;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
     App, Color32, Frame, PathBuf, RichText, Ui,
@@ -177,13 +178,18 @@ fn request_cells(ui: &mut Ui, rect: Rect, sent: &Sent) {
         put(
             &sent.origin.name,
             half,
-            FontId::proportional(13.0),
+            FontId::proportional(text::BODY),
             pal().ink,
         );
     }
     let label_color = method_color(sent.label());
-    put(sent.label(), 90.0, FontId::monospace(11.0), label_color);
-    put(&sent.url, f32::MAX, mono(12.0), pal().muted);
+    put(
+        sent.label(),
+        90.0,
+        FontId::monospace(text::CAPTION),
+        label_color,
+    );
+    put(&sent.url, f32::MAX, mono(text::SMALL), pal().muted);
     let about = ui.interact(
         Rect::from_min_max(rect.min, egui::pos2(right, rect.bottom())),
         ui.scope_id().with("http-request-line"),
@@ -202,10 +208,10 @@ fn request_cells(ui: &mut Ui, rect: Rect, sent: &Sent) {
 fn sent_text(ui: &mut Ui, sent: &Sent) {
     ui.spacing_mut().item_spacing.y = 1.0;
     let first = RichText::new(format!("{} {}", sent.label(), sent.url));
-    ui.add(egui::Label::new(first.monospace().size(12.0).color(pal().ink)).extend());
+    ui.add(egui::Label::new(first.monospace().size(text::SMALL).color(pal().ink)).extend());
     if let Some(environment) = &sent.origin.environment {
         let text = t!("http.request.environment", name = environment);
-        ui.label(RichText::new(text).size(11.5).color(pal().muted));
+        ui.label(RichText::new(text).size(text::SMALL).color(pal().muted));
     }
     for (name, value) in &sent.headers {
         ui.add(egui::Label::new(header_line(name, value)).extend());
@@ -213,7 +219,7 @@ fn sent_text(ui: &mut Ui, sent: &Sent) {
     if !sent.body.is_empty() {
         ui.add_space(8.0);
         for line in sent.body.lines() {
-            ui.add(egui::Label::new(json_line_indented(line, 12.0, 0.0)).extend());
+            ui.add(egui::Label::new(json_line_indented(line, text::SMALL, 0.0)).extend());
         }
     }
     ui.add_space(12.0);
@@ -224,7 +230,7 @@ fn sent_text(ui: &mut Ui, sent: &Sent) {
 }
 
 fn note(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(11.0).color(pal().muted));
+    ui.label(RichText::new(text).size(text::CAPTION).color(pal().muted));
 }
 
 /// Where the columns of a row start, and where the last one ends.
@@ -255,7 +261,7 @@ fn past_rows(ui: &mut Ui, entries: &[&Summary], shown: Option<&std::path::Path>)
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let count = crate::i18n::plural("http.past.count", entries.len());
-                ui.label(RichText::new(count).size(12.0).color(pal().muted));
+                ui.label(RichText::new(count).size(text::SMALL).color(pal().muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let open = ActionButton::secondary(t!("http.past.open")).row();
                     if ui.add(open).clicked() {
@@ -301,14 +307,14 @@ fn past_row(ui: &mut Ui, entry: &Summary, current: bool) -> bool {
     } else {
         (duration_text(entry), size_text(entry.size))
     };
-    let small = FontId::proportional(12.0);
+    let small = FontId::proportional(text::SMALL);
     let at = columns(rect);
     let cells = [
-        (started.as_str(), mono(11.5), pal().muted),
+        (started.as_str(), mono(text::SMALL), pal().muted),
         (environment, small.clone(), pal().ink),
         (&status, small.clone(), status_ink),
         (&elapsed, small.clone(), pal().muted),
-        (&entry.url, mono(12.0), pal().ink),
+        (&entry.url, mono(text::SMALL), pal().ink),
         (&size, small, pal().muted),
     ];
     for (index, text) in cells.into_iter().enumerate() {

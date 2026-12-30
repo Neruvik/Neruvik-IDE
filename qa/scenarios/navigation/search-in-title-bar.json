@@ -5,12 +5,12 @@
   "modes": ["headless"],
   "steps": [
     {"open": "src/main.rs"},
-    {"click": "Search Everywhere"},
+    {"click": "Search everywhere"},
     {"type": "lib"},
     {"expect": {"visible": "src/lib.rs"}},
     {"keys": "Escape"},
     {"expect": {"hidden": "src/lib.rs", "active": "src/main.rs"}},
-    {"click": "Search Everywhere"},
+    {"click": "Search everywhere"},
     {"frames": 3},
     {"keys": "Enter"},
     {"expect": {"active": "src/lib.rs"}}

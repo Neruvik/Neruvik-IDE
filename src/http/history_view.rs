@@ -17,6 +17,7 @@ use crate::list_row::ListRow;
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
 use crate::theme::tab;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Context, Frame, PathBuf, RichText, Ui, chrome::text_cell, pal, tools};
 use egui::{Align2, FontId, Sense, Stroke};
@@ -525,7 +526,11 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(t!("http.compare.title")).strong().size(15.0));
+                    ui.label(
+                        RichText::new(t!("http.compare.title"))
+                            .strong()
+                            .size(text::HEADING),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         back = ui
                             .add(ActionButton::secondary(t!("http.compare.back")).toolbar())
@@ -758,7 +763,7 @@ fn entry_list(
                 count = crate::i18n::plural("http.history.entries", total),
                 limit = limit
             );
-            ui.label(RichText::new(text).size(11.5).color(pal().muted));
+            ui.label(RichText::new(text).size(text::SMALL).color(pal().muted));
         });
     list_header(ui, all_checked, action);
     if lines.is_empty() {
@@ -872,7 +877,7 @@ fn list_header(ui: &mut Ui, all: bool, action: &mut Option<Action>) {
         };
         let text = (
             title.to_uppercase(),
-            FontId::proportional(10.5),
+            FontId::proportional(text::CAPTION),
             pal().muted,
         );
         let place = (left, right - left - 6.0);
@@ -903,7 +908,7 @@ fn checkbox(ui: &mut Ui, rect: egui::Rect, on: bool, id: &str) -> bool {
             rect.center(),
             Align2::CENTER_CENTER,
             "✓",
-            FontId::proportional(11.0),
+            FontId::proportional(text::CAPTION),
             pal().on_accent,
         );
     }
@@ -916,7 +921,7 @@ fn day_row(ui: &mut Ui, label: &str) {
         egui::pos2(rect.left() + 16.0, rect.center().y),
         Align2::LEFT_CENTER,
         label.to_uppercase(),
-        FontId::proportional(10.5),
+        FontId::proportional(text::CAPTION),
         pal().muted,
     );
 }
@@ -973,7 +978,7 @@ fn entry_cells(ui: &Ui, rect: egui::Rect, entry: &Summary, selected: bool) {
     } else {
         pal().ink.gamma_multiply(0.85)
     };
-    let small = FontId::proportional(12.0);
+    let small = FontId::proportional(text::SMALL);
     let (status, status_ink) = if entry.status == 0 {
         (t!("http.run.error").into_owned(), pal().error)
     } else {
@@ -988,17 +993,17 @@ fn entry_cells(ui: &Ui, rect: egui::Rect, entry: &Summary, selected: bool) {
     let environment = entry.origin.environment.as_deref().unwrap_or("—");
     let method = (
         entry.label(),
-        FontId::monospace(10.5),
+        FontId::monospace(text::CAPTION),
         method_color(entry.label()),
     );
     let cell = |left: f32, right: f32, text| {
         text_cell(ui, rect, (left, right - left - 8.0), text);
     };
-    cell(at.time, at.method, (&time, mono(11.5), pal().muted));
+    cell(at.time, at.method, (&time, mono(text::SMALL), pal().muted));
     cell(at.method, at.name, method);
     cell(at.name, at.name_end(), (name, small.clone(), ink));
     if let Some(url) = at.url {
-        cell(url, at.url_end(), (&target, mono(12.0), pal().muted));
+        cell(url, at.url_end(), (&target, mono(text::SMALL), pal().muted));
     }
     let muted = pal().muted;
     if let Some(left) = at.environment {
@@ -1023,7 +1028,7 @@ fn detail_footer(ui: &mut Ui, detail: &Detail, action: &mut Option<Action>) {
             if detail.summary.protocol == Protocol::WebSocket {
                 ui.label(
                     RichText::new(t!("http.history.ws_note"))
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                 );
                 ui.add_space(6.0);
@@ -1045,7 +1050,7 @@ fn detail_footer(ui: &mut Ui, detail: &Detail, action: &mut Option<Action>) {
             ui.label(
                 RichText::new(path.unwrap_or_default())
                     .monospace()
-                    .size(11.0)
+                    .size(text::CAPTION)
                     .color(pal().muted),
             );
             ui.horizontal(|ui| {
@@ -1079,7 +1084,9 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
             let socket = summary.protocol == Protocol::WebSocket;
             // Without a name the request is called by its address, which comes next.
             if summary.origin.template.is_empty() && !summary.origin.name.is_empty() {
-                let name = RichText::new(&summary.origin.name).strong().size(15.0);
+                let name = RichText::new(&summary.origin.name)
+                    .strong()
+                    .size(text::HEADING);
                 ui.add(egui::Label::new(name).truncate());
             }
             let title = if socket {
@@ -1087,7 +1094,7 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
             } else {
                 format!("{} {}", summary.label(), summary.target())
             };
-            ui.add(egui::Label::new(RichText::new(title).monospace().size(13.0)).truncate());
+            ui.add(egui::Label::new(RichText::new(title).monospace().size(text::BODY)).truncate());
             let (year, month, day, ..) = history::local_time(summary.started);
             let mut facts = vec![format!(
                 "{year:04}-{month:02}-{day:02} {}",
@@ -1109,7 +1116,7 @@ fn detail_panel(ui: &mut Ui, view: &mut View, action: &mut Option<Action>) {
             }
             ui.label(
                 RichText::new(facts.join("  ·  "))
-                    .size(11.5)
+                    .size(text::SMALL)
                     .color(pal().muted),
             );
             ui.add_space(10.0);
@@ -1240,7 +1247,15 @@ fn detail_text(ui: &mut Ui, tab: DetailTab, detail: &Detail) {
         DetailTab::Response if detail.summary.status == 0 => pal().error,
         DetailTab::Response => status_color(detail.summary.status),
     };
-    ui.add(egui::Label::new(RichText::new(first).monospace().size(12.0).color(color)).wrap());
+    ui.add(
+        egui::Label::new(
+            RichText::new(first)
+                .monospace()
+                .size(text::SMALL)
+                .color(color),
+        )
+        .wrap(),
+    );
     for (name, value) in headers {
         ui.add(egui::Label::new(header_line(name, value)).wrap());
     }
@@ -1260,13 +1275,13 @@ fn detail_text(ui: &mut Ui, tab: DetailTab, detail: &Detail) {
     if !body.is_empty() {
         ui.add_space(8.0);
         for line in body.lines() {
-            ui.add(egui::Label::new(json_line_indented(line, 12.0, 0.0)).wrap());
+            ui.add(egui::Label::new(json_line_indented(line, text::SMALL, 0.0)).wrap());
         }
     }
     ui.add_space(16.0);
     ui.label(
         RichText::new(t!("http.history.masked"))
-            .size(11.0)
+            .size(text::CAPTION)
             .color(pal().muted),
     );
 }
@@ -1274,7 +1289,7 @@ fn detail_text(ui: &mut Ui, tab: DetailTab, detail: &Detail) {
 /// The handshake of a session: the request line and headers, then the server's answer.
 fn socket_headers(ui: &mut Ui, detail: &Detail) {
     let request = format!("{} {}", super::syntax::WEBSOCKET, detail.summary.url);
-    ui.add(egui::Label::new(RichText::new(request).monospace().size(12.0)).wrap());
+    ui.add(egui::Label::new(RichText::new(request).monospace().size(text::SMALL)).wrap());
     for (name, value) in &detail.request_headers {
         ui.add(egui::Label::new(header_line(name, value)).wrap());
     }
@@ -1291,14 +1306,22 @@ fn socket_headers(ui: &mut Ui, detail: &Detail) {
     } else {
         status_color(detail.summary.status)
     };
-    ui.add(egui::Label::new(RichText::new(status).monospace().size(12.0).color(color)).wrap());
+    ui.add(
+        egui::Label::new(
+            RichText::new(status)
+                .monospace()
+                .size(text::SMALL)
+                .color(color),
+        )
+        .wrap(),
+    );
     for (name, value) in &detail.response_headers {
         ui.add(egui::Label::new(header_line(name, value)).wrap());
     }
     ui.add_space(16.0);
     ui.label(
         RichText::new(t!("http.history.masked"))
-            .size(11.0)
+            .size(text::CAPTION)
             .color(pal().muted),
     );
 }
@@ -1367,15 +1390,17 @@ fn card_title(ui: &mut Ui, letter: &str, color: Color32, detail: &Detail) {
                     badge.center(),
                     Align2::CENTER_CENTER,
                     letter,
-                    FontId::proportional(11.0),
+                    FontId::proportional(text::CAPTION),
                     pal().base,
                 );
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let title = format!("{} {}", summary.method, summary.target());
                     ui.add(
-                        egui::Label::new(RichText::new(title).monospace().strong().size(12.0))
-                            .truncate(),
+                        egui::Label::new(
+                            RichText::new(title).monospace().strong().size(text::SMALL),
+                        )
+                        .truncate(),
                     );
                     let facts = format!(
                         "{}  ·  {}  ·  {} ms",
@@ -1386,7 +1411,7 @@ fn card_title(ui: &mut Ui, letter: &str, color: Color32, detail: &Detail) {
                     ui.label(
                         RichText::new(facts)
                             .monospace()
-                            .size(11.0)
+                            .size(text::CAPTION)
                             .color(pal().muted),
                     );
                 });
@@ -1423,7 +1448,7 @@ fn section_label(ui: &mut Ui, label: &str) {
             ui.set_width(ui.available_width());
             ui.label(
                 RichText::new(label.to_uppercase())
-                    .size(10.5)
+                    .size(text::CAPTION)
                     .strong()
                     .color(pal().muted),
             );

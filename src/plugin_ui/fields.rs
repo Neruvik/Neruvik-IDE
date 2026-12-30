@@ -10,6 +10,7 @@ use crate::preferences::widgets::NARROWEST;
 use crate::runs::card::{CONTROL, control_width, row};
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{FontId, RichText, Stroke, Ui, pal};
@@ -707,10 +708,10 @@ fn stacked(
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
-            let text = RichText::new(label).size(13.0).color(pal().ink);
+            let text = RichText::new(label).size(text::BODY).color(pal().ink);
             ui.add(egui::Label::new(text).wrap());
             if let Some((hint, color)) = hint {
-                let text = RichText::new(hint).size(12.0).color(color);
+                let text = RichText::new(hint).size(text::SMALL).color(color);
                 ui.add(egui::Label::new(text).wrap());
             }
             ui.add_space(3.0);

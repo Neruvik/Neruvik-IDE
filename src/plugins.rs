@@ -444,5 +444,9 @@ impl State {
 /// A caption in the details, over a panel or a form.
 #[cfg(feature = "marketplace")]
 pub(crate) fn title(ui: &mut Ui, text: &str) {
-    ui.label(egui::RichText::new(text).size(16.0).color(pal().ink));
+    ui.label(
+        egui::RichText::new(text)
+            .size(crate::theme::text::HEADING)
+            .color(pal().ink),
+    );
 }

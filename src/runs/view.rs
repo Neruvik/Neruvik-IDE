@@ -16,6 +16,7 @@ use crate::preferences::widgets::paint_semibold;
 use crate::run_targets::plugins::{Absence, Plugin};
 use crate::run_targets::{Launcher, Target};
 use crate::theme;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::workspace::RunConfig;
 use crate::{Context, FontId, Frame, RichText, Ui, pal};
@@ -67,7 +68,7 @@ impl Header<'_> {
     pub(super) fn show(&self, ui: &mut Ui, buttons: impl FnOnce(&mut Ui)) -> Rect {
         let full = vec2(ui.available_width(), 84.0);
         let (rect, _) = ui.allocate_exact_size(full, Sense::hover());
-        let small = FontId::proportional(12.0);
+        let small = FontId::proportional(text::SMALL);
         let mut x = rect.left();
         for (index, crumb) in self.crumbs.iter().enumerate() {
             let last = index + 1 == self.crumbs.len();
@@ -163,7 +164,10 @@ impl Entry<'_> {
         } else {
             (pal().ink, pal().muted)
         };
-        let (name_font, small) = (FontId::proportional(13.0), FontId::proportional(12.0));
+        let (name_font, small) = (
+            FontId::proportional(text::BODY),
+            FontId::proportional(text::SMALL),
+        );
         let name = |ui: &Ui, at: egui::Pos2, width: f32| {
             let galley = cut(ui, self.name, name_font.clone(), width);
             let at = at - vec2(0.0, galley.size().y / 2.0);
@@ -476,7 +480,7 @@ impl Editor {
     pub(super) fn unsaved(&self, ui: &mut Ui) -> Option<Action> {
         if self.saving.is_some() {
             let note = RichText::new(t!("runs.editor.saving"));
-            ui.label(note.size(12.0).color(pal().muted));
+            ui.label(note.size(text::SMALL).color(pal().muted));
             return None;
         }
         if !self.dirty() {
@@ -486,7 +490,7 @@ impl Editor {
         let discard = IconButton::new(MenuIcon::Undo, t!("runs.editor.discard")).normal();
         let discard = ui.add(discard).clicked();
         let note = RichText::new(t!("runs.editor.unsaved"));
-        ui.label(note.size(12.0).color(pal().amber));
+        ui.label(note.size(text::SMALL).color(pal().amber));
         discard.then_some(Action::Discard)
     }
 
@@ -607,7 +611,7 @@ impl Editor {
                 })
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    let text = RichText::new(text).monospace().size(13.0).color(ink);
+                    let text = RichText::new(text).monospace().size(text::BODY).color(ink);
                     ui.add(egui::Label::new(text).wrap().selectable(true));
                 });
         });
@@ -704,7 +708,7 @@ impl Editor {
         }
         ui.add_space(14.0);
         let more = RichText::new(t!("targets.new.more"));
-        let more = egui::Label::new(more.size(12.0).color(pal().muted));
+        let more = egui::Label::new(more.size(text::SMALL).color(pal().muted));
         if ui.add(more.wrap().sense(Sense::click())).clicked() {
             action = Some(Action::Plugins);
         }
@@ -909,7 +913,10 @@ impl KindCard {
             }
         }
         let edge = right.min_rect().left().min(rect.right() - 12.0) - 10.0;
-        let (font, small) = (FontId::proportional(13.0), FontId::proportional(12.0));
+        let (font, small) = (
+            FontId::proportional(text::BODY),
+            FontId::proportional(text::SMALL),
+        );
         let note = ui
             .painter()
             .layout_no_wrap(self.note.clone(), small.clone(), pal().muted);

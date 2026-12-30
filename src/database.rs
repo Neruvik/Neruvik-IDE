@@ -4,6 +4,7 @@ use crate::empty_state::EmptyState;
 use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use neruvik_database::driver;
 #[cfg(all(test, feature = "sqlite"))]
@@ -844,7 +845,7 @@ impl App {
                     "database.panel.environment",
                     environment = self.environment
                 ))
-                .size(12.0)
+                .size(text::SMALL)
                 .color(pal().muted),
             );
             ui.add_space(6.0);
@@ -889,7 +890,7 @@ impl App {
             });
             ui.label(
                 RichText::new(t!("database.panel.note"))
-                    .size(11.0)
+                    .size(text::CAPTION)
                     .color(pal().muted),
             );
         });
@@ -1037,7 +1038,7 @@ impl Panel {
                 (true, Some(version)) => format!("{} {version}", source.kind.title()),
                 (true, None) => source.kind.title().to_owned(),
             };
-            ui.label(RichText::new(kind).size(11.5).color(pal().muted));
+            ui.label(RichText::new(kind).size(text::SMALL).color(pal().muted));
             if ui
                 .add(ActionButton::secondary(t!("database.source.edit")).row())
                 .clicked()
@@ -1052,7 +1053,7 @@ impl Panel {
             .into_iter()
             .flatten()
         {
-            let font = egui::FontId::monospace(12.0);
+            let font = egui::FontId::monospace(text::SMALL);
             let row = ListRow::new().line(ui, &table.display(), font, 24.0);
             let row = row.on_hover_text(t!("database.source.preview.tooltip"));
             if row.clicked() {

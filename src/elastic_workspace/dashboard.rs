@@ -15,6 +15,7 @@ use crate::section::SectionHeader;
 use crate::segmented::Segmented;
 use crate::table;
 use crate::tabs::{self, TabStrip};
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{elasticsearch, pal};
 use egui::{Align2, Color32, Context, FontId, Pos2, RichText, Sense, Shape, Stroke, Ui};
@@ -319,7 +320,7 @@ impl Dashboard {
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(t!("es_dashboard.cluster"))
-                    .size(19.0)
+                    .size(text::TITLE)
                     .strong(),
             );
             if let Some(status) = self.health["status"].as_str() {
@@ -867,7 +868,7 @@ impl Dashboard {
         range: Duration,
     ) {
         card(ui, |ui| {
-            ui.label(RichText::new(measure.title()).strong().size(16.0));
+            ui.label(RichText::new(measure.title()).strong().size(text::HEADING));
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(ui.available_width(), 141.0), Sense::hover());
             let plot = egui::Rect::from_min_max(
@@ -925,7 +926,7 @@ impl Dashboard {
                     ui.label(RichText::new(t!("es_dashboard.no_measurements")).color(pal().muted));
                 }
                 for &(_, name, color) in series {
-                    ui.label(RichText::new(name).color(color).size(12.0));
+                    ui.label(RichText::new(name).color(color).size(text::SMALL));
                 }
             });
         });
@@ -1094,7 +1095,7 @@ fn shard_cell(ui: &mut Ui, copies: Option<&[(&str, &str, usize)]>) {
                 .color(color)
                 .strong()
                 .monospace()
-                .size(11.0),
+                .size(text::CAPTION),
         )
         .truncate(),
     )
@@ -1131,7 +1132,7 @@ fn shard_distribution(ui: &mut Ui, data: &Value) {
                     let percent = count * 100 / shards.len();
                     ui.label(
                         RichText::new(format!("{label} · {count} ({percent}%)"))
-                            .size(11.0)
+                            .size(text::CAPTION)
                             .color(color),
                     );
                 }
@@ -1166,7 +1167,7 @@ fn shard_ring(ui: &mut Ui, total: usize, primary: usize, replica: usize) {
         center,
         Align2::CENTER_CENTER,
         total.to_string(),
-        FontId::proportional(20.0),
+        FontId::proportional(text::TITLE),
         pal().ink,
     );
 }
@@ -1215,7 +1216,7 @@ fn shard_matrix<'a>(shards: &'a [Value], filter: &str) -> ShardMatrix<'a> {
 
 fn draw_grid(painter: &egui::Painter, plot: egui::Rect, minutes: u16) {
     let line = Stroke::new(1.0_f32, pal().line);
-    let font = FontId::monospace(10.0);
+    let font = FontId::monospace(text::CAPTION);
     for percent in [0_u8, 25, 50, 75, 100] {
         let y = plot.bottom() - f32::from(percent) / 100.0 * plot.height();
         painter.hline(plot.x_range(), y, line);

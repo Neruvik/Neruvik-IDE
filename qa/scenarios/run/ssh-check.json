@@ -24,9 +24,9 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "one (SSH)"},
-    {"expect": {"visible": "The host changed has another key than before. Someone may be impersonating it. Ask its administrator, and only then remove the old key yourself: /qa/known_hosts:3. New fingerprint: SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc", "timeout_ms": 20000, "hidden": "Trust This Key"}},
+    {"expect": {"visible": "The host changed has another key than before. Someone may be impersonating it. Ask its administrator, and only then remove the old key yourself: /qa/known_hosts:3. New fingerprint: SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc", "timeout_ms": 20000, "hidden": "Trust this key"}},
     {"click": "two (SSH)"},
     {"expect": {"visible": "The host down does not answer.", "timeout_ms": 20000}},
     {"click": "three (SSH)"},

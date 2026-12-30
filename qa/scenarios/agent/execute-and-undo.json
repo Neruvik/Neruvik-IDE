@@ -22,7 +22,7 @@
   ],
   "steps": [
     {
-      "click": "Agent Panel"
+      "click": "Agent panel"
     },
     {
       "open": "src/lib.rs"
@@ -52,9 +52,9 @@
         "timeout_ms": 10000
       }
     },
-    { "expect": { "visible": "The descriptions are in the Review Changes tab.", "timeout_ms": 10000 } },
+    { "expect": { "visible": "The descriptions are in the Review changes tab.", "timeout_ms": 10000 } },
     {
-      "click": "Undo All"
+      "click": "Undo all"
     },
     {
       "expect": {

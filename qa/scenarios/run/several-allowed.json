@@ -11,7 +11,7 @@
   },
   "steps": [
     {"click": "Worker"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "Allow several runs"},
     {"expect": {"values": {"Allow several runs": "true"}}},
     {"click": "Run"},

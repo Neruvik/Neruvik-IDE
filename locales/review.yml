@@ -12,7 +12,7 @@ fixes.bar.failed:
   en: "\"%{command}\" failed."
   pl: "„%{command}” zakończyło się błędem."
 fixes.bar.fix:
-  en: "Fix with Agent"
+  en: "Fix with agent"
   pl: "Napraw z agentem"
 fixes.bar.fix.tooltip:
   en: "The agent looks for the cause in the code and fixes it; you can review and undo the changes"
@@ -48,13 +48,13 @@ commit.parent.tooltip:
   en: "Show parent commit"
   pl: "Pokaż commit nadrzędny"
 commit.open_file:
-  en: "Open File"
+  en: "Open file"
   pl: "Otwórz plik"
 commit.view:
   en: "Diff layout"
   pl: "Układ różnic"
 commit.view.split:
-  en: "Side by Side"
+  en: "Side by side"
   pl: "Obok siebie"
 commit.view.unified:
   en: "Unified"
@@ -78,13 +78,13 @@ proposal.card.stale:
   en: "The code changed since the proposal was prepared."
   pl: "Kod zmienił się od przygotowania propozycji."
 proposal.card.show:
-  en: "Show Changes"
+  en: "Show changes"
   pl: "Pokaż zmiany"
 proposal.apply:
   en: "Apply"
   pl: "Zastosuj"
 proposal.card.again:
-  en: "Prepare Again"
+  en: "Prepare again"
   pl: "Przygotuj ponownie"
 proposal.card.reject:
   en: "Discard"
@@ -114,7 +114,7 @@ assist.busy:
   en: "Reviewing changes… Drafts will appear here."
   pl: "Agent przegląda zmiany… Tutaj pojawią się szkice."
 assist.start:
-  en: "✦ Review with Agent"
+  en: "✦ Review with agent"
   pl: "✦ Przejrzyj z agentem"
 assist.needs_diff:
   en: "The agent needs a loaded diff to start a review."
@@ -129,10 +129,10 @@ assist.start.tooltip:
   en: "The agent writes comments as a draft; you send only the ones you keep"
   pl: "Agent pisze komentarze jako szkic; wysyłasz tylko te, które zostawisz"
 assist.send:
-  en: "Send Selected (%{count})"
+  en: "Send selected (%{count})"
   pl: "Wyślij zaznaczone (%{count})"
 assist.discard:
-  en: "Discard Draft"
+  en: "Discard draft"
   pl: "Odrzuć szkic"
 assist.turn_label:
   en: "Review of PR #%{number}"
@@ -252,7 +252,7 @@ review.comment.reply:
   en: "Reply in thread"
   pl: "Odpowiedź w wątku"
 review.comment.send:
-  en: "Send Comment"
+  en: "Send comment"
   pl: "Wyślij komentarz"
 review.comment.added:
   en: "Comment added."
@@ -264,7 +264,7 @@ review.error.no_thread:
   en: "Could not find the thread of this reply. Refresh the review and try again."
   pl: "Nie znaleziono wątku tej odpowiedzi. Odśwież przegląd i spróbuj ponownie."
 review.summary.title:
-  en: "Review Summary"
+  en: "Review summary"
   pl: "Podsumowanie przeglądu"
 review.summary.hint:
   en: "Required when requesting changes or leaving comments"
@@ -273,10 +273,10 @@ review.verdict.approve:
   en: "Approve"
   pl: "Zatwierdź"
 review.verdict.request_changes:
-  en: "Request Changes"
+  en: "Request changes"
   pl: "Poproś o zmiany"
 review.verdict.comment:
-  en: "Submit Comments"
+  en: "Submit comments"
   pl: "Prześlij uwagi"
 review.verdict.mr_approved:
   en: "MR approved."
@@ -297,16 +297,16 @@ review.diff.line.tooltip:
   en: "Click to comment; right-click: editor, trace, agent"
   pl: "Kliknij, aby skomentować; prawy przycisk: edytor, ślad, agent"
 review.diff.menu.comment:
-  en: "Comment on Line"
+  en: "Comment on line"
   pl: "Skomentuj wiersz"
 review.diff.menu.open:
-  en: "Open in Editor"
+  en: "Open in editor"
   pl: "Otwórz w edytorze"
 review.diff.menu.trace:
-  en: "Execution Trace"
+  en: "Execution trace"
   pl: "Ślad wykonania"
 review.diff.menu.propose:
-  en: "Propose Change with Agent"
+  en: "Propose change with agent"
   pl: "Zaproponuj zmianę z agentem"
 review.comments.empty:
   en: "No comments. Click a line in the Changes tab to add one."
@@ -318,7 +318,7 @@ review.comments.reply:
   en: "Reply"
   pl: "Odpowiedz"
 review.comments.fix:
-  en: "Fix with Agent"
+  en: "Fix with agent"
   pl: "Popraw z agentem"
 review.comments.fix.tooltip:
   en: "The agent prepares a change proposal that takes this thread into account"

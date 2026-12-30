@@ -7,6 +7,7 @@ use crate::empty_state::EmptyState;
 use crate::link::Link;
 use crate::message::Message;
 use crate::tabs;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 
 mod assist;
@@ -422,7 +423,7 @@ impl App {
                 let forge = self.reviews.forge.unwrap_or_default().name();
                 ui.label(
                     RichText::new(t!("review.panel.open", forge = forge))
-                        .size(12.0)
+                        .size(text::SMALL)
                         .color(pal().muted),
                 );
                 refresh = ui
@@ -466,19 +467,21 @@ impl App {
                                         "{} · {}",
                                         pull.author.login, pull.head_ref_name
                                     ))
-                                    .size(11.5)
+                                    .size(text::SMALL)
                                     .color(pal().muted),
                                 );
                                 ui.horizontal_wrapped(|ui| {
                                     let (text, color) = ci(&pull.status_check_rollup).label();
-                                    ui.label(RichText::new(text).size(11.5).color(color));
+                                    ui.label(RichText::new(text).size(text::SMALL).color(color));
                                     if let Some((text, color)) = decision(&pull.review_decision) {
-                                        ui.label(RichText::new(text).size(11.5).color(color));
+                                        ui.label(
+                                            RichText::new(text).size(text::SMALL).color(color),
+                                        );
                                     }
                                     if pull.is_draft {
                                         ui.label(
                                             RichText::new(t!("review.panel.draft"))
-                                                .size(11.5)
+                                                .size(text::SMALL)
                                                 .color(pal().muted),
                                         );
                                     }

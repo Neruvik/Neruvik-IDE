@@ -40,7 +40,7 @@
     },
     {
       "expect": {
-        "visible": "All Branches"
+        "visible": "All branches"
       }
     },
     {
@@ -79,7 +79,7 @@
     },
     {
       "expect": {
-        "visible": "Open File"
+        "visible": "Open file"
       }
     }
   ]

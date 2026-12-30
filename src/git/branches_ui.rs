@@ -16,6 +16,7 @@ use crate::section::SectionHeader;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::theme::control;
+use crate::theme::text;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Rect, Sense, pos2, vec2};
 use std::collections::HashSet;
@@ -775,14 +776,14 @@ fn branch_row(ui: &mut Ui, branch: &Branch, selected: bool) -> egui::Response {
     let galley = clipped(
         ui,
         &branch.name,
-        FontId::proportional(12.5),
+        FontId::proportional(text::SMALL),
         ink,
         right - (rect.left() + 34.0) - 4.0,
     );
     let truncated = galley.size().x
         < ui.fonts_mut(|fonts| {
             fonts
-                .layout_no_wrap(branch.name.clone(), FontId::proportional(12.5), ink)
+                .layout_no_wrap(branch.name.clone(), FontId::proportional(text::SMALL), ink)
                 .size()
                 .x
         });
@@ -814,9 +815,11 @@ fn branch_tooltip(branch: &Branch) -> String {
 
 /// An arrow and a number in a small pill, whose right edge is at `right`; returns its left edge.
 fn counter(ui: &Ui, right: f32, y: f32, up: bool, count: usize) -> f32 {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(count.to_string(), FontId::proportional(10.5), pal().muted);
+    let galley = ui.painter().layout_no_wrap(
+        count.to_string(),
+        FontId::proportional(text::CAPTION),
+        pal().muted,
+    );
     let width = galley.size().x + 8.0 + 11.0 + 3.0;
     let rect = Rect::from_min_size(pos2(right - width, y - 8.0), vec2(width, 16.0));
     ui.painter().rect_filled(rect, 8.0, pal().soft_line);
@@ -938,7 +941,7 @@ fn title_row(
     let name = clipped(
         ui,
         &selected.name,
-        FontId::proportional(15.0),
+        FontId::proportional(text::HEADING),
         pal().ink,
         text_width * 0.55,
     );
@@ -947,7 +950,7 @@ fn title_row(
     let sub = clipped(
         ui,
         &note,
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         pal().muted,
         (rect.left() + 38.0 + text_width) - name_end - 14.0,
     );
@@ -1084,7 +1087,7 @@ fn column(ui: &mut Ui, side: &Side<'_>, now: i64, index: usize) {
     let title = clipped(
         ui,
         &title,
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         pal().ink,
         rect.width() - 44.0,
     );
@@ -1096,7 +1099,7 @@ fn column(ui: &mut Ui, side: &Side<'_>, now: i64, index: usize) {
             ui.label(
                 RichText::new(t!("git.branches.nothing"))
                     .color(pal().muted)
-                    .size(12.0),
+                    .size(text::SMALL),
             );
         });
         return;
@@ -1120,7 +1123,7 @@ fn column(ui: &mut Ui, side: &Side<'_>, now: i64, index: usize) {
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
                 let galley = ui.painter().layout_no_wrap(
                     t!("git.branches.more_commits", count = more).into_owned(),
-                    FontId::proportional(12.0),
+                    FontId::proportional(text::SMALL),
                     pal().muted,
                 );
                 ui.painter().galley(
@@ -1138,9 +1141,11 @@ fn commit_line(ui: &mut Ui, line: &branches::Line, now: i64) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &line.subject));
     ListRow::new().surface(ui, &response);
     let y = rect.center().y;
-    let hash =
-        ui.painter()
-            .layout_no_wrap(line.short.clone(), FontId::monospace(11.0), pal().accent);
+    let hash = ui.painter().layout_no_wrap(
+        line.short.clone(),
+        FontId::monospace(text::CAPTION),
+        pal().accent,
+    );
     let hash_width = hash.size().x;
     ui.painter().galley(
         pos2(rect.left() + 12.0, y - hash.size().y / 2.0),
@@ -1149,7 +1154,7 @@ fn commit_line(ui: &mut Ui, line: &branches::Line, now: i64) {
     );
     let ago = ui.painter().layout_no_wrap(
         history::ago(line.time, now),
-        FontId::proportional(11.5),
+        FontId::proportional(text::SMALL),
         pal().muted,
     );
     let ago_x = rect.right() - 12.0 - ago.size().x;
@@ -1159,14 +1164,18 @@ fn commit_line(ui: &mut Ui, line: &branches::Line, now: i64) {
     let subject = clipped(
         ui,
         &line.subject,
-        FontId::proportional(12.5),
+        FontId::proportional(text::SMALL),
         pal().ink,
         ago_x - left - 10.0,
     );
     let cut = subject.size().x
         < ui.fonts_mut(|fonts| {
             fonts
-                .layout_no_wrap(line.subject.clone(), FontId::proportional(12.5), pal().ink)
+                .layout_no_wrap(
+                    line.subject.clone(),
+                    FontId::proportional(text::SMALL),
+                    pal().ink,
+                )
                 .size()
                 .x
         });
@@ -1193,7 +1202,7 @@ fn file_list(ui: &mut Ui, result: &Comparison, clicks: &mut Vec<Click>) {
             let mark = change.mark.to_string();
             let letter = ui.painter().layout_no_wrap(
                 mark,
-                FontId::monospace(11.0),
+                FontId::monospace(text::CAPTION),
                 super::mark_color(change.mark),
             );
             ui.painter().galley(
@@ -1209,7 +1218,7 @@ fn file_list(ui: &mut Ui, result: &Comparison, clicks: &mut Vec<Click>) {
                 ] {
                     let galley =
                         ui.painter()
-                            .layout_no_wrap(text, FontId::proportional(11.5), color);
+                            .layout_no_wrap(text, FontId::proportional(text::SMALL), color);
                     right -= galley.size().x;
                     ui.painter()
                         .galley(pos2(right, y - galley.size().y / 2.0), galley, color);
@@ -1219,7 +1228,7 @@ fn file_list(ui: &mut Ui, result: &Comparison, clicks: &mut Vec<Click>) {
             let galley = clipped(
                 ui,
                 &path,
-                FontId::proportional(12.5),
+                FontId::proportional(text::SMALL),
                 pal().ink,
                 right - rect.left() - 42.0,
             );
@@ -1256,7 +1265,7 @@ fn create_window(ctx: &Context, start: String, mut name: String) -> Outcome {
     let answer = question.show_form(ctx, |ui, form| {
         ui.label(
             RichText::new(t!("git.branches.create.from", start = start.as_str()))
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         ui.add_space(8.0);
@@ -1287,7 +1296,7 @@ fn rename_window(ctx: &Context, old: String, mut name: String) -> Outcome {
         ui.label(
             RichText::new(old.clone())
                 .monospace()
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         ui.add_space(8.0);
@@ -1321,7 +1330,7 @@ fn delete_window(ctx: &Context, name: String, kind: Kind, mut force: bool) -> Ou
         ui.label(
             RichText::new(name.clone())
                 .monospace()
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         if kind == Kind::Remote {

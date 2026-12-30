@@ -42,7 +42,7 @@ conflicts.work_label:
   en: "Resolve conflicts: %{name}"
   pl: "Rozwiąż konflikty: %{name}"
 conflicts.agent:
-  en: "Agent: Resolve All"
+  en: "Agent: Resolve all"
   pl: "Agent: rozwiąż wszystkie"
 conflicts.agent.tooltip:
   en: "The agent merges both sides in Execute mode; you review the result piece by piece"
@@ -81,7 +81,7 @@ hunks.status.revert_error:
   en: "Reverting hunk: %{error}"
   pl: "Cofanie fragmentu: %{error}"
 hunks.title:
-  en: "Agent Changes Review"
+  en: "Agent changes review"
   pl: "Przegląd zmian agenta"
 hunks.summary:
   en: "%{count} · %{open} to review · %{kept} kept · %{reverted} reverted"
@@ -90,7 +90,7 @@ hunks.noting:
   en: "Agent is describing the changes…"
   pl: "Agent opisuje zmiany…"
 hunks.keep_rest:
-  en: "Keep the Rest"
+  en: "Keep the rest"
   pl: "Zostaw pozostałe"
 hunks.revert:
   en: "Revert"
@@ -123,7 +123,7 @@ history.ago.days:
   en: "%{n} days ago"
   pl: "%{n} dni temu"
 history.all_branches:
-  en: "All Branches"
+  en: "All branches"
   pl: "Wszystkie gałęzie"
 history.branch.tooltip:
   en: "Branch shown in the graph"
@@ -165,7 +165,7 @@ history.no_match:
   en: "No matching commits"
   pl: "Brak pasujących commitów"
 history.load_older:
-  en: "Load Older Commits"
+  en: "Load older commits"
   pl: "Wczytaj starsze commity"
 history.empty:
   en: "No commits"
@@ -177,7 +177,7 @@ history.author:
   en: "Author"
   pl: "Autor"
 history.all_authors:
-  en: "All Authors"
+  en: "All authors"
   pl: "Wszyscy autorzy"
 history.author.tooltip:
   en: "Show only commits by one author"
@@ -189,19 +189,19 @@ history.date.tooltip:
   en: "Show only recent commits"
   pl: "Pokaż tylko niedawne commity"
 history.period.any:
-  en: "Any Time"
+  en: "Any time"
   pl: "Dowolny czas"
 history.period.day:
-  en: "Last 24 Hours"
+  en: "Last 24 hours"
   pl: "Ostatnie 24 godziny"
 history.period.week:
-  en: "Last 7 Days"
+  en: "Last 7 days"
   pl: "Ostatnie 7 dni"
 history.period.month:
-  en: "Last 30 Days"
+  en: "Last 30 days"
   pl: "Ostatnie 30 dni"
 history.period.year:
-  en: "Last Year"
+  en: "Last year"
   pl: "Ostatni rok"
 history.select:
   en: "Select a commit to see what it changed."
@@ -327,7 +327,7 @@ git.diff.file:
   en: "File changes"
   pl: "Zmiany w pliku"
 git.diff.open_file:
-  en: "Open File"
+  en: "Open file"
   pl: "Otwórz plik"
 git.diff.empty:
   en: "No differences"
@@ -342,22 +342,22 @@ git.status.pulled:
   en: "Changes pulled"
   pl: "Pobrano zmiany"
 git.shelve_open:
-  en: "Shelve Open Files…"
+  en: "Shelve open files…"
   pl: "Odłóż otwarte pliki…"
 git.shelve_open.tooltip:
   en: "Shelves: save tabs with unsaved changes for later (⌘/Ctrl+Shift+S)"
   pl: "Półki: zapisz karty z niezapisanymi zmianami na później (⌘/Ctrl+Shift+S)"
 git.guard.title_push:
-  en: "Guard: Review Before Pushing"
+  en: "Guard: Review before pushing"
   pl: "Strażnik: sprawdź przed wypchnięciem"
 git.guard.title_commit:
-  en: "Guard: Review Before Committing"
+  en: "Guard: Review before committing"
   pl: "Strażnik: sprawdź przed commitem"
 git.guard.push_anyway:
-  en: "Push Anyway"
+  en: "Push anyway"
   pl: "Wypchnij mimo to"
 git.guard.commit_anyway:
-  en: "Commit Anyway"
+  en: "Commit anyway"
   pl: "Commituj mimo to"
 git.guard.intro:
   en: "These changes look like secrets or risky operations. Review them before they leave this computer."
@@ -369,16 +369,16 @@ git.commit.hint:
   en: "Commit message"
   pl: "Wiadomość commita"
 git.discard.title:
-  en: "Discard Changes?"
+  en: "Discard changes?"
   pl: "Odrzucić zmiany?"
 git.discard.body:
   en: "Changes in %{path} will go back to the index state (last staged or committed). This cannot be undone."
   pl: "Zmiany w %{path} wrócą do stanu z indeksu (ostatnio dodanego lub z commita). Tej operacji nie można cofnąć."
 git.discard.confirm:
-  en: "Discard Changes"
+  en: "Discard changes"
   pl: "Odrzuć zmiany"
 git.discard.menu:
-  en: "Discard Changes…"
+  en: "Discard changes…"
   pl: "Odrzuć zmiany…"
 git.change.stage:
   en: "Stage"

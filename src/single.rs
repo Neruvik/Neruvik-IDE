@@ -12,6 +12,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::dialog::{Answer, Confirm};
+use crate::theme::text;
 use std::{
     io,
     sync::mpsc::{Receiver, TryRecvError},
@@ -270,7 +271,7 @@ impl App {
             ui.label(RichText::new(format!("{mark}{}", crate::name(&file.path))).strong());
             ui.label(
                 RichText::new(crate::welcome::display_path(&file.path))
-                    .size(12.0)
+                    .size(text::SMALL)
                     .color(pal().muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

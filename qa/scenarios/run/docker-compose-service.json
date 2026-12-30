@@ -165,7 +165,7 @@
       "click": "PHPUnit"
     },
     {
-      "click": "Edit Configurations…"
+      "click": "Edit configurations…"
     },
     {
       "click": "app (Docker Compose)"

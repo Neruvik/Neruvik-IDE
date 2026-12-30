@@ -8,6 +8,7 @@ use crate::diff_view::bars::{counter, picker_width, whitespace_picker};
 use crate::menu::{self, Item};
 use crate::merge::{Column, Look, Side, Which};
 use crate::theme::control;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, FontId, Path, Stroke, Ui, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
@@ -84,7 +85,7 @@ pub(super) fn conflict_badge(ui: &Ui, center: egui::Pos2) {
         center,
         Align2::CENTER_CENTER,
         "U",
-        FontId::monospace(11.0),
+        FontId::monospace(text::CAPTION),
         color,
     );
 }
@@ -100,7 +101,7 @@ pub(super) fn bar_start(ui: &mut Ui, path: &Path) -> (Rect, f32) {
         x,
         rect.center().y,
         &dir,
-        FontId::monospace(12.0),
+        FontId::monospace(text::SMALL),
         pal().muted,
     );
     x += text_at(
@@ -108,7 +109,7 @@ pub(super) fn bar_start(ui: &mut Ui, path: &Path) -> (Rect, f32) {
         x,
         rect.center().y,
         &name,
-        FontId::monospace(13.5),
+        FontId::monospace(text::BODY),
         pal().ink,
     );
     (rect, x + 10.0)
@@ -307,7 +308,7 @@ fn header(ui: &Ui, area: Rect, dot: Color32, title: &str, note: &str) {
         x + 16.0,
         area.top() + 14.0,
         &shorten(title, area.width() / 7.5),
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         pal().ink,
     );
     text_at(
@@ -315,7 +316,7 @@ fn header(ui: &Ui, area: Rect, dot: Color32, title: &str, note: &str) {
         x + 16.0,
         area.top() + 31.0,
         &shorten(note, area.width() / 6.5),
-        FontId::proportional(11.5),
+        FontId::proportional(text::SMALL),
         pal().muted,
     );
 }
@@ -387,7 +388,7 @@ pub(super) fn footer_buttons(
     let room = (right - rect.left() - 52.0).max(80.0);
     let galley = ui.painter().layout(
         hint.to_owned(),
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         pal().muted,
         room,
     );
