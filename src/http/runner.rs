@@ -16,8 +16,10 @@ use super::{
     ui::{Finished, Outcome, Stage, run},
     vars::substitute,
 };
+use crate::button::ActionButton;
 use crate::list_row::ListRow;
 use crate::theme::row;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Context, Dock, Frame, PathBuf, RichText, Ui, mpsc, pal};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -861,7 +863,12 @@ impl App {
             let back = ui
                 .horizontal(|ui| {
                     ui.add_space(12.0);
-                    ui.link(format!("← {}", t!("http.run.results"))).clicked()
+                    ui.add(
+                        ActionButton::quiet(t!("http.run.results"))
+                            .toolbar()
+                            .icon(MenuIcon::ArrowLeft),
+                    )
+                    .clicked()
                 })
                 .inner;
             if back {

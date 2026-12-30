@@ -2042,24 +2042,9 @@ fn toolbar_toggle(ui: &mut Ui, on: bool, label: &str, hint: &str) -> bool {
     if !toolbar_room(ui, label) {
         return false;
     }
-    let (ink, fill, line) = if on {
-        (
-            pal().accent,
-            pal().accent.gamma_multiply(0.18),
-            pal().accent,
-        )
-    } else {
-        (pal().muted, Color32::TRANSPARENT, pal().line)
-    };
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the shared components have no text button that stays selected"
-    )]
-    let button = egui::Button::new(RichText::new(label).size(12.5).strong().color(ink))
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0, line))
-        .corner_radius(6);
-    ui.add(button).on_hover_text(hint).clicked()
+    ui.add(ActionButton::toggle(label, on).toolbar())
+        .on_hover_text(hint)
+        .clicked()
 }
 
 /// The toolbar actions that only some files have.

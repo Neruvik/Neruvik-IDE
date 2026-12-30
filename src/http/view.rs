@@ -9,6 +9,7 @@ use super::{
 };
 use crate::badge::{Badge, Tone};
 use crate::button::ActionButton;
+use crate::link::Link;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::tabs;
@@ -608,7 +609,7 @@ impl App {
         let mut card = None;
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.link(t!("http.response.open_file")).clicked() {
+                if ui.add(Link::new(t!("http.response.open_file"))).clicked() {
                     card = Some(if info.kind == body_file::Kind::Text {
                         response_body::Card::OpenInEditor
                     } else {

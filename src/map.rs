@@ -3,6 +3,7 @@
 
 use crate::button::ActionButton;
 use crate::card::Card;
+use crate::link::Link;
 use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
@@ -360,7 +361,7 @@ fn module_list(ui: &mut Ui, modules: &[Module]) -> Option<String> {
             Card::new().dense().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&module.name).strong());
-                    let link = ui.link(RichText::new(&module.path).monospace().size(11.5));
+                    let link = ui.add(Link::new(&module.path).code());
                     if link.on_hover_text(t!("common.open")).clicked() {
                         target = Some(module.path.clone());
                     }

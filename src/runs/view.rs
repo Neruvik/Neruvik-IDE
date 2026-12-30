@@ -1,7 +1,7 @@
 //! The tab with run configurations and run targets on screen: the two lists on the left, and the
 //! chosen configuration, target or the kinds of new targets on the right.
 
-use super::card::{self, Field, badge, card, control_width, field, group_caption, link, row};
+use super::card::{self, Field, badge, card, control_width, field, group_caption, row};
 use super::editor::{Action, Editor, Page};
 use super::{TEMPLATES, command_line, invocation, split_args, template_name};
 use crate::button::{ActionButton, IconButton};
@@ -482,7 +482,9 @@ impl Editor {
         if !self.dirty() {
             return None;
         }
-        let discard = link(ui, &t!("runs.editor.discard")).clicked();
+        // Only an icon: the name of the configuration needs the room.
+        let discard = IconButton::new(MenuIcon::Undo, t!("runs.editor.discard")).normal();
+        let discard = ui.add(discard).clicked();
         let note = RichText::new(t!("runs.editor.unsaved"));
         ui.label(note.size(12.0).color(pal().amber));
         discard.then_some(Action::Discard)
@@ -766,11 +768,8 @@ fn config_menu(ui: &mut Ui, index: usize, detected: bool) -> Option<Action> {
 fn hidden_menu(ui: &mut Ui, hidden: &[&RunConfig]) -> Option<Action> {
     let mut action = None;
     ui.add_space(4.0);
-    let response = ui.horizontal(|ui| {
-        ui.add_space(8.0);
-        link(ui, &t!("runs.editor.hidden", n = hidden.len()))
-    });
-    menu::below(&response.inner).show(|ui| {
+    let label = t!("runs.editor.hidden", n = hidden.len());
+    ActionButton::quiet(label).row().menu(ui, |ui| {
         for config in hidden {
             let id = config.detected.clone().unwrap_or_default();
             let label = t!("runs.editor.restore", name = config.name);

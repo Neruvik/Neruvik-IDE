@@ -2,13 +2,14 @@
 
 use super::layout;
 use super::{
-    App, Call, Context, DocumentEdit, Panel, RichText, Ui, Value, card, field, index_target, json,
-    primary, queries, section_title, table, table_value,
+    App, Call, Context, DocumentEdit, Panel, Ui, Value, card, field, index_target, json, primary,
+    queries, section_title, table, table_value,
 };
 use crate::button::{ActionButton, IconButton};
 use crate::checkbox::Checkbox;
 use crate::drop_down::DropDown;
 use crate::section::SectionHeader;
+use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::ui::menu_icons::MenuIcon;
 use neruvik_plugin_api::elastic::{Page, concrete_index, valid_search_target};
@@ -96,22 +97,13 @@ impl Panel {
         let mut search = None;
         ui.horizontal_wrapped(|ui| {
             index_target(ui, &mut self.index, self.dashboard.index_names(), 200.0);
-            for (json_mode, label) in [
+            let kinds = [
                 (false, t!("es.search.query_string")),
                 (true, t!("es.search.query_dsl")),
-            ] {
-                if ui
-                    .add(crate::theme::toggle(
-                        RichText::new(label),
-                        self.search_json == json_mode,
-                        6,
-                    ))
-                    .clicked()
-                    && self.search_json != json_mode
-                {
-                    self.search_json = json_mode;
-                    std::mem::swap(&mut self.filter, &mut self.other_search);
-                }
+            ];
+            let kinds = Segmented::new(t!("es.search.kind"), kinds);
+            if kinds.show(ui, &mut self.search_json) {
+                std::mem::swap(&mut self.filter, &mut self.other_search);
             }
         });
         let submit = if self.search_json {

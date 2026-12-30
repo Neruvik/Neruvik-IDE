@@ -3,6 +3,7 @@ use super::{
     TryRecvError, Ui, Value, agent, gitlab, language, mpsc, pal, tools, workspace,
 };
 use crate::button::ActionButton;
+use crate::link::Link;
 use crate::message::Message;
 use crate::tabs;
 
@@ -449,16 +450,8 @@ impl App {
                                 } else {
                                     "#"
                                 };
-                                if ui
-                                    .link(
-                                        RichText::new(format!(
-                                            "{sign}{} {}",
-                                            pull.number, pull.title
-                                        ))
-                                        .color(pal().ink),
-                                    )
-                                    .clicked()
-                                {
+                                let title = format!("{sign}{} {}", pull.number, pull.title);
+                                if ui.add(Link::new(title)).clicked() {
                                     open = Some(pull.clone());
                                 }
                                 ui.label(

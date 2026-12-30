@@ -4,6 +4,7 @@ use super::{
 };
 use crate::button::ActionButton;
 use crate::card::Card;
+use crate::link::Link;
 use crate::message::Message;
 use crate::segmented::{Choice, Segmented};
 use crate::tabs::{self, TabStrip};
@@ -525,10 +526,8 @@ impl App {
                 ui.add_space(6.0);
                 ui.label(RichText::new(t!("trace.data.calls")).strong());
                 for (name, line) in &flow.calls {
-                    if ui
-                        .link(RichText::new(format!("{name} · {}", line + 1)).monospace())
-                        .clicked()
-                    {
+                    let call = Link::new(format!("{name} · {}", line + 1)).code();
+                    if ui.add(call).clicked() {
                         clicks.push(Click::Line(path.clone(), *line));
                     }
                 }
@@ -640,7 +639,7 @@ impl App {
         state
             .show_header(ui, |ui| {
                 if ui
-                    .link(RichText::new(&node.name).monospace().color(pal().ink))
+                    .add(Link::new(&node.name).code())
                     .on_hover_text(t!("trace.node.definition.tooltip"))
                     .clicked()
                     && let Some(location) = &node.location

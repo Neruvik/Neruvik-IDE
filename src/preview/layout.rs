@@ -274,6 +274,10 @@ fn draw_text(ui: &mut Ui, item: &Item, text: &str, place: Rect) {
     }
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
     ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a link in a document has the text of that document"
+    )]
     match &item.link {
         Some(link) => ui.hyperlink_to(rich(item, text), &**link),
         None => ui.add(egui::Label::new(rich(item, text)).selectable(true)),

@@ -1,5 +1,5 @@
 use super::editor::{editor_selection, view_id};
-use crate::button::{ActionButton, IconButton, focus_ring};
+use crate::button::{ActionButton, IconButton};
 use crate::card::Card;
 use crate::chip::Chip;
 use crate::chrome::paint_icon;
@@ -8,9 +8,9 @@ use crate::menu;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::tabs::{self, TabStrip};
-use crate::theme::{control, radius};
+use crate::theme::control;
 use crate::tool_windows::Panel;
-use crate::ui::menu_icons::{self, MenuIcon};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{
     AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stroke, Ui, agent, byte_at,
     language, name, pal, proposal, recipes, usage,
@@ -416,16 +416,9 @@ impl App {
     }
 
     fn composer_submit(&mut self, ui: &mut Ui, ctx: &Context) {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the design has no primary button with only an icon"
-        )]
-        let send = egui::Button::new("")
-            .small()
-            .min_size(egui::Vec2::splat(control::TOOLBAR));
         if self.agent_job.is_some() {
             if ui
-                .add(ActionButton::secondary(t!("agent_panel.stop")).toolbar())
+                .add(IconButton::stop(t!("agent_panel.stop")).outlined())
                 .clicked()
             {
                 self.stop_agent(ctx);
@@ -442,19 +435,11 @@ impl App {
             }
         } else {
             let ready = !self.prompt.trim().is_empty() && self.workspace.is_some();
-            let response = ui.add_enabled(ready, crate::theme::primary(send));
-            let name = t!("agent_panel.send");
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, ready, name.as_ref())
-            });
-            let alpha = if ready { 1.0 } else { control::DISABLED };
-            let icon = egui::Vec2::splat(control::ICON);
-            let square = egui::Rect::from_center_size(response.rect.center(), icon);
-            let ink = pal().on_accent.gamma_multiply(alpha);
-            menu_icons::paint(ui, square, MenuIcon::ArrowUp, ink);
-            focus_ring(ui, &response, radius::CONTROL);
-            let tip = t!("agent_panel.send.tooltip");
-            if response.on_hover_text(tip).clicked() {
+            let send = IconButton::new(MenuIcon::ArrowUp, t!("agent_panel.send"))
+                .hint(t!("agent_panel.send.tooltip"))
+                .primary()
+                .enabled(ready);
+            if ui.add(send).clicked() {
                 self.send_agent(ctx);
             }
         }

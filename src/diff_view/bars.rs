@@ -2,12 +2,12 @@
 
 use super::{Caps, Event, Layout, Move, State, Whitespace, crumbs, double_chevron, mode_label};
 use crate::badge::{Badge, Tone};
-use crate::button::{ActionButton, IconButton, focus_ring};
+use crate::button::{ActionButton, IconButton};
 use crate::drop_down::MenuField;
 use crate::git::Diff;
 use crate::menu;
 use crate::segmented::Segmented;
-use crate::theme::{control, radius};
+use crate::theme::control;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Stroke, Ui, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
@@ -240,10 +240,8 @@ pub(crate) const COLLAPSE: f32 = 40.0;
 /// for its label; how wide it is.
 pub(crate) fn collapse_toggle(ui: &mut Ui, at: egui::Pos2, room: f32, on: &mut bool) -> f32 {
     let label = t!("diff.collapse");
-    let font = FontId::proportional(12.5);
-    let ink = if *on { pal().active_ink } else { pal().muted };
-    let text = ui.painter().layout_no_wrap(label.to_string(), font, ink);
-    let width = text.size().x + 24.0;
+    let button = ActionButton::toggle(&*label, *on).toolbar();
+    let width = button.width(ui).ceil();
     let id = ui.make_persistent_id("diff-collapse");
     if width > room {
         let size = egui::Vec2::splat(control::TOOLBAR);
@@ -255,23 +253,10 @@ pub(crate) fn collapse_toggle(ui: &mut Ui, at: egui::Pos2, room: f32, on: &mut b
         }
         return 30.0;
     }
-    // The components have no button with a text that stays selected.
-    let rect = Rect::from_min_size(at, vec2(width, 30.0));
-    let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, true, *on, label.to_string())
-    });
-    let fill = match (*on, response.hovered()) {
-        (true, _) => pal().active,
-        (false, true) => pal().hover,
-        (false, false) => pal().card,
-    };
-    let border = Stroke::new(1.0_f32, pal().line);
-    ui.painter()
-        .rect(rect, 8, fill, border, egui::StrokeKind::Inside);
-    ui.painter()
-        .galley(rect.center() - text.size() / 2.0, text, ink);
-    focus_ring(ui, &response, radius::CONTROL);
+    // In the middle of the other controls, which are a little higher.
+    let size = vec2(width, control::TOOLBAR);
+    let rect = Rect::from_min_size(at + vec2(0.0, 1.0), size);
+    let response = button.show_at(ui, id, rect);
     if response.on_hover_text(t!("diff.collapse_hint")).clicked() {
         *on = !*on;
     }

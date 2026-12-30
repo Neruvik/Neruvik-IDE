@@ -200,13 +200,10 @@ pub(crate) fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     add(&mut line);
 }
 
-/// Text that acts like a button.
-pub(crate) fn link(ui: &mut Ui, text: &str, enabled: bool) -> bool {
-    ui.add_enabled_ui(enabled, |ui| {
-        ui.link(RichText::new(text).size(13.0).color(pal().accent))
-            .clicked()
-    })
-    .inner
+/// A button of the footer of a list. True when pressed.
+pub(crate) fn footer_action(ui: &mut Ui, text: &str, enabled: bool) -> bool {
+    ui.add(ActionButton::quiet(text).row().enabled(enabled))
+        .clicked()
 }
 
 /// Small text in the quiet color.

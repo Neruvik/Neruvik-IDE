@@ -436,10 +436,9 @@ impl App {
                     ui.label(RichText::new(&target.description).color(pal().muted));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let link = RichText::new(format!("Makefile:{}", target.line + 1))
-                        .monospace()
-                        .size(11.5);
-                    if ui.link(link).clicked() {
+                    let link =
+                        crate::link::Link::new(format!("Makefile:{}", target.line + 1)).code();
+                    if ui.add(link).clicked() {
                         action = Some(MakeAction::Open(target.line));
                     }
                 });

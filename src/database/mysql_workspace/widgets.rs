@@ -2,6 +2,7 @@ use super::actions::{Action, IndexDraft, Modal, button};
 use super::{
     CellChange, Kind, MysqlResult, PAGE, RichText, Source, Tab, TableName, Ui, View, field, value,
 };
+use crate::link::Link;
 use crate::list_row::ListRow;
 use crate::menu::{self, Item};
 use crate::section::SectionHeader;
@@ -100,10 +101,8 @@ impl View {
             .max_height(240.0)
             .show(ui, |ui| {
                 for path in files {
-                    if ui
-                        .link(path.file_name().unwrap_or_default().to_string_lossy())
-                        .clicked()
-                    {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    if ui.add(Link::new(name)).clicked() {
                         action = Some(Action::OpenFile(path.clone()));
                     }
                 }
@@ -281,7 +280,8 @@ impl View {
         SectionHeader::new("History").fold(ui, "mysql-query-history", false, |ui| {
             ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
                 for sql in self.history.iter().rev() {
-                    if ui.link(sql.lines().next().unwrap_or_default()).clicked() {
+                    let line = sql.lines().next().unwrap_or_default();
+                    if ui.add(ActionButton::quiet(line).row()).clicked() {
                         self.console.clone_from(sql);
                     }
                 }

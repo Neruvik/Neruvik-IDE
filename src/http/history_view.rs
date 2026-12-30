@@ -11,6 +11,7 @@ use super::{
 use crate::badge::{self, Badge};
 use crate::button::ActionButton;
 use crate::drop_down::{Choice, DropDown};
+use crate::link::Link;
 use crate::list_row::ListRow;
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
@@ -1044,12 +1045,12 @@ fn detail_footer(ui: &mut Ui, detail: &Detail, action: &mut Option<Action>) {
                     .color(pal().muted),
             );
             ui.horizontal(|ui| {
-                if ui.link(t!("http.history.show_file")).clicked() {
+                if ui.add(Link::new(t!("http.history.show_file"))).clicked() {
                     *action = Some(Action::ShowFile);
                 }
                 if detail.response_file.is_some() {
                     ui.add_space(8.0);
-                    if ui.link(t!("http.history.show_body")).clicked() {
+                    if ui.add(Link::new(t!("http.history.show_body"))).clicked() {
                         *action = Some(Action::ShowBody);
                     }
                 }

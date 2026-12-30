@@ -2,6 +2,9 @@ _version: 2
 search.window.title:
   en: "Search in Project"
   pl: "Wyszukiwanie w projekcie"
+search.kind:
+  en: "What to search"
+  pl: "Czego szukać"
 search.kind.code:
   en: "Code"
   pl: "Kod"

@@ -153,7 +153,11 @@ impl App {
             search(ui, &mut self.plugins_page.search, &t!("plugins.search"));
             parts::list(ui, &groups, chosen.as_ref(), &empty, 1, |ui| {
                 parts::footer(ui, |ui| {
-                    if parts::link(ui, &t!("extension.install"), self.extensions.can_install()) {
+                    if parts::footer_action(
+                        ui,
+                        &t!("extension.install"),
+                        self.extensions.can_install(),
+                    ) {
                         action = Some(Action::InstallFile);
                     }
                     if self.extensions.installing() {

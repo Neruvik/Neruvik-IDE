@@ -1060,8 +1060,12 @@ fn detail_pane(
             .color(pal().muted),
         )
         .on_hover_text(&commit.email);
-        if ui
-            .link(RichText::new(commit.short()).monospace().size(11.5))
+        // As high as the text beside it, so that the files below keep their room.
+        let hash = ActionButton::quiet(commit.short()).row();
+        let line = ui.text_style_height(&egui::TextStyle::Body);
+        let (id, place) = ui.allocate_space(egui::vec2(hash.width(ui).ceil(), line));
+        if hash
+            .show_at(ui, id, place)
             .on_hover_text(t!("commit.copy_hash.tooltip"))
             .clicked()
         {

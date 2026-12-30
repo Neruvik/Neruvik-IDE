@@ -1,7 +1,7 @@
 //! The page of a run target: the way a command takes, the settings that its plugin describes, and
 //! the mapped paths.
 
-use super::card::{Field as Style, bare_row, card, dot, field, link, row};
+use super::card::{Field as Style, bare_row, card, dot, field, row};
 use super::editor::{Action, Editor, Page, PathDraft};
 use super::view::{Header, Shared};
 use crate::button::{ActionButton, IconButton};
@@ -15,6 +15,7 @@ use crate::run_targets::paths::is_absolute;
 use crate::run_targets::plugins::Absence;
 use crate::run_targets::session::{Look, Trigger};
 use crate::run_targets::{Proposed, Secret, Target};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, RichText, Stroke, Ui, pal};
 use egui::{Align, Layout, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 use neruvik_plugin_api::targets::{PathPair, Store, valid_project_path};
@@ -271,7 +272,7 @@ impl Editor {
         } else {
             t!("targets.check")
         };
-        link(ui, &text)
+        ui.add(ActionButton::quiet(text).row())
             .clicked()
             .then(|| Action::Check(id.to_owned()))
     }
@@ -420,7 +421,10 @@ impl Editor {
                 {
                     accepted = Some(true);
                 }
-                if link(ui, &t!("targets.proposed.leave")).clicked() {
+                if ui
+                    .add(ActionButton::quiet(t!("targets.proposed.leave")))
+                    .clicked()
+                {
                     accepted = Some(false);
                 }
             });
@@ -675,7 +679,8 @@ impl Editor {
                 self.path_fields(ui, id);
             } else if !kept {
                 bare_row(ui, 36.0, |ui| {
-                    if link(ui, &t!("targets.paths.add")).clicked() {
+                    let add = ActionButton::quiet(t!("targets.paths.add")).row();
+                    if ui.add(add.icon(MenuIcon::Plus)).clicked() {
                         self.path = Some(PathDraft {
                             old: None,
                             project: ".".into(),
@@ -769,7 +774,7 @@ impl Editor {
             done |= ui
                 .add(ActionButton::secondary(t!("targets.paths.done")))
                 .clicked();
-            cancel = link(ui, &t!("common.cancel")).clicked();
+            cancel = ui.add(ActionButton::quiet(t!("common.cancel"))).clicked();
         });
         if let Some(refused) = &draft.refused {
             bare_row(ui, 32.0, |ui| {

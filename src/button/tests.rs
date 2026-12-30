@@ -286,3 +286,88 @@ fn a_hint_leaves_the_name_as_it_is() {
     assert!(harness.query_by_label("Collapse").is_some());
     assert!(harness.query_by_label("Folds what is the same").is_none());
 }
+
+#[test]
+fn a_toggle_says_whether_it_is_on_and_keeps_its_size() {
+    let harness = harness(|ui| {
+        ui.add(ActionButton::toggle("Blame", true).toolbar());
+        ui.add(ActionButton::toggle("Trace", false).toolbar());
+        ui.add(ActionButton::toggle("Trace 2", true).toolbar());
+        ui.add(ActionButton::toggle("Trace 3", false).toolbar());
+    });
+    let toggled = |name| harness.get_by_label(name).accesskit_node().toggled();
+    assert_eq!(toggled("Blame"), Some(Toggled::True));
+    assert_eq!(toggled("Trace"), Some(Toggled::False));
+    let height = |name| harness.get_by_label(name).rect().height();
+    assert_eq!((height("Blame"), height("Trace")), (28.0, 28.0));
+    for palette in &theme::PALETTES {
+        // What is on must not be told by the color of its text alone.
+        assert_ne!(palette.active, palette.card, "{}", palette.id);
+        assert_ne!(palette.accent, palette.line, "{}", palette.id);
+    }
+}
+
+#[test]
+fn a_split_button_has_an_action_and_a_menu() {
+    let pressed = std::cell::RefCell::new(Vec::new());
+    let ready = std::cell::RefCell::new(false);
+    let mut harness = harness(|ui| {
+        ui.set_max_width(200.0);
+        let commit = SplitButton::primary("Commit", "More ways").enabled(*ready.borrow());
+        let commit = commit.show(ui, |ui| {
+            if crate::menu::Item::new("Commit and Push").chosen(ui) {
+                pressed.borrow_mut().push("push");
+            }
+        });
+        if commit.clicked() {
+            pressed.borrow_mut().push("commit");
+        }
+    });
+    let action = harness.get_by_label("Commit").rect();
+    let more = harness.get_by_label("More ways").rect();
+    assert_eq!((action.width() + more.width(), more.width()), (200.0, 32.0));
+    assert_eq!((action.right(), action.height()), (more.left(), 32.0));
+    let is_expanded = |harness: &Harness<'_>| {
+        let node = harness.get_by_label("More ways").accesskit_node();
+        node.data().is_expanded()
+    };
+    assert_eq!(is_expanded(&harness), Some(false));
+
+    // Only the action is off.
+    harness.get_by_label("Commit").click();
+    harness.run_steps(3);
+    assert!(
+        harness
+            .get_by_label("Commit")
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.get_by_label("More ways").click();
+    harness.run_steps(4);
+    assert_eq!(is_expanded(&harness), Some(true));
+    harness.get_by_label("Commit and Push").click();
+    harness.run_steps(4);
+    *ready.borrow_mut() = true;
+    harness.run_steps(2);
+    harness.get_by_label("Commit").click();
+    harness.run_steps(3);
+    drop(harness);
+    assert_eq!(*pressed.borrow(), ["push", "commit"]);
+}
+
+#[test]
+fn the_main_icon_button_is_as_high_as_the_others_and_says_its_name() {
+    let harness = harness(|ui| {
+        ui.add(
+            IconButton::new(MenuIcon::ArrowUp, "Send")
+                .primary()
+                .enabled(false),
+        );
+        ui.add(IconButton::stop("Stop").outlined());
+    });
+    for name in ["Send", "Stop"] {
+        let size = harness.get_by_label(name).rect().size();
+        assert_eq!(size, vec2(28.0, 28.0), "{name}");
+    }
+    assert!(harness.get_by_label("Send").accesskit_node().is_disabled());
+}

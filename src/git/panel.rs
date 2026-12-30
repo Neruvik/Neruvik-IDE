@@ -5,7 +5,7 @@ use super::{
     Action, App, Change, Color32, Context, FontId, Key, Path, PathBuf, Place, RichText, Side,
     Status, Stroke, Ui, chrome, export, mark_color, mpsc, name, pal, stash,
 };
-use crate::button::{ActionButton, IconButton, focus_ring};
+use crate::button::{ActionButton, IconButton, SplitButton};
 use crate::caption;
 use crate::checkbox;
 use crate::checkbox::Checkbox;
@@ -18,7 +18,6 @@ use crate::section::{self, SectionHeader};
 use crate::tabs::{self, TabStrip};
 use crate::text_field::TextField;
 use crate::theme::row;
-use crate::theme::{control, radius};
 use crate::ui::menu_icons::MenuIcon;
 use std::collections::{BTreeMap, HashSet};
 
@@ -953,11 +952,11 @@ impl App {
         };
         let upstream = status.upstream.is_some();
         let mut action = None;
-        let (commit, more) = split_button(ui, &label, ready, &t!("git.commit.more"));
-        if (commit.clicked() || submit) && ready {
-            action = Some(make(Vec::new(), false, None));
-        }
-        menu::below(&more).show(|ui| {
+        let commit = SplitButton::primary(label, t!("git.commit.more"))
+            .icon(MenuIcon::Check)
+            .enabled(ready);
+        let mut chosen = None;
+        let commit = commit.show(ui, |ui| {
             let items = [
                 (
                     t!("git.commit.push"),
@@ -977,12 +976,15 @@ impl App {
             ];
             for (label, enabled, (stage, pull, push)) in items {
                 if menu::item_if(ui, enabled, label).clicked() {
-                    action = Some(make(stage, pull, push));
+                    chosen = Some(make(stage, pull, push));
                     ui.close();
                 }
             }
         });
-        action
+        if (commit.clicked() || submit) && ready {
+            action = Some(make(Vec::new(), false, None));
+        }
+        action.or(chosen)
     }
 
     fn stash_tab(
@@ -1263,98 +1265,6 @@ impl App {
             }
         }
     }
-}
-
-/// A button with a menu arrow joined to it: one rounded rectangle in two sections. Returns the
-/// main section and the arrow. The components have no such button yet.
-fn split_button(
-    ui: &mut Ui,
-    label: &str,
-    enabled: bool,
-    more: &str,
-) -> (egui::Response, egui::Response) {
-    const ARROW: f32 = 30.0;
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), control::HEIGHT),
-        egui::Sense::hover(),
-    );
-    let main_rect =
-        egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - ARROW, rect.max.y));
-    let arrow_rect =
-        egui::Rect::from_min_max(egui::pos2(rect.right() - ARROW, rect.min.y), rect.max);
-    let id = ui.scope_id().with(("git-split", label));
-    let main = ui.interact(main_rect, id, egui::Sense::click());
-    main.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    let arrow = ui.interact(arrow_rect, id.with("more"), egui::Sense::click());
-    arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, more));
-    let fill = |hovered: bool| {
-        let base = if enabled {
-            pal().accent
-        } else {
-            pal().accent.gamma_multiply(0.4)
-        };
-        if hovered {
-            base.lerp_to_gamma(Color32::WHITE, 0.16)
-        } else {
-            base
-        }
-    };
-    let radius = radius::CONTROL;
-    ui.painter().rect_filled(
-        main_rect,
-        egui::CornerRadius {
-            nw: radius,
-            sw: radius,
-            ne: 0,
-            se: 0,
-        },
-        fill(main.hovered() && enabled),
-    );
-    ui.painter().rect_filled(
-        arrow_rect,
-        egui::CornerRadius {
-            nw: 0,
-            sw: 0,
-            ne: radius,
-            se: radius,
-        },
-        fill(arrow.hovered() || egui::Popup::is_any_open(ui.ctx())),
-    );
-    ui.painter().line_segment(
-        [
-            egui::pos2(arrow_rect.left(), rect.top() + 6.0),
-            egui::pos2(arrow_rect.left(), rect.bottom() - 6.0),
-        ],
-        Stroke::new(1.0_f32, pal().on_accent.gamma_multiply(0.45)),
-    );
-    let ink = if enabled {
-        pal().on_accent
-    } else {
-        pal().on_accent.gamma_multiply(0.6)
-    };
-    let galley = clipped(
-        ui,
-        label,
-        FontId::proportional(13.0),
-        ink,
-        main_rect.width() - 34.0,
-    );
-    let left = main_rect.center().x - f32::midpoint(galley.size().x, 22.0);
-    let mid = egui::pos2(left + 7.0, main_rect.center().y);
-    ui.painter().line(
-        vec![
-            mid + egui::vec2(-4.5, 0.5),
-            mid + egui::vec2(-1.5, 3.5),
-            mid + egui::vec2(4.5, -3.5),
-        ],
-        Stroke::new(1.6_f32, ink),
-    );
-    paint_text(ui, galley, left + 20.0, main_rect.center().y);
-    ui.painter()
-        .add(section::chevron(arrow_rect.center(), true, pal().on_accent));
-    focus_ring(ui, &main, radius);
-    focus_ring(ui, &arrow, radius);
-    (main, arrow.on_hover_text(more))
 }
 
 /// How long ago `time` (seconds since the epoch) was, in the largest fitting unit.
