@@ -392,24 +392,6 @@ git.no_repository:
 git.detached_head:
   en: "detached HEAD"
   pl: "odłączony HEAD"
-git.push.hint:
-  en: "git push to %{upstream}"
-  pl: "git push do %{upstream}"
-git.push.hint_first:
-  en: "git push -u origin HEAD (first push of the branch)"
-  pl: "git push -u origin HEAD (pierwsze wypchnięcie gałęzi)"
-git.push.name:
-  en: "Push, commits ahead: %{count}"
-  pl: "Wypchnij, commity do wypchnięcia: %{count}"
-git.push.tooltip:
-  en: "Push · %{hint}"
-  pl: "Wypchnij · %{hint}"
-git.pull.name:
-  en: "Pull, commits behind: %{count}"
-  pl: "Pobierz, commity do pobrania: %{count}"
-git.pull.tooltip:
-  en: "Pull · git pull %{flags} (%{strategy}) · right-click to change the strategy"
-  pl: "Pobierz · git pull %{flags} (%{strategy}) · prawy przycisk zmienia strategię"
 git.pull.disabled:
   en: "The branch does not track a remote branch"
   pl: "Gałąź nie śledzi gałęzi zdalnej"
@@ -476,9 +458,6 @@ git.filter.tooltip:
 git.filter.hint:
   en: "Filter files"
   pl: "Filtruj pliki"
-git.branch.switch:
-  en: "Switch branch"
-  pl: "Przełącz gałąź"
 git.amend:
   en: "Amend previous commit"
   pl: "Popraw poprzedni commit"
@@ -617,9 +596,6 @@ git.compare.menu.commit:
 git.compare.menu.copy_hash:
   en: "Copy hash"
   pl: "Kopiuj hash"
-git.compare.branch:
-  en: "Compare %{branch} with the working directory"
-  pl: "Porównaj %{branch} z katalogiem roboczym"
 git.compare.with:
   en: "Compare with"
   pl: "Porównaj z"
@@ -1801,3 +1777,6 @@ git.reading:
 git.compare.reading:
   en: "Comparing…"
   pl: "Porównywanie…"
+git.pull.strategy_now:
+  en: "Pull strategy: %{strategy}"
+  pl: "Sposób pobierania: %{strategy}"

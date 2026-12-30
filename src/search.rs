@@ -415,6 +415,8 @@ impl Scope {
 pub struct Panel {
     pub open: bool,
     pub focus: bool,
+    /// The keyboard is in the field with what to look for.
+    typing: bool,
     pub kind: Kind,
     pub query: String,
     pub replace: Option<String>,
@@ -508,7 +510,11 @@ impl App {
     }
 
     fn open_search(&mut self, ctx: &Context, query: Option<String>) {
-        self.search.open = true;
+        if self.preferences.search_pinned {
+            self.panels.show(crate::Dock::Search);
+        } else {
+            self.search.open = true;
+        }
         self.search.focus = true;
         if let Some(query) = query {
             self.search.query = query;
@@ -773,32 +779,107 @@ impl App {
         } else {
             "Ctrl Shift F"
         };
+        let mut pin = false;
         ToolWindow::new("project_search", t!("search.window.title"), 760.0)
+            .pin(t!("search.pin"), &mut pin)
             .beside(shortcut)
             .top(98.0)
-            .show(ctx, &mut visible, |ui| chosen = self.search_body(ui, ctx));
+            .show(ctx, &mut visible, |ui| {
+                chosen = self.search_body(ui, ctx, false);
+            });
         self.search.open &= visible;
         if !self.search.open {
             self.search.running = None;
         }
+        self.search_chosen(chosen.as_ref(), ctx);
+        if pin {
+            self.pin_search(true);
+        }
+    }
+
+    /// Makes the search a panel, or takes it back to its window. What was found stays.
+    pub(crate) fn pin_search(&mut self, pinned: bool) {
+        self.preferences.search_pinned = pinned;
+        self.save_preferences();
+        self.search.open = !pinned;
+        self.search.focus = true;
+        if pinned {
+            self.panels.show(crate::Dock::Search);
+        } else {
+            self.panels.hide(crate::Dock::Search);
+        }
+    }
+
+    /// The search as a panel: what to look for at the left, what was found beside it.
+    pub(crate) fn search_view(&mut self, ui: &mut Ui, ctx: &Context) {
+        self.poll_search();
+        let chosen = self.search_body(ui, ctx, true);
+        self.search_chosen(chosen.as_ref(), ctx);
+    }
+
+    fn search_chosen(&mut self, chosen: Option<&Choice>, ctx: &Context) {
         match chosen {
-            Some(Choice::Open(index)) => self.open_search_result(index),
+            Some(Choice::Open(index)) => self.open_search_result(*index),
             Some(Choice::Replace) => self.replace_in_project(ctx),
             Some(Choice::ChooseDirectory) => self.choose_search_directory(ctx),
             None => {}
         }
     }
 
-    fn search_body(&mut self, ui: &mut Ui, ctx: &Context) -> Option<Choice> {
+    /// What to look for and what was found, below each other, or beside each other in a panel.
+    fn search_body(&mut self, ui: &mut Ui, ctx: &Context, wide: bool) -> Option<Choice> {
+        if !wide {
+            let asked = self.search.fields(ui);
+            tool_window::rule(ui);
+            return self.search_found(ui, ctx, asked, false);
+        }
+        let area = ui.available_rect_before_wrap();
+        let width = (area.width() * 0.5).clamp(220.0, 500.0).min(area.width());
+        let (left, right) = area.split_left_right_at_x(area.left() + width);
+        let mut part = |rect: egui::Rect, name| {
+            let layout = egui::Layout::top_down(egui::Align::Min);
+            let builder = egui::UiBuilder::new()
+                .id_salt(name)
+                .max_rect(rect)
+                .layout(layout);
+            let mut part = ui.new_child(builder);
+            // With room for the ring of a field.
+            part.set_clip_rect(rect.expand(3.0).intersect(ui.clip_rect()));
+            part.spacing_mut().item_spacing.y = crate::theme::control::GAP;
+            part
+        };
+        let mut fields = part(left.with_max_x(left.right() - 12.0), "fields");
+        let mut found = part(right.with_min_x(right.left() + 12.0), "found");
+        let asked = egui::ScrollArea::vertical()
+            .show(&mut fields, |ui| {
+                let ring = egui::Margin::same(2);
+                egui::Frame::new()
+                    .inner_margin(ring)
+                    .show(ui, |ui| self.search.fields(ui))
+                    .inner
+            })
+            .inner;
+        let line = egui::Stroke::new(1.0_f32, pal().line);
+        ui.painter().vline(right.left(), area.y_range(), line);
+        ui.advance_cursor_after_rect(area);
+        self.search_found(&mut found, ctx, asked, true)
+    }
+
+    fn search_found(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &Context,
+        asked: Asked,
+        wide: bool,
+    ) -> Option<Choice> {
         let icons = self.icon_atlas.clone();
         let atlas = icons.as_ref();
-        let panel = &mut self.search;
-        let mut changed = panel.kind_row(ui);
-        changed |= panel.query_row(ui);
-        let replace_now = panel.kind == Kind::Code && panel.replace_row(ui);
-        let (filters_changed, choose_directory) = panel.filter_row(ui);
-        tool_window::rule(ui);
-        if changed || filters_changed {
+        let Asked {
+            changed,
+            choose_directory,
+            replace_now,
+        } = asked;
+        if changed {
             self.restart_search(ctx);
         }
         if choose_directory {
@@ -810,7 +891,14 @@ impl App {
             .is_some_and(|workspace| workspace.indexing.is_some());
         let panel = &mut self.search;
         // While replacing, Enter and the arrows belong to the replacement field.
-        let clicked = panel.results(ui, atlas, !replace_now);
+        // In a panel they are only for the search while something is typed in it.
+        let keys = !replace_now && (!wide || panel.typing);
+        let highest = if wide {
+            (ui.available_height() - FOOTER).max(40.0)
+        } else {
+            420.0
+        };
+        let clicked = panel.results(ui, atlas, keys, highest);
         let chosen = if replace_now {
             Some(Choice::Replace)
         } else {
@@ -836,6 +924,17 @@ impl App {
         chosen
     }
 }
+
+/// What the fields of the search ask for.
+#[derive(Clone, Copy)]
+struct Asked {
+    changed: bool,
+    choose_directory: bool,
+    replace_now: bool,
+}
+
+/// The room of the line with the count, below what was found.
+const FOOTER: f32 = 32.0;
 
 /// One line per skipped file with the reason, at most [`SKIPPED_SHOWN`] of them.
 fn skipped_list(skipped: &Skipped) -> String {
@@ -877,6 +976,19 @@ const SKIPPED_SHOWN: usize = Skipped::SAMPLE;
 const SKIPPED_NAMED: usize = 5;
 
 impl Panel {
+    /// What to look for, where, and what to put in its place.
+    fn fields(&mut self, ui: &mut Ui) -> Asked {
+        let mut changed = self.kind_row(ui);
+        changed |= self.query_row(ui);
+        let replace_now = self.kind == Kind::Code && self.replace_row(ui);
+        let (filters, choose_directory) = self.filter_row(ui);
+        Asked {
+            changed: changed || filters,
+            choose_directory,
+            replace_now,
+        }
+    }
+
     /// Code or Files, with the shortcut on the right; true when the kind changed.
     fn kind_row(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
@@ -904,6 +1016,8 @@ impl Panel {
         if std::mem::take(&mut self.focus) {
             input.request_focus();
         }
+        // Enter takes the keyboard from the field in the same frame.
+        self.typing = input.has_focus() || input.lost_focus();
         input.changed()
     }
 
@@ -1027,6 +1141,7 @@ impl Panel {
         ui: &mut Ui,
         atlas: Option<&egui::TextureHandle>,
         keys: bool,
+        highest: f32,
     ) -> Option<Choice> {
         let count = self.count();
         self.selected = self.selected.min(count.saturating_sub(1));
@@ -1041,14 +1156,15 @@ impl Panel {
                     self.selected = (self.selected + count - 1) % count;
                     scroll = true;
                 }
-                if input.key_pressed(Key::Enter) {
+                // Not left for the editor, which gets the keyboard with the file.
+                if input.consume_key(egui::Modifiers::NONE, Key::Enter) {
                     chosen = Some(Choice::Open(self.selected));
                 }
             });
         }
         egui::ScrollArea::vertical()
             .id_salt("project-search-results")
-            .max_height(420.0)
+            .max_height(highest)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;

@@ -801,3 +801,9 @@ sidebar.action.tests:
 sidebar.action.debugger:
   en: "Show debugger"
   pl: "Pokaż debugger"
+search.pin:
+  en: "Keep the search in a panel at the bottom"
+  pl: "Zostaw wyszukiwanie w panelu na dole"
+search.unpin:
+  en: "Search in a window"
+  pl: "Szukaj w oknie"

@@ -180,6 +180,7 @@ pub(crate) fn panel_icon(panel: Panel) -> PanelIcon {
         ) => Drawn(&OUTPUT),
         Panel::Dock(Dock::Debug) => Drawn(&DEBUG),
         Panel::Dock(Dock::Make) => Strip(10),
+        Panel::Dock(Dock::Search) => Strip(1),
         Panel::Dock(Dock::Usages) => Drawn(&USAGES),
     }
 }

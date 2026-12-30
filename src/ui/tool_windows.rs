@@ -297,6 +297,7 @@ impl App {
         match panel {
             Panel::Dock(Dock::Process(Stream::Terminal)) => self.shell.focus = true,
             Panel::Dock(Dock::Tests) => self.tests.enter(),
+            Panel::Dock(Dock::Search) => self.search.focus = true,
             Panel::Side(Sidebar::Git) | Panel::Dock(Dock::History | Dock::Branches) => {
                 self.git.wanted = true;
             }
@@ -317,6 +318,7 @@ impl App {
         self.panels.is_there(panel)
             || match panel {
                 RESULTS => !self.result_docks().is_empty(),
+                Panel::Dock(Dock::Search) => self.preferences.search_pinned,
                 Panel::Dock(Dock::Usages) => !self.usages.is_empty(),
                 Panel::Dock(Dock::Debug) => {
                     let debugger = &self.debugger;
@@ -417,9 +419,7 @@ impl App {
             .places
             .panels
             .iter()
-            .filter(|(panel, rect)| {
-                self.panels.setup(*panel).auto_hide && !rect.expand(GRAB).contains(at)
-            })
+            .filter(|(panel, rect)| self.panels.hides(*panel) && !rect.expand(GRAB).contains(at))
             .map(|(panel, _)| *panel)
             .collect();
         for panel in left {
@@ -439,6 +439,7 @@ impl App {
             self.panels.show(Panel::Agent);
             self.close_tool(crate::tools::Tool::Agent);
         }
+        self.panels.set_window(root.ctx().content_rect().width());
         self.places.content = Some(root.available_rect_before_wrap());
         self.places.panels.clear();
         let ctx = root.ctx().clone();
@@ -672,6 +673,10 @@ impl App {
             self.panels.set_size(edge, size);
             ui.ctx().request_repaint();
         }
+        if response.double_clicked() {
+            self.panels.reset_size(edge);
+            self.keep_panels();
+        }
         if response.drag_stopped() {
             // What it was let go at may be more than there is room for.
             let content = self.places.content.unwrap_or(area);
@@ -824,7 +829,7 @@ pub(crate) fn line(
     upright: bool,
     cursor: egui::CursorIcon,
 ) -> Response {
-    let response = ui.interact(place, id, Sense::drag());
+    let response = ui.interact(place, id, Sense::DRAG | Sense::CLICK);
     if response.hovered() || response.dragged() {
         let stroke = Stroke::new(2.0_f32, pal().accent);
         if upright {

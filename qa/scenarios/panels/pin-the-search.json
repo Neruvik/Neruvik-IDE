@@ -1,0 +1,25 @@
+{
+  "name": "The search is kept in a panel, stays open after a hit, and goes back to its window",
+  "feature": "search.project",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"keys": "Mod+Shift+F"},
+    {"frames": 3},
+    {"type": "left + right"},
+    {"expect": {"visible": "src/main.rs:7 left + right"}},
+    {"click": "Keep the search in a panel at the bottom"},
+    {"expect": {"visible": "Search: panel options"}},
+    {"expect": {"visible": "src/main.rs:7 left + right"}},
+    {"keys": "Enter"},
+    {"expect": {"active": "src/main.rs", "cursor": [7, 17], "visible": "Search: panel options"}},
+    {"open": "src/lib.rs"},
+    {"keys": "Mod+J"},
+    {"expect": {"hidden": "Search: panel options"}},
+    {"keys": "Mod+Shift+F"},
+    {"expect": {"visible": "Search: panel options"}},
+    {"click": "Search in a window"},
+    {"expect": {"visible": "Keep the search in a panel at the bottom", "hidden": "Search: panel options"}}
+  ]
+}

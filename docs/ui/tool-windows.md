@@ -26,3 +26,7 @@ ToolWindow::new("shelves", t!("shelves.title"), 560.0)
 Escape closes one window at a time and gives the focus to the editor. A new window that stays open belongs in `App::close_tool_window` in `src/ui.rs`. While the text has several carets, suggestions or a search, Escape ends those first.
 
 Do not call `egui::Window::new`.
+
+## Pin
+
+`pin(name, &mut pressed)` puts a pin beside the button that closes, for a window that people use so often that it is a panel too. Only the search has one: `App::pin_search` moves it, and what was found stays. In the panel the same pin, pressed, takes it back.

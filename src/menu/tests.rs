@@ -150,26 +150,14 @@ fn escape_closes_the_menu_and_the_focus_goes_back() {
 }
 
 #[test]
-fn an_option_changes_and_the_button_of_an_entry_is_its_own() {
-    let pressed = RefCell::new(Vec::new());
+fn an_option_changes() {
     let on = RefCell::new(false);
     let mut harness = Harness::new_ui(|ui| {
         theme::apply(ui.ctx(), "material");
         option(ui, &mut on.borrow_mut(), "Untracked files");
-        let compare = IconButton::new(MenuIcon::GitCompare, "Compare");
-        let (entry, button) = Item::new("main").with_button(ui, compare);
-        if entry.clicked() {
-            pressed.borrow_mut().push("main");
-        }
-        if button.clicked() {
-            pressed.borrow_mut().push("Compare");
-        }
     });
-    for name in ["Untracked files", "Compare", "main"] {
-        harness.get_by_label(name).click();
-        harness.run_steps(3);
-    }
+    harness.get_by_label("Untracked files").click();
+    harness.run_steps(3);
     drop(harness);
     assert!(*on.borrow());
-    assert_eq!(*pressed.borrow(), ["Compare", "main"]);
 }

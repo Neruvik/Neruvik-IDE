@@ -111,13 +111,18 @@ pub(crate) enum Fit {
 }
 
 /// The width that the panels at the sides leave to the editor.
-const EDITOR: f32 = 320.0;
+/// Enough for 60 characters of code.
+const EDITOR: f32 = 560.0;
+/// In a narrower window the agent covers the editor.
+const AGENT_COVERS: f32 = 1200.0;
+/// In a narrower window the panels at the left cover it too, and hide after a click elsewhere.
+const LEFT_COVERS: f32 = 1000.0;
 /// How high the panels at the bottom are at first.
 const BOTTOM: f32 = 224.0;
 
 /// Every panel with its name in the preferences and the place it has at first, in the order of
 /// their icons.
-const PANELS: [(Panel, &str, Slot); 14] = [
+const PANELS: [(Panel, &str, Slot); 15] = [
     (Panel::Side(Sidebar::Project), "project", Slot::LeftTop),
     (Panel::Side(Sidebar::Git), "git", Slot::LeftTop),
     (Panel::Side(Sidebar::Reviews), "reviews", Slot::LeftTop),
@@ -134,6 +139,7 @@ const PANELS: [(Panel, &str, Slot); 14] = [
     (Panel::Dock(Dock::Tests), "tests", Slot::BottomLeft),
     (Panel::Dock(Dock::Debug), "debug", Slot::BottomLeft),
     (Panel::Dock(Dock::Make), "make", Slot::BottomLeft),
+    (Panel::Dock(Dock::Search), "search", Slot::BottomLeft),
     (Panel::Dock(Dock::Usages), "usages", Slot::BottomLeft),
     (Panel::Agent, "agent", Slot::RightTop),
 ];
@@ -241,6 +247,8 @@ pub(crate) struct ToolWindows {
     last_bottom: Vec<Panel>,
     /// The bottom edge takes all the room of the editor.
     pub(crate) maximized: bool,
+    /// The width of the window.
+    window: f32,
 }
 
 impl Default for ToolWindows {
@@ -292,6 +300,7 @@ impl ToolWindows {
             fronts: Vec::new(),
             last_bottom: Vec::new(),
             maximized: false,
+            window: f32::INFINITY,
         };
         windows.show(Sidebar::Project);
         windows
@@ -323,6 +332,7 @@ impl ToolWindows {
         *self = Self {
             open: Vec::new(),
             fronts: std::mem::take(&mut self.fronts),
+            window: self.window,
             ..Self::restored(&Saved::default())
         };
         for panel in open {
@@ -339,6 +349,27 @@ impl ToolWindows {
             fit: Fit::Push,
             auto_hide: false,
         })
+    }
+
+    pub(crate) fn set_window(&mut self, width: f32) {
+        self.window = width;
+    }
+
+    /// How a panel gets its room now: as the person set it, unless the window is too narrow.
+    pub(crate) fn fit(&self, panel: Panel) -> Fit {
+        let setup = self.setup(panel);
+        let side = setup.slot.edge();
+        let agent = panel == Panel::Agent && side != Edge::Bottom && self.window < AGENT_COVERS;
+        if agent || (side == Edge::Left && self.window < LEFT_COVERS) {
+            return Fit::Cover;
+        }
+        setup.fit
+    }
+
+    /// Whether a click elsewhere closes a panel.
+    pub(crate) fn hides(&self, panel: Panel) -> bool {
+        let setup = self.setup(panel);
+        setup.auto_hide || (setup.slot.edge() == Edge::Left && self.window < LEFT_COVERS)
     }
 
     fn setup_mut(&mut self, panel: Panel) -> Option<&mut Setup> {
@@ -389,7 +420,7 @@ impl ToolWindows {
         [true, false]
             .into_iter()
             .filter_map(|first| self.open_at(Slot::at(edge, first)))
-            .filter(|panel| self.setup(*panel).fit == fit)
+            .filter(|panel| self.fit(*panel) == fit)
             .collect()
     }
 
@@ -564,6 +595,15 @@ impl ToolWindows {
             Edge::Left => self.sizes.left = Some(size),
             Edge::Right => self.sizes.right = Some(size),
             Edge::Bottom => self.sizes.bottom = size,
+        }
+    }
+
+    /// Puts an edge back to its first size.
+    pub(crate) fn reset_size(&mut self, edge: Edge) {
+        match edge {
+            Edge::Left => self.sizes.left = None,
+            Edge::Right => self.sizes.right = None,
+            Edge::Bottom => self.sizes.bottom = BOTTOM,
         }
     }
 
@@ -760,5 +800,27 @@ mod tests {
         assert!(sides[0] > sides[1]);
         windows.set_size(Edge::Bottom, 5000.0);
         assert_eq!(windows.size(Edge::Bottom, 700.0), 580.0);
+    }
+
+    #[test]
+    fn in_a_narrow_window_panels_cover_the_editor() {
+        let mut windows = ToolWindows::default();
+        windows.show(Panel::Agent);
+        for (width, agent, project) in [
+            (1400.0, Fit::Push, Fit::Push),
+            (1100.0, Fit::Cover, Fit::Push),
+            (950.0, Fit::Cover, Fit::Cover),
+        ] {
+            windows.set_window(width);
+            assert_eq!(windows.fit(Panel::Agent), agent, "{width}");
+            assert_eq!(windows.fit(PROJECT), project, "{width}");
+            assert_eq!(windows.hides(PROJECT), project == Fit::Cover);
+            assert!(!windows.hides(Panel::Agent), "a draft may be in it");
+        }
+        // What the person set stays for a wide window.
+        assert_eq!(windows.setup(PROJECT).fit, Fit::Push);
+        windows.set_size(Edge::Left, 400.0);
+        windows.reset_size(Edge::Left);
+        assert!(windows.size(Edge::Left, 1400.0) < 300.0);
     }
 }

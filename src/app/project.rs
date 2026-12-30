@@ -604,7 +604,7 @@ impl App {
                 self.make = None;
                 self.http.collection = None;
                 self.request_detection(ctx);
-                if self.search.open {
+                if self.search.open || self.panels.shows(crate::Dock::Search) {
                     self.restart_search(ctx);
                 }
             }

@@ -7,7 +7,7 @@ use super::super::parts::{self, Part, Strip};
 use super::{Action, press, quiet};
 use crate::button::ActionButton;
 use crate::git::branches::Kind;
-use crate::git::{Standing, ago, operation::Kind as Stopped};
+use crate::git::{PullStrategy, Standing, ago, operation::Kind as Stopped};
 use crate::menu;
 use crate::theme::{control, radius, text};
 use crate::{App, i18n, pal};
@@ -191,6 +191,19 @@ impl App {
             if Row::new(&new).icon(MenuIcon::Plus).show(ui).1.is_some() {
                 action = Some(Action::NewBranch);
             }
+            let manage = t!("git.branches.manage");
+            if Row::new(&manage).icon(MenuIcon::List).show(ui).1.is_some() {
+                action = Some(Action::ShowPanel(crate::Dock::Branches));
+            }
+            let now = self.preferences.git_pull;
+            let title = t!("git.pull.strategy_now", strategy = now.label());
+            menu::submenu(ui, menu::Item::new(title).icon(MenuIcon::ArrowDown), |ui| {
+                for choice in PullStrategy::ALL {
+                    if menu::choice(ui, now == choice, choice.label()).clicked() {
+                        action = Some(Action::PullStrategy(choice));
+                    }
+                }
+            });
         }
         let panel = t!("titlebar.branch.panel");
         let row = Row::new(&panel).icon(MenuIcon::OpenElsewhere);

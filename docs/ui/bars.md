@@ -34,3 +34,7 @@ A bar is one stop of the Tab key, and Tab comes back to the button that was used
 Shift+F10 or the menu key opens the menu of a panel, for example to move it to another edge. Elsewhere Shift+F10 runs the chosen configuration.
 
 A panel that is hidden with the keyboard gives the focus to its button.
+
+## Narrow windows
+
+`ToolWindows::fit` says how a panel gets its room now, and `setup` what the person chose. Below 1200 points the agent covers the editor, and below 1000 the panels at the left do, and hide after a click elsewhere. The editor keeps room for about 60 characters beside panels that push it.

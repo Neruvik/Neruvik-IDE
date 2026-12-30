@@ -67,6 +67,10 @@ impl App {
     /// The buttons of the left bar that open something else than a panel.
     fn rail_actions(&self) -> Vec<BarButton<BarItem>> {
         let search = BarButton::new(BarItem::Search, PanelIcon::Strip(1), t!("rail.search"));
+        // Pinned it is a panel, with a button of its own.
+        if self.preferences.search_pinned {
+            return Vec::new();
+        }
         vec![search.lit(self.search.open)]
     }
 

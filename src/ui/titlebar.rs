@@ -43,6 +43,7 @@ enum Action {
     ShowGit,
     Checkout(String, Kind),
     NewBranch,
+    PullStrategy(crate::git::PullStrategy),
     Search,
     Run(RunTarget),
     RunChosen,
@@ -293,6 +294,10 @@ impl App {
             }
             Action::Checkout(name, kind) => self.checkout_from_title(name, kind, ctx),
             Action::NewBranch => self.new_branch_from_title(),
+            Action::PullStrategy(strategy) => {
+                self.preferences.git_pull = strategy;
+                self.save_preferences();
+            }
             Action::Search => {
                 self.palette.open = true;
                 self.palette.focus = true;
