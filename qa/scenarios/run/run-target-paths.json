@@ -8,7 +8,7 @@
   "modes": ["headless"],
   "steps": [
     {"click": "Version"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"expect": {"visible": "box (Example · default)", "timeout_ms": 20000}},
     {"click": "box (Example · default)"},
     {"expect": {"visible": "box: ready", "timeout_ms": 20000}},

@@ -9,7 +9,7 @@
   "steps": [
     {"frames": 60},
     {"click": "Cargo · Tests"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"expect": {"visible": "DETECTED"}},
     {"expect": {"visible": "npm run dev (local)", "hidden": "npm run preinstall (local)"}},
     {"write_file": {"path": "Makefile", "text": "all:\n\t@echo all\n"}},

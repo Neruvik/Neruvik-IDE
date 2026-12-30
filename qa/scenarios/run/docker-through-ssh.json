@@ -30,7 +30,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"expect": {"visible": "php (Docker · through build)", "timeout_ms": 20000}},
     {"click": "php (Docker · through build)"},
     {"expect": {"visible": "Choose a container.", "timeout_ms": 20000}},

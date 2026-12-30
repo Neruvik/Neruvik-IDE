@@ -12,6 +12,7 @@ use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::theme::row;
+use crate::theme::text;
 use egui::{Align2, Rect, Sense, pos2, vec2};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -227,7 +228,7 @@ impl App {
             pos2(rect.left() + 14.0, rect.top() + 24.0),
             Align2::LEFT_CENTER,
             text,
-            FontId::proportional(12.0),
+            FontId::proportional(text::SMALL),
             pal().muted,
         );
         let track = Rect::from_min_size(
@@ -380,13 +381,13 @@ fn file_row(
         center,
         Align2::CENTER_CENTER,
         mark,
-        FontId::monospace(10.5),
+        FontId::monospace(text::CAPTION),
         color,
     );
     let note_galley = clipped(
         ui,
         note,
-        FontId::proportional(11.5),
+        FontId::proportional(text::SMALL),
         tone,
         rect.width() * 0.5,
     );
@@ -403,7 +404,7 @@ fn file_row(
     } else {
         pal().ink
     };
-    let galley = clipped(ui, &file, FontId::proportional(13.0), ink, room);
+    let galley = clipped(ui, &file, FontId::proportional(text::BODY), ink, room);
     let folder = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -416,7 +417,13 @@ fn file_row(
     ui.painter()
         .galley(pos2(rect.left() + 40.0, name_top), galley, ink);
     if let Some(folder) = folder {
-        let galley = clipped(ui, &folder, FontId::proportional(11.5), pal().muted, room);
+        let galley = clipped(
+            ui,
+            &folder,
+            FontId::proportional(text::SMALL),
+            pal().muted,
+            room,
+        );
         ui.painter().galley(
             pos2(rect.left() + 40.0, rect.top() + 24.0),
             galley,

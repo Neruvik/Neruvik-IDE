@@ -20,16 +20,16 @@
     {"click": "Run Worker once"},
     {"expect": {"visible": "Working", "timeout_ms": 20000}},
     {"keys": "Mod+K"},
-    {"type": "Close Project"},
-    {"click": "Close Project"},
+    {"type": "Close project"},
+    {"click": "Close project"},
     {"expect": {"visible": "• Server"}},
     {"expect": {"visible": "• Worker"}},
     {"click": "Back to Neruvik"},
     {"expect": {"visible": "Server (running)", "hidden": "• Server"}},
     {"expect": {"visible": "Worker (running)"}},
     {"keys": "Mod+K"},
-    {"click": "Close Project"},
-    {"click": "Stop and Close"},
-    {"expect": {"hidden": "Run Configuration", "timeout_ms": 20000}}
+    {"click": "Close project"},
+    {"click": "Stop and close"},
+    {"expect": {"hidden": "Run configuration", "timeout_ms": 20000}}
   ]
 }

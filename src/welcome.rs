@@ -9,6 +9,7 @@ use crate::menu;
 use crate::message::Message;
 use crate::text_field::TextField;
 use crate::theme::control;
+use crate::theme::text;
 
 /// Permanent invite to the IDE's Discord community.
 pub(crate) const COMMUNITY_URL: &str = "https://discord.gg/TZbCuDYDuZ";
@@ -88,10 +89,10 @@ impl App {
                         ui.image((logo.id(), egui::vec2(40.0, 40.0)));
                     }
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Neruvik").strong().size(17.0));
+                        ui.label(RichText::new("Neruvik").strong().size(text::HEADING));
                         ui.label(
                             RichText::new(env!("CARGO_PKG_VERSION"))
-                                .size(12.0)
+                                .size(text::SMALL)
                                 .color(pal().muted),
                         );
                     });
@@ -106,7 +107,7 @@ impl App {
                     egui::pos2(rect.left() + 12.0, rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     &t!("welcome.projects"),
-                    FontId::proportional(13.5),
+                    FontId::proportional(text::BODY),
                     pal().accent,
                 );
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -306,7 +307,7 @@ fn project_card(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
             .unwrap_or('?')
             .to_uppercase()
             .collect::<String>(),
-        FontId::proportional(16.0),
+        FontId::proportional(text::HEADING),
         pal().ink,
     );
     let text = ui
@@ -316,7 +317,7 @@ fn project_card(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
         egui::pos2(rect.left() + 60.0, rect.top() + 23.0),
         egui::Align2::LEFT_CENTER,
         &label,
-        FontId::proportional(14.5),
+        FontId::proportional(text::HEADING),
         if exists { pal().ink } else { pal().muted },
     );
     text.text(
@@ -327,7 +328,7 @@ fn project_card(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
         } else {
             t!("welcome.missing_folder_short", path = shown).into_owned()
         },
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         if exists { pal().muted } else { pal().error },
     );
     let remove = egui::Rect::from_center_size(

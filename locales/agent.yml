@@ -93,22 +93,22 @@ guard.more:
   en: "and %{n} more"
   pl: "i %{n} więcej"
 recipes.title.tests:
-  en: "Write Tests"
+  en: "Write tests"
   pl: "Napisz testy"
 recipes.title.review:
-  en: "Review Changes"
+  en: "Review changes"
   pl: "Przegląd zmian"
 recipes.title.commit:
-  en: "Commit Message"
+  en: "Commit message"
   pl: "Wiadomość commita"
 recipes.title.explain:
-  en: "Explain File"
+  en: "Explain file"
   pl: "Wyjaśnij plik"
 recipes.title.tidy:
-  en: "Tidy Up Code"
+  en: "Tidy up code"
   pl: "Uporządkuj kod"
 recipes.title.docs:
-  en: "Write Documentation"
+  en: "Write documentation"
   pl: "Dopisz dokumentację"
 recipes.unknown:
   en: "There is no recipe /%{name}. Recipes live in .neruvik/prompts; type / to list them."
@@ -207,7 +207,7 @@ agent_panel.hide:
   en: "Hide Agent panel"
   pl: "Ukryj panel Agenta"
 agent_panel.new_chat:
-  en: "New Conversation"
+  en: "New conversation"
   pl: "Nowa rozmowa"
 agent_panel.tab_chat:
   en: "Chat"
@@ -222,7 +222,7 @@ agent_panel.first_time:
   en: "First time in this project?"
   pl: "Pierwszy raz w tym projekcie?"
 agent_panel.generate_map:
-  en: "Generate Project Map"
+  en: "Generate project map"
   pl: "Wygeneruj mapę projektu"
 agent_panel.generate_map.tooltip:
   en: "The agent describes the modules and how they depend on each other (read-only)"
@@ -231,7 +231,7 @@ agent_panel.trust_notice:
   en: "The agent ignores this project's Claude settings (.claude/settings.json, .mcp.json): they may allow commands or add MCP servers."
   pl: "Agent pomija ustawienia Claude z tego projektu (.claude/settings.json, .mcp.json): mogą zezwalać na komendy albo dodawać serwery MCP."
 agent_panel.trust_button:
-  en: "Trust This Project"
+  en: "Trust this project"
   pl: "Ufaj temu projektowi"
 agent_panel.trust_button.tooltip:
   en: "Load permissions, MCP servers and variables from the project files"
@@ -249,7 +249,7 @@ agent_panel.recipes:
   en: "Recipes"
   pl: "Przepisy"
 agent_panel.new_recipe:
-  en: "New Recipe…"
+  en: "New recipe…"
   pl: "Nowy przepis…"
 agent_panel.new_recipe.tooltip:
   en: "A file in .neruvik/prompts; the team gets it with the repository"
@@ -258,25 +258,25 @@ agent_panel.recipes.tooltip:
   en: "Saved prompts: type / in the box to call one"
   pl: "Zapisane prompty: wpisz / w polu, żeby je wywołać"
 agent_panel.context:
-  en: "Add Context"
+  en: "Add context"
   pl: "Dodaj kontekst"
 agent_panel.paste_image:
-  en: "Paste Image from Clipboard"
+  en: "Paste image from clipboard"
   pl: "Wklej obraz ze schowka"
 agent_panel.paste_image.tooltip:
   en: "A screenshot for the agent (Ctrl+V in the box works too)"
   pl: "Zrzut ekranu dla agenta (też Ctrl+V w polu)"
 agent_panel.attach_image:
-  en: "Attach Image…"
+  en: "Attach image…"
   pl: "Dołącz obraz…"
 agent_panel.attach_selection:
-  en: "Attach Selection"
+  en: "Attach selection"
   pl: "Dołącz zaznaczenie"
 agent_panel.attach_file:
-  en: "Attach Active File"
+  en: "Attach active file"
   pl: "Dołącz aktywny plik"
 agent_panel.attach_output:
-  en: "Attach Output: %{name}"
+  en: "Attach output: %{name}"
   pl: "Dołącz wynik: %{name}"
 agent_panel.waits:
   en: "Waits for your answer"
@@ -288,7 +288,7 @@ agent_panel.queue.tooltip:
   en: "The agent gets this message when it finishes (Enter)"
   pl: "Agent dostanie tę wiadomość, gdy skończy (Enter)"
 agent_panel.send:
-  en: "Send to Agent"
+  en: "Send to agent"
   pl: "Wyślij do agenta"
 agent_panel.send.tooltip:
   en: "Send to the agent (Enter, new line: Shift+Enter)"
@@ -327,7 +327,7 @@ agent_panel.proposing:
   en: "Preparing a proposed change…"
   pl: "Przygotowuje propozycję zmiany…"
 agent_panel.descriptions_in_review:
-  en: "The descriptions are in the Review Changes tab."
+  en: "The descriptions are in the Review changes tab."
   pl: "Opisy są w karcie Przegląd zmian."
 agent_panel.tokens_in_out:
   en: "%{input} input tokens, %{output} output tokens"
@@ -432,7 +432,7 @@ agent.mode.plan:
   en: "Plan"
   pl: "Zaplanuj"
 agent.mode.propose:
-  en: "Propose Change"
+  en: "Propose change"
   pl: "Zaproponuj zmianę"
 agent.mode.execute:
   en: "Execute"
@@ -519,13 +519,13 @@ agent.fix.fixing:
   en: "The agent is fixing the code · attempt %{attempt}/%{max}"
   pl: "Agent poprawia kod · próba %{attempt}/%{max}"
 agent.fix.stop:
-  en: "Stop Fixing"
+  en: "Stop fixing"
   pl: "Przerwij naprawę"
 agent.fix.run_failed:
   en: "“%{name}” ended with an error."
   pl: "„%{name}” zakończyło się błędem."
 agent.fix.button:
-  en: "Fix with Agent"
+  en: "Fix with agent"
   pl: "Napraw z agentem"
 agent.fix.button.tooltip:
   en: "The agent fixes the code and Neruvik runs it again, up to 3 attempts"
@@ -543,7 +543,7 @@ agent.meaning.label:
   en: "Search by meaning: %{query}"
   pl: "Szukaj po znaczeniu: %{query}"
 agent.meaning.window:
-  en: "By Meaning: %{query}"
+  en: "By meaning: %{query}"
   pl: "Po znaczeniu: %{query}"
 agent.meaning.searching:
   en: "The agent is searching the project…"
@@ -573,13 +573,13 @@ agent.work.guard:
   en: "Guard: %{n} to review"
   pl: "Strażnik: %{n} do sprawdzenia"
 agent.work.review_hunks:
-  en: "Review Hunks (%{n})"
+  en: "Review hunks (%{n})"
   pl: "Przejrzyj fragmenty (%{n})"
 agent.work.review_hunks.tooltip:
   en: "Each hunk with the agent's description; keep or undo them one by one"
   pl: "Każdy fragment z opisem agenta; zostaw albo cofnij pojedynczo"
 agent.work.show_diff:
-  en: "Show Diff"
+  en: "Show diff"
   pl: "Pokaż diff"
 agent.work.keep:
   en: "Keep"
@@ -588,7 +588,7 @@ agent.work.keep.tooltip:
   en: "The changes stay in the files; commit them in the Git panel"
   pl: "Zmiany zostają w plikach; commit zrobisz w panelu Git"
 agent.work.undo_all:
-  en: "Undo All"
+  en: "Undo all"
   pl: "Cofnij wszystko"
 agent.work.undo_all.tooltip:
   en: "Restores the files as they were before the agent worked"

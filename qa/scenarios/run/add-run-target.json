@@ -9,7 +9,7 @@
   "modes": ["headless"],
   "steps": [
     {"click": "Version"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "New run target"},
     {"click": "Add Example"},
     {"expect": {"visible": "Example: ready", "timeout_ms": 20000}},

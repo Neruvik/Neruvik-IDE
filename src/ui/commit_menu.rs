@@ -2,6 +2,7 @@
 //! create a branch or tag, and export.
 
 use crate::menu::{self, Item};
+use crate::theme::text;
 use egui::{RichText, Ui};
 use std::borrow::Cow;
 
@@ -63,12 +64,16 @@ fn header(ui: &mut Ui, commit: &Commit) {
         ui.label(
             RichText::new(short)
                 .monospace()
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().accent),
         );
         ui.add(
-            egui::Label::new(RichText::new(&commit.subject).size(11.5).color(pal().muted))
-                .truncate(),
+            egui::Label::new(
+                RichText::new(&commit.subject)
+                    .size(text::SMALL)
+                    .color(pal().muted),
+            )
+            .truncate(),
         );
     });
     ui.add_space(4.0);

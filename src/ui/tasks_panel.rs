@@ -230,16 +230,19 @@ fn card(ui: &mut Ui, task: &mut Task) -> Option<Action> {
             if task.state.running() {
                 ui.spinner();
             }
-            ui.add(egui::Label::new(RichText::new(&task.title).strong().size(12.5)).wrap());
+            ui.add(egui::Label::new(RichText::new(&task.title).strong().size(text::SMALL)).wrap());
         });
         let (state, color) = state_label(task);
-        let state = RichText::new(state).color(color).size(11.5).strong();
+        let state = RichText::new(state).color(color).size(text::SMALL).strong();
         let label = ui.add(egui::Label::new(state).wrap());
         if let Some(hint) = state_hint(task) {
             label.on_hover_text(hint);
         }
         if let Some(line) = place_and_cost(task) {
-            ui.add(egui::Label::new(RichText::new(line).color(pal().muted).size(11.0)).truncate());
+            ui.add(
+                egui::Label::new(RichText::new(line).color(pal().muted).size(text::CAPTION))
+                    .truncate(),
+            );
         }
         if task.state == State::Working
             && let Some(step) = task.last_step()
@@ -248,7 +251,7 @@ fn card(ui: &mut Ui, task: &mut Task) -> Option<Action> {
                 egui::Label::new(
                     RichText::new(step)
                         .monospace()
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                 )
                 .truncate(),
@@ -282,7 +285,7 @@ fn details(ui: &mut Ui, task: &Task) {
     if !task.answer.is_empty() && !task.state.running() {
         let header = SectionHeader::new(t!("tasks_panel.answer"));
         header.fold(ui, ("task-answer", task.id), false, |ui| {
-            ui.add(egui::Label::new(RichText::new(&task.answer).size(12.0)).wrap());
+            ui.add(egui::Label::new(RichText::new(&task.answer).size(text::SMALL)).wrap());
         });
     }
     if let State::Proposed(address) = &task.state
@@ -452,7 +455,7 @@ fn rework(ui: &mut Ui, task: &mut Task, confirm_id: egui::Id, confirming: bool) 
     });
     ui.horizontal(|ui| {
         if confirming {
-            ui.label(RichText::new(t!("tasks_panel.discard.confirm")).size(11.5));
+            ui.label(RichText::new(t!("tasks_panel.discard.confirm")).size(text::SMALL));
             if ui
                 .add(ActionButton::danger(t!("tasks_panel.discard.yes")).row())
                 .clicked()

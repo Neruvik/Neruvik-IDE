@@ -89,10 +89,10 @@
       "keys": "Mod+P"
     },
     {
-      "type": "Manage Plugins"
+      "type": "Manage plugins"
     },
     {
-      "click": "Manage Plugins"
+      "click": "Manage plugins"
     },
     {
       "click": "Restart"

@@ -30,14 +30,14 @@
           "src/lib.rs"
         ],
         "dirty": true,
-        "hidden": "Close Without Saving"
+        "hidden": "Close without saving"
       }
     },
     {
       "keys": "Mod+W"
     },
     {
-      "click": "Close Without Saving"
+      "click": "Close without saving"
     },
     {
       "expect": {

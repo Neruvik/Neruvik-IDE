@@ -5,7 +5,7 @@
   "modes": ["headless"],
   "steps": [
     {"right_click": "src"},
-    {"click": "Mark Directory As"},
+    {"click": "Mark directory as"},
     {"click": "Excluded"},
     {"keys": "Mod+Comma"},
     {"click": "Project settings"},

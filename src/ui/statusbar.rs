@@ -1,4 +1,5 @@
 use crate::chrome::paint_icon;
+use crate::theme::text;
 use crate::{
     App, Dock, FontId, Path, RichText, Stroke, Ui, bar, language, name, pal, preferences, usage,
 };
@@ -137,7 +138,7 @@ impl App {
             pal().muted
         };
         let response = ui.add(
-            egui::Label::new(RichText::new(text).size(12.0).color(color))
+            egui::Label::new(RichText::new(text).size(text::SMALL).color(color))
                 .sense(egui::Sense::click()),
         );
         response
@@ -214,9 +215,11 @@ impl App {
 }
 
 fn status_text(ui: &mut Ui, text: &str) -> egui::Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), pal().muted);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        FontId::proportional(text::SMALL),
+        pal().muted,
+    );
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(galley.size().x + 12.0, 22.0),
         egui::Sense::hover(),
@@ -244,7 +247,7 @@ fn status_item(
     icon: Option<usize>,
     label: &str,
 ) -> egui::Response {
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(text::SMALL);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, pal().muted);
@@ -285,7 +288,7 @@ fn problem_counts(
     } else {
         pal().muted
     };
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(text::SMALL);
     let errors = ui
         .painter()
         .layout_no_wrap(errors.to_string(), font.clone(), error_color);
@@ -379,7 +382,7 @@ mod tests {
             ("web/App.tsx", "TypeScript JSX"),
             ("queries/products.es", "Elasticsearch DSL"),
             ("Makefile", "Makefile"),
-            ("notes", "Plain Text"),
+            ("notes", "Plain text"),
             ("data.csv", "CSV"),
         ] {
             assert_eq!(language_name(Path::new(path)), expected, "{path}");

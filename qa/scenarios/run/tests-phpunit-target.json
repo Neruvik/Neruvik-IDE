@@ -113,12 +113,12 @@
         "values": {
           "Run target": "php · Docker"
         },
-        "visible": "Neruvik does not start anything in a run target by itself. Choose “Refresh List” to list the tests.",
+        "visible": "Neruvik does not start anything in a run target by itself. Choose “Refresh list” to list the tests.",
         "timeout_ms": 20000
       }
     },
     {
-      "click": "Refresh List"
+      "click": "Refresh list"
     },
     {
       "expect": {
@@ -127,7 +127,7 @@
       }
     },
     {
-      "click": "Run All"
+      "click": "Run all"
     },
     {
       "expect": {
@@ -148,7 +148,7 @@
       }
     },
     {
-      "click": "Next Failure"
+      "click": "Next failure"
     },
     {
       "click": "Open"

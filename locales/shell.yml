@@ -3,16 +3,16 @@ titlebar.project.default:
   en: "Project"
   pl: "Projekt"
 titlebar.project.open_folder:
-  en: "Open Folder…"
+  en: "Open folder…"
   pl: "Otwórz katalog…"
 titlebar.project.close:
-  en: "Close Project"
+  en: "Close project"
   pl: "Zamknij projekt"
 titlebar.project.recent:
   en: "RECENT PROJECTS"
   pl: "OSTATNIE PROJEKTY"
 titlebar.run.tooltip:
-  en: "Run Configuration"
+  en: "Run configuration"
   pl: "Uruchom konfigurację"
 titlebar.project.tooltip:
   en: "Open or switch projects"
@@ -87,7 +87,7 @@ titlebar.branch.files.many:
   en: "%{n} changed files"
   pl: "%{n} zmienionych plików"
 titlebar.branch.show_changes:
-  en: "Show Changes"
+  en: "Show changes"
   pl: "Pokaż zmiany"
 titlebar.branch.tracks:
   en: "tracks %{upstream}"
@@ -111,13 +111,13 @@ titlebar.branch.switch:
   en: "Switch to %{branch}"
   pl: "Przełącz na %{branch}"
 titlebar.branch.new:
-  en: "New Branch…"
+  en: "New branch…"
   pl: "Nowa gałąź…"
 titlebar.branch.panel:
-  en: "Open Git Panel"
+  en: "Open Git panel"
   pl: "Otwórz panel Git"
 titlebar.run.add:
-  en: "Add Configuration"
+  en: "Add configuration"
   pl: "Dodaj konfigurację"
 titlebar.run.here:
   en: "local"
@@ -174,7 +174,7 @@ titlebar.agent.name:
   en: "Agent"
   pl: "Agent"
 titlebar.agent.button:
-  en: "Agent Panel"
+  en: "Agent panel"
   pl: "Panel agenta"
 titlebar.agent.consent:
   en: "Agent waits"
@@ -198,19 +198,19 @@ titlebar.agent.changed.many:
   en: "The agent changed %{n} files to review"
   pl: "Agent zmienił %{n} plików do przejrzenia"
 titlebar.search:
-  en: "Search Everywhere"
+  en: "Search everywhere"
   pl: "Szukaj wszędzie"
 titlebar.run.none:
   en: "No configuration"
   pl: "Brak konfiguracji"
 titlebar.run.fix:
-  en: "Run and Fix with Agent"
+  en: "Run and fix with agent"
   pl: "Uruchom i napraw z agentem"
 titlebar.run.fix_tooltip:
   en: "On failure the agent fixes the code and Neruvik runs again, up to 3 attempts"
   pl: "Przy błędzie agent poprawia kod i Neruvik uruchamia ponownie, do 3 prób"
 titlebar.run.edit:
-  en: "Edit Configurations…"
+  en: "Edit configurations…"
   pl: "Edytuj konfiguracje…"
 statusbar.show_problems:
   en: "Show problems"
@@ -240,7 +240,7 @@ statusbar.agent_tooltip:
   en: "Today in this project: runs %{runs}, input tokens %{input}, output tokens %{output}. Cost is reported by Claude Code; Codex reports tokens only."
   pl: "Dzisiaj w tym projekcie: uruchomienia: %{runs}, tokeny wejścia: %{input}, wyjścia: %{output}. Koszt podaje Claude Code; Codex podaje tylko tokeny."
 statusbar.plain_text:
-  en: "Plain Text"
+  en: "Plain text"
   pl: "Tekst"
 statusbar.carets.one:
   en: "%{n} cursor"
@@ -318,25 +318,25 @@ sidebar.project.title:
   en: "Project"
   pl: "Projekt"
 sidebar.project.open:
-  en: "Open Project…"
+  en: "Open project…"
   pl: "Otwórz projekt…"
 sidebar.project.expand_all:
-  en: "Expand All"
+  en: "Expand all"
   pl: "Rozwiń wszystko"
 sidebar.project.collapse_all:
-  en: "Collapse All"
+  en: "Collapse all"
   pl: "Zwiń wszystko"
 sidebar.project.reveal:
-  en: "Reveal Active File"
+  en: "Reveal active file"
   pl: "Pokaż aktywny plik"
 sidebar.project.refresh:
-  en: "Refresh Files"
+  en: "Refresh files"
   pl: "Odśwież pliki"
 sidebar.project.go_scratches:
-  en: "Go to Scratches"
+  en: "Go to scratches"
   pl: "Przejdź do scratchy"
 sidebar.project.map:
-  en: "Project Map"
+  en: "Project map"
   pl: "Mapa projektu"
 sidebar.project.map_tooltip:
   en: "Description of the project modules prepared by the agent"
@@ -345,7 +345,7 @@ sidebar.scratches.title:
   en: "Scratches"
   pl: "Scratche"
 sidebar.scratches.new:
-  en: "New Scratch…"
+  en: "New scratch…"
   pl: "Nowy scratch…"
 sidebar.palette.hint:
   en: "Search files or actions…"
@@ -381,25 +381,25 @@ prefs.allow_lsp.hint:
   en: "The project names its own language servers. They are programs that run with your permissions."
   pl: "Projekt podaje własne serwery językowe. To programy, które działają z Twoimi uprawnieniami."
 sidebar.action.open_file:
-  en: "Open File"
+  en: "Open file"
   pl: "Otwórz plik"
 sidebar.action.plugins:
-  en: "Manage Plugins"
+  en: "Manage plugins"
   pl: "Zarządzaj wtyczkami"
 sidebar.action.save:
-  en: "Save Active File"
+  en: "Save active file"
   pl: "Zapisz aktywny plik"
 sidebar.action.new_recipe:
-  en: "New Agent Recipe…"
+  en: "New agent recipe…"
   pl: "Nowy przepis agenta…"
 sidebar.action.recipe:
-  en: "Agent Recipe"
+  en: "Agent recipe"
   pl: "Przepis agenta"
 sidebar.action.shelves:
-  en: "Shelves: Shelve or Restore Open Files"
+  en: "Shelves: Shelve or restore open files"
   pl: "Półki: odłóż lub przywróć otwarte pliki"
 sidebar.action.search_meaning:
-  en: "Search by Meaning"
+  en: "Search by meaning"
   pl: "Szukaj po znaczeniu"
 sidebar.action.search_code:
   en: "Search in Code"
@@ -408,7 +408,7 @@ sidebar.action.search_code_for:
   en: "Search in Code “%{query}”"
   pl: "Szukaj w kodzie „%{query}”"
 sidebar.action.search_meaning_for:
-  en: "Search by Meaning “%{query}” (agent)"
+  en: "Search by meaning “%{query}” (agent)"
   pl: "Szukaj po znaczeniu „%{query}” (agent)"
 sidebar.action.recipe_label:
   en: "/%{name} · %{title} (agent recipe)"
@@ -426,7 +426,7 @@ dock.hide_tooltip:
   en: "Hide panel"
   pl: "Ukryj panel"
 dock.problems.fix:
-  en: "Fix Errors with Agent"
+  en: "Fix errors with agent"
   pl: "Napraw błędy z agentem"
 dock.problems.fix_tooltip:
   en: "The agent fixes the code based on errors from language servers"
@@ -462,7 +462,7 @@ dock.problems.empty:
   en: "Language servers reported no problems."
   pl: "Serwery językowe nie zgłosiły problemów."
 dock.fix_with_agent:
-  en: "Fix with Agent"
+  en: "Fix with agent"
   pl: "Napraw z agentem"
 dock.terminal.mode:
   en: "Terminal mode"
@@ -480,7 +480,7 @@ dock.terminal.commands_tooltip:
   en: "Single commands with history (sh -c)"
   pl: "Pojedyncze polecenia z historią (sh -c)"
 dock.terminal.copy_screen:
-  en: "Copy Screen"
+  en: "Copy screen"
   pl: "Kopiuj ekran"
 dock.terminal.copy_screen_tooltip:
   en: "Ctrl+C in the shell interrupts the command"
@@ -492,7 +492,7 @@ dock.terminal.actions:
   en: "Shell"
   pl: "Powłoka"
 dock.terminal.new_shell:
-  en: "New Shell"
+  en: "New shell"
   pl: "Nowa powłoka"
 dock.terminal.input_hint:
   en: "Type a command…"
@@ -513,7 +513,7 @@ dock.output.empty:
   en: "The output appears after a task runs."
   pl: "Wynik pojawi się po uruchomieniu zadania."
 dock.usages.empty:
-  en: "Click a symbol and choose Show Usages."
+  en: "Click a symbol and choose Show usages."
   pl: "Kliknij symbol i wybierz Pokaż użycia."
 dock.http.empty:
   en: "The response appears after a request from an .http file is sent."
@@ -540,7 +540,7 @@ dock.tab.usages:
   en: "Usages"
   pl: "Użycia"
 tools.runs:
-  en: "Run Configurations"
+  en: "Run configurations"
   pl: "Konfiguracje uruchamiania"
 tools.review:
   en: "Review"
@@ -555,13 +555,13 @@ tools.diff:
   en: "Changes"
   pl: "Zmiany"
 tools.hunks:
-  en: "Hunks Review"
+  en: "Hunks review"
   pl: "Przegląd zmian"
 tools.conflicts:
   en: "Conflicts"
   pl: "Konflikty"
 shell.scratch.title:
-  en: "New Scratch"
+  en: "New scratch"
   pl: "Nowy scratch"
 shell.scratch.name:
   en: "Name with a language extension"
@@ -573,10 +573,10 @@ shell.scratch.error:
   en: "Scratch: %{error}"
   pl: "Scratch: %{error}"
 shell.closing.tasks_title:
-  en: "Background Tasks Running"
+  en: "Background tasks running"
   pl: "Zadania w tle pracują"
 shell.closing.unsaved_title:
-  en: "Unsaved Changes"
+  en: "Unsaved changes"
   pl: "Niezapisane zmiany"
 shell.closing.unsaved:
   en: "Open files contain unsaved changes."
@@ -603,13 +603,13 @@ shell.closing.back:
   en: "Back to Neruvik"
   pl: "Wróć do Neruvika"
 shell.closing.discard_and_stop:
-  en: "Close Without Saving and Stop Tasks"
+  en: "Close without saving and stop tasks"
   pl: "Zamknij bez zapisu i przerwij zadania"
 shell.closing.stop:
-  en: "Close and Stop Tasks"
+  en: "Close and stop tasks"
   pl: "Zamknij i przerwij zadania"
 shell.closing.discard:
-  en: "Close Without Saving"
+  en: "Close without saving"
   pl: "Zamknij bez zapisu"
 chrome.panel.restore:
   en: "Restore panel"
@@ -709,10 +709,10 @@ dock.run.stop:
   en: "Stop %{name}"
   pl: "Zatrzymaj: %{name}"
 dock.run.again:
-  en: "Run %{name} Again"
+  en: "Run %{name} again"
   pl: "Uruchom ponownie: %{name}"
 dock.run.close:
-  en: "Close Output of %{name}"
+  en: "Close output of %{name}"
   pl: "Zamknij wynik: %{name}"
 leaving.command:
   en: "Command: %{command}"
@@ -730,16 +730,16 @@ leaving.nothing:
   en: "Everything that was running has ended."
   pl: "Wszystko, co działało, już się zakończyło."
 leaving.project_title:
-  en: "Leave This Project?"
+  en: "Leave this project?"
   pl: "Opuścić ten projekt?"
 leaving.window_title:
-  en: "Programs Are Running"
+  en: "Programs are running"
   pl: "Programy jeszcze działają"
 leaving.stop:
-  en: "Stop and Close"
+  en: "Stop and close"
   pl: "Zatrzymaj i zamknij"
 leaving.discard_and_stop:
-  en: "Close Without Saving and Stop"
+  en: "Close without saving and stop"
   pl: "Zamknij bez zapisu i zatrzymaj"
 leaving.title:
   en: "Stopping programs…"

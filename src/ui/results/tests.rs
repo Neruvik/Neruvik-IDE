@@ -108,11 +108,11 @@ fn the_buttons_go_from_failure_to_failure_and_around() {
         harness.get_by_label(name).click();
         harness.run_steps(3);
     };
-    next(&mut harness, "Next Failure");
+    next(&mut harness, "Next failure");
     is_chosen(&harness, r"App\LoginTest::testLogin", None);
-    next(&mut harness, "Next Failure");
+    next(&mut harness, "Next failure");
     is_chosen(&harness, r"App\CalcTest::testSums", Some("big"));
-    next(&mut harness, "Previous Failure");
+    next(&mut harness, "Previous failure");
     is_chosen(&harness, r"App\LoginTest::testLogin", None);
 }
 
@@ -149,7 +149,7 @@ fn the_arrows_move_in_the_tree_and_enter_opens_a_test() {
 #[test]
 fn the_buttons_run_all_the_failed_and_the_chosen_tests() {
     let mut harness = show(list(), WHOLE);
-    for name in ["Run All", "Run Failed (2)", "Run This Test"] {
+    for name in ["Run all", "Run failed (2)", "Run this test"] {
         harness.get_by_label(name).click();
         harness.run_steps(3);
     }
@@ -163,7 +163,7 @@ fn the_buttons_run_all_the_failed_and_the_chosen_tests() {
     // Nothing can be started twice.
     harness.state_mut().facts.busy = true;
     harness.run_steps(3);
-    let all = harness.get_by_label("Run All");
+    let all = harness.get_by_label("Run all");
     assert!(all.accesskit_node().is_disabled());
 }
 
@@ -220,7 +220,7 @@ fn a_stopped_run_does_not_say_that_all_tests_passed() {
     list.missing = 3;
     let mut harness = show(list, WHOLE);
     assert!(harness.query_by_label("3 tests did not run").is_some());
-    harness.get_by_label("Run Again").click();
+    harness.get_by_label("Run again").click();
     harness.run_steps(3);
     assert_eq!(harness.state().acts, [Act::RunAll]);
 }

@@ -13,10 +13,10 @@
       "right_click": "main.rs"
     },
     {
-      "click": "Copy Path"
+      "click": "Copy path"
     },
     {
-      "click": "Path from Project Root"
+      "click": "Path from project root"
     },
     {
       "expect": {

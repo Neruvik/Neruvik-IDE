@@ -10,7 +10,7 @@
   "notes": "The target comes from the SDK example in crates/plugin-sdk/examples/run-target/.",
   "steps": [
     {"click": "Version"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"expect": {"visible": "wrapper run git config --file qa.ini qa.name", "timeout_ms": 20000}},
     {"click": "Run"},
     {"expect": {"visible": "› wrapper run git config --file qa.ini qa.name", "timeout_ms": 20000}},

@@ -79,7 +79,7 @@
       "click": "Collapse testSums"
     },
     {
-      "click": "Run All"
+      "click": "Run all"
     },
     {
       "expect": {
@@ -105,7 +105,7 @@
       }
     },
     {
-      "click": "Next Failure"
+      "click": "Next failure"
     },
     {
       "expect": {
@@ -129,7 +129,7 @@
       }
     },
     {
-      "click": "Run Failed (2)"
+      "click": "Run failed (2)"
     },
     {
       "expect": {

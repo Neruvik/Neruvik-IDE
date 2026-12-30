@@ -20,13 +20,13 @@
   ],
   "steps": [
     {
-      "click": "Agent Panel"
+      "click": "Agent panel"
     },
     {
       "click": "Ask"
     },
     {
-      "click": "Propose Change"
+      "click": "Propose change"
     },
     {
       "click": "Describe the change; you will see a diff before anything is saved…"

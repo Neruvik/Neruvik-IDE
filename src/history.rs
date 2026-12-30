@@ -15,6 +15,7 @@ use crate::menu;
 use crate::message::Message;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::ui::commit_menu::{Target, commit_menu};
 use crate::ui::menu_icons::MenuIcon;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -617,7 +618,7 @@ impl App {
                 egui::Label::new(
                     RichText::new(self.history_summary())
                         .color(pal().muted)
-                        .size(12.0),
+                        .size(text::SMALL),
                 )
                 .extend(),
             )
@@ -1065,7 +1066,7 @@ fn detail_pane(
     ui.add(
         egui::Label::new(
             RichText::new(&commit.subject)
-                .size(14.0)
+                .size(text::BODY)
                 .strong()
                 .color(pal().ink),
         )
@@ -1079,7 +1080,7 @@ fn detail_pane(
                 commit.author,
                 commit::date(commit.time)
             ))
-            .size(11.5)
+            .size(text::SMALL)
             .color(pal().muted),
         )
         .on_hover_text(&commit.email);
@@ -1138,7 +1139,7 @@ fn detail_pane(
             RichText::new(
                 crate::i18n::plural("common.files", detail.files.files.len()).to_uppercase(),
             )
-            .size(11.0)
+            .size(text::CAPTION)
             .strong()
             .color(pal().muted),
         );
@@ -1194,7 +1195,7 @@ fn tree_rows(ui: &mut Ui, listing: &Listing, clicks: &mut Vec<DetailClick>) {
                 ui.label(RichText::new(format!("\u{25be} {folder}")).color(pal().muted));
                 ui.label(
                     RichText::new(changes.len().to_string())
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                 );
             });
@@ -1223,7 +1224,7 @@ fn change_row(
         x,
         baseline,
         &change.mark.to_string(),
-        FontId::monospace(12.5),
+        FontId::monospace(text::SMALL),
         git::mark_color(change.mark),
     ) + 8.0;
     let name = change
@@ -1232,7 +1233,7 @@ fn change_row(
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     let (added, removed) = listing.stats.get(&change.path).copied().unwrap_or_default();
     let counts = format!("+{added}  \u{2212}{removed}");
-    let counts = painter.layout_no_wrap(counts, FontId::proportional(11.5), pal().muted);
+    let counts = painter.layout_no_wrap(counts, FontId::proportional(text::SMALL), pal().muted);
     let counts_width = counts.size().x;
     painter.galley(
         egui::pos2(
@@ -1251,7 +1252,7 @@ fn change_row(
         x,
         baseline,
         &name,
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         pal().ink,
     );
     if !nested
@@ -1265,7 +1266,7 @@ fn change_row(
             x + width + 8.0,
             baseline,
             &dir.to_string_lossy(),
-            FontId::proportional(11.5),
+            FontId::proportional(text::SMALL),
             pal().muted,
         );
     }
@@ -1282,13 +1283,13 @@ fn file_detail(ui: &mut Ui, detail: &Detail, split: bool, clicks: &mut Vec<Detai
         ui.label(
             RichText::new(commit.short())
                 .monospace()
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().accent),
         );
         ui.add(
             egui::Label::new(
                 RichText::new(&commit.subject)
-                    .size(13.0)
+                    .size(text::BODY)
                     .strong()
                     .color(pal().ink),
             )
@@ -1330,7 +1331,7 @@ fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
         (row.commit.author.clone(), 110.0, pal().muted),
     ];
     for (text, width, ink) in columns {
-        let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), ink);
+        let galley = painter.layout_no_wrap(text, FontId::proportional(text::SMALL), ink);
         let clip = egui::Rect::from_min_max(
             egui::pos2(right - width, rect.top()),
             egui::pos2(right, rect.bottom()),
@@ -1352,7 +1353,7 @@ fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
         x,
         baseline,
         short,
-        FontId::monospace(11.5),
+        FontId::monospace(text::SMALL),
         pal().muted,
     ) + 14.0;
     if stat.renamed {
@@ -1367,7 +1368,7 @@ fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
         x,
         baseline,
         &row.commit.subject,
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         look.ink(),
     );
     response
@@ -1446,14 +1447,14 @@ fn commit_row(
         x,
         baseline,
         short,
-        FontId::monospace(11.5),
+        FontId::monospace(text::SMALL),
         pal().muted,
     ) + 10.0;
     for name in &row.commit.refs {
         x = reference_badge(&painter, name, x, baseline) + 6.0;
     }
     let meta = format!("{}  ·  {}", row.commit.author, ago(row.commit.time, now));
-    let meta = painter.layout_no_wrap(meta, FontId::proportional(12.0), pal().muted);
+    let meta = painter.layout_no_wrap(meta, FontId::proportional(text::SMALL), pal().muted);
     let meta_width = meta.size().x;
     let top = baseline - ascent(&meta);
     painter.galley(
@@ -1470,7 +1471,7 @@ fn commit_row(
         x + 4.0,
         baseline,
         &row.commit.subject,
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         look.ink(),
     );
     response

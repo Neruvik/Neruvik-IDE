@@ -85,12 +85,12 @@
     },
     {
       "expect": {
-        "visible": "Save Source",
+        "visible": "Save source",
         "hidden": "Open HTTP history"
       }
     },
     {
-      "click": "Agent Panel"
+      "click": "Agent panel"
     },
     {
       "expect": {

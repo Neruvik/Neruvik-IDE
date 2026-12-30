@@ -104,7 +104,7 @@
       "click": "p-1"
     },
     {
-      "click": "Delete Selected"
+      "click": "Delete selected"
     },
     {
       "expect": {
@@ -125,10 +125,10 @@
       }
     },
     {
-      "click": "Delete Selected"
+      "click": "Delete selected"
     },
     {
-      "click": "Delete Document"
+      "click": "Delete document"
     },
     {
       "expect": {

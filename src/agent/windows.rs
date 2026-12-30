@@ -6,6 +6,7 @@ use super::{
 };
 use crate::card::Card;
 use crate::message::Message;
+use crate::theme::text;
 use crate::tool_window::{self, ToolWindow};
 use egui::vec2;
 use serde::Deserialize;
@@ -165,7 +166,11 @@ then the most important details and any pitfalls. You may look at other project 
         let title = t!("agent.explain.window");
         let window = ToolWindow::resizable("explain", title, vec2(512.0, 400.0));
         window.show(ctx, &mut open, |ui| {
-            ui.label(RichText::new(&turn.prompt).color(pal().muted).size(12.0));
+            ui.label(
+                RichText::new(&turn.prompt)
+                    .color(pal().muted)
+                    .size(text::SMALL),
+            );
             tool_window::rule(ui);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if !turn.answer.trim().is_empty() {

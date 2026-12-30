@@ -2,6 +2,7 @@ use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, fs, git, pal};
 use crate::badge::{Badge, Tone};
 use crate::button::focus_ring_in;
 use crate::list_row::ListRow;
+use crate::theme::text;
 use crate::theme::{radius, row};
 
 pub fn bottom_border(ui: &Ui, rect: egui::Rect, color: Color32) {
@@ -591,7 +592,7 @@ impl TreeStyle<'_> {
             body,
             x + 33.0 - rect.left(),
             label,
-            FontId::proportional(13.0),
+            FontId::proportional(text::BODY),
             ink.gamma_multiply(look.tint()),
         );
         if look.excluded {
@@ -633,7 +634,7 @@ impl TreeStyle<'_> {
                 egui::pos2(rect.right() - 12.0, rect.center().y),
                 egui::Align2::CENTER_CENTER,
                 mark,
-                FontId::monospace(11.0),
+                FontId::monospace(text::CAPTION),
                 git::mark_color(mark),
             );
             rect.max.x -= 20.0;
@@ -658,7 +659,7 @@ impl TreeStyle<'_> {
             rect,
             x + 31.0,
             label,
-            FontId::proportional(13.0),
+            FontId::proportional(text::BODY),
             ink.gamma_multiply(look.tint()),
         );
         response

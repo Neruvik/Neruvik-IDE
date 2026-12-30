@@ -22,7 +22,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"expect": {"visible": "php (Docker · through build)", "timeout_ms": 20000}},
     {"click": "php (Docker · through build)"},
     {"expect": {"visible": "The host build does not answer. Not checked: php.", "timeout_ms": 20000}},

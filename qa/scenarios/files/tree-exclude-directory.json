@@ -10,7 +10,7 @@
     {"expect": {"visible": "src/lib.rs"}},
     {"keys": "Escape"},
     {"right_click": "src"},
-    {"click": "Mark Directory As"},
+    {"click": "Mark directory as"},
     {"click": "Excluded"},
     {"keys": "Mod+P"},
     {"type": "lib.rs"},

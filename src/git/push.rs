@@ -10,6 +10,7 @@ use crate::dialog;
 use crate::drop_down::DropDown;
 use crate::message::Message;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::tool_window::ToolWindow;
 use crate::ui::menu_icons::{self, MenuIcon};
 
@@ -220,13 +221,13 @@ impl Dialog {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(
                         RichText::new(t!("git.push.title"))
-                            .size(15.0)
+                            .size(text::HEADING)
                             .strong()
                             .color(pal().ink),
                     );
                     ui.label(
                         RichText::new(t!("git.push.count", count = self.outgoing.len()))
-                            .size(12.0)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     );
                 });
@@ -295,7 +296,12 @@ impl Dialog {
 
     fn target_row(&mut self, ui: &mut egui::Ui) {
         let label = |ui: &mut egui::Ui, text: String| {
-            ui.label(RichText::new(text).size(11.0).strong().color(pal().muted));
+            ui.label(
+                RichText::new(text)
+                    .size(text::CAPTION)
+                    .strong()
+                    .color(pal().muted),
+            );
             ui.add_space(5.0);
         };
         ui.horizontal_top(|ui| {
@@ -336,7 +342,7 @@ impl Dialog {
                     ui.set_width(INNER - 26.0);
                     ui.label(
                         RichText::new(t!("git.push.to_push"))
-                            .size(11.0)
+                            .size(text::CAPTION)
                             .strong()
                             .color(pal().muted),
                     );
@@ -359,7 +365,11 @@ impl Dialog {
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
                                 ui.add_space(12.0);
-                                ui.label(RichText::new(&commit.when).size(11.0).color(pal().muted));
+                                ui.label(
+                                    RichText::new(&commit.when)
+                                        .size(text::CAPTION)
+                                        .color(pal().muted),
+                                );
                                 ui.with_layout(
                                     egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
@@ -372,13 +382,13 @@ impl Dialog {
                                         ui.label(
                                             RichText::new(&commit.hash)
                                                 .monospace()
-                                                .size(11.5)
+                                                .size(text::SMALL)
                                                 .color(pal().accent),
                                         );
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(&commit.subject)
-                                                    .size(12.0)
+                                                    .size(text::SMALL)
                                                     .color(pal().ink),
                                             )
                                             .truncate(),
@@ -396,7 +406,7 @@ impl Dialog {
         let hint = |ui: &mut egui::Ui, text: String| {
             ui.horizontal(|ui| {
                 ui.add_space(crate::theme::checkbox::TEXT);
-                ui.label(RichText::new(text).size(11.0).color(pal().muted));
+                ui.label(RichText::new(text).size(text::CAPTION).color(pal().muted));
             });
         };
         ui.spacing_mut().item_spacing.y = 8.0;
@@ -428,7 +438,7 @@ impl Dialog {
                 menu_icons::paint(ui, rect, MenuIcon::ShieldCheck, pal().green);
                 ui.label(
                     RichText::new(t!("git.push.hook", name = self.hooks.join(", ")))
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                 );
             }
@@ -484,7 +494,7 @@ fn output(ui: &mut egui::Ui, text: &str) {
         .max_height(160.0)
         .show(ui, |ui| {
             ui.add(
-                egui::Label::new(RichText::new(text).monospace().size(11.5))
+                egui::Label::new(RichText::new(text).monospace().size(text::SMALL))
                     .selectable(true)
                     .wrap(),
             );

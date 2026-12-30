@@ -11,6 +11,7 @@ use crate::list_row::ListRow;
 use crate::output_links::{Link, Links};
 use crate::testing::{List, Pick, Runner, Status};
 use crate::theme::control;
+use crate::theme::text;
 use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{Key as Press, RichText, Ui, pal};
 use bar::{Progress, paint_progress};
@@ -310,7 +311,7 @@ impl ResultsView {
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 marks::show(ui, node.counts.status());
-                let name = RichText::new(&node.label).size(14.5).strong();
+                let name = RichText::new(&node.label).size(text::HEADING).strong();
                 ui.add(egui::Label::new(name.color(pal().ink)).truncate());
             });
         });
@@ -327,7 +328,7 @@ impl ResultsView {
             .map(|(count, key)| t!(key, count = count).into_owned())
             .collect();
         parts.extend(node.time.filter(|time| !time.is_zero()).map(group_time));
-        let text = RichText::new(parts.join(" · ")).size(12.0);
+        let text = RichText::new(parts.join(" · ")).size(text::SMALL);
         ui.label(text.color(pal().muted));
         act
     }
@@ -596,7 +597,7 @@ impl ResultsView {
         marks::paint(ui, mark, 1.0, look.status, marks::color(look.status));
         left += MARK;
         let mut right = rect.right() - 12.0;
-        let small = FontId::proportional(11.5);
+        let small = FontId::proportional(text::SMALL);
         let mut end = |text: String, color| {
             let galley = ui.painter().layout_no_wrap(text, small.clone(), color);
             right -= galley.size().x;
@@ -619,7 +620,7 @@ impl ResultsView {
         }
         let ink = look_of_row.ink();
         let text = look.label.replace('\n', "⏎");
-        let font = FontId::proportional(13.0);
+        let font = FontId::proportional(text::BODY);
         if chrome::text_cell(ui, rect, (left, right - left), (&text, font, ink)) {
             response.clone().on_hover_text(&text);
         }
@@ -797,7 +798,7 @@ fn paint_arrow(ui: &Ui, center: egui::Pos2, open: bool, lit: bool) {
 /// A heading that shows or hides what is below it, with a remark behind it.
 pub(super) fn fold(ui: &mut Ui, open: bool, text: &str, remark: &str) -> Response {
     let layout = |text: &str| {
-        let font = FontId::proportional(12.5);
+        let font = FontId::proportional(text::SMALL);
         ui.painter()
             .layout_no_wrap(text.to_owned(), font, pal().muted)
     };

@@ -2,6 +2,7 @@
 
 use crate::badge::{Badge, Tone};
 use crate::button::ActionButton;
+use crate::theme::text;
 use egui::{Align2, Color32, FontId, RichText, Stroke, Ui, vec2};
 
 use crate::file_kind::paint_outline;
@@ -71,7 +72,7 @@ fn illustration(ui: &mut Ui, kind: Kind) {
             badge,
             Align2::CENTER_CENTER,
             text,
-            FontId::proportional(16.0),
+            FontId::proportional(text::HEADING),
             color,
         );
     } else {
@@ -153,7 +154,7 @@ impl App {
             ui.add_space(14.0);
             ui.label(
                 RichText::new(problem.kind.title())
-                    .size(18.0)
+                    .size(text::TITLE)
                     .strong()
                     .color(pal().ink),
             );
@@ -163,7 +164,7 @@ impl App {
                 ui.add(
                     egui::Label::new(
                         RichText::new(problem.kind.description(&limit, &size))
-                            .size(13.0)
+                            .size(text::BODY)
                             .color(pal().muted),
                     )
                     .halign(egui::Align::Center),

@@ -147,7 +147,7 @@ prefs.tab_note:
   en: "In files indented with tabs, such as Makefile and Go, Tab still inserts a tab."
   pl: "W plikach wcinanych tabulatorami, np. Makefile i Go, Tab dalej wstawia tabulator."
 prefs.reset:
-  en: "Restore Defaults"
+  en: "Restore defaults"
   pl: "Przywróć domyślne"
 prefs.project.none:
   en: "Open a project to change its settings."
@@ -168,7 +168,7 @@ prefs.agent_today:
   en: "today: %{usage}"
   pl: "dziś: %{usage}"
 prefs.edit_runs:
-  en: "Edit Configurations…"
+  en: "Edit configurations…"
   pl: "Edytuj konfiguracje…"
 prefs.open_config.tooltip:
   en: "Environments, language servers, Elasticsearch and the agent"
@@ -252,7 +252,7 @@ prefs.shortcut.send:
   en: "Send a message from the Agent field"
   pl: "Wyślij wiadomość z pola Agenta"
 prefs.shortcut.trace:
-  en: "Execution Trace (call tree)"
+  en: "Execution trace (call tree)"
   pl: "Ślad wykonania (drzewo wywołań)"
 prefs.shortcut.palette:
   en: "File and action palette"

@@ -66,13 +66,13 @@ database.panel.no_sources:
   en: "No data sources"
   pl: "Brak źródeł danych"
 database.panel.new_file:
-  en: "New .sql File"
+  en: "New .sql file"
   pl: "Nowy plik .sql"
 database.panel.source_caption:
   en: "DATA SOURCE"
   pl: "ŹRÓDŁO DANYCH"
 database.panel.save_source:
-  en: "Save Source"
+  en: "Save source"
   pl: "Zapisz źródło"
 database.panel.remove:
   en: "Delete"
@@ -192,7 +192,7 @@ http.panel.empty:
   en: "No .http files in the project"
   pl: "Brak plików .http w projekcie"
 http.panel.new_file:
-  en: "New Request File"
+  en: "New request file"
   pl: "Nowy plik żądań"
 http.panel.hint:
   en: "Open a request and send it with the button above the editor or ⌘/Ctrl+Enter."
@@ -291,22 +291,22 @@ database.result.exported:
   en: "Saved %{rows} to %{path}"
   pl: "Zapisano %{rows} do %{path}"
 database.result.more:
-  en: "Load Next %{count}"
+  en: "Load next %{count}"
   pl: "Wczytaj kolejne %{count}"
 database.result.all:
-  en: "Load All"
+  en: "Load all"
   pl: "Wczytaj wszystkie"
 database.result.all.tooltip:
   en: "The preview holds at most %{max} rows"
   pl: "Podgląd mieści najwyżej %{max} wierszy"
 database.result.export_loaded:
-  en: "Export Loaded (%{count}) to CSV…"
+  en: "Export loaded (%{count}) to CSV…"
   pl: "Eksportuj wczytane (%{count}) do CSV…"
 database.result.export_loaded.tooltip:
   en: "The rest of the result is already closed: run the query again to save all of it"
   pl: "Reszta wyniku jest już zamknięta: wykonaj zapytanie ponownie, aby zapisać całość"
 database.result.export_all:
-  en: "Export All to CSV…"
+  en: "Export all to CSV…"
   pl: "Eksportuj całość do CSV…"
 database.result.export_all.tooltip:
   en: "Saves the loaded rows and reads the rest of the result from the server straight into the file"

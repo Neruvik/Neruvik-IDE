@@ -4,6 +4,7 @@
 use crate::badge::{Badge, Tone};
 use crate::button::ActionButton;
 use crate::card::Card;
+use crate::theme::text;
 use crate::{App, Context, Path, PathBuf, RichText, Ui, agent, git, pal, tools};
 use serde::Deserialize;
 
@@ -411,7 +412,11 @@ fn review_header(ui: &mut Ui, hunks: &[Hunk], noting: bool) -> Option<Click> {
     let open = count(State::Open);
     let mut click = None;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(t!("hunks.title")).strong().size(15.0));
+        ui.label(
+            RichText::new(t!("hunks.title"))
+                .strong()
+                .size(text::HEADING),
+        );
         ui.label(
             RichText::new(t!(
                 "hunks.summary",
@@ -453,7 +458,7 @@ fn hunk_card(ui: &mut Ui, index: usize, hunk: &Hunk) -> Option<Click> {
             ui.label(
                 RichText::new(&hunk.header)
                     .monospace()
-                    .size(11.5)
+                    .size(text::SMALL)
                     .color(pal().accent),
             );
             ui.label(RichText::new(format!("+{added}")).color(pal().green));
@@ -510,8 +515,13 @@ fn hunk_lines(ui: &mut Ui, hunk: &Hunk) {
                     pal().muted
                 };
                 ui.add(
-                    egui::Label::new(RichText::new(line).monospace().size(12.0).color(color))
-                        .extend(),
+                    egui::Label::new(
+                        RichText::new(line)
+                            .monospace()
+                            .size(text::SMALL)
+                            .color(color),
+                    )
+                    .extend(),
                 );
             }
             if hunk.lines.len() > SHOWN_LINES {

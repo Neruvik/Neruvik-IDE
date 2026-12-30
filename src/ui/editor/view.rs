@@ -6,6 +6,7 @@ use super::{editor_selection, refresh_folds, set_editor_selection, widget_select
 use crate::folding::{Block, Kind, Projection};
 use crate::foldview::{Command as FoldCommand, Settled};
 use crate::menu;
+use crate::theme::text;
 use crate::{
     App, CCursor, CCursorRange, Color32, Context, Document, FontId, Operation, Path, RichText,
     Stroke, SyntaxSet, Ui, carets::Carets, language, pal,
@@ -130,7 +131,7 @@ fn paint_blanks(painter: &egui::Painter, galley: &egui::Galley, origin: egui::Po
                 egui::pos2(left, area.center().y),
                 egui::Align2::LEFT_CENTER,
                 sign,
-                FontId::monospace(13.0),
+                FontId::monospace(text::CODE),
                 pal().muted,
             );
         }

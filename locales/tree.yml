@@ -15,13 +15,13 @@ tree.menu.copy:
   en: "Copy"
   pl: "Kopiuj"
 tree.menu.copy_path:
-  en: "Copy Path"
+  en: "Copy path"
   pl: "Kopiuj ścieżkę"
 tree.menu.copy_path.absolute:
-  en: "Absolute Path"
+  en: "Absolute path"
   pl: "Ścieżka bezwzględna"
 tree.menu.copy_path.relative:
-  en: "Path from Project Root"
+  en: "Path from project root"
   pl: "Ścieżka względna projektu"
 tree.menu.paste:
   en: "Paste"
@@ -33,7 +33,7 @@ tree.menu.rename:
   en: "Rename…"
   pl: "Zmień nazwę…"
 tree.menu.open_in:
-  en: "Open In"
+  en: "Open in"
   pl: "Otwórz w"
 tree.menu.open_in.finder:
   en: "Finder"
@@ -42,19 +42,19 @@ tree.menu.open_in.explorer:
   en: "File Explorer"
   pl: "Eksplorator plików"
 tree.menu.open_in.files:
-  en: "File Manager"
+  en: "File manager"
   pl: "Menedżer plików"
 tree.menu.reload:
-  en: "Reload from Disk"
+  en: "Reload from disk"
   pl: "Odśwież z dysku"
 tree.menu.mark_as:
-  en: "Mark Directory As"
+  en: "Mark directory as"
   pl: "Oznacz katalog jako"
 tree.menu.mark_file_as:
-  en: "Mark File As"
+  en: "Mark file as"
   pl: "Oznacz plik jako"
 tree.menu.show_exclusions:
-  en: "Show Exclusions…"
+  en: "Show exclusions…"
   pl: "Pokaż wykluczenia…"
 tree.menu.mark_as.excluded:
   en: "Excluded"
@@ -138,16 +138,16 @@ problem.missing.description:
   en: "It was moved or deleted outside Neruvik. Reload from disk to see what the project holds now."
   pl: "Został przeniesiony lub usunięty poza Neruvikiem. Odśwież z dysku, aby zobaczyć aktualny stan projektu."
 problem.action.reveal:
-  en: "Show in File Manager"
+  en: "Show in file manager"
   pl: "Pokaż w menedżerze plików"
 problem.action.copy_path:
-  en: "Copy Path"
+  en: "Copy path"
   pl: "Kopiuj ścieżkę"
 problem.action.retry:
-  en: "Try Again"
+  en: "Try again"
   pl: "Spróbuj ponownie"
 problem.action.reload:
-  en: "Reload from Disk"
+  en: "Reload from disk"
   pl: "Odśwież z dysku"
 problem.action.close:
   en: "Close"
@@ -156,7 +156,7 @@ tree.menu.delete:
   en: "Delete…"
   pl: "Usuń…"
 tree.delete.title:
-  en: "Confirm Deletion"
+  en: "Confirm deletion"
   pl: "Potwierdź usunięcie"
 tree.delete.file:
   en: "Move the file “%{name}” to the trash?"

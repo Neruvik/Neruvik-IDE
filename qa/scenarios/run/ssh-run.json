@@ -18,7 +18,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "New run target"},
     {"click": "Add SSH"},
     {"expect": {"visible": "Enter the host.", "timeout_ms": 20000}},

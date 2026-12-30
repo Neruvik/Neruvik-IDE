@@ -24,18 +24,18 @@
     {"expect": {"visible": "Server (running)"}},
     {"click": "Server (running)"},
     {"expect": {"visible": "Listening", "hidden": "All tests passed"}},
-    {"click": "Run Server Again"},
+    {"click": "Run Server again"},
     {"expect": {"visible": "Server is already running"}},
     {"click": "Cancel"},
     {"expect": {"visible": "Server (running)", "hidden": "Server is already running"}},
-    {"click": "Run Configuration"},
+    {"click": "Run configuration"},
     {"click": "Restart"},
     {"expect": {"hidden": "Server is already running"}},
     {"expect": {"visible": "Server (running)", "timeout_ms": 20000}},
     {"expect": {"visible": "Listening", "timeout_ms": 20000}},
     {"click": "Stop"},
     {"expect": {"visible": "Server (stopped)", "hidden": "Stop", "timeout_ms": 20000}},
-    {"click": "Close Output of Server"},
+    {"click": "Close output of Server"},
     {"expect": {"visible": "All tests passed", "hidden": "Server (stopped)"}}
   ]
 }

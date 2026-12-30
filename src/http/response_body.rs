@@ -11,6 +11,7 @@ use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, IconButton};
 use crate::message::Message;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{ColorImage, TextureHandle, text::LayoutJob};
@@ -261,7 +262,7 @@ impl App {
                     } else {
                         format!("{} / {count}", find.current.min(count - 1) + 1)
                     };
-                    ui.label(RichText::new(label).size(12.0).color(pal().muted));
+                    ui.label(RichText::new(label).size(text::SMALL).color(pal().muted));
                     if ui
                         .add(
                             IconButton::new(MenuIcon::ArrowUp, t!("http.response.find.previous"))
@@ -500,7 +501,7 @@ pub(super) fn large_card(ui: &mut Ui, info: &Info, shown: u64, low: bool) -> Opt
                             size = body_file::size_text(info.size),
                             shown = body_file::size_text(shown)
                         );
-                        let title = RichText::new(title).strong().size(12.5);
+                        let title = RichText::new(title).strong().size(text::SMALL);
                         ui.add(egui::Label::new(title).truncate());
                     });
                 });
@@ -538,11 +539,11 @@ fn large_text(ui: &mut Ui, info: &Info, shown: u64, low: bool) {
         size = body_file::size_text(info.size),
         shown = body_file::size_text(shown)
     );
-    ui.label(RichText::new(title).strong().size(13.0));
+    ui.label(RichText::new(title).strong().size(text::BODY));
     if !low {
         ui.label(
             RichText::new(t!("http.response.large.note"))
-                .size(12.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
     }
@@ -586,7 +587,7 @@ fn file_card(ui: &mut Ui, info: &Info) -> Option<Card> {
                 "http.response.binary.title",
                 size = body_file::size_text(info.size)
             );
-            ui.label(RichText::new(title).strong().size(13.0));
+            ui.label(RichText::new(title).strong().size(text::BODY));
             let kind = if info.mime.is_empty() {
                 t!("http.response.binary.unknown").into_owned()
             } else {
@@ -595,7 +596,7 @@ fn file_card(ui: &mut Ui, info: &Info) -> Option<Card> {
             ui.label(
                 RichText::new(kind)
                     .monospace()
-                    .size(12.0)
+                    .size(text::SMALL)
                     .color(pal().muted),
             );
             ui.add_space(8.0);
@@ -668,7 +669,7 @@ fn draw_picture(ui: &mut Ui, info: &Info, picture: Option<&Picture>) -> Option<C
                             let name = info.file.file_name().map_or_else(String::new, |name| {
                                 name.to_string_lossy().into_owned()
                             });
-                            ui.label(RichText::new(name).strong().size(13.0));
+                            ui.label(RichText::new(name).strong().size(text::BODY));
                             let mut facts = vec![format_name(&info.mime).to_owned()];
                             if let Some(Picture::Ready(_, [width, height])) = picture {
                                 facts.push(format!("{width} × {height} px"));
@@ -676,12 +677,12 @@ fn draw_picture(ui: &mut Ui, info: &Info, picture: Option<&Picture>) -> Option<C
                             facts.retain(|fact| !fact.is_empty());
                             ui.label(
                                 RichText::new(facts.join(" · "))
-                                    .size(12.5)
+                                    .size(text::SMALL)
                                     .color(pal().muted),
                             );
                             ui.label(
                                 RichText::new(body_file::size_text(info.size))
-                                    .size(12.5)
+                                    .size(text::SMALL)
                                     .color(pal().muted),
                             );
                             ui.add_space(6.0);
@@ -695,7 +696,7 @@ fn draw_picture(ui: &mut Ui, info: &Info, picture: Option<&Picture>) -> Option<C
 
 /// The rows in view, with the bands of the errors and of the matches of the search.
 fn draw_rows(ui: &mut Ui, rows: &Rows<'_>) {
-    let size = 12.5;
+    let size = text::SMALL;
     let height = ui.fonts_mut(|fonts| fonts.row_height(&mono(size)));
     let mut area = egui::ScrollArea::both()
         .id_salt("http-response-body")

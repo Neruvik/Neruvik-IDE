@@ -8,6 +8,7 @@ use crate::link::Link;
 use crate::message::Message;
 use crate::segmented::{Choice, Segmented};
 use crate::tabs::{self, TabStrip};
+use crate::theme::text;
 
 const MAX_DEPTH: usize = 16;
 
@@ -202,7 +203,7 @@ fn line_link(ui: &mut Ui, path: &Path, clicks: &mut Vec<Click>, label: &str, lin
         return;
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(label).size(11.5).color(pal().muted));
+        ui.label(RichText::new(label).size(text::SMALL).color(pal().muted));
         for &line in lines {
             if ui
                 .add(ActionButton::secondary((line + 1).to_string()).row())
@@ -435,7 +436,7 @@ impl App {
         };
         ui.label(
             RichText::new(t!("trace.data.intro"))
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         egui::ScrollArea::vertical()
@@ -464,7 +465,7 @@ impl App {
                                     } else {
                                         (t!("trace.data.state_read"), pal().accent)
                                     };
-                                    ui.label(RichText::new(text).size(11.5).color(color));
+                                    ui.label(RichText::new(text).size(text::SMALL).color(color));
                                 }
                             });
                             line_link(
@@ -498,7 +499,7 @@ impl App {
                                         "trace.data.passed_to",
                                         calls = passed.join(", ")
                                     ))
-                                    .size(11.5)
+                                    .size(text::SMALL)
                                     .color(pal().green),
                                 );
                             }
@@ -511,7 +512,7 @@ impl App {
                 if flow.returns.is_empty() {
                     ui.label(
                         RichText::new(t!("trace.data.no_return"))
-                            .size(11.5)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     );
                 } else {
@@ -657,17 +658,21 @@ impl App {
                         );
                     ui.label(
                         RichText::new(format!("{shown}:{}", location.range.start.line + 1))
-                            .size(11.5)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     );
                 }
                 if !node.detail.is_empty() {
-                    ui.label(RichText::new(&node.detail).size(11.5).color(pal().muted));
+                    ui.label(
+                        RichText::new(&node.detail)
+                            .size(text::SMALL)
+                            .color(pal().muted),
+                    );
                 }
                 if node.calls.len() > 1 {
                     ui.label(
                         RichText::new(format!("{}×", node.calls.len()))
-                            .size(11.5)
+                            .size(text::SMALL)
                             .color(pal().accent),
                     );
                 }

@@ -8,6 +8,7 @@ use crate::menu;
 use crate::panel_header::PanelHeader;
 use crate::tabs::{self, Tab, TabStrip};
 use crate::theme::bar;
+use crate::theme::text;
 use crate::tool_windows::{DATA, Edge, Fit, Panel, RESULTS, Slot, ToolWindows, strip, tabs_of};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Context, Dock, FontId, Frame, Sidebar, Stream, Stroke, Ui, i18n, pal};
@@ -767,7 +768,7 @@ impl App {
             );
             let at = area.center();
             let name = format!("{} \u{b7} {}", title(panel), slot_name(slot));
-            let label = painter.layout_no_wrap(name, FontId::proportional(13.0), pal().ink);
+            let label = painter.layout_no_wrap(name, FontId::proportional(text::BODY), pal().ink);
             let back = Rect::from_center_size(at, label.size() + vec2(20.0, 12.0));
             painter.rect_filled(back, 6.0, pal().card);
             painter.galley(at - label.size() / 2.0, label, pal().ink);

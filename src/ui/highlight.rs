@@ -5,6 +5,7 @@ mod line_tests;
 mod markdown;
 
 use crate::grammars;
+
 use crate::{
     Color32, FontId, LayoutJob, LinesWithEndings, SyntaxSet, TextFormat, pal, theme::Palette,
 };
@@ -138,7 +139,7 @@ fn atlas_probe(ui: &egui::Ui) -> Arc<Galley> {
     ui.fonts_mut(|fonts| {
         fonts.layout_no_wrap(
             "x".to_owned(),
-            FontId::monospace(12.0),
+            FontId::monospace(crate::theme::text::SMALL),
             Color32::PLACEHOLDER,
         )
     })

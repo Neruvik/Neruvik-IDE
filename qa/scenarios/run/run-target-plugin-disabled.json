@@ -11,7 +11,7 @@
     {"keys": "Shift+F10"},
     {"expect": {"status_contains": "Version: box: The Example targets plugin is disabled.", "hidden": "› git --version"}},
     {"click": "Version"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "box (Example)"},
     {"expect": {"visible": "The Example targets plugin is disabled. Configurations of this target will not run."}},
     {"expect": {"visible": "profile"}},

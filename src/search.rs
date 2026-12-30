@@ -10,6 +10,7 @@ use crate::list_row::ListRow;
 use crate::segmented::Segmented;
 use crate::text_field::TextField;
 use crate::theme::row;
+use crate::theme::text;
 use crate::tool_window::{self, ToolWindow};
 use crate::ui::menu_icons::MenuIcon;
 use regex::{Regex, RegexBuilder};
@@ -907,7 +908,7 @@ impl App {
         tool_window::footer(ui, |ui| {
             let status = ui.label(
                 RichText::new(panel.status(indexing))
-                    .size(11.0)
+                    .size(text::CAPTION)
                     .color(pal().muted),
             );
             if !panel.skipped.is_empty() {
@@ -916,7 +917,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(t!("search.footer.enter_opens"))
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                 );
             });
@@ -1229,7 +1230,7 @@ pub(crate) fn code_result_row(
         egui::pos2(rect.left() + 10.0, top),
         egui::Align2::LEFT_CENTER,
         badge,
-        FontId::monospace(10.0),
+        FontId::monospace(text::CAPTION),
         color,
     );
     let coordinates = painter.text(
@@ -1240,7 +1241,7 @@ pub(crate) fn code_result_row(
             position.line.saturating_add(1),
             position.character.saturating_add(1)
         ),
-        FontId::proportional(11.0),
+        FontId::proportional(text::CAPTION),
         pal().muted,
     );
     let mut title_clip = painter.clip_rect();
@@ -1250,7 +1251,7 @@ pub(crate) fn code_result_row(
         egui::pos2(rect.left() + 36.0, top),
         egui::Align2::LEFT_CENTER,
         &file,
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         look.ink(),
     );
     if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -1258,12 +1259,12 @@ pub(crate) fn code_result_row(
             egui::pos2(title.right() + 8.0, top),
             egui::Align2::LEFT_CENTER,
             folder.display().to_string(),
-            FontId::proportional(11.0),
+            FontId::proportional(text::CAPTION),
             pal().muted,
         );
     }
     let mut job = LayoutJob::default();
-    let font = FontId::monospace(12.0);
+    let font = FontId::monospace(text::SMALL);
     let plain = TextFormat::simple(font.clone(), pal().muted);
     job.append(before, 0.0, plain.clone());
     job.append(

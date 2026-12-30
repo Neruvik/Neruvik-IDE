@@ -100,7 +100,7 @@
       }
     },
     {
-      "click": "Run All"
+      "click": "Run all"
     },
     {
       "expect": {
@@ -126,7 +126,7 @@
       }
     },
     {
-      "click": "Run Failed (1)"
+      "click": "Run failed (1)"
     },
     {
       "expect": {

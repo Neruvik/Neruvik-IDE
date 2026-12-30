@@ -37,7 +37,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"expect": {"visible": "app (Compose · through Ubuntu)", "timeout_ms": 20000}},
     {"click": "app (Compose · through Ubuntu)"},
     {"expect": {"visible": "Docker Compose service in WSL", "timeout_ms": 20000}},

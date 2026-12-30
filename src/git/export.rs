@@ -4,6 +4,7 @@
 use super::{Change, Path, PathBuf, Status, git, run};
 use crate::menu::{self, Item};
 use crate::theme;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use std::collections::HashSet;
 
@@ -317,7 +318,7 @@ impl super::App {
                     ui.add_space(theme::menu::END);
                     ui.label(
                         egui::RichText::new(t!("git.export.files", count = totals.files))
-                            .size(12.0)
+                            .size(text::SMALL)
                             .color(theme::pal().muted),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -325,13 +326,13 @@ impl super::App {
                         ui.label(
                             egui::RichText::new(format!("−{}", totals.removed))
                                 .monospace()
-                                .size(11.5)
+                                .size(text::SMALL)
                                 .color(theme::pal().error),
                         );
                         ui.label(
                             egui::RichText::new(format!("+{}", totals.added))
                                 .monospace()
-                                .size(11.5)
+                                .size(text::SMALL)
                                 .color(theme::pal().green),
                         );
                     });
@@ -340,7 +341,7 @@ impl super::App {
             Err(error) => {
                 ui.label(
                     egui::RichText::new(error)
-                        .size(11.5)
+                        .size(text::SMALL)
                         .color(theme::pal().error),
                 );
             }

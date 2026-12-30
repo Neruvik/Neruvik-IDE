@@ -19,6 +19,7 @@ use super::{
 use crate::button::ActionButton;
 use crate::list_row::ListRow;
 use crate::theme::row;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Context, Dock, Frame, PathBuf, RichText, Ui, mpsc, pal};
 use std::{
@@ -900,7 +901,7 @@ impl App {
                 .resizable(false)
                 .frame(Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
                 .show(ui, |ui| {
-                    let note = RichText::new(t!("http.run.live_skipped")).size(12.0);
+                    let note = RichText::new(t!("http.run.live_skipped")).size(text::SMALL);
                     ui.label(note.color(pal().muted));
                 });
         }
@@ -919,7 +920,7 @@ impl App {
                     let note = t!("http.run.stopped");
                     ui.horizontal(|ui| {
                         ui.add_space(16.0);
-                        ui.label(RichText::new(note).size(12.0).color(pal().muted));
+                        ui.label(RichText::new(note).size(text::SMALL).color(pal().muted));
                     });
                 }
             });
@@ -1048,7 +1049,7 @@ fn batch_header(ui: &mut Ui, batch: &Batch) {
                     ui.spinner();
                 }
                 let title = t!("http.run.title", done = batch.sent(), total = total);
-                ui.label(RichText::new(title).strong().size(12.5));
+                ui.label(RichText::new(title).strong().size(text::SMALL));
                 let errors = batch.errors();
                 let mut facts = Vec::new();
                 if errors > 0 {
@@ -1063,15 +1064,19 @@ fn batch_header(ui: &mut Ui, batch: &Batch) {
                 let elapsed = batch.elapsed.unwrap_or_else(|| batch.started.elapsed());
                 facts.push((format!("{:.1} s", elapsed.as_secs_f32()), pal().muted));
                 for (text, color) in facts {
-                    ui.label(RichText::new("·").size(12.5).color(pal().muted));
-                    ui.label(RichText::new(text).size(12.5).color(color));
+                    ui.label(RichText::new("·").size(text::SMALL).color(pal().muted));
+                    ui.label(RichText::new(text).size(text::SMALL).color(color));
                 }
             });
             ui.horizontal(|ui| {
-                ui.label(RichText::new(t!("http.run.results")).strong().size(12.0));
+                ui.label(
+                    RichText::new(t!("http.run.results"))
+                        .strong()
+                        .size(text::SMALL),
+                );
                 ui.label(
                     RichText::new(batch.rows.len().to_string())
-                        .size(11.5)
+                        .size(text::SMALL)
                         .color(pal().muted),
                 );
             });
@@ -1124,20 +1129,25 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
         State::Done { .. } => ("✓", pal().green),
         State::Skipped => ("—", pal().muted),
     };
-    let proportional = egui::FontId::proportional(12.5);
+    let proportional = egui::FontId::proportional(text::SMALL);
     cell(16.0, icon, proportional.clone(), color);
     let method = if skipped {
         pal().muted
     } else {
         method_color(&row.method)
     };
-    cell(50.0, &row.method, egui::FontId::monospace(10.5), method);
+    cell(
+        50.0,
+        &row.method,
+        egui::FontId::monospace(text::CAPTION),
+        method,
+    );
     let name = if skipped { pal().muted } else { pal().ink };
     cell(110.0, &row.name, proportional.clone(), name);
     cell(
         width * 0.33,
         &row.target,
-        egui::FontId::monospace(11.5),
+        egui::FontId::monospace(text::SMALL),
         pal().muted,
     );
     let (status, time) = match &row.state {
@@ -1158,13 +1168,13 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
             egui::pos2(rect.right() - 16.0, mid),
             egui::Align2::RIGHT_CENTER,
             note,
-            egui::FontId::proportional(11.5),
+            egui::FontId::proportional(text::SMALL),
             pal().muted,
         );
     }
     if let State::Failed(error) = &row.state {
         let at = egui::pos2(rect.left() + 110.0, rect.top() + 31.0);
-        let font = egui::FontId::proportional(11.5);
+        let font = egui::FontId::proportional(text::SMALL);
         let first = error.lines().next().unwrap_or("");
         painter.text(at, egui::Align2::LEFT_CENTER, first, font, pal().error);
     }

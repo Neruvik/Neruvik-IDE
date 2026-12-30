@@ -5,6 +5,7 @@
 //! into the project, into the folder under the pointer.
 
 use super::{App, Context, FontId, Path, PathBuf, pal};
+use crate::theme::text;
 use std::{fs, io};
 
 /// Where files can land during this frame, filled in while drawing.
@@ -154,7 +155,7 @@ impl App {
             egui::Stroke::new(2.0_f32, pal().accent),
             egui::StrokeKind::Inside,
         );
-        let label = painter.layout_no_wrap(text, FontId::proportional(15.0), pal().ink);
+        let label = painter.layout_no_wrap(text, FontId::proportional(text::HEADING), pal().ink);
         let at = egui::pos2(
             screen.center().x - label.size().x / 2.0,
             screen.bottom() - 64.0,

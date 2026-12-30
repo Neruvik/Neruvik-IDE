@@ -45,7 +45,7 @@ tasks.review.diff_title:
   en: "Task: %{title}"
   pl: "Zadanie: %{title}"
 tasks.conflicts.all_resolved:
-  en: "Resolved %{file}. All of the task’s conflicts are done: “Finish Merge” on the card."
+  en: "Resolved %{file}. All of the task’s conflicts are done: “Finish merge” on the card."
   pl: "Rozwiązano %{file}. Wszystkie konflikty zadania gotowe: „Dokończ scalanie” na karcie."
 tasks.conflicts.some_left:
   en: "Resolved %{file}; %{left}."
@@ -66,7 +66,7 @@ tasks_panel.title.total:
   en: "BACKGROUND · %{n}"
   pl: "W TLE · %{n}"
 tasks_panel.clear_finished:
-  en: "Clear Finished"
+  en: "Clear finished"
   pl: "Usuń zakończone z listy"
 tasks_panel.clear_finished.tooltip:
   en: "Take merged tasks and tasks with a pull request off the list"
@@ -81,7 +81,7 @@ tasks_panel.parallel.tooltip:
   en: "How many agents work at once (each builds and tests separately)"
   pl: "Ilu agentów pracuje jednocześnie (każdy buduje i testuje osobno)"
 tasks_panel.queue:
-  en: "Add to Queue (%{n})"
+  en: "Add to queue (%{n})"
   pl: "Do kolejki (%{n})"
 tasks_panel.status.settings_save_failed:
   en: "Saving settings: %{error}"
@@ -180,7 +180,7 @@ tasks_panel.findings:
   en: "Guard: %{n} to check"
   pl: "Strażnik: %{n} do sprawdzenia"
 tasks_panel.answer:
-  en: "Agent’s Answer"
+  en: "Agent’s answer"
   pl: "Odpowiedź agenta"
 tasks_panel.pause:
   en: "Pause"
@@ -192,7 +192,7 @@ tasks_panel.stop.tooltip:
   en: "Stop the agent and keep what it has done so far"
   pl: "Zatrzymaj agenta i zachowaj to, co już zrobił"
 tasks_panel.show_changes:
-  en: "Show Changes"
+  en: "Show changes"
   pl: "Pokaż zmiany"
 tasks_panel.show_changes.tooltip:
   en: "Open the diff of this task's branch"
@@ -201,16 +201,16 @@ tasks_panel.deliver.merge_to:
   en: "Merge to %{target}"
   pl: "Scal do %{target}"
 tasks_panel.deliver.merge_to_branch:
-  en: "Merge to Branch"
+  en: "Merge to branch"
   pl: "Scal do gałęzi"
 tasks_panel.deliver.pr:
   en: "Create PR"
   pl: "Utwórz PR"
 tasks_panel.deliver.pr_anyway:
-  en: "Create PR Despite Warnings"
+  en: "Create PR despite warnings"
   pl: "Utwórz PR mimo ostrzeżeń"
 tasks_panel.deliver.review_first.tooltip:
-  en: "Review the changes first: “Show Changes”"
+  en: "Review the changes first: “Show changes”"
   pl: "Najpierw przejrzyj zmiany: „Pokaż zmiany”"
 tasks_panel.retry:
   en: "Retry"
@@ -228,19 +228,19 @@ tasks_panel.resolve.tooltip:
   en: "Resolve the conflicts in this file"
   pl: "Rozwiąż konflikty w tym pliku"
 tasks_panel.finish_merge:
-  en: "Finish Merge"
+  en: "Finish merge"
   pl: "Dokończ scalanie"
 tasks_panel.finish_merge.tooltip:
   en: "Files without conflict markers, including ones fixed in the editor, count as resolved"
   pl: "Pliki bez znaczników konfliktu, także poprawione w edytorze, uznaje za rozwiązane"
 tasks_panel.abort_merge:
-  en: "Abort Merge"
+  en: "Abort merge"
   pl: "Przerwij scalanie"
 tasks_panel.abort_merge.tooltip:
   en: "The task branch goes back to its state before the merge"
   pl: "Gałąź zadania wraca do stanu sprzed scalania"
 tasks_panel.remove_from_list:
-  en: "Remove from List"
+  en: "Remove from list"
   pl: "Usuń z listy"
 tasks_panel.remove_from_list.tooltip:
   en: "Take the task off the list; the merged work or the pull request stays"
@@ -264,13 +264,13 @@ tasks_panel.discard.confirm:
   en: "Remove the worktree and the branch with the work?"
   pl: "Usunąć worktree i gałąź z pracą?"
 tasks_panel.discard.yes:
-  en: "Yes, Discard"
+  en: "Yes, discard"
   pl: "Tak, odrzuć"
 tasks_panel.discard.no:
   en: "No"
   pl: "Nie"
 tasks_panel.discard.start:
-  en: "Discard Work"
+  en: "Discard work"
   pl: "Odrzuć pracę"
 tasks_panel.discard.start.tooltip:
   en: "Remove the worktree and the branch; asks first"
@@ -294,7 +294,7 @@ specs.plan.label:
   en: "Plan: %{name}"
   pl: "Zaplanuj: %{name}"
 specs.all_background:
-  en: "All in Background"
+  en: "All in background"
   pl: "Wszystkie w tle"
 specs.all_background.tooltip:
   en: "Every unfinished task gets its own worktree and agent; they work in parallel"
@@ -315,7 +315,7 @@ specs.new.hint:
   en: "New spec name"
   pl: "Nazwa nowej specyfikacji"
 specs.new.button:
-  en: "New Spec"
+  en: "New spec"
   pl: "Nowa specyfikacja"
 specs.list.empty:
   en: "No specs in .neruvik/specs"
@@ -366,7 +366,7 @@ runs.error.make_dash:
   en: "A make target cannot start with “-”"
   pl: "Zadanie make nie może zaczynać się od „-”"
 runs.new_name:
-  en: "New Configuration"
+  en: "New configuration"
   pl: "Nowa konfiguracja"
 runs.status.saved:
   en: "Run configurations saved"
@@ -408,7 +408,7 @@ runs.editor.unsaved:
   en: "Unsaved changes"
   pl: "Niezapisane zmiany"
 runs.editor.discard:
-  en: "Discard Changes"
+  en: "Discard changes"
   pl: "Odrzuć zmiany"
 runs.form.name:
   en: "Name"
@@ -420,7 +420,7 @@ runs.form.args:
   en: "Arguments"
   pl: "Argumenty"
 runs.form.directory:
-  en: "Working Directory"
+  en: "Working directory"
   pl: "Katalog roboczy"
 runs.form.variables:
   en: "Variables"
@@ -432,7 +432,7 @@ runs.form.variables.tooltip:
   en: "Enter each variable as NAME=value"
   pl: "Wpisz każdą zmienną w formacie NAZWA=wartość"
 runs.form.before:
-  en: "Before Running"
+  en: "Before running"
   pl: "Przed uruchomieniem"
 runs.form.no_make_target:
   en: "No Make target"

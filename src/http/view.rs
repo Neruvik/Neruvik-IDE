@@ -198,7 +198,7 @@ pub(super) fn header_line(name: &str, value: &str) -> LayoutJob {
         (value.to_owned(), pal().ink),
     ] {
         let format = TextFormat {
-            font_id: mono(12.0),
+            font_id: mono(text::SMALL),
             color,
             ..TextFormat::default()
         };
@@ -375,7 +375,7 @@ impl App {
             )
             .show(ui, |ui| {
                 for note in notes {
-                    let note = RichText::new(note).monospace().size(11.5);
+                    let note = RichText::new(note).monospace().size(text::SMALL);
                     ui.add(egui::Label::new(note.color(pal().muted)).extend());
                 }
             });
@@ -524,7 +524,7 @@ impl App {
     /// `HTTP 200 OK · 142 ms · 188 B · application/json`, as one line of colored text.
     fn status_facts(parsed: &Parsed<'_>, status: &Status<'_>) -> LayoutJob {
         let mut job = LayoutJob::default();
-        let size = 12.5;
+        let size = text::SMALL;
         let mut add = |text: &str, color: Color32| {
             let format = TextFormat {
                 font_id: mono(size),
@@ -589,12 +589,14 @@ impl App {
     /// The notes, a line each; in a low dock all on one line, cut where it does not fit.
     fn note_lines(ui: &mut Ui, notes: &[String], low: bool) {
         if low && notes.len() > 1 {
-            let text = RichText::new(notes.join("  ·  ")).monospace().size(11.5);
+            let text = RichText::new(notes.join("  ·  "))
+                .monospace()
+                .size(text::SMALL);
             ui.add(egui::Label::new(text.color(pal().muted)).truncate());
             return;
         }
         for note in notes {
-            let note = RichText::new(note).monospace().size(11.5);
+            let note = RichText::new(note).monospace().size(text::SMALL);
             ui.add(egui::Label::new(note.color(pal().muted)).extend());
         }
     }
@@ -622,7 +624,7 @@ impl App {
                 } else {
                     info.file.display().to_string()
                 };
-                let text = RichText::new(text).monospace().size(11.5);
+                let text = RichText::new(text).monospace().size(text::SMALL);
                 let label = egui::Label::new(text.color(pal().muted)).truncate();
                 if low {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -656,7 +658,7 @@ impl App {
 
     /// The body in rows: only the ones in view are laid out.
     pub(super) fn body_rows(ui: &mut Ui, parsed: &Parsed<'_>, errors: Option<&Errors>) {
-        let size = 12.5;
+        let size = text::SMALL;
         let json = content_type(&parsed.headers).is_none_or(|kind| kind.contains("json"));
         let lines: Vec<&str> = parsed.body.lines().collect();
         let row = ui.fonts_mut(|fonts| fonts.row_height(&mono(size)));

@@ -8,7 +8,7 @@
   "modes": ["headless"],
   "steps": [
     {"click": "Version"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "far (Relay · through near)"},
     {"expect": {"visible": "The file ready.txt is missing. Not checked: far.", "timeout_ms": 20000}},
     {"expect": {"visible": "near: failed"}},

@@ -8,18 +8,18 @@
   "modes": ["headless"],
   "steps": [
     {"click": "Version"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "New configuration"},
     {"click": "Go"},
     {"expect": {"visible": "Unsaved changes"}},
     {"keys": "Mod+P"},
-    {"type": "Close Project"},
-    {"click": "Close Project"},
+    {"type": "Close project"},
+    {"click": "Close project"},
     {"expect": {"visible": "Go (local)", "status_contains": "Save or discard changes before closing the project."}},
-    {"click": "Discard Changes"},
+    {"click": "Discard changes"},
     {"expect": {"hidden": "Unsaved changes"}},
     {"keys": "Mod+P"},
-    {"click": "Close Project"},
+    {"click": "Close project"},
     {"expect": {"hidden": "Version (local)"}}
   ]
 }

@@ -17,7 +17,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "New run target"},
     {"click": "Add WSL"},
     {"expect": {"visible": "Installed on this computer.", "timeout_ms": 20000}},

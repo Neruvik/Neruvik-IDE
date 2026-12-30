@@ -10,6 +10,7 @@ use crate::menu::{self, Item};
 use crate::message::Message;
 use crate::section::SectionHeader;
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, PathBuf, RichText, Ui, chrome::text_cell, language, pal};
 use egui::{FontId, Rect, Sense, Stroke, vec2};
@@ -273,11 +274,11 @@ impl App {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(t!("http.vars.empty"))
-                    .size(12.0)
+                    .size(text::SMALL)
                     .color(pal().muted),
             );
         }
-        let font = FontId::proportional(12.0);
+        let font = FontId::proportional(text::SMALL);
         let longest = all
             .keys()
             .map(|name| text_width(ui, name, font.clone()))
@@ -329,7 +330,7 @@ impl App {
         ui.add(
             egui::Label::new(
                 RichText::new(t!("http.secret.help"))
-                    .size(11.0)
+                    .size(text::CAPTION)
                     .color(pal().muted),
             )
             .wrap(),
@@ -358,17 +359,17 @@ fn variable_row(
     let (rect, response) = ListRow::new().show(ui, name);
     let left = rect.left() + 10.0;
     let names = name_width(longest, rect.width());
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(text::SMALL);
     text_cell(ui, rect, (left, names), (name, font, pal().ink));
     let values = left + names + 12.0;
     let room = rect.right() - MARK - values;
-    let mono = FontId::monospace(11.0);
+    let mono = FontId::monospace(text::CAPTION);
     // A value can hold line breaks, and a row is one line.
     let line = shown.lines().next().unwrap_or_default();
     text_cell(ui, rect, (values, room), (line, mono, pal().muted));
     let at = egui::pos2(rect.right() - 12.0, rect.center().y);
     let mark = |ui: &Ui, text: &str| {
-        let font = FontId::proportional(10.0);
+        let font = FontId::proportional(text::CAPTION);
         ui.painter()
             .text(at, egui::Align2::CENTER_CENTER, text, font, pal().muted);
     };
@@ -407,7 +408,7 @@ fn variable_row(
 fn file_row(ui: &mut Ui, path: &std::path::Path) -> bool {
     let shown = path.to_string_lossy();
     let (rect, response) = ListRow::new().show(ui, &format!("Open file: {shown}"));
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(text::SMALL);
     let place = (rect.left() + 10.0, rect.width() - 16.0);
     text_cell(ui, rect, place, (&shown, font, pal().ink));
     response.on_hover_text(shown.as_ref()).clicked()
@@ -429,10 +430,10 @@ fn request_row(ui: &mut Ui, summary: &super::Summary, selected: bool) -> bool {
         egui::pos2(rect.left() + 26.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         method,
-        FontId::proportional(10.0),
+        FontId::proportional(text::CAPTION),
         method_color(&summary.method),
     );
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(text::SMALL);
     let place = (rect.left() + 76.0, rect.width() - 82.0);
     let elided = text_cell(ui, rect, place, (&summary.name, font, row.ink()));
     if elided {

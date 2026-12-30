@@ -24,7 +24,7 @@
   },
   "steps": [
     {"click": "PHPUnit"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"expect": {"visible": "docker compose exec -T -w /app app php vendor/bin/phpunit --testdox", "timeout_ms": 20000}},
     {"click": "app (Docker Compose)"},
     {"expect": {"visible": "app: failed", "timeout_ms": 20000}},

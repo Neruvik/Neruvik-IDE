@@ -11,6 +11,7 @@ use crate::choose::{Choose, Picked};
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::DropDown;
 use crate::message::Message;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
@@ -1524,7 +1525,7 @@ fn request_controls(
     ui.spacing_mut().interact_size.y = 26.0;
     ui.label(
         RichText::new(t!("http.bar.environment"))
-            .size(12.5)
+            .size(text::SMALL)
             .color(pal().muted),
     );
     let mut action = environment_selector(ui, names, choice, open).map(Bar::Pick);
@@ -1559,7 +1560,7 @@ fn request_controls(
         "Ctrl ↵"
     };
     if !streaming {
-        ui.label(RichText::new(shortcut).size(12.0).color(pal().muted));
+        ui.label(RichText::new(shortcut).size(text::SMALL).color(pal().muted));
     }
     let run_all = ui
         .add_enabled(

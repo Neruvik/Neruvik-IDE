@@ -22,19 +22,19 @@
     },
     {
       "expect": {
-        "hidden": "To Agent"
+        "hidden": "To agent"
       }
     },
     {
       "click": "More actions"
     },
     {
-      "click": "To Agent"
+      "click": "To agent"
     },
     {
       "expect": {
         "visible": "lib.rs · 1–4",
-        "hidden": "To Agent"
+        "hidden": "To agent"
       }
     }
   ]

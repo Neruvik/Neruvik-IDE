@@ -11,6 +11,7 @@ use crate::message::Message;
 use crate::table;
 use crate::tabs::{self, Tab, TabStrip};
 use crate::theme::control;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
     elasticsearch, pal,
@@ -1040,7 +1041,7 @@ impl App {
         let Some(workspace) = &self.workspace else {
             return;
         };
-        let font = FontId::monospace(12.0);
+        let font = FontId::monospace(text::SMALL);
         let source = Source {
             syntax: syntax_for(&self.syntax, Path::new("query.json")),
             syntax_set: &self.syntax,

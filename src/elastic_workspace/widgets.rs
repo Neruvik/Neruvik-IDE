@@ -7,6 +7,7 @@ use crate::card::Card;
 use crate::drop_down::{Choice, Suggestions};
 use crate::text_field::TextField;
 use crate::theme;
+use crate::theme::text;
 
 pub(super) fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> TextField<'a> {
     TextField::new(text).hint(hint).width(width)
@@ -34,7 +35,7 @@ pub(super) fn primary(ui: &mut Ui, label: &str) -> egui::Response {
 }
 
 pub(super) fn section_title(ui: &mut Ui, title: &str) {
-    ui.label(RichText::new(title).strong().size(19.0));
+    ui.label(RichText::new(title).strong().size(text::TITLE));
 }
 
 pub(super) fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {

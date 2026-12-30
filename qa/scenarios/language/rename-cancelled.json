@@ -72,7 +72,7 @@
     },
     {
       "expect": {
-        "hidden": "Rename Symbol",
+        "hidden": "Rename symbol",
         "text_contains": "add("
       }
     }

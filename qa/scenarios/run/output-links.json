@@ -15,7 +15,7 @@
   },
   "steps": [
     {"click": "Lint"},
-    {"click": "Edit Configurations…"},
+    {"click": "Edit configurations…"},
     {"click": "Run"},
     {"expect": {"visible": "Open Cargo.toml, line 4", "timeout_ms": 20000}},
     {"expect": {"visible": "Open src/lib.rs, line 1"}},

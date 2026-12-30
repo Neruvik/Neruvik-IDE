@@ -15,6 +15,7 @@ use crate::segmented::{Choice, Segmented};
 use crate::slider::slider;
 use crate::text_field::TextField;
 use crate::theme::row;
+use crate::theme::text;
 use crate::{
     App, Context, FontId, Frame, Path, RichText, Stroke, Ui, caption, pal, theme, welcome,
 };
@@ -630,7 +631,7 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     ui.spacing_mut().interact_size.y = 16.0;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&*title).size(13.0).color(palette.ink));
+                        ui.label(RichText::new(&*title).size(text::BODY).color(palette.ink));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             for color in [
@@ -649,7 +650,7 @@ impl App {
                     });
                     ui.label(
                         RichText::new("fn main() { println!(\"Neruvik\"); }")
-                            .size(13.0)
+                            .size(text::BODY)
                             .monospace()
                             .color(palette.muted),
                     );
@@ -683,7 +684,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.label(
                     RichText::new(t!("prefs.indent.spaces"))
-                        .size(13.0)
+                        .size(text::BODY)
                         .color(pal().muted),
                 );
                 let options = INDENTS.map(|width| (width, width.to_string()));
@@ -809,7 +810,7 @@ impl App {
         inset_block(ui, |ui| {
             ui.label(
                 RichText::new(welcome::display_path(workspace.root()))
-                    .size(13.0)
+                    .size(text::BODY)
                     .monospace()
                     .color(pal().muted),
             );
@@ -893,7 +894,7 @@ impl App {
             32.0,
             |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                ui.label(RichText::new(&*today).size(13.0).color(pal().muted));
+                ui.label(RichText::new(&*today).size(text::BODY).color(pal().muted));
                 let field = NumberField::new(&*t!("prefs.agent_budget"), 0.0..=1000.0, 1.0)
                     .decimals(2)
                     .unit("$");
@@ -925,7 +926,7 @@ impl App {
             setting_row(ui, &t!("prefs.http.proxy.host"), None, 32.0, |ui| {
                 let field = NumberField::new(&*t!("prefs.http.proxy.port"), 1..=u16::MAX, 1);
                 field.show(ui, &mut settings.proxy_port);
-                ui.label(RichText::new(":").size(13.0).color(pal().muted));
+                ui.label(RichText::new(":").size(text::BODY).color(pal().muted));
                 ui.add(
                     TextField::new(&mut settings.proxy_host)
                         .width(190.0)
@@ -994,7 +995,7 @@ impl App {
             });
             ui.label(
                 RichText::new(t!("prefs.http.cookies.count", count = count))
-                    .size(13.0)
+                    .size(text::BODY)
                     .color(pal().muted),
             );
         });
@@ -1078,7 +1079,7 @@ fn nav_row(ui: &mut Ui, label: &str, kind: NavRow, selected: bool) -> egui::Resp
             anchor,
             egui::Align2::LEFT_CENTER,
             label,
-            FontId::proportional(13.0),
+            FontId::proportional(text::BODY),
             ink,
         );
     } else {
@@ -1086,7 +1087,7 @@ fn nav_row(ui: &mut Ui, label: &str, kind: NavRow, selected: bool) -> egui::Resp
             anchor,
             egui::Align2::LEFT_CENTER,
             label,
-            FontId::proportional(13.0),
+            FontId::proportional(text::BODY),
             ink,
         );
     }

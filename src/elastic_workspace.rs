@@ -22,6 +22,7 @@ use crate::message::Message;
 use crate::plugin_ui::panel as plugin_view;
 use crate::section::SectionHeader;
 use crate::tabs::{self, TabStrip};
+use crate::theme::text;
 
 use edit::DocumentEdit;
 use neruvik_plugin_api::{
@@ -468,7 +469,7 @@ impl App {
                             Page::Settings => t!("es.page.settings"),
                         };
                         if !matches!(panel.page, Page::Overview | Page::Queries | Page::Indices) {
-                            ui.label(RichText::new(title).strong().size(19.0));
+                            ui.label(RichText::new(title).strong().size(text::TITLE));
                         }
                         if panel.page != Page::Rest
                             && !(panel.page == Page::Indices && panel.status.starts_with("HTTP 2"))
@@ -981,7 +982,7 @@ mod tests {
                 controls: vec![neruvik_plugin_api::ui::Control {
                     id: "analysis".into(),
                     kind: ControlKind::Button {
-                        label: "Query Analysis".into(),
+                        label: "Query analysis".into(),
                     },
                 }],
             }],
@@ -1000,7 +1001,7 @@ mod tests {
             },
             state,
         );
-        let at = harness.get_by_label("Query Analysis").rect().center();
+        let at = harness.get_by_label("Query analysis").rect().center();
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,

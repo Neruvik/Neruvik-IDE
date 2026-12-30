@@ -8,8 +8,8 @@
   "steps": [
     {"keys": "Mod+P"},
     {"keys": "Mod+A"},
-    {"type": "Manage Plugins"},
-    {"click": "Manage Plugins"},
+    {"type": "Manage plugins"},
+    {"click": "Manage plugins"},
     {"click": "Search plugins"},
     {"type": "sql"},
     {"expect": {"values": {"Enable SQLite": "true", "Enable PostgreSQL": "true", "Enable MySQL / MariaDB": "true"}, "hidden": "Docker"}},

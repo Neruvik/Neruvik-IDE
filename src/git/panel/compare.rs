@@ -14,6 +14,7 @@ use crate::menu;
 use crate::message::Message;
 use crate::text_field::TextField;
 use crate::theme::control;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use stash::Rev;
 
@@ -245,13 +246,13 @@ impl App {
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "i",
-                FontId::proportional(9.0),
+                FontId::proportional(text::CAPTION),
                 pal().muted,
             );
             ui.add(
                 egui::Label::new(
                     RichText::new(t!("git.compare.hint"))
-                        .size(11.5)
+                        .size(text::SMALL)
                         .color(pal().muted),
                 )
                 .wrap(),
@@ -523,7 +524,7 @@ fn card(ui: &mut Ui, id: &str, rev: &Rev, title: &str, subtitle: &str) -> egui::
         egui::pos2(left, rect.center().y - if two_lines { 8.0 } else { 0.0 }),
         egui::Align2::LEFT_CENTER,
         title,
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         pal().ink,
     );
     if two_lines {
@@ -531,7 +532,7 @@ fn card(ui: &mut Ui, id: &str, rev: &Rev, title: &str, subtitle: &str) -> egui::
             egui::pos2(left, rect.center().y + 9.0),
             egui::Align2::LEFT_CENTER,
             subtitle,
-            FontId::proportional(11.5),
+            FontId::proportional(text::SMALL),
             pal().muted,
         );
     }

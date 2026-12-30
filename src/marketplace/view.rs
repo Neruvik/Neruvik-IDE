@@ -14,6 +14,7 @@ use crate::plugins::parts::{self, Head, Picked, Row, Switch, Tone};
 use crate::plugins::{Action, Chosen, State, consent, failed, search, title};
 use crate::preferences::widgets::{Hint, hint_row};
 use crate::text_field::TextField;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use egui::Ui;
 use neruvik_plugin_api::{targets, ui as plugin_ui};
@@ -378,7 +379,7 @@ impl Marketplace {
             parts::list(ui, &groups, name.as_ref(), &empty, 2, |ui| {
                 parts::footer(ui, |ui| {
                     let label = t!("marketplace.hours");
-                    ui.label(egui::RichText::new(&*label).size(13.0));
+                    ui.label(egui::RichText::new(&*label).size(text::BODY));
                     let field = NumberField::new(&*label, 1..=168, 1).unit("h");
                     if field.toolbar().show(ui, &mut hours) {
                         action = Some(market(Task::Hours(hours)));
@@ -554,7 +555,7 @@ impl Draft {
         let explain = |ui: &mut Ui, field: Field| {
             if let Some((_, message)) = problem.filter(|(place, _)| *place == field) {
                 ui.add_space(8.0);
-                let text = egui::RichText::new(message).size(12.0);
+                let text = egui::RichText::new(message).size(text::SMALL);
                 ui.add(egui::Label::new(text.color(crate::pal().error)).wrap());
                 ui.add_space(4.0);
             }

@@ -1,5 +1,6 @@
 use crate::message::Message;
 use crate::segmented::Segmented;
+use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use std::sync::Arc;
 
@@ -453,7 +454,7 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>, height: 
     let mut resized = false;
     ui.label(
         RichText::new(&commit.subject)
-            .size(19.0)
+            .size(text::TITLE)
             .strong()
             .color(pal().ink),
     );
@@ -470,7 +471,7 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>, height: 
             rect.center(),
             egui::Align2::CENTER_CENTER,
             initials(&commit.author),
-            FontId::proportional(11.5),
+            FontId::proportional(text::SMALL),
             pal().accent,
         );
         ui.vertical(|ui| {
@@ -482,7 +483,7 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>, height: 
                     history::ago(commit.time, history::now()),
                     date(commit.time)
                 ))
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
             )
             .on_hover_text(&commit.email);
@@ -513,7 +514,7 @@ fn commit_header(ui: &mut Ui, commit: &Commit, clicks: &mut Vec<Click>, height: 
             }
         }
         for name in &commit.refs {
-            ui.label(RichText::new(name).size(11.5).color(pal().green));
+            ui.label(RichText::new(name).size(text::SMALL).color(pal().green));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let (added, removed) = commit
@@ -625,15 +626,17 @@ fn file_list(ui: &mut Ui, commit: &Commit, selected: usize, clicks: &mut Vec<Cli
                     egui::pos2(rect.left() + 10.0, top),
                     egui::Align2::LEFT_CENTER,
                     file.status,
-                    FontId::monospace(13.0),
+                    FontId::monospace(text::CODE),
                     color,
                 );
                 let right = rect.right() - 10.0;
                 change_bar(ui, right, top, file.added, file.removed);
                 let counts = format!("+{} \u{2212}{}", file.added, file.removed);
-                let galley =
-                    ui.painter()
-                        .layout_no_wrap(counts, FontId::proportional(11.0), pal().muted);
+                let galley = ui.painter().layout_no_wrap(
+                    counts,
+                    FontId::proportional(text::CAPTION),
+                    pal().muted,
+                );
                 let counts_left = right - galley.size().x;
                 ui.painter().galley(
                     egui::pos2(counts_left, bottom - galley.size().y / 2.0),
@@ -651,7 +654,7 @@ fn file_list(ui: &mut Ui, commit: &Commit, selected: usize, clicks: &mut Vec<Cli
                 if !dir.is_empty() {
                     faded_text(
                         ui,
-                        RichText::new(dir).size(11.0).color(pal().muted),
+                        RichText::new(dir).size(text::CAPTION).color(pal().muted),
                         rect.left() + 28.0,
                         bottom,
                         counts_left - 6.0,
@@ -717,7 +720,7 @@ pub(crate) fn diff_body(ui: &mut Ui, file: &FileDiff, split: bool) {
         ui.label(RichText::new(t!("commit.no_content_changes")).color(pal().muted));
         return;
     }
-    let font = FontId::monospace(12.5);
+    let font = FontId::monospace(text::SMALL);
     let row = ui.fonts_mut(|fonts| fonts.row_height(&font)) + 2.0 * PAD;
     Frame::new()
         .fill(pal().terminal)

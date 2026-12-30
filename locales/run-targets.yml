@@ -31,7 +31,7 @@ targets.proposed.note:
   en: "Nothing connects with them until you use them"
   pl: "Nic się z nimi nie połączy, dopóki ich nie użyjesz"
 targets.proposed.use:
-  en: "Use These Values"
+  en: "Use these values"
   pl: "Użyj tych wartości"
 targets.proposed.leave:
   en: "Do not use them"
@@ -88,7 +88,7 @@ targets.caption:
   en: "RUN TARGETS"
   pl: "MIEJSCA URUCHOMIENIA"
 targets.title:
-  en: "Run Targets"
+  en: "Run targets"
   pl: "Miejsca uruchomienia"
 targets.add:
   en: "New run target"

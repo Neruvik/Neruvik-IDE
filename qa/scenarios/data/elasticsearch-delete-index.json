@@ -71,7 +71,7 @@
       "click": "products"
     },
     {
-      "click": "Index Operations"
+      "click": "Index operations"
     },
     {
       "expect": {
@@ -91,7 +91,7 @@
     },
     {
       "expect": {
-        "visible": "Refresh Index",
+        "visible": "Refresh index",
         "hidden": "Delete index products in cluster Local?"
       }
     },
@@ -111,7 +111,7 @@
     },
     {
       "expect": {
-        "visible": "Refresh Index",
+        "visible": "Refresh index",
         "hidden": "Delete index products in cluster Local?"
       }
     },
@@ -133,8 +133,8 @@
     },
     {
       "expect": {
-        "visible": "Index Operations",
-        "hidden": "Refresh Index"
+        "visible": "Index operations",
+        "hidden": "Refresh index"
       }
     }
   ]

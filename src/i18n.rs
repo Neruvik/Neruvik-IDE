@@ -185,6 +185,75 @@ mod tests {
         }
     }
 
+    /// Labels have a capital letter at the start and in names, such as "Open file".
+    #[test]
+    fn english_labels_are_in_sentence_case() {
+        const NAMES: [&str; 38] = [
+            "Agent",
+            "Cargo",
+            "Claude",
+            "Client",
+            "Code",
+            "Codex",
+            "Compose",
+            "Container",
+            "Default",
+            "Digest",
+            "Docker",
+            "Elasticsearch",
+            "Enter",
+            "Explorer",
+            "Git",
+            "GitHub",
+            "GitLab",
+            "Go",
+            "Graphite",
+            "Linux",
+            "Make",
+            "Makefile",
+            "Markdown",
+            "Neruvik",
+            "Node",
+            "Postman",
+            "Python",
+            "Query",
+            "Request",
+            "Response",
+            "Run",
+            "Rust",
+            "Settings",
+            "Studio",
+            "Symfony",
+            "Target",
+            "Usages",
+            "Windows",
+        ];
+        // The keys of a keyboard, and names that programs give.
+        let other =
+            |key: &str| key.starts_with("prefs.shortcut_keys.") || key.starts_with("workspace.");
+        let mut found = Vec::new();
+        for (key, texts) in entries() {
+            let text = &texts["en"];
+            let words: Vec<&str> = text.split(' ').collect();
+            if other(&key) || text.ends_with('.') || words.len() > 7 {
+                continue;
+            }
+            for pair in words.windows(2) {
+                let word = pair[1].trim_end_matches(|c: char| !c.is_alphanumeric());
+                let mut letters = word.chars();
+                let capital = letters.next().is_some_and(char::is_uppercase)
+                    && word.len() > 1
+                    && letters.all(char::is_lowercase);
+                // A new part starts after a sign, as in "Trace · Calls".
+                let starts = pair[0].ends_with(|c: char| !c.is_alphanumeric() && c != ')');
+                if capital && !starts && !NAMES.contains(&word) {
+                    found.push(format!("{key}: {text}"));
+                }
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
     /// Every literal key passed to `t!` or `plural` in the source exists.
     #[test]
     fn keys_used_in_the_source_exist() {

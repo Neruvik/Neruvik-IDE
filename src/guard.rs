@@ -1,6 +1,7 @@
 //! The guard: secrets and risky changes in a diff, checked before a commit, a push, or
 //! keeping what the agent did.
 
+use crate::theme::text;
 use crate::{RichText, pal};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -244,7 +245,12 @@ pub fn list(ui: &mut egui::Ui, findings: &[Finding]) {
             Kind::Risk => (t!("guard.badge_risk"), pal().amber),
         };
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(badge).size(10.5).strong().color(color));
+            ui.label(
+                RichText::new(badge)
+                    .size(text::CAPTION)
+                    .strong()
+                    .color(color),
+            );
             let place = if finding.line == 0 {
                 finding.path.clone()
             } else {
@@ -253,10 +259,10 @@ pub fn list(ui: &mut egui::Ui, findings: &[Finding]) {
             ui.label(
                 RichText::new(place)
                     .monospace()
-                    .size(11.5)
+                    .size(text::SMALL)
                     .color(pal().accent),
             );
-            ui.label(RichText::new(&finding.text).monospace().size(11.5));
+            ui.label(RichText::new(&finding.text).monospace().size(text::SMALL));
         });
     }
     if findings.len() > 40 {

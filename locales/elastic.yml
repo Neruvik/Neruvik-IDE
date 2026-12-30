@@ -57,7 +57,7 @@ elasticsearch.error.prefixed:
   en: "Elasticsearch: %{error}"
   pl: "Elasticsearch: %{error}"
 es_rest.example.cluster_health:
-  en: "Cluster Health"
+  en: "Cluster health"
   pl: "Stan klastra"
 es_rest.example.nodes:
   en: "Nodes"
@@ -81,7 +81,7 @@ es_rest.response_empty:
   en: "The HTTP response body will appear after the request runs."
   pl: "Treść odpowiedzi HTTP pojawi się po wykonaniu żądania."
 es_rest.library:
-  en: "Query Library"
+  en: "Query library"
   pl: "Biblioteka zapytań"
 es_rest.query_name:
   en: "Query name"
@@ -93,7 +93,7 @@ es_rest.saved:
   en: "Query saved"
   pl: "Zapisano zapytanie"
 es_rest.saved_queries:
-  en: "Saved Queries"
+  en: "Saved queries"
   pl: "Zapisane zapytania"
 es_rest.no_saved:
   en: "No saved queries."
@@ -102,7 +102,7 @@ es_rest.read_error:
   en: "Reading the query: %{error}"
   pl: "Odczyt zapytania: %{error}"
 es_rest.history:
-  en: "Session History"
+  en: "Session history"
   pl: "Historia sesji"
 es_rest.no_history:
   en: "No requests run yet."
@@ -123,7 +123,7 @@ es_rest.error.directory:
   en: "The queries directory must be a regular directory"
   pl: "Katalog zapytań musi być zwykłym katalogiem"
 es_dashboard.jvm_memory:
-  en: "JVM Memory"
+  en: "JVM memory"
   pl: "Pamięć JVM"
 es_dashboard.disk:
   en: "Disk"
@@ -147,13 +147,13 @@ es_dashboard.last_sample:
   en: "Last sample: %{age} s ago"
   pl: "Ostatnia próbka: %{age} s temu"
 es_dashboard.cluster_health:
-  en: "Cluster Health"
+  en: "Cluster health"
   pl: "Stan klastra"
 es_dashboard.nodes:
   en: "Nodes"
   pl: "Węzły"
 es_dashboard.active_shards:
-  en: "Active Shards"
+  en: "Active shards"
   pl: "Aktywne shardy"
 es_dashboard.unassigned:
   en: "Unassigned"
@@ -162,7 +162,7 @@ es_dashboard.health_error:
   en: "Cluster health: %{error}"
   pl: "Stan klastra: %{error}"
 es_dashboard.trends:
-  en: "Cluster Trends"
+  en: "Cluster trends"
   pl: "Trendy klastra"
 es_dashboard.refresh:
   en: "Refresh"
@@ -252,7 +252,7 @@ es.connection.secret:
   en: "Password or API key"
   pl: "Hasło lub klucz API"
 es.connection.save:
-  en: "Save Connection"
+  en: "Save connection"
   pl: "Zapisz połączenie"
 es.page.indices:
   en: "Indices"
@@ -261,13 +261,13 @@ es.page.documents:
   en: "Documents"
   pl: "Dokumenty"
 es.page.rest:
-  en: "REST Console"
+  en: "REST console"
   pl: "Konsola REST"
 es.page.diagnostics:
-  en: "Cluster Diagnostics"
+  en: "Cluster diagnostics"
   pl: "Diagnostyka klastra"
 es.page.settings:
-  en: "Cluster Connection"
+  en: "Cluster connection"
   pl: "Połączenie z klastrem"
 es.nav.overview:
   en: "Overview"
@@ -291,7 +291,7 @@ es.job_lost:
   en: "The task ended without a result"
   pl: "Zadanie zakończyło się bez wyniku"
 es.error_details:
-  en: "Error Details"
+  en: "Error details"
   pl: "Szczegóły błędu"
 es.error.username:
   en: "Enter a username"
@@ -303,37 +303,37 @@ es.configure_address:
   en: "Configure the cluster address in the Connection tab."
   pl: "Skonfiguruj adres klastra w zakładce Połączenie."
 es.cluster_overview:
-  en: "← Cluster Overview"
+  en: "← Cluster overview"
   pl: "← Przegląd klastra"
 es.json_response:
-  en: "JSON Response"
+  en: "JSON response"
   pl: "Odpowiedź JSON"
 es.indices.filter:
   en: "Filter by index name or alias"
   pl: "Filtruj według nazwy lub aliasu"
 es.indices.refresh:
-  en: "Refresh List"
+  en: "Refresh list"
   pl: "Odśwież listę"
 es.indices.operations:
-  en: "Index Operations"
+  en: "Index operations"
   pl: "Operacje na indeksie"
 es.indices.show_documents:
-  en: "Show Documents"
+  en: "Show documents"
   pl: "Pokaż dokumenty"
 es.diagnostics.hint:
   en: "Read tasks, active recoveries and the reason a shard is unassigned."
   pl: "Odczytaj zadania, aktywne odzyskiwanie i przyczynę braku przydziału sharda."
 es.diagnostics.pending:
-  en: "Cluster Queue"
+  en: "Cluster queue"
   pl: "Kolejka klastra"
 es.diagnostics.tasks:
   en: "Tasks"
   pl: "Zadania"
 es.diagnostics.recovery:
-  en: "Shard Recovery"
+  en: "Shard recovery"
   pl: "Odzyskiwanie shardów"
 es.diagnostics.allocation:
-  en: "Explain Allocation"
+  en: "Explain allocation"
   pl: "Wyjaśnij alokację"
 es.shards.title:
   en: "Shards · %{count}"
@@ -420,7 +420,7 @@ es.indices.settings:
   en: "Settings"
   pl: "Ustawienia"
 es.indices.refresh_index:
-  en: "Refresh Index"
+  en: "Refresh index"
   pl: "Odśwież indeks"
 es.indices.delete:
   en: "Delete"
@@ -429,10 +429,10 @@ es.indices.alias:
   en: "Alias"
   pl: "Alias"
 es.indices.add_alias:
-  en: "Add Alias"
+  en: "Add alias"
   pl: "Dodaj alias"
 es.indices.remove_alias:
-  en: "Remove Alias"
+  en: "Remove alias"
   pl: "Usuń alias"
 es.indices.confirm_delete:
   en: "Delete index %{index} in cluster %{cluster}?"
@@ -480,46 +480,46 @@ es.indices.status_closed:
   en: "Closed"
   pl: "Zamknięty"
 es.indices.total_documents:
-  en: "Total Documents"
+  en: "Total documents"
   pl: "Dokumenty łącznie"
 es.indices.total_size:
-  en: "Total Size"
+  en: "Total size"
   pl: "Łączny rozmiar"
 es.indices.active_shards:
-  en: "Active Cluster Shards"
+  en: "Active cluster shards"
   pl: "Aktywne shardy klastra"
 es.indices.average_size:
-  en: "Average Index Size"
+  en: "Average index size"
   pl: "Średni rozmiar indeksu"
 es.indices.data_stream:
-  en: "Data Stream"
+  en: "Data stream"
   pl: "Strumień danych"
 es.indices.unavailable:
   en: "Unavailable"
   pl: "Niedostępne"
 es.indices.rows_per_page:
-  en: "Rows per Page"
+  en: "Rows per page"
   pl: "Wierszy na stronę"
 es.indices.range:
   en: "%{start}–%{end} of %{count}"
   pl: "%{start}–%{end} z %{count}"
 es.indices.previous:
-  en: "Previous Page"
+  en: "Previous page"
   pl: "Poprzednia strona"
 es.indices.next:
-  en: "Next Page"
+  en: "Next page"
   pl: "Następna strona"
 es.indices.summary:
   en: "Summary"
   pl: "Podsumowanie"
 es.indices.analyzer:
-  en: "Default Analyzer"
+  en: "Default analyzer"
   pl: "Domyślny analizator"
 es.indices.ilm:
-  en: "ILM Policy"
+  en: "ILM policy"
   pl: "Polityka ILM"
 es.indices.refresh_interval:
-  en: "Refresh Interval"
+  en: "Refresh interval"
   pl: "Odstęp odświeżania"
 es.indices.shards:
   en: "Shards"
@@ -531,13 +531,13 @@ es.indices.shards_unavailable:
   en: "Shard allocation unavailable"
   pl: "Rozmieszczenie shardów niedostępne"
 es.indices.allocation:
-  en: "Shard Allocation"
+  en: "Shard allocation"
   pl: "Rozmieszczenie shardów"
 es.indices.assigned:
   en: "Assigned shards: %{assigned} / %{count}"
   pl: "Przydzielone shardy: %{assigned} / %{count}"
 es.indices.inspect:
-  en: "Inspect Index"
+  en: "Inspect index"
   pl: "Sprawdź indeks"
 es.search.target:
   en: "Indices, aliases or pattern"
@@ -579,22 +579,22 @@ es.search.no_results:
   en: "No results on this page."
   pl: "Brak wyników na tej stronie."
 es.search.copy_json:
-  en: "Copy Results JSON"
+  en: "Copy results JSON"
   pl: "Kopiuj wyniki JSON"
 es.search.columns:
-  en: "Result Columns"
+  en: "Result columns"
   pl: "Kolumny wyników"
 es.document.title:
   en: "Document JSON"
   pl: "Dokument JSON"
 es.preview.back:
-  en: "‹ Back to Documents"
+  en: "‹ Back to documents"
   pl: "‹ Wróć do dokumentów"
 es.preview.document:
   en: "Document %{id}"
   pl: "Dokument %{id}"
 es.preview.source:
-  en: "Document Source"
+  en: "Document source"
   pl: "Źródło dokumentu"
 es.preview.copy_json:
   en: "Copy JSON"
@@ -603,7 +603,7 @@ es.preview.source_unavailable:
   en: "This result does not include the document source."
   pl: "Wynik nie zawiera źródła dokumentu."
 es.preview.metadata:
-  en: "Document Metadata"
+  en: "Document metadata"
   pl: "Metadane dokumentu"
 es.error.search_target:
   en: "Enter an index, alias or pattern, e.g. logs-*."
@@ -621,7 +621,7 @@ es.document.add:
   en: "Add"
   pl: "Dodaj"
 es.document.save_selected:
-  en: "Save Selected"
+  en: "Save selected"
   pl: "Zapisz wybrany"
 es.document.no_version:
   en: "Select a document with a version that allows a safe save."
@@ -630,13 +630,13 @@ es.document.incomplete_source:
   en: "Run a search that returns the full document source to save changes."
   pl: "Wyszukaj dokument z pełnym źródłem, aby zapisać zmiany."
 es.document.delete_selected:
-  en: "Delete Selected"
+  en: "Delete selected"
   pl: "Usuń wybrany"
 es.document.confirm_question:
   en: "Delete document %{id} from %{index}?"
   pl: "Usunąć dokument %{id} z %{index}?"
 es.document.confirm:
-  en: "Delete Document"
+  en: "Delete document"
   pl: "Usuń dokument"
 es.document.delete_details:
   en: "This cannot be undone."
@@ -654,7 +654,7 @@ es.page.queries:
   en: "Queries"
   pl: "Zapytania"
 es.page.analysis:
-  en: "Query Analysis"
+  en: "Query analysis"
   pl: "Analiza zapytania"
 es_rest.body:
   en: "Request body"
@@ -669,10 +669,10 @@ es_rest.history_short:
   en: "History"
   pl: "Historia"
 es.queries.new:
-  en: "New Query"
+  en: "New query"
   pl: "Nowe zapytanie"
 es.queries.add:
-  en: "Open a New Query"
+  en: "Open a new query"
   pl: "Otwórz nowe zapytanie"
 es.queries.tabs:
   en: "Open queries"
@@ -684,19 +684,19 @@ es.queries.profile:
   en: "Profile"
   pl: "Profiluj"
 es.queries.match_all:
-  en: "Match All"
+  en: "Match all"
   pl: "Wszystkie dokumenty"
 es.queries.match:
-  en: "Text Match"
+  en: "Text match"
   pl: "Dopasowanie tekstu"
 es.queries.filter:
   en: "Filter"
   pl: "Filtrowanie"
 es.queries.aggregation:
-  en: "Terms Aggregation"
+  en: "Terms aggregation"
   pl: "Agregacja Terms"
 es.queries.time:
-  en: "Execution Time"
+  en: "Execution time"
   pl: "Czas wykonania"
 es.queries.server_time:
   en: "Elasticsearch took: %{time}"
@@ -708,7 +708,7 @@ es.analysis.profile:
   en: "Profile"
   pl: "Profil"
 es.analysis.plan:
-  en: "Execution Plan"
+  en: "Execution plan"
   pl: "Plan wykonania"
 es.analysis.cost:
   en: "Cost"
@@ -717,10 +717,10 @@ es.analysis.ranking:
   en: "Ranking"
   pl: "Ranking"
 es.analysis.explain:
-  en: "Explain Document"
+  en: "Explain document"
   pl: "Wyjaśnij wynik"
 es.analysis.run_explain:
-  en: "Run Explain"
+  en: "Run explain"
   pl: "Uruchom Explain"
 es.analysis.bottlenecks:
   en: "Bottlenecks"
@@ -747,7 +747,7 @@ es.analysis.no_document:
   en: "Select a hit with a concrete index and document ID."
   pl: "Wybierz trafienie z nazwą konkretnego indeksu i ID dokumentu."
 es.analysis.longest_operation:
-  en: "Longest Profiled Operation"
+  en: "Longest profiled operation"
   pl: "Najdłuższa profilowana operacja"
 es.analysis.operation:
   en: "Operation"
@@ -765,7 +765,7 @@ es.analysis.timing_scope:
   en: "Profile timings include child operations and exclude network, queueing and coordinating-node merge time."
   pl: "Czasy profilu obejmują operacje podrzędne i pomijają sieć, kolejki oraz scalanie na węźle koordynującym."
 es.connection.test:
-  en: "Test Connection"
+  en: "Test connection"
   pl: "Test połączenia"
 es.connection.test_hint:
   en: "Test the current settings to read the cluster name and version."
@@ -774,7 +774,7 @@ es.connection.connected:
   en: "Connected"
   pl: "Połączono"
 es.connection.failed:
-  en: "Connection Failed"
+  en: "Connection failed"
   pl: "Połączenie nie powiodło się"
 es.connection.identity_missing:
   en: "The response did not contain an Elasticsearch cluster name and version."
@@ -798,16 +798,16 @@ es_dashboard.list:
   en: "List"
   pl: "Lista"
 es_dashboard.raw_response:
-  en: "JSON Response / cURL"
+  en: "JSON response / cURL"
   pl: "Odpowiedź JSON / cURL"
 es_dashboard.available_disk:
-  en: "Free Disk Space"
+  en: "Free disk space"
   pl: "Wolne miejsce"
 es.document.new:
-  en: "New Document"
+  en: "New document"
   pl: "Nowy dokument"
 es.document.edit:
-  en: "Edit Document"
+  en: "Edit document"
   pl: "Edytuj dokument"
 es.document.invalid:
   en: "Enter a JSON object: %{error}"
@@ -828,7 +828,7 @@ es.search.page_size:
   en: "Show %{count}"
   pl: "Pokaż %{count}"
 es_dashboard.used_disk:
-  en: "Used Disk Space"
+  en: "Used disk space"
   pl: "Użycie dysku"
 es_dashboard.all_indices:
   en: "All indices"
@@ -840,7 +840,7 @@ es.queries.shown:
   en: "Showing %{count} of %{total} returned hits"
   pl: "Wyświetlono %{count} z %{total} zwróconych trafień"
 es.analysis.operation_details:
-  en: "Operation Details"
+  en: "Operation details"
   pl: "Szczegóły operacji"
 es.analysis.no_query_clause:
   en: "This search does not have a Query DSL clause for the Explain API."
@@ -849,7 +849,7 @@ es.queries.close_tab:
   en: "Close a query tab to open another one."
   pl: "Zamknij kartę zapytania, aby otworzyć następną."
 es_dashboard.cluster:
-  en: "Elasticsearch Cluster"
+  en: "Elasticsearch cluster"
   pl: "Klaster Elasticsearch"
 es_dashboard.healthy:
   en: "Healthy"
@@ -861,22 +861,22 @@ es_dashboard.critical:
   en: "Critical"
   pl: "Krytyczny"
 es_dashboard.distribution:
-  en: "Shard Distribution"
+  en: "Shard distribution"
   pl: "Rozkład shardów w klastrze"
 es_dashboard.node_details:
-  en: "Node Details"
+  en: "Node details"
   pl: "Szczegóły węzłów"
 es_dashboard.total:
   en: "Total"
   pl: "Razem"
 es.queries.quick_templates:
-  en: "Quick Templates"
+  en: "Quick templates"
   pl: "Szybkie szablony"
 es.queries.complete:
   en: "Completed"
   pl: "Wykonano"
 es.queries.partial:
-  en: "Partial Results"
+  en: "Partial results"
   pl: "Wyniki częściowe"
 es.indices.create_inspect:
   en: "Create or inspect an index"

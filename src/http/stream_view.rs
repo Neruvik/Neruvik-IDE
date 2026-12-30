@@ -13,6 +13,7 @@ use super::{
 use crate::badge::{Badge, Tone};
 use crate::button::ActionButton;
 use crate::message::Message;
+use crate::theme::text;
 use crate::{App, Color32, Dock, Frame, RichText, Ui, pal};
 use egui::{FontId, text::LayoutJob};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -106,7 +107,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let size = 12.5;
+                    let size = text::SMALL;
                     if view.is_open() {
                         ui.label(
                             RichText::new(spinner(view))
@@ -170,7 +171,7 @@ impl App {
                 shown = view.events.len(),
                 n = view.count
             );
-            let text = RichText::new(text).size(11.5).color(pal().muted);
+            let text = RichText::new(text).size(text::SMALL).color(pal().muted);
             Frame::new()
                 .inner_margin(egui::Margin::symmetric(16, 4))
                 .show(ui, |ui| ui.label(text));
@@ -313,7 +314,7 @@ fn event_row(ui: &mut Ui, received: &live::Received) {
         egui::pos2(rect.left() + TIME_X, middle),
         egui::Align2::LEFT_CENTER,
         time_text(received.at),
-        FontId::monospace(11.5),
+        FontId::monospace(text::SMALL),
         pal().muted,
     );
     let name = Badge::new(&event.name, event_tone(&event.name)).lay_out(painter);
@@ -321,8 +322,11 @@ fn event_row(ui: &mut Ui, received: &live::Received) {
     // After short names the data begins in one column.
     let data_x = name.left() + name.width().max(66.0) + 14.0;
     let data_width = (rect.right() - ID_WIDTH - data_x).max(40.0);
-    let mut job =
-        LayoutJob::simple_singleline(one_line(&event.data), FontId::monospace(12.5), pal().ink);
+    let mut job = LayoutJob::simple_singleline(
+        one_line(&event.data),
+        FontId::monospace(text::SMALL),
+        pal().ink,
+    );
     job.wrap = egui::text::TextWrapping {
         max_width: data_width,
         max_rows: 1,
@@ -340,7 +344,7 @@ fn event_row(ui: &mut Ui, received: &live::Received) {
             egui::pos2(rect.right() - 16.0, middle),
             egui::Align2::RIGHT_CENTER,
             t!("http.stream.id", id = id),
-            FontId::monospace(11.5),
+            FontId::monospace(text::SMALL),
             pal().muted,
         );
     }

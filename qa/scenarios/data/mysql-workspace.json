@@ -9,8 +9,8 @@
   "steps": [
     {"keys": "Mod+P"},
     {"keys": "Mod+A"},
-    {"type": "Manage Plugins"},
-    {"click": "Manage Plugins"},
+    {"type": "Manage plugins"},
+    {"click": "Manage plugins"},
     {"click": "Catalog"},
     {"click": "Install"},
     {"expect": {"visible": "Allow this plugin to run?", "timeout_ms": 20000}},
