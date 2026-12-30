@@ -17,4 +17,4 @@ if taken {
 }
 ```
 
-`Form::line` and `Form::text` of a [dialog](dialogs.md) take a `TextField`. The settings have `number_field` for numbers. The text editor, the terminal and the message to the agent have fields of their own.
+`Form::line` and `Form::text` of a [dialog](dialogs.md) take a `TextField`. For numbers use a [number field](number-field.md). The text editor, the terminal and the message to the agent have fields of their own.

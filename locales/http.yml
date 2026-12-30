@@ -80,6 +80,9 @@ prefs.http.proxy.direct:
 prefs.http.proxy.manual:
   en: "Manual"
   pl: "Ręczne"
+prefs.http.proxy.port:
+  en: "Proxy port"
+  pl: "Port proxy"
 prefs.http.proxy.host:
   en: "Host and port"
   pl: "Host i port"

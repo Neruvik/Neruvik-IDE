@@ -209,6 +209,28 @@ pub mod message {
     pub const LEAST_TEXT: f32 = 220.0;
 }
 
+/// The measures of [`crate::number_field`].
+pub mod number {
+    /// Between the number and its unit.
+    pub const UNIT_GAP: f32 = 5.0;
+    /// Room for the caret after the longest number.
+    pub const FREE: f32 = 8.0;
+    /// The two steps at the end.
+    pub const STEPS: f32 = 24.0;
+    /// The square of the arrow of a step.
+    pub const CHEVRON: f32 = 12.0;
+}
+
+/// The measures of [`crate::slider`].
+pub mod slider {
+    pub const WIDTH: f32 = 160.0;
+    pub const HEIGHT: f32 = 24.0;
+    /// How thick the line is.
+    pub const TRACK: f32 = 4.0;
+    /// The radius of what is dragged.
+    pub const KNOB: f32 = 8.0;
+}
+
 /// The measures of [`crate::checkbox`].
 pub mod checkbox {
     use egui::Vec2;

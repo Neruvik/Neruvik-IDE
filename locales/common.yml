@@ -60,3 +60,12 @@ query_file.extension:
 query_file.exists:
   en: "File already exists. Choose a new name."
   pl: "Plik już istnieje. Wybierz nową nazwę."
+number.range:
+  en: "From %{from} to %{to}."
+  pl: "Od %{from} do %{to}."
+number.more:
+  en: "one more"
+  pl: "o jeden więcej"
+number.less:
+  en: "one less"
+  pl: "o jeden mniej"

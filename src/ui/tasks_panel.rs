@@ -5,10 +5,12 @@ use crate::button::ActionButton;
 use crate::card::Card;
 use crate::link::Link;
 use crate::message::Message;
+use crate::number_field::NumberField;
+use crate::radio::Radio;
 use crate::section::SectionHeader;
 use crate::segmented::{Choice, Segmented};
 use crate::text_field::TextField;
-use crate::theme::control;
+use crate::theme::{control, text};
 use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{
     App, Context, RichText, Ui, caption, guard, pal, permission,
@@ -72,8 +74,27 @@ impl App {
         );
         let lines = tasks::parse_list(&self.tasks.paste);
         let mut limit = None;
+        let title = t!("tasks_panel.outcome.title");
+        let format = text::weighted(text::BODY, text::SEMIBOLD, pal().ink);
+        ui.add_space(4.0);
+        ui.label(egui::text::LayoutJob::single_section(
+            title.to_string(),
+            format,
+        ));
+        Radio::new(&*title)
+            .option(
+                Outcome::Merge,
+                t!("tasks_panel.outcome.merge_long"),
+                t!("tasks_panel.outcome.merge.tooltip"),
+            )
+            .option(
+                Outcome::PullRequest,
+                t!("tasks_panel.outcome.pr_long"),
+                t!("tasks_panel.outcome.pr.tooltip"),
+            )
+            .show(ui, &mut self.tasks.outcome);
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            outcome_choice(ui, &mut self.tasks.outcome);
             let current = self
                 .workspace
                 .as_ref()
@@ -83,20 +104,15 @@ impl App {
             } else {
                 current
             };
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "the design has no field for a number"
-            )]
-            let number = egui::DragValue::new(&mut value)
-                .range(1..=tasks::MAX_PARALLEL)
-                .suffix(t!("tasks_panel.parallel.suffix"));
-            let response = ui
-                .add(number)
-                .on_hover_text(t!("tasks_panel.parallel.tooltip"));
-            if response.changed() {
+            let label = t!("tasks_panel.parallel.label");
+            ui.label(RichText::new(&*label).size(text::BODY));
+            let number = NumberField::new(&*label, 1..=tasks::MAX_PARALLEL, 1);
+            if number.toolbar().show(ui, &mut value) {
                 limit = Some(value);
             }
-        });
+        })
+        .response
+        .on_hover_text(t!("tasks_panel.parallel.tooltip"));
         // On a row of its own: beside the options, a narrow panel breaks its label.
         let queue = ActionButton::primary(t!("tasks_panel.queue", n = lines.len()));
         let add = ui.add(queue.enabled(!lines.is_empty())).clicked();

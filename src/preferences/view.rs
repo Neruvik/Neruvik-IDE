@@ -1,9 +1,7 @@
 //! The settings view in the editor area: a tree of pages on the left, the chosen page on the
 //! right.
 
-use super::widgets::{
-    self, COLUMN, Number, inset_block, note, number_field, page_header, setting_row, slider,
-};
+use super::widgets::{self, COLUMN, inset_block, note, page_header, setting_row};
 use super::{
     AutoSave, FONT_SIZES, INDENTS, LineSpacing, Preferences, matches_search, shortcut_label,
     shortcuts,
@@ -12,7 +10,9 @@ use crate::button::ActionButton;
 use crate::checkbox::switch;
 use crate::drop_down::DropDown;
 use crate::list_row::ListRow;
+use crate::number_field::NumberField;
 use crate::segmented::{Choice, Segmented};
+use crate::slider::slider;
 use crate::text_field::TextField;
 use crate::theme::row;
 use crate::{
@@ -588,15 +588,8 @@ impl App {
             Some(&t!("prefs.max_tabs.tooltip")),
             32.0,
             |ui| {
-                let spec = Number {
-                    id: "max-tabs",
-                    min: 1,
-                    max: super::MAX_TABS,
-                    decimals: 0,
-                    suffix: "",
-                    width: 96.0,
-                };
-                number_field(ui, &spec, &mut prefs.max_tabs);
+                let field = NumberField::new(&*t!("prefs.max_tabs"), 1..=super::MAX_TABS, 1);
+                field.show(ui, &mut prefs.max_tabs);
             },
         );
         let label = t!("prefs.highlight_current_line");
@@ -675,16 +668,8 @@ impl App {
         let label = t!("prefs.font_size");
         setting_row(ui, &label, None, 28.0, |ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            let spec = Number {
-                id: "font-size",
-                min: *FONT_SIZES.start(),
-                max: *FONT_SIZES.end(),
-                decimals: 0,
-                suffix: " px",
-                width: 64.0,
-            };
-            let (_, typed) = number_field(ui, &spec, &mut prefs.font_size);
-            if typed {
+            let field = NumberField::new(&*label, FONT_SIZES, 1.0).unit("px");
+            if field.show(ui, &mut prefs.font_size) {
                 prefs.font_size = prefs.font_size.round();
             }
             slider(ui, &label, &mut prefs.font_size, FONT_SIZES);
@@ -909,16 +894,10 @@ impl App {
             |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 ui.label(RichText::new(&*today).size(13.0).color(pal().muted));
-                let spec = Number {
-                    id: "agent-budget",
-                    min: 0.0,
-                    max: 1000.0,
-                    decimals: 2,
-                    suffix: " $",
-                    width: 96.0,
-                };
-                let (response, _) = number_field(ui, &spec, &mut budget);
-                committed = response.lost_focus();
+                let field = NumberField::new(&*t!("prefs.agent_budget"), 0.0..=1000.0, 1.0)
+                    .decimals(2)
+                    .unit("$");
+                committed = field.show(ui, &mut budget);
             },
         );
         let current = workspace.settings.agent_budget;
@@ -944,15 +923,8 @@ impl App {
         });
         if settings.proxy_mode == ProxyMode::Manual {
             setting_row(ui, &t!("prefs.http.proxy.host"), None, 32.0, |ui| {
-                let spec = Number {
-                    id: "proxy-port",
-                    min: 1,
-                    max: u16::MAX,
-                    decimals: 0,
-                    suffix: "",
-                    width: 70.0,
-                };
-                number_field(ui, &spec, &mut settings.proxy_port);
+                let field = NumberField::new(&*t!("prefs.http.proxy.port"), 1..=u16::MAX, 1);
+                field.show(ui, &mut settings.proxy_port);
                 ui.label(RichText::new(":").size(13.0).color(pal().muted));
                 ui.add(
                     TextField::new(&mut settings.proxy_host)
@@ -993,37 +965,25 @@ impl App {
         let empty = jar.as_ref().is_none_or(|(jar, _)| jar.is_empty());
         let mut clear = false;
         setting_row(ui, &t!("prefs.http.history_limit"), None, 32.0, |ui| {
-            let spec = Number {
-                id: "history-limit",
-                min: 1,
-                max: crate::http::settings::MAX_HISTORY_LIMIT,
-                decimals: 0,
-                suffix: "",
-                width: 96.0,
-            };
-            number_field(ui, &spec, &mut settings.history_limit);
+            let field = NumberField::new(
+                &*t!("prefs.http.history_limit"),
+                1..=crate::http::settings::MAX_HISTORY_LIMIT,
+                1,
+            );
+            field.show(ui, &mut settings.history_limit);
         });
         setting_row(ui, &t!("prefs.http.history_size"), None, 32.0, |ui| {
-            let spec = Number {
-                id: "history-size",
-                min: 0,
-                max: crate::http::settings::MAX_HISTORY_MEGABYTES,
-                decimals: 0,
-                suffix: " MB",
-                width: 110.0,
-            };
-            number_field(ui, &spec, &mut settings.history_megabytes);
+            let field = NumberField::new(
+                &*t!("prefs.http.history_size"),
+                0..=crate::http::settings::MAX_HISTORY_MEGABYTES,
+                1,
+            )
+            .unit("MB");
+            field.show(ui, &mut settings.history_megabytes);
         });
         setting_row(ui, &t!("prefs.http.script_limit"), None, 32.0, |ui| {
-            let spec = Number {
-                id: "script-limit",
-                min: 1,
-                max: 60,
-                decimals: 0,
-                suffix: " s",
-                width: 96.0,
-            };
-            number_field(ui, &spec, &mut settings.script_time_limit);
+            let field = NumberField::new(&*t!("prefs.http.script_limit"), 1..=60, 1).unit("s");
+            field.show(ui, &mut settings.script_time_limit);
         });
         setting_row(ui, &t!("prefs.http.cookies"), None, 32.0, |ui| {
             ui.spacing_mut().item_spacing.x = 12.0;

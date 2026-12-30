@@ -3,9 +3,8 @@
 
 use crate::card::Card;
 use crate::message::Message;
-use crate::text_field::TextField;
 use crate::{Color32, FontId, RichText, Stroke, Ui, pal};
-use egui::{Align, Layout, Rect, Response, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{Align, Layout, Rect, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 
 /// The width of the settings column: rows, previews and notes all end there.
 pub(crate) const COLUMN: f32 = 820.0;
@@ -195,90 +194,6 @@ pub(crate) fn paint_chevron(ui: &Ui, center: egui::Pos2, color: Color32) {
         .line_segment([center + vec2(-3.5, -1.5), center + vec2(0.0, 2.0)], stroke);
     ui.painter()
         .line_segment([center + vec2(0.0, 2.0), center + vec2(3.5, -1.5)], stroke);
-}
-
-/// How a number field looks and what it accepts.
-pub(crate) struct Number<'a, T> {
-    pub id: &'a str,
-    pub min: T,
-    pub max: T,
-    /// Digits after the decimal point when the field shows the value.
-    pub decimals: usize,
-    /// Shown after the number while the field is not being typed in.
-    pub suffix: &'a str,
-    pub width: f32,
-}
-
-/// A number in a field. Returns the response of the field, and whether the value changed by
-/// typing. Text that is not a number leaves the value as it was; a number outside the range
-/// is moved into it.
-pub(crate) fn number_field<T>(ui: &mut Ui, spec: &Number<'_, T>, value: &mut T) -> (Response, bool)
-where
-    T: Copy + PartialOrd + std::fmt::Display + std::str::FromStr,
-{
-    let key = ui.scope_id().with(("number-field", spec.id));
-    let editing = ui.memory(|memory| memory.has_focus(key));
-    let digits = spec.decimals;
-    let mut text = if editing {
-        ui.data(|data| data.get_temp::<String>(key))
-            .unwrap_or_else(|| format!("{value:.digits$}"))
-    } else {
-        format!("{value:.digits$}{}", spec.suffix)
-    };
-    let response = ui.add(TextField::new(&mut text).id(key).width(spec.width));
-    let mut changed = false;
-    if response.changed()
-        && let Ok(mut parsed) = text.trim().replace(',', ".").parse::<T>()
-    {
-        if parsed < spec.min {
-            parsed = spec.min;
-        } else if parsed > spec.max {
-            parsed = spec.max;
-        }
-        changed = parsed != *value;
-        *value = parsed;
-    }
-    if response.has_focus() {
-        ui.data_mut(|data| data.insert_temp(key, text));
-    } else {
-        ui.data_mut(|data| data.remove_temp::<String>(key));
-    }
-    (response, changed)
-}
-
-/// A slider 160 wide with a 16 point handle. True when it moved.
-pub(crate) fn slider(
-    ui: &mut Ui,
-    id: &str,
-    value: &mut f32,
-    range: std::ops::RangeInclusive<f32>,
-) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(160.0, 22.0), Sense::click_and_drag());
-    let (low, high) = (*range.start(), *range.end());
-    let track = Rect::from_min_size(
-        pos2(rect.left() + 8.0, rect.center().y - 2.0),
-        vec2(rect.width() - 16.0, 4.0),
-    );
-    let mut changed = false;
-    if let Some(pointer) = response.interact_pointer_pos()
-        && (response.dragged() || response.clicked())
-    {
-        let fraction = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
-        let next = (low + fraction * (high - low)).round();
-        changed = (next - *value).abs() > f32::EPSILON;
-        *value = next;
-    }
-    response.widget_info(|| WidgetInfo::slider(true, f64::from(*value), id));
-    let fraction = ((*value - low) / (high - low)).clamp(0.0, 1.0);
-    let knob = pos2(track.left() + fraction * track.width(), rect.center().y);
-    ui.painter().rect_filled(track, 2.0, pal().line);
-    ui.painter().rect_filled(
-        Rect::from_min_max(track.min, pos2(knob.x, track.bottom())),
-        2.0,
-        pal().accent,
-    );
-    ui.painter().circle_filled(knob, 8.0, pal().accent);
-    changed
 }
 
 /// What to know about the settings above, as wide as they are.
