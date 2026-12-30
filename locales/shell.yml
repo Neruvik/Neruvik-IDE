@@ -12,8 +12,8 @@ titlebar.project.recent:
   en: "RECENT PROJECTS"
   pl: "OSTATNIE PROJEKTY"
 titlebar.run.tooltip:
-  en: "Run Configuration (Shift+F10)"
-  pl: "Uruchom konfigurację (Shift+F10)"
+  en: "Run Configuration"
+  pl: "Uruchom konfigurację"
 titlebar.project.tooltip:
   en: "Open or switch projects"
   pl: "Otwórz lub zmień projekt"
@@ -423,8 +423,8 @@ sidebar.search_folder:
   en: "Search in this folder"
   pl: "Szukaj w tym folderze"
 dock.hide_tooltip:
-  en: "Hide panel (⌘/Ctrl+J)"
-  pl: "Ukryj panel (⌘/Ctrl+J)"
+  en: "Hide panel"
+  pl: "Ukryj panel"
 dock.problems.fix:
   en: "Fix Errors with Agent"
   pl: "Napraw błędy z agentem"
@@ -488,6 +488,9 @@ dock.terminal.copy_screen_tooltip:
 dock.terminal.fix_tooltip:
   en: "The agent gets the terminal screen, finds the cause of the error in the code and fixes it"
   pl: "Agent dostaje ekran terminala, szuka przyczyny błędu w kodzie i ją poprawia"
+dock.terminal.actions:
+  en: "Shell"
+  pl: "Powłoka"
 dock.terminal.new_shell:
   en: "New Shell"
   pl: "Nowa powłoka"

@@ -452,6 +452,9 @@ editor.menu.save_file:
 editor.menu.reload_file:
   en: "Reload File"
   pl: "Wczytaj plik ponownie"
+editor.toolbar.name:
+  en: "File"
+  pl: "Plik"
 editor.toolbar.to_agent:
   en: "To Agent"
   pl: "Do agenta"
@@ -468,8 +471,8 @@ editor.toolbar.calls:
   en: "Trace"
   pl: "Ślad"
 editor.toolbar.calls.tooltip:
-  en: "Call tree of the function under the cursor (Ctrl+Alt+H)"
-  pl: "Drzewo wywołań funkcji pod kursorem (Ctrl+Alt+H)"
+  en: "Call tree of the function under the cursor"
+  pl: "Drzewo wywołań funkcji pod kursorem"
 editor.toolbar.compare:
   en: "Compare with HEAD"
   pl: "Porównaj z HEAD"

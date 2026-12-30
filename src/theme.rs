@@ -209,6 +209,33 @@ pub mod message {
     pub const LEAST_TEXT: f32 = 220.0;
 }
 
+/// The measures of [`crate::panel_header`].
+pub mod panel {
+    pub const HEADER: f32 = 40.0;
+    /// Where the title begins.
+    pub const TITLE: f32 = 14.0;
+    /// Beside the title.
+    pub const GAP: f32 = 12.0;
+    /// From the last button to the edge.
+    pub const BUTTON_EDGE: f32 = 6.0;
+    /// At the sides of the content of a panel.
+    pub const SIDE: i8 = 9;
+}
+
+/// The measures of [`crate::editor_banner`].
+pub mod banner {
+    /// The height with one line of text.
+    pub const HEIGHT: f32 = 40.0;
+    /// The middle of the icon.
+    pub const ICON: f32 = 20.0;
+    /// Where the text begins.
+    pub const TEXT: f32 = 38.0;
+    /// Above and below a longer text.
+    pub const ABOVE: f32 = 8.0;
+    /// With less room for the text, the buttons go below it.
+    pub const LEAST_TEXT: f32 = 200.0;
+}
+
 /// The measures of [`crate::number_field`].
 pub mod number {
     /// Between the number and its unit.

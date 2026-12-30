@@ -112,6 +112,8 @@ pub(crate) enum Fit {
 
 /// The width that the panels at the sides leave to the editor.
 const EDITOR: f32 = 320.0;
+/// How high the panels at the bottom are at first.
+const BOTTOM: f32 = 224.0;
 
 /// Every panel with its name in the preferences and the place it has at first, in the order of
 /// their icons.
@@ -177,7 +179,7 @@ impl Default for Sizes {
         Self {
             left: None,
             right: None,
-            bottom: 216.0,
+            bottom: BOTTOM,
             splits: [0.5; 3],
         }
     }
@@ -255,7 +257,7 @@ impl ToolWindows {
         let mut sizes = saved.sizes;
         sizes.left = sizes.left.filter(|size| size.is_finite());
         sizes.right = sizes.right.filter(|size| size.is_finite());
-        sizes.bottom = sane(sizes.bottom, 216.0);
+        sizes.bottom = sane(sizes.bottom, BOTTOM);
         sizes.splits = sizes.splits.map(|split| sane(split, 0.5).clamp(0.1, 0.9));
         let mut windows = Self {
             setups,

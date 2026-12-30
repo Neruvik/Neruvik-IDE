@@ -449,7 +449,9 @@ impl Control {
                     Button::Fix(_) => t!("agent.fix.button.tooltip"),
                     Button::Stop | Button::Run => name.clone(),
                 };
-                response.on_hover_text(&*hint).clicked()
+                let run = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::F10);
+                let run = matches!(button, Button::Run).then_some(run);
+                crate::tooltip::tooltip(response, &hint, run).clicked()
             })
             .inner;
         pressed && can

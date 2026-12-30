@@ -30,6 +30,6 @@
     {"keys": "Mod+K"},
     {"click": "Close Project"},
     {"click": "Stop and Close"},
-    {"expect": {"hidden": "Run Configuration (Shift+F10)", "timeout_ms": 20000}}
+    {"expect": {"hidden": "Run Configuration", "timeout_ms": 20000}}
   ]
 }

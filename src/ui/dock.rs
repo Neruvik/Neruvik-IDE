@@ -1,7 +1,9 @@
 use crate::button::{ActionButton, IconButton};
 use crate::list_row::ListRow;
 use crate::menu;
+use crate::panel_header::PanelHeader;
 use crate::segmented::{Choice, Segmented};
+use crate::toolbar::{Action, Toolbar};
 use crate::ui::menu_icons::MenuIcon;
 use std::borrow::Cow;
 
@@ -22,6 +24,14 @@ fn maximize_button(maximized: bool) -> IconButton {
     } else {
         IconButton::new(MenuIcon::Maximize, t!("chrome.panel.maximize"))
     }
+}
+
+/// What the bar of the shell does.
+#[derive(Clone, Copy)]
+enum Shell {
+    Copy,
+    Fix,
+    New,
 }
 
 impl App {
@@ -95,42 +105,36 @@ impl App {
     fn dock_header(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) -> Option<egui::Id> {
         let panel = Panel::Dock(dock);
         let runs = dock == Dock::Process(Stream::Output) && !self.execution.runs.tabs().is_empty();
-        let height = if runs { theme::tab::HEIGHT } else { 32.0 };
+        if !runs {
+            PanelHeader::new(&dock_title(dock)).show(ui, |ui| self.dock_buttons(ui, panel));
+            return None;
+        }
         let mut selected = None;
         let header = Frame::new().fill(pal().panel).show(ui, |ui| {
-            let size = egui::vec2(ui.available_width(), height);
+            let size = egui::vec2(ui.available_width(), theme::tab::HEIGHT);
             ui.allocate_ui_with_layout(
                 size,
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.add_space(5.0);
-                    self.panel_buttons(ui, panel, &t!("dock.hide_tooltip"));
-                    if self.panels.setup(panel).slot.edge() == Edge::Bottom
-                        && ui.add(maximize_button(self.panels.maximized)).clicked()
-                    {
-                        self.panels.maximized = !self.panels.maximized;
-                    }
-                    if runs {
-                        selected = self.output_tabs(ui, ctx);
-                        return;
-                    }
-                    // Painted, because the panel's icon has the same name for screen readers.
-                    let (rect, _) =
-                        ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
-                    chrome::paint_clipped(
-                        ui,
-                        rect,
-                        14.0,
-                        &dock_title(dock),
-                        egui::FontId::proportional(12.5),
-                        pal().ink,
-                    );
+                    self.dock_buttons(ui, panel);
+                    selected = self.output_tabs(ui, ctx);
                 },
             );
         });
         chrome::bottom_border(ui, header.response.rect, pal().line);
         selected
+    }
+
+    /// From the right: hide, the menu, and at the bottom maximize.
+    fn dock_buttons(&mut self, ui: &mut Ui, panel: Panel) {
+        self.panel_buttons(ui, panel, &t!("dock.hide_tooltip"));
+        if self.panels.setup(panel).slot.edge() == Edge::Bottom
+            && ui.add(maximize_button(self.panels.maximized)).clicked()
+        {
+            self.panels.maximized = !self.panels.maximized;
+        }
     }
 
     /// The content of a result panel; a location or Make target the user clicked.
@@ -253,32 +257,34 @@ impl App {
             if !self.shell.interactive {
                 return;
             }
-            if let Some(shell) = &self.shell.terminal {
-                if ui
-                    .add(ActionButton::secondary(t!("dock.terminal.copy_screen")).toolbar())
-                    .on_hover_text(t!("dock.terminal.copy_screen_tooltip"))
-                    .clicked()
-                {
-                    ui.ctx().copy_text(shell.contents());
-                }
-                if ui
-                    .add_enabled(
-                        self.agent_job.is_none(),
-                        ActionButton::secondary(t!("dock.fix_with_agent")).toolbar(),
-                    )
-                    .on_hover_text(t!("dock.terminal.fix_tooltip"))
-                    .clicked()
-                {
-                    fix = Some(shell.contents());
-                }
-                if ui
-                    .add(ActionButton::secondary(t!("dock.terminal.new_shell")).toolbar())
-                    .clicked()
-                {
+            let Some(shell) = &self.shell.terminal else {
+                return;
+            };
+            let copy = Action::new(
+                Shell::Copy,
+                t!("dock.terminal.copy_screen"),
+                t!("dock.terminal.copy_screen_tooltip"),
+            );
+            let ask = Action::new(
+                Shell::Fix,
+                t!("dock.fix_with_agent"),
+                t!("dock.terminal.fix_tooltip"),
+            );
+            let new = Action::new(Shell::New, t!("dock.terminal.new_shell"), "");
+            let bar = Toolbar::new(t!("dock.terminal.actions"))
+                .action(copy.icon(MenuIcon::Copy))
+                .action(ask.icon(MenuIcon::Agent).enabled(self.agent_job.is_none()))
+                .action(new.icon(MenuIcon::Plus));
+            let room = ui.available_width();
+            match bar.show(ui, room) {
+                Some(Shell::Copy) => ui.ctx().copy_text(shell.contents()),
+                Some(Shell::Fix) => fix = Some(shell.contents()),
+                Some(Shell::New) => {
                     self.shell.terminal = None;
                     self.shell.error = None;
                     self.shell.focus = true;
                 }
+                None => {}
             }
         });
         if let Some(screen) = fix {

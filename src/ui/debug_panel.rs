@@ -1,16 +1,19 @@
 //! The Debugowanie tab of the dock: the controls, the call stack, the variables and the
 //! program's output.
 
-use crate::button::ActionButton;
 use crate::list_row::ListRow;
 use crate::message::Message;
 use crate::theme::row;
+use crate::toolbar::{Action, Toolbar};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{
     App, Context, RichText, Ui,
     debugger::{Session, StackFrame, State, Variable},
     name, pal,
 };
+use egui::{Key, KeyboardShortcut, Modifiers};
 
+#[derive(Clone, Copy)]
 enum Click {
     Start,
     Command(&'static str),
@@ -18,6 +21,9 @@ enum Click {
     Frame(usize),
     Toggle(usize),
 }
+
+/// The room that the actions leave for what the debugger does.
+const STATUS: f32 = 160.0;
 
 impl App {
     pub(super) fn debug_view(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -63,44 +69,38 @@ impl App {
             } else {
                 t!("debug_panel.debug")
             };
-            if ui
-                .add_enabled(!live || stopped, ActionButton::secondary(start).toolbar())
-                .clicked()
-            {
-                click = Some(Click::Start);
-            }
-            for (command, label, key) in [
-                ("next", t!("debug_panel.step_over"), "F10"),
-                ("stepIn", t!("debug_panel.step_into"), "F11"),
-                ("stepOut", t!("debug_panel.step_out"), "Shift+F11"),
+            let start = Action::new(Click::Start, start, "").outlined();
+            let start = start.shortcut(KeyboardShortcut::new(Modifiers::NONE, Key::F5));
+            let mut bar = Toolbar::new(t!("debug_panel.actions"));
+            bar = bar.action(start.enabled(!live || stopped));
+            let shift = Modifiers::SHIFT;
+            for (command, label, modifiers, key) in [
+                (
+                    "next",
+                    t!("debug_panel.step_over"),
+                    Modifiers::NONE,
+                    Key::F10,
+                ),
+                (
+                    "stepIn",
+                    t!("debug_panel.step_into"),
+                    Modifiers::NONE,
+                    Key::F11,
+                ),
+                ("stepOut", t!("debug_panel.step_out"), shift, Key::F11),
             ] {
-                if ui
-                    .add_enabled(stopped, ActionButton::secondary(label).toolbar())
-                    .on_hover_text(key)
-                    .clicked()
-                {
-                    click = Some(Click::Command(command));
-                }
+                let step = Action::new(Click::Command(command), label, "");
+                let step = step.shortcut(KeyboardShortcut::new(modifiers, key));
+                bar = bar.action(step.enabled(stopped));
             }
-            if ui
-                .add_enabled(
-                    matches!(state, Some(State::Running)),
-                    ActionButton::secondary(t!("debug_panel.pause")).toolbar(),
-                )
-                .clicked()
-            {
-                click = Some(Click::Command("pause"));
-            }
-            if ui
-                .add_enabled(
-                    live && !self.debugger.building,
-                    ActionButton::secondary(t!("debug_panel.stop")).toolbar(),
-                )
-                .on_hover_text("Shift+F5")
-                .clicked()
-            {
-                click = Some(Click::Stop);
-            }
+            let pause = Action::new(Click::Command("pause"), t!("debug_panel.pause"), "");
+            let stop = Action::new(Click::Stop, t!("debug_panel.stop"), "").icon(MenuIcon::Stop);
+            let stop = stop.shortcut(KeyboardShortcut::new(shift, Key::F5));
+            let bar = bar
+                .action(pause.enabled(matches!(state, Some(State::Running))))
+                .action(stop.enabled(live && !self.debugger.building));
+            let room = ui.available_width() - STATUS;
+            click = bar.show(ui, room);
             let status = match (self.debugger.building, state) {
                 (true, _) => t!("debug_panel.status.building").into_owned(),
                 (_, Some(State::Starting)) => t!("debug_panel.status.starting").into_owned(),

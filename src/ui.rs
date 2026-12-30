@@ -11,7 +11,7 @@ pub(crate) use highlight::timings as text_timings;
 pub(crate) use highlight::{colored_lines, colored_text};
 pub(crate) mod commit_menu;
 pub(crate) mod menu_icons;
-mod menu_list;
+pub(crate) mod menu_list;
 mod output_tabs;
 pub(crate) mod panel_icons;
 mod panes;

@@ -1,0 +1,39 @@
+# Panels, toolbars and tooltips
+
+Design: board "Panels, toolbars and tooltips" on the page **Components** of `Neruvik-IDE.fig` in `Neruvik/Neruvik-IDE-Design`. The buttons that open the panels are described in [Bars of panels](bars.md).
+
+## `PanelHeader`
+
+Code: `src/panel_header.rs`. The top of every panel is 40 high, with the title at the left and icon buttons at the right.
+
+- Use `sidebar_header` for a panel at the side and `panel_buttons` for the last two buttons: the menu of the panel, and the one that hides it. That one is always the last.
+- `show` gives back the room between the title and the buttons, for a choice such as which agent answers.
+- Below it come tabs, only where views replace each other, then a toolbar, then the content. The main action is at the bottom.
+- The tabs of the runs take the place of the title.
+
+## `Toolbar`
+
+Code: `src/toolbar.rs`. A row of actions that puts what does not fit into the menu "…" at its end, from the right. Nothing is cut, and nothing goes into a second row.
+
+- Add the `Action`s in the order of their use: the last one leaves the bar first.
+- `outlined` is for the one that people press the most. The others have no outline. `toggle` stays pressed, and has a tick in the menu.
+- `rare` is only in the menu.
+- Give an `icon` for the menu, and the `shortcut` for the tooltip and the menu.
+- `show(ui, room)` draws it in a row, and `show_at_end(ui, area)` at the right of a bar that is laid out by hand.
+
+```rust
+let blame = Action::new(Does::Blame, t!("editor.toolbar.blame"), hint).toggle(on);
+let attach = Action::new(Does::Attach, t!("editor.toolbar.to_agent"), hint).rare();
+let (picked, left) = Toolbar::new(t!("editor.toolbar.name"))
+    .action(blame)
+    .action(attach)
+    .show_at_end(ui, bar);
+```
+
+## `EditorBanner`
+
+Code: `src/editor_banner.rs`. A notice about the open file, across the top of the editor, until it is answered. `info` is something to know, `warning` something to decide. The action that keeps the person's work is the last. In a narrow pane the buttons go below the text. Elsewhere use a [message](messages.md).
+
+## Tooltips
+
+Code: `src/tooltip.rs`. The name first, then the shortcut as keys: never write a shortcut in the text. `IconButton::shortcut` and `Action::shortcut` do this, and `tooltip` is for any other control. Write a sentence only when it says more than the name, or why a control cannot be used.

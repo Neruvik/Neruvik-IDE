@@ -389,12 +389,15 @@ results.skipped.many:
 debug_panel.hint:
   en: "Click the margin next to a line number to set a breakpoint, then press F5. Python: debugpy; Rust/C/C++: lldb-dap or gdb."
   pl: "Kliknij margines obok numeru wiersza, żeby postawić pułapkę, potem F5. Python: debugpy; Rust/C/C++: lldb-dap albo gdb."
+debug_panel.actions:
+  en: "Debugger"
+  pl: "Debuger"
 debug_panel.continue:
-  en: "▶ Continue (F5)"
-  pl: "▶ Dalej (F5)"
+  en: "Continue"
+  pl: "Dalej"
 debug_panel.debug:
-  en: "▶ Debug (F5)"
-  pl: "▶ Debuguj (F5)"
+  en: "Debug"
+  pl: "Debuguj"
 debug_panel.step_over:
   en: "Step Over"
   pl: "Przeskocz"
@@ -408,8 +411,8 @@ debug_panel.pause:
   en: "Pause"
   pl: "Pauza"
 debug_panel.stop:
-  en: "■ Stop"
-  pl: "■ Zatrzymaj"
+  en: "Stop"
+  pl: "Zatrzymaj"
 debug_panel.status.building:
   en: "Building the program…"
   pl: "Buduje program…"

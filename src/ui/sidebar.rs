@@ -1,5 +1,6 @@
 use crate::button::{ActionButton, IconButton};
 use crate::menu;
+use crate::panel_header::PanelHeader;
 use crate::theme;
 use crate::ui::menu_icons::MenuIcon;
 use crate::ui::menu_list::{self, Row};
@@ -9,8 +10,8 @@ use std::borrow::Cow;
 use crate::chrome::TreeStyle;
 use crate::ui::tree_menu;
 use crate::{
-    App, BTreeMap, Context, Key, Path, PathBuf, RichText, Sidebar, TreeAction, TreeSelection, Ui,
-    caption, fs, name, pal, preferences, search,
+    App, BTreeMap, Context, Key, Path, PathBuf, Sidebar, TreeAction, TreeSelection, Ui, caption,
+    fs, name, pal, preferences, search,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -71,11 +72,9 @@ impl App {
         entries: impl FnOnce(&mut Ui),
     ) {
         let mut search = false;
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            ui.label(RichText::new(title).strong().size(14.0));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
+        PanelHeader::new(title)
+            .inset(f32::from(theme::panel::SIDE))
+            .show(ui, |ui| {
                 self.panel_buttons_with(ui, page.into(), &t!("sidebar.hide"), entries);
                 if page == Sidebar::Project {
                     let button = IconButton::new(MenuIcon::Search, t!("sidebar.search_project"));
@@ -83,7 +82,7 @@ impl App {
                 }
                 extra(ui);
             });
-        });
+        ui.add_space(8.0);
         if search {
             self.search.kind = search::Kind::Code;
             self.open_project_search(ui.ctx(), None);
