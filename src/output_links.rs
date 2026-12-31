@@ -9,7 +9,7 @@ mod escapes;
 mod find;
 
 pub(crate) use escapes::Escapes;
-pub(crate) use find::Link;
+pub(crate) use find::{Link, links as links_in};
 
 use crate::run_targets::paths::{self, PathMap, settled};
 use crate::run_targets::{Cancel, Known, Launcher};

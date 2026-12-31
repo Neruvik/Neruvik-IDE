@@ -168,7 +168,12 @@ pub struct AgentTurn {
     /// Unfinished line of the agent's JSON event stream.
     pub pending: String,
     /// What the agent did so far: files read and changed, commands run.
-    pub steps: Vec<String>,
+    pub steps: Vec<crate::agent::Step>,
+    pub started: std::time::Instant,
+    /// How long it took, once it ended.
+    pub took: Option<std::time::Duration>,
+    /// The answer as it is drawn.
+    pub shown: crate::preview::Answer,
     /// Session or thread id reported by the CLI, for resuming the conversation.
     pub thread: Option<String>,
     /// Tokens and cost the CLI reported when the run ended.
@@ -200,6 +205,9 @@ impl AgentTurn {
             result: None,
             pending: String::new(),
             steps: Vec::new(),
+            started: std::time::Instant::now(),
+            took: None,
+            shown: crate::preview::Answer::default(),
             thread: None,
             usage: None,
             images: 0,

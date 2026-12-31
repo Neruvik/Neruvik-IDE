@@ -375,6 +375,12 @@ impl App {
         let jumped = beside.is_none() && self.take_jump(ctx, id, index);
         if beside.is_none() && std::mem::take(&mut self.focus_editor) {
             ctx.memory_mut(|mem| mem.request_focus(id));
+            // What a click in a panel opens would lose the focus in this frame again: the text
+            // counts the click as one beside it. It gets the focus in the next frame too.
+            if ctx.input(|input| input.pointer.any_click()) {
+                self.focus_editor = true;
+                ctx.request_repaint();
+            }
         }
         let carets = self.caret_input(ctx, id, index, jumped);
         let indented = carets.changed || self.tab_key(ctx, id, index);

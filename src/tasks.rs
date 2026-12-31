@@ -143,8 +143,9 @@ pub struct Task {
 
 impl Task {
     /// The last thing the agent did, for the card.
-    pub fn last_step(&self) -> Option<&str> {
-        self.turn.as_ref()?.steps.last().map(String::as_str)
+    pub fn last_step(&self) -> Option<String> {
+        let step = self.turn.as_ref()?.steps.last()?;
+        Some(step.to_string())
     }
 }
 

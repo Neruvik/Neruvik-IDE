@@ -19,7 +19,7 @@ pub use fix::{ATTEMPTS, FixLoop};
 pub(crate) use prompts::context;
 pub use prompts::{conversation, execute_prompt};
 use prompts::{fix_prompt, meaning_prompt};
-pub use stream::{extract_json, feed, finish_feed};
+pub use stream::{Step, extract_json, feed, finish_feed};
 pub use windows::Place;
 
 /// Conversation turns continue the CLI session; one-off jobs start fresh.
@@ -258,6 +258,9 @@ impl App {
             access,
             pending: String::new(),
             steps: Vec::new(),
+            started: std::time::Instant::now(),
+            took: None,
+            shown: crate::preview::Answer::default(),
             thread: None,
             usage: None,
             images: 0,
@@ -396,6 +399,9 @@ mod tests {
             access: Access::Read,
             pending: String::new(),
             steps: Vec::new(),
+            started: std::time::Instant::now(),
+            took: None,
+            shown: crate::preview::Answer::default(),
             thread: None,
             usage: None,
             images: 0,

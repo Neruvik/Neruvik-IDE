@@ -233,7 +233,7 @@ impl App {
             return;
         };
         let current = match preference.trim() {
-            "" => format!("Auto · {}", self.engine_label),
+            "" => self.engine_label.clone(),
             other => ENGINES
                 .iter()
                 .find(|engine| engine.program() == other)

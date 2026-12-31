@@ -1,14 +1,11 @@
 use super::editor::{editor_selection, view_id};
 use crate::button::{ActionButton, IconButton};
-use crate::card::Card;
 use crate::chip::Chip;
 use crate::drop_down::DropDown;
 use crate::empty_state::EmptyState;
 use crate::menu;
 use crate::message::Message;
 use crate::panel_header::PanelHeader;
-use crate::section::SectionHeader;
-use crate::tabs::{self, TabStrip};
 use crate::theme::control;
 use crate::theme::text;
 use crate::tool_windows::Panel;
@@ -42,38 +39,41 @@ enum RecipeAction {
 impl App {
     pub(super) fn agent_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let tab = self.agent_header(ui);
-        tabs::panel(ui, tab, |ui| {
-            if !self.agent_activity {
-                self.agent_composer(ui, ctx);
-            }
-            self.permission_panel(ui);
-            Frame::new().inner_margin(14.0).show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt(if self.agent_activity {
-                        "agent-activity"
+        self.agent_header(ui);
+        if !self.agent_activity {
+            self.agent_composer(ui, ctx);
+        }
+        self.permission_panel(ui);
+        Frame::new().inner_margin(14.0).show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt(if self.agent_activity {
+                    "agent-activity"
+                } else {
+                    "agent-chat"
+                })
+                .stick_to_bottom(!self.agent_activity)
+                .show(ui, |ui| {
+                    if self.agent_activity {
+                        activity(ui, &self.agent_turns, &self.usage_today);
                     } else {
-                        "agent-chat"
-                    })
-                    .stick_to_bottom(!self.agent_activity)
-                    .show(ui, |ui| {
-                        if self.agent_activity {
-                            activity(ui, &self.agent_turns, &self.usage_today);
-                        } else {
-                            self.chat(ui, ctx);
-                        }
-                    });
-            });
+                        self.chat(ui, ctx);
+                    }
+                });
         });
     }
 
-    /// Title, agent picker, new conversation and hide, then the Chat and Activity tabs. The ID
-    /// of the selected one.
-    fn agent_header(&mut self, ui: &mut Ui) -> egui::Id {
+    /// Title, agent picker, all runs of the agent, new conversation and hide.
+    fn agent_header(&mut self, ui: &mut Ui) {
         let mut new = false;
         let ((), beside) = PanelHeader::new("Agent").show(ui, |ui| {
             if !self.preferences.agent_in_tab {
                 self.panel_buttons(ui, Panel::Agent, &t!("agent_panel.hide"));
+            }
+            let activity = IconButton::new(MenuIcon::History, t!("agent_panel.tab_activity"))
+                .hint(t!("agent_panel.tab_activity.tooltip"))
+                .selected(self.agent_activity);
+            if ui.add(activity).clicked() {
+                self.agent_activity = !self.agent_activity;
             }
             let button = IconButton::new(MenuIcon::Plus, t!("agent_panel.new_chat"));
             new = ui.add(button).clicked();
@@ -91,14 +91,6 @@ impl App {
             self.attachment = None;
             self.agent_activity = false;
         }
-        let tabs = [
-            (false, t!("agent_panel.tab_chat")),
-            (true, t!("agent_panel.tab_activity")),
-        ];
-        TabStrip::new("Agent", tabs)
-            .inset(6.0)
-            .show(ui, &mut self.agent_activity)
-            .selected
     }
 
     /// The turns of the current conversation, then the agent's work and proposal to review.
@@ -124,24 +116,7 @@ impl App {
                 }
             }
         }
-        let turns: Vec<_> = self
-            .agent_turns
-            .iter()
-            .filter(|turn| turn.session == session)
-            .collect();
-        let waits = self.permission.is_some();
-        let recent_from = turns.len().saturating_sub(RECENT_TURNS);
-        for (at, turn) in turns.into_iter().enumerate() {
-            if at < recent_from {
-                // Older turns are only laid out when opened.
-                let title = turn.prompt.lines().next().unwrap_or_default();
-                let title: String = title.chars().take(90).collect();
-                let older = ("older-turn", session, at);
-                SectionHeader::new(title).fold(ui, older, false, |ui| chat_turn(ui, turn, waits));
-            } else {
-                chat_turn(ui, turn, waits);
-            }
-        }
+        self.conversation(ui, ctx);
         self.work_card(ui);
         self.proposal_card(ui, ctx);
     }
@@ -219,9 +194,9 @@ impl App {
                 ui.vertical_centered(|ui| {
                     ui.label(
                         RichText::new(format!(
-                            "{} · {}{}",
-                            self.engine_label,
+                            "{}{}{}",
                             self.agent_mode.footer(),
+                            self.last_tokens(),
                             if self.usage_today.runs > 0 {
                                 t!(
                                     "agent_panel.today_cost",
@@ -237,6 +212,20 @@ impl App {
                     );
                 });
             });
+    }
+
+    /// What the last answer of this conversation took, for the line below the message.
+    fn last_tokens(&self) -> String {
+        let turns = self.agent_turns.iter().rev();
+        let last = turns
+            .take(1)
+            .find(|turn| turn.session == self.agent_session);
+        last.and_then(|turn| turn.usage)
+            .map(|usage| usage.input + usage.output)
+            .filter(|tokens| *tokens > 0)
+            .map_or_else(String::new, |tokens| {
+                format!(" · {}", usage::tokens(tokens))
+            })
     }
 
     /// The attached fragment and the context chips above the prompt, each removable.
@@ -350,7 +339,9 @@ impl App {
             let row = egui::vec2(ui.available_width(), control::TOOLBAR);
             let layout = egui::Layout::left_to_right(egui::Align::Center);
             ui.allocate_ui_with_layout(row, layout, |ui| {
-                let recipes = ActionButton::secondary(t!("agent_panel.recipes")).toolbar();
+                let recipes = ActionButton::quiet(t!("agent_panel.recipes"))
+                    .icon(MenuIcon::Slash)
+                    .toolbar();
                 let gaps = 2.0 * ui.spacing().item_spacing.x;
                 let taken = control::TOOLBAR + MODE_WIDTH + gaps + recipes.width(ui);
                 // Without room for the button, the recipes are in the menu of the "+".
@@ -726,114 +717,6 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
         }
         ui.add_space(12.0);
     }
-}
-
-/// One question and the agent's answer, with its steps and any failure.
-/// Turns of a conversation drawn in full; earlier ones start collapsed.
-const RECENT_TURNS: usize = 20;
-
-/// One message and its answer. `waits` when the agent asked something and does not go on.
-fn chat_turn(ui: &mut Ui, turn: &AgentTurn, waits: bool) {
-    let proposal = matches!(
-        turn.purpose,
-        agent::Purpose::Propose(_) | agent::Purpose::Annotate
-    );
-    ui.add_space(7.0);
-    Card::new().dense().frame().show(ui, |ui| {
-        ui.add(egui::Label::new(&turn.prompt).selectable(true).wrap());
-        if turn.images > 0 {
-            ui.label(
-                RichText::new(t!("agent_panel.images", n = turn.images))
-                    .size(text::SMALL)
-                    .color(pal().muted),
-            );
-        }
-    });
-    ui.add_space(15.0);
-    ui.label(RichText::new(turn.engine).strong());
-    ui.add_space(5.0);
-    if !turn.steps.is_empty() {
-        steps(ui, turn);
-        ui.add_space(5.0);
-    }
-    if proposal {
-        // The proposal card below shows the result.
-        if turn.result.is_none() {
-            let text = if turn.purpose == agent::Purpose::Annotate {
-                t!("agent_panel.annotating")
-            } else {
-                t!("agent_panel.proposing")
-            };
-            ui.label(RichText::new(text).color(pal().muted));
-        } else if turn.purpose == agent::Purpose::Annotate {
-            ui.label(RichText::new(t!("agent_panel.descriptions_in_review")).color(pal().muted));
-        }
-    } else if !turn.answer.is_empty() {
-        ui.add(egui::Label::new(turn.answer.trim()).selectable(true).wrap());
-    }
-    if turn.result.is_none() {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().size(control::ICON));
-            if waits {
-                ui.label(RichText::new(t!("agent_panel.waits")).color(pal().muted));
-            }
-        });
-    }
-    if let Some(usage) = turn.usage {
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(usage.label())
-                .size(text::CAPTION)
-                .color(pal().muted),
-        )
-        .on_hover_text(t!(
-            "agent_panel.tokens_in_out",
-            input = usage.input,
-            output = usage.output
-        ));
-    }
-    if let Some(status) = turn.result.as_ref().filter(|status| !status.success()) {
-        ui.add_space(4.0);
-        let message = if turn.answer.contains("Not logged in") {
-            let help = if turn.engine == "Codex" {
-                t!("agent_panel.codex_login")
-            } else {
-                t!("agent_panel.claude_login", engine = turn.engine)
-            };
-            Message::warning(help).title(status.to_string())
-        } else {
-            Message::warning(status.to_string())
-        };
-        message.show(ui);
-    }
-    ui.add_space(14.0);
-}
-
-/// The files the agent read and changed and the commands it ran: the latest six while it
-/// works, all of them, collapsed, once it is done.
-fn steps(ui: &mut Ui, turn: &AgentTurn) {
-    let running = turn.result.is_none();
-    let shown = if running {
-        &turn.steps[turn.steps.len().saturating_sub(6)..]
-    } else {
-        &turn.steps[..]
-    };
-    let id = ("agent-steps", turn.prompt.as_str(), turn.steps.len().min(1));
-    SectionHeader::new(t!("agent_panel.steps"))
-        .count(turn.steps.len())
-        .fold(ui, id, running, |ui| {
-            for step in shown {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(step)
-                            .monospace()
-                            .size(text::SMALL)
-                            .color(pal().muted),
-                    )
-                    .truncate(),
-                );
-            }
-        });
 }
 
 /// A file or output in the agent's context; true when it was removed.

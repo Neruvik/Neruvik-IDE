@@ -1,0 +1,108 @@
+{
+  "name": "An answer of the agent leads to the code and into the file",
+  "feature": "agent.panel",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "git": true,
+  "agent": [
+    {
+      "uses": [
+        {
+          "tool": "Read",
+          "input": {
+            "file_path": "src/main.rs"
+          }
+        },
+        {
+          "tool": "Grep",
+          "input": {
+            "pattern": "greet"
+          }
+        }
+      ],
+      "answer": "Look at `src/main.rs:2`.\n\n```rust\n// from the agent\n```"
+    },
+    {
+      "prompt_contains": "Make the change",
+      "writes": {
+        "src/lib.rs": "// changed\n"
+      },
+      "answer": "Changed."
+    },
+    {
+      "answer": []
+    }
+  ],
+  "steps": [
+    {
+      "click": "Agent panel"
+    },
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Ask about the code…"
+    },
+    {
+      "type": "Where is it called?"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "Copy the answer"
+      }
+    },
+    {
+      "click": "src/main.rs:2"
+    },
+    {
+      "expect": {
+        "active": "src/main.rs"
+      }
+    },
+    {
+      "click": "Put the code into the open file"
+    },
+    {
+      "expect": {
+        "line": [
+          2,
+          "// from the agent"
+        ],
+        "cursor": [
+          3,
+          1
+        ]
+      }
+    },
+    {
+      "keys": "Mod+Z"
+    },
+    {
+      "expect": {
+        "text_lacks": "// from the agent",
+        "dirty": false
+      }
+    },
+    {
+      "click": "Ask again"
+    },
+    {
+      "expect": {
+        "visible": "Where is it called?"
+      }
+    },
+    {
+      "click": "Make the change"
+    },
+    {
+      "expect": {
+        "visible": "Agent changes · 1 file"
+      }
+    }
+  ]
+}

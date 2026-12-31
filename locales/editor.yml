@@ -533,6 +533,9 @@ editor.preview.unsupported_link:
 editor.preview.copy_code:
   en: "Copy the code"
   pl: "Kopiuj kod"
+editor.preview.insert_code:
+  en: "Put the code into the open file"
+  pl: "Wstaw kod do otwartego pliku"
 editor.preview.empty:
   en: "Nothing to preview yet."
   pl: "Nie ma jeszcze nic do podglądu."

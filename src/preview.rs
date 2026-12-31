@@ -1,5 +1,6 @@
 //! A Markdown file shown rendered in its pane, in place of its text or beside it.
 
+mod answer;
 mod blocks;
 mod html;
 mod layout;
@@ -10,6 +11,7 @@ use crate::documentation;
 use crate::file_kind::FileKind;
 use crate::panes::{self, Direction, PaneId, Side};
 use crate::{App, Document, Ui, pal};
+pub(crate) use answer::{Answer, Around, Pressed};
 use blocks::Colors;
 pub(crate) use blocks::Prepared;
 #[cfg(test)]

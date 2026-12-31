@@ -2,6 +2,7 @@
 
 mod agent_inputs;
 mod agent_panel;
+mod conversation;
 mod debug_panel;
 mod dock;
 pub(crate) mod editor;

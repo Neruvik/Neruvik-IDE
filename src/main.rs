@@ -865,6 +865,7 @@ impl App {
         agent::finish_feed(turn, &root);
         turn.asks.clear();
         turn.result = Some(result);
+        turn.took = Some(turn.started.elapsed());
         if let Some(run) = turn.usage {
             match usage::record(&root, &run) {
                 Ok(total) => self.usage_today = total,
