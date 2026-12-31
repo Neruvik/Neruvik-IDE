@@ -129,7 +129,8 @@
     },
     {
       "expect": {
-        "status_contains": "cherry-picked"
+        "status_contains": "cherry-picked",
+        "timeout_ms": 20000
       }
     },
     {

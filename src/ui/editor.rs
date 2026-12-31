@@ -8,7 +8,7 @@ use crate::text_field::TextField;
 use crate::theme::text;
 use crate::tool_window::{self, ToolWindow};
 use crate::toolbar::{Action, Toolbar};
-use crate::ui::menu_icons::MenuIcon;
+use crate::ui::menu_icons::{self, MenuIcon};
 pub(crate) use replace::replace_text;
 pub use view::Layout;
 use view::{
@@ -92,6 +92,7 @@ impl App {
             }
             Some(tools::Tool::Settings) => self.settings_view(ui, ctx),
             Some(tools::Tool::Runs) if self.run_editor.is_some() => self.runs_ui(ui, ctx),
+            Some(tools::Tool::Review) => self.review_ui(ui, ctx),
             Some(tools::Tool::HttpHistory) => self.http_history_ui(ui, ctx),
             Some(tools::Tool::Compare) => self.compare_ui(ui, ctx),
             Some(tools::Tool::Diff) if self.git.diff.is_some() => self.diff_ui(ui, ctx),
@@ -1917,6 +1918,11 @@ fn tool_tab(tool: tools::Tool, title: &str, dirty: bool) -> Tab<Option<PaneTab>>
         tools::Tool::Runs => {
             tab.icon(|ui, center, _| chrome::paint_play(ui, center, 0.8, pal().green))
         }
+        tools::Tool::Review => tab.icon(|ui, center, selected| {
+            let color = if selected { pal().accent } else { pal().muted };
+            let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+            menu_icons::paint(ui, place, MenuIcon::GitMerge, color);
+        }),
         _ => tab,
     }
 }

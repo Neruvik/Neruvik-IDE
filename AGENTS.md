@@ -29,6 +29,7 @@ Build new or changed interface from the shared components and the values of `src
 - [Choosing from a list](docs/ui/choose.md): a dialog to pick one thing
 - [Answers of the agent](docs/ui/agent-answers.md): a question, the steps, the answer and the changes
 - [The Runs panel](docs/ui/runs.md): what can be run, its states and its output
+- [The review of a pull request](docs/ui/pull-requests.md): changes with comments between the lines, and the verdict
 - [The question of an agent](docs/ui/agent-question.md): a card where the agent is
 - [Checkbox and switch](docs/ui/checkbox.md): turn an option or a setting on or off
 - [Messages](docs/ui/messages.md): say what went wrong, what is done or what to know

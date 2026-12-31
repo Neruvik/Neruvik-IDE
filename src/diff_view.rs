@@ -12,10 +12,11 @@ pub(crate) mod bars;
 mod draw;
 pub mod model;
 
+pub(crate) use draw::Rows;
 pub use model::Whitespace;
 
 /// Rows are this tall, in points.
-const ROW: f32 = 20.0;
+pub(crate) const ROW: f32 = 20.0;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

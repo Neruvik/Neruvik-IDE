@@ -39,11 +39,44 @@ struct Paint<'a> {
     shown: &'a [Shown],
     /// The hunk of the change the person jumped to.
     current: Option<usize>,
-    selected: &'a HashSet<Line>,
+    selected: Option<&'a HashSet<Line>>,
     moves: Option<Move>,
     /// A comparison: numbers and the move arrow in the middle, changed lines tinted as such.
     gutter: bool,
     pairs: &'a [Vec<(Cell, Cell)>],
+}
+
+/// The rows of a diff for a view that lays them out itself, with something between them.
+pub(crate) struct Rows<'a>(Paint<'a>);
+
+impl<'a> Rows<'a> {
+    pub(crate) fn new(shown: &'a [Shown], pairs: &'a [Vec<(Cell, Cell)>], h_offset: f32) -> Self {
+        Self(Paint {
+            colors: Colors::changes(),
+            show_chars: false,
+            char_width: 0.0,
+            h_offset,
+            caps: Caps::default(),
+            state_look: super::Look::default(),
+            diff_serial: 0,
+            shown,
+            current: None,
+            selected: None,
+            moves: None,
+            gutter: false,
+            pairs,
+        })
+    }
+
+    /// Paints a row, by its hunk and its place there: one line, or a pair of them where there are
+    /// pairs.
+    pub(crate) fn paint(&self, ui: &Ui, rect: Rect, at: (usize, usize)) {
+        if self.0.pairs.is_empty() {
+            inline_row(ui, rect, &self.0, at, None, &mut Vec::new());
+        } else {
+            plain_pair_row(ui, rect, &self.0, at);
+        }
+    }
 }
 
 pub(super) fn body(
@@ -97,7 +130,7 @@ pub(super) fn body(
         diff_serial: diff.serial,
         shown: &built.shown,
         current: built.changes.get(state.current).copied(),
-        selected: &state.selected,
+        selected: Some(&state.selected),
         moves: caps.move_changes,
         pairs: &built.pairs,
     };
@@ -566,7 +599,8 @@ fn inline_row(
 
 /// Tint a row whose line is picked, over what is drawn.
 fn mark_selected(ui: &Ui, rect: Rect, paint: &Paint<'_>, line: Option<Line>) {
-    if !line.is_some_and(|line| paint.selected.contains(&line)) {
+    let selected = |line| paint.selected.is_some_and(|lines| lines.contains(line));
+    if !line.as_ref().is_some_and(selected) {
         return;
     }
     let accent = pal().accent;
@@ -659,28 +693,28 @@ fn text(ui: &Ui, clip: Rect, at: egui::Pos2, paint: &Paint<'_>, row: &Row) {
         Kind::Removed => paint.colors.word_removed,
         _ => paint.colors.word_added,
     };
-    let mut start = 0;
     let mut piece = String::new();
-    let mut marked = false;
-    let flush = |job: &mut LayoutJob, piece: &mut String, marked: bool| {
+    let mut now = (false, pal().ink);
+    let flush = |job: &mut LayoutJob, piece: &mut String, (marked, ink): (bool, Color32)| {
         if piece.is_empty() {
             return;
         }
-        let mut format = TextFormat::simple(font.clone(), pal().ink);
+        let mut format = TextFormat::simple(font.clone(), ink);
         if marked {
             format.background = word;
         }
         job.append(piece, 0.0, format);
         piece.clear();
     };
+    let mut colors = row.colors.iter().peekable();
     for (index, c) in row.text.char_indices() {
-        let now = row.words.iter().any(|range| range.contains(&index));
-        if now != marked {
-            flush(&mut job, &mut piece, marked);
-            marked = now;
+        while colors.next_if(|(end, _)| *end <= index).is_some() {}
+        let ink = colors.peek().map_or(pal().ink, |(_, color)| *color);
+        let next = (row.words.iter().any(|range| range.contains(&index)), ink);
+        if next != now {
+            flush(&mut job, &mut piece, now);
+            now = next;
         }
-        let _ = start;
-        start = index;
         match c {
             '\t' if paint.show_chars => piece.push_str("\u{2192}   "),
             '\t' => piece.push_str("    "),
@@ -688,7 +722,7 @@ fn text(ui: &Ui, clip: Rect, at: egui::Pos2, paint: &Paint<'_>, row: &Row) {
             _ => piece.push(c),
         }
     }
-    flush(&mut job, &mut piece, marked);
+    flush(&mut job, &mut piece, now);
     let galley = ui.painter().layout_job(job);
     ui.painter().with_clip_rect(clip).galley(
         pos2(at.x - paint.h_offset, at.y + (ROW - galley.size().y) / 2.0),

@@ -159,6 +159,11 @@ impl App {
         {
             return title;
         }
+        if tool == Tool::Review
+            && let Some(title) = self.review_title()
+        {
+            return title;
+        }
         let file = match tool {
             Tool::Diff => self.git.diff.as_ref().and_then(|diff| diff.path.as_deref()),
             _ => None,
