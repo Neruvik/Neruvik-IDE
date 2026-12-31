@@ -681,6 +681,18 @@ impl Editor {
         }
     }
 
+    /// Adds this one, under a name that no other has.
+    pub(crate) fn take(&mut self, mut config: RunConfig) {
+        let names = self.drafts.iter().map(|config| config.name.as_str());
+        config.name = unique_name(&names, &config.name);
+        self.add_config(config, self.own);
+    }
+
+    /// Shows one of the configurations of the project, by its place among them.
+    pub(crate) fn choose(&mut self, index: usize) {
+        self.show_config(index);
+    }
+
     /// Adds a configuration of the person, which all come before the detected ones.
     fn add_config(&mut self, config: RunConfig, at: usize) {
         self.own += 1;

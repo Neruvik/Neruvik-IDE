@@ -779,7 +779,7 @@ pub(super) fn run_time(time: Duration) -> String {
     seconds(time, 1)
 }
 
-fn whole_time(time: Duration) -> String {
+pub(super) fn whole_time(time: Duration) -> String {
     seconds(time, 0)
 }
 

@@ -18,6 +18,7 @@
   "name": "Side by side folds unchanged lines, and a switch shows them all",
   "feature": "git.diff",
   "steps": [
+    {"keys": "Mod+J"},
     {
       "write_file": {
         "path": "notes.txt",

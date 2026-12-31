@@ -118,7 +118,7 @@ impl App {
     }
 
     /// Where tests run, in one word.
-    fn place_name(&self, target: Option<&str>) -> String {
+    pub(super) fn place_name(&self, target: Option<&str>) -> String {
         let Some(id) = target else {
             return t!("targets.local").into_owned();
         };

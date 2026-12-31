@@ -5,9 +5,9 @@ use crate::leaving::Way;
 use crate::tool_windows::Panel;
 use crate::workspace::RunConfig;
 use crate::{
-    App, Closing, Dock, Document, Execution, Project, Session, Settings, Stream, Tree, Workspace,
-    agent, elastic_workspace, elasticsearch, execution, extension_host, git, http, recipes, review,
-    runs, search, specs, tasks, testing, trace, trust, usage, watch, welcome, workspace, worktree,
+    App, Closing, Dock, Document, Execution, Project, Session, Settings, Tree, Workspace, agent,
+    elastic_workspace, elasticsearch, execution, extension_host, git, http, recipes, review, runs,
+    search, specs, tasks, testing, trace, trust, usage, watch, welcome, workspace, worktree,
 };
 use egui::Context;
 use std::{
@@ -229,6 +229,7 @@ impl App {
         self.agent_job = None;
         self.command_line.clear();
         self.command_history = execution::History::default();
+        self.run_panel = crate::ui::RunPanel::default();
         self.shell.terminal = None;
         self.shell.error = None;
         self.prompt.clear();
@@ -469,6 +470,7 @@ impl App {
         self.start_watch(ctx);
         self.load_map();
         self.command_history = execution::History::from_entries(session.terminal_history);
+        self.run_panel.memory = session.programs;
         // Every file that did not open is reported, after what opening the project said.
         let notice = std::mem::take(&mut self.status);
         let mut failed = Vec::new();
@@ -501,7 +503,7 @@ impl App {
 
     /// The panels that a project opens with: the agent only if it was open in it before.
     fn first_panels(&mut self, agent: bool) {
-        self.panels.show_at_bottom(Dock::Process(Stream::Terminal));
+        self.panels.show_at_bottom(Dock::Terminal);
         if agent {
             self.panels.show(Panel::Agent);
         } else {
@@ -566,6 +568,7 @@ impl App {
                         || self.tools.contains(&crate::tools::Tool::Agent),
                 ),
                 terminal_history: self.command_history.entries().to_vec(),
+                programs: self.run_panel.memory.clone(),
             };
             if let Err(error) =
                 workspace::write_json(&workspace.root().join(".neruvik/session.json"), &session)

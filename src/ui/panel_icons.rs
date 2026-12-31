@@ -2,7 +2,7 @@
 
 use crate::chrome::{paint_gear, paint_icon};
 use crate::tool_windows::Panel;
-use crate::{Color32, Dock, Sidebar, Stream, Stroke, Ui};
+use crate::{Color32, Dock, Sidebar, Stroke, Ui};
 use egui::{Pos2, Shape, vec2};
 
 /// Lines and circles of an icon, in a square from -1 to 1.
@@ -167,19 +167,13 @@ pub(crate) fn panel_icon(panel: Panel) -> PanelIcon {
         Panel::Side(Sidebar::Databases) | Panel::Http => Drawn(&DATABASE),
         Panel::Side(Sidebar::Scratches) => Drawn(&SCRATCHES),
         Panel::Agent => Strip(7),
-        Panel::Dock(Dock::Process(Stream::Terminal)) => Strip(4),
+        Panel::Dock(Dock::Terminal) => Strip(4),
         Panel::Dock(Dock::Problems) => Strip(6),
         Panel::Dock(Dock::History | Dock::Branches) => Strip(12),
         // All results share this one.
-        Panel::Dock(
-            Dock::Tests
-            | Dock::Process(Stream::Output)
-            | Dock::Elasticsearch
-            | Dock::Http
-            | Dock::Sql,
-        ) => Drawn(&OUTPUT),
+        Panel::Dock(Dock::Tests | Dock::Elasticsearch | Dock::Http | Dock::Sql) => Drawn(&OUTPUT),
         Panel::Dock(Dock::Debug) => Drawn(&DEBUG),
-        Panel::Dock(Dock::Make) => Strip(10),
+        Panel::Dock(Dock::Run) => Strip(10),
         Panel::Dock(Dock::Search) => Strip(1),
         Panel::Dock(Dock::Usages) => Drawn(&USAGES),
     }

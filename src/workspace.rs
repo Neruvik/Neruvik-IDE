@@ -118,6 +118,8 @@ pub struct Session {
     pub agent: Option<bool>,
     /// Commands typed in the Polecenia mode of the terminal, oldest first.
     pub terminal_history: Vec<String>,
+    /// How the runs ended, and what is pinned in the Run panel.
+    pub(crate) programs: crate::runs::Memory,
 }
 
 pub fn read_json<T: Default + DeserializeOwned>(path: &Path) -> io::Result<T> {

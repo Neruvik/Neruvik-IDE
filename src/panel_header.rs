@@ -1,6 +1,7 @@
 //! The top of a panel: its title and its actions, with room for a choice between them. The button that
 //! hides the panel is always the last.
 
+use crate::badge::Badge;
 use crate::pal;
 use crate::theme::{panel, text};
 use crate::ui::parts;
@@ -9,12 +10,23 @@ use egui::{Align, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 #[must_use = "a header is only drawn by `show`"]
 pub(crate) struct PanelHeader<'a> {
     title: &'a str,
+    count: Option<usize>,
     inset: f32,
 }
 
 impl<'a> PanelHeader<'a> {
     pub(crate) fn new(title: &'a str) -> Self {
-        Self { title, inset: 0.0 }
+        Self {
+            title,
+            count: None,
+            inset: 0.0,
+        }
+    }
+
+    /// How many things are in the panel, beside its title.
+    pub(crate) fn count(mut self, count: usize) -> Self {
+        self.count = Some(count);
+        self
     }
 
     /// The panel keeps this much room at the sides of its content, which the header does not have.
@@ -49,7 +61,13 @@ impl<'a> PanelHeader<'a> {
         let title = parts::text(ui, self.title, format, end - left);
         let middle = rect.center().y;
         parts::paint_text(ui, &title, left, middle);
-        let after = left + title.size().x + panel::GAP;
+        let mut after = left + title.size().x + panel::GAP;
+        if let Some(count) = self.count {
+            let count = Badge::count(count.to_string(), false).lay_out(ui.painter());
+            if after + count.width() <= end {
+                after = count.paint(ui.painter(), after, middle).right() + panel::GAP;
+            }
+        }
         let line = Stroke::new(1.0_f32, pal().line);
         ui.painter()
             .hline(rect.x_range(), rect.bottom() - 0.5, line);

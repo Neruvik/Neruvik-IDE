@@ -26,6 +26,8 @@ pub struct Shell {
     pub error: Option<String>,
     /// Focus the shell on the next frame.
     pub focus: bool,
+    /// A command that the person runs in it from another place.
+    pub typed: Option<String>,
 }
 
 impl Default for Shell {
@@ -35,6 +37,7 @@ impl Default for Shell {
             terminal: None,
             error: None,
             focus: false,
+            typed: None,
         }
     }
 }
@@ -457,6 +460,9 @@ impl App {
             return;
         };
         let alive = terminal.alive();
+        if let Some(command) = self.shell.typed.take().filter(|_| alive) {
+            terminal.write(format!("{command}\r").as_bytes());
+        }
         if focused {
             let (out, restart) = keyboard_bytes(ui, terminal, alive);
             if restart {

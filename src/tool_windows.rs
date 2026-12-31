@@ -4,7 +4,7 @@
 //! Every edge has two places. A panel alone at its edge has all of it; with one in each place
 //! the edge is split between them.
 
-use crate::{Dock, Sidebar, Stream};
+use crate::{Dock, Sidebar};
 use egui::{Pos2, Rect};
 use serde::{Deserialize, Serialize};
 
@@ -118,7 +118,7 @@ const AGENT_COVERS: f32 = 1200.0;
 /// In a narrower window the panels at the left cover it too, and hide after a click elsewhere.
 const LEFT_COVERS: f32 = 1000.0;
 /// How high the panels at the bottom are at first.
-const BOTTOM: f32 = 224.0;
+const BOTTOM: f32 = 280.0;
 
 /// Every panel with its name in the preferences and the place it has at first, in the order of
 /// their icons.
@@ -129,25 +129,18 @@ const PANELS: [(Panel, &str, Slot); 15] = [
     (Panel::Side(Sidebar::Specs), "tasks", Slot::LeftTop),
     (Panel::Side(Sidebar::Databases), "databases", Slot::LeftTop),
     (Panel::Side(Sidebar::Scratches), "scratches", Slot::LeftTop),
-    (
-        Panel::Dock(Dock::Process(Stream::Terminal)),
-        "terminal",
-        Slot::BottomLeft,
-    ),
+    (Panel::Dock(Dock::Terminal), "terminal", Slot::BottomLeft),
     (Panel::Dock(Dock::Problems), "problems", Slot::BottomLeft),
     (Panel::Dock(Dock::History), "history", Slot::BottomLeft),
     (Panel::Dock(Dock::Tests), "tests", Slot::BottomLeft),
     (Panel::Dock(Dock::Debug), "debug", Slot::BottomLeft),
-    (Panel::Dock(Dock::Make), "make", Slot::BottomLeft),
+    (Panel::Dock(Dock::Run), "run", Slot::BottomLeft),
     (Panel::Dock(Dock::Search), "search", Slot::BottomLeft),
     (Panel::Dock(Dock::Usages), "usages", Slot::BottomLeft),
     (Panel::Agent, "agent", Slot::RightTop),
 ];
 
-/// The output of the programs that ran.
-const OUTPUT: Dock = Dock::Process(Stream::Output);
-
-/// What tests, programs, requests and queries gave.
+/// What tests, requests and queries gave.
 pub(crate) const RESULTS: Panel = Panel::Dock(Dock::Tests);
 /// The commits and the branches.
 pub(crate) const HISTORY: Panel = Panel::Dock(Dock::History);
@@ -159,7 +152,6 @@ pub(crate) const DATA: Panel = Panel::Side(Sidebar::Databases);
 const GROUPS: [&[Panel]; 3] = [
     &[
         RESULTS,
-        Panel::Dock(OUTPUT),
         Panel::Dock(Dock::Http),
         Panel::Dock(Dock::Elasticsearch),
         Panel::Dock(Dock::Sql),
@@ -266,7 +258,12 @@ impl ToolWindows {
     pub(crate) fn restored(saved: &Saved) -> Self {
         let mut setups: Vec<Setup> = Vec::new();
         for entry in &saved.panels {
-            let known = PANELS.iter().find(|(_, name, _)| *name == entry.name);
+            // Its name before it had the output of what ran.
+            let name = match entry.name.as_str() {
+                "make" => "run",
+                name => name,
+            };
+            let known = PANELS.iter().find(|(_, known, _)| *known == name);
             if let Some((panel, ..)) = known
                 && !setups.iter().any(|setup| setup.panel == *panel)
             {
@@ -503,7 +500,7 @@ impl ToolWindows {
         let mut last = std::mem::take(&mut self.last_bottom);
         last.retain(|panel| self.setup(*panel).slot.edge() == Edge::Bottom);
         if last.is_empty() {
-            last.push(Dock::Process(Stream::Terminal).into());
+            last.push(Dock::Terminal.into());
         }
         for panel in last {
             self.open(panel);
@@ -693,7 +690,7 @@ mod tests {
     use super::*;
     use egui::{pos2, vec2};
 
-    const TERMINAL: Dock = Dock::Process(Stream::Terminal);
+    const TERMINAL: Dock = Dock::Terminal;
     const PROJECT: Panel = Panel::Side(Sidebar::Project);
     const GIT: Panel = Panel::Side(Sidebar::Git);
 

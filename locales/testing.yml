@@ -758,3 +758,174 @@ results.none.about:
 map.none:
   en: "There is no map yet"
   pl: "Mapy jeszcze nie ma"
+run_panel.title:
+  en: "Runs"
+  pl: "Uruchamianie"
+run_panel.new:
+  en: "Configuration"
+  pl: "Konfiguracja"
+run_panel.new.tooltip:
+  en: "Add a run configuration"
+  pl: "Dodaj konfigurację uruchamiania"
+run_panel.search:
+  en: "Find a command…"
+  pl: "Szukaj polecenia…"
+run_panel.empty:
+  en: "Nothing to run yet"
+  pl: "Nie ma jeszcze czego uruchomić"
+run_panel.empty.about:
+  en: "Neruvik shows the targets of a Makefile and your configurations here, such as a server or tests."
+  pl: "Neruvik pokazuje tu cele z pliku Makefile i Twoje konfiguracje, na przykład serwer albo testy."
+run_panel.add:
+  en: "Add a configuration"
+  pl: "Dodaj konfigurację"
+run_panel.list:
+  en: "What can be run"
+  pl: "Co można uruchomić"
+run_panel.pinned:
+  en: "Pinned"
+  pl: "Przypięte"
+run_panel.makefile:
+  en: "Makefile"
+  pl: "Makefile"
+run_panel.configurations:
+  en: "Configurations"
+  pl: "Konfiguracje"
+run_panel.others:
+  en: "Other runs"
+  pl: "Inne uruchomienia"
+run_panel.found:
+  en: "Matching “%{text}”"
+  pl: "Pasujące do „%{text}”"
+run_panel.run:
+  en: "Run"
+  pl: "Uruchom"
+run_panel.again:
+  en: "Run again"
+  pl: "Uruchom ponownie"
+run_panel.restart:
+  en: "Restart"
+  pl: "Od nowa"
+run_panel.in_terminal:
+  en: "Run in the terminal"
+  pl: "Uruchom w terminalu"
+run_panel.with_arguments:
+  en: "Run with arguments…"
+  pl: "Uruchom z argumentami…"
+run_panel.pin:
+  en: "Pin"
+  pl: "Przypnij"
+run_panel.unpin:
+  en: "Unpin"
+  pl: "Odepnij"
+run_panel.space:
+  en: "Space"
+  pl: "Spacja"
+run_panel.ask:
+  en: "Ask before running"
+  pl: "Pytaj przed uruchomieniem"
+run_panel.save:
+  en: "Save as a configuration…"
+  pl: "Zapisz jako konfigurację…"
+run_panel.show_makefile:
+  en: "Show in the Makefile"
+  pl: "Pokaż w Makefile"
+run_panel.edit:
+  en: "Edit the configuration"
+  pl: "Edytuj konfigurację"
+run_panel.clear:
+  en: "Clear the output"
+  pl: "Usuń wynik"
+run_panel.more:
+  en: "More for this command"
+  pl: "Więcej dla tego polecenia"
+run_panel.arguments.title:
+  en: "Run %{name} with arguments"
+  pl: "Uruchom %{name} z argumentami"
+run_panel.arguments.text:
+  en: "They are added to the command for this run only."
+  pl: "Zostaną dodane do polecenia tylko w tym uruchomieniu."
+run_panel.arguments.name:
+  en: "Arguments"
+  pl: "Argumenty"
+run_panel.confirm.title:
+  en: "Run %{name}?"
+  pl: "Uruchomić %{name}?"
+run_panel.confirm.text:
+  en: "You asked to be asked before it starts."
+  pl: "To polecenie ma pytać przed uruchomieniem."
+run_panel.failed_in:
+  en: "Failed in %{target}"
+  pl: "Błąd w %{target}"
+run_panel.exit_code:
+  en: "%{target}: exit code %{code}"
+  pl: "%{target}: kod wyjścia %{code}"
+run_panel.show_code:
+  en: "Show in the code"
+  pl: "Pokaż w kodzie"
+run_panel.open:
+  en: "Open"
+  pl: "Otwórz"
+run_panel.address:
+  en: "Address"
+  pl: "Adres"
+run_panel.order:
+  en: "Order"
+  pl: "Kolejność"
+run_panel.commands:
+  en: "Commands"
+  pl: "Polecenia"
+run_panel.no_commands:
+  en: "None of its own: it only runs the targets above."
+  pl: "Brak własnych: uruchamia tylko cele powyżej."
+run_panel.past:
+  en: "Last runs"
+  pl: "Ostatnie uruchomienia"
+run_panel.usual:
+  en: "Usually %{time}"
+  pl: "Zwykle %{time}"
+run_panel.runs.one:
+  en: "%{n} run"
+  pl: "%{n} uruchomienie"
+run_panel.runs.few:
+  en: "%{n} runs"
+  pl: "%{n} uruchomienia"
+run_panel.runs.many:
+  en: "%{n} runs"
+  pl: "%{n} uruchomień"
+run_panel.failures:
+  en: "Failed: %{failed} of %{runs}"
+  pl: "Błędy: %{failed}, razem %{runs}"
+run_panel.news.running:
+  en: "%{name}, something is running"
+  pl: "%{name}, coś działa"
+run_panel.news.failed:
+  en: "%{name}, the last run failed"
+  pl: "%{name}, ostatnie zakończone błędem"
+run_panel.state.running:
+  en: "Running"
+  pl: "Działa"
+run_panel.state.restarting:
+  en: "Restarting"
+  pl: "Uruchamia od nowa"
+run_panel.state.stopping:
+  en: "Stopping"
+  pl: "Zatrzymuje"
+run_panel.state.passed:
+  en: "Passed"
+  pl: "Udane"
+run_panel.state.failed:
+  en: "Failed"
+  pl: "Błąd"
+run_panel.state.stopped:
+  en: "Stopped"
+  pl: "Zatrzymane"
+run_panel.keys:
+  en: "Enter runs · Space pins · F4 shows where it is written"
+  pl: "Enter uruchamia · Spacja przypina · F4 pokazuje, gdzie jest zapisane"
+run_panel.run_name:
+  en: "Run %{name}"
+  pl: "Uruchom: %{name}"
+run_panel.row:
+  en: "%{action} in the list: %{name}"
+  pl: "%{action} na liście: %{name}"

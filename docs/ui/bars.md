@@ -8,7 +8,7 @@ A new panel does not draw its button. Add it to `Panel` and `PANELS` in `src/too
 
 Before that, see whether it belongs to a panel that is there. Panels in one of the `GROUPS` of `src/tool_windows.rs` share a place, a button and a header with their tabs:
 
-- **Results**: what tests, programs, requests and queries gave. Add a new kind of result here, and to `result_docks`.
+- **Results**: what tests, requests and queries gave. Add a new kind of result here, and to `result_docks`.
 - **History**: the commits and the branches.
 - **Data**: the databases, Elasticsearch and HTTP.
 
@@ -24,6 +24,7 @@ A panel that is empty most of the time has a button only while it has something 
 - `BarButton::new(value, icon, title)` opens something else than a panel, such as the settings.
 - `panel(open, id)` for a panel: a screen reader hears whether it is expanded and what the button controls. It can be dragged and has a menu.
 - `lit` when what a button without a panel opens is in front.
+- `runs` shows a dot in the color of what runs or failed, also at the bottom, after the title.
 - `news` shows a dot, and `count` a number, red for errors. Both need a name that says what they mean, such as "Git, new changes" or "Problems, 3 errors, 1 warning".
 - `show` gives a `Used` for each button, with its response and whether the keyboard asks for its menu.
 

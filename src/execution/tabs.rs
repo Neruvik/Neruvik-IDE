@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 const MOST_ENDED: usize = 20;
 
 /// One start of a program. The next start in the same tab has another one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct RunId(u64);
 
 #[cfg(test)]
@@ -34,7 +34,7 @@ pub(crate) enum Key {
 
 impl Key {
     /// Whether both are the same thing in this list of configurations.
-    fn is(&self, other: &Self, list: &[RunConfig]) -> bool {
+    pub(crate) fn is(&self, other: &Self, list: &[RunConfig]) -> bool {
         let (Self::Config(one), Self::Config(two)) = (self, other) else {
             return self == other;
         };
@@ -118,6 +118,8 @@ pub(crate) struct Runs {
     restarts: Vec<Restart>,
     /// The person is asked whether to restart what runs.
     pub asking: Option<Start>,
+    /// The person is asked whether to start what asks each time.
+    pub confirming: Option<Start>,
 }
 
 impl Runs {
@@ -181,6 +183,12 @@ impl Runs {
     pub(crate) fn latest(&self, key: &Key, list: &[RunConfig]) -> Option<&Tab> {
         let same = self.tabs.iter().filter(|tab| tab.what.key.is(key, list));
         same.max_by_key(|tab| (tab.console.is_active(), tab.id.0))
+    }
+
+    /// The run of this whose name has no number, or the lowest one.
+    pub(crate) fn first(&self, key: &Key, list: &[RunConfig]) -> Option<&Tab> {
+        let same = self.tabs.iter().filter(|tab| tab.what.key.is(key, list));
+        same.min_by_key(|tab| tab.number)
     }
 
     /// The runs that have to end before this one may start.
@@ -366,7 +374,7 @@ impl Runs {
             }
         }
         let waiting = self.restarts.iter_mut().map(|restart| &mut restart.start);
-        for start in waiting.chain(&mut self.asking) {
+        for start in waiting.chain(&mut self.asking).chain(&mut self.confirming) {
             start.key.follow(old, new);
         }
     }
@@ -375,6 +383,7 @@ impl Runs {
     pub(super) fn leave(&mut self) -> Vec<(String, Job)> {
         self.restarts.clear();
         self.asking = None;
+        self.confirming = None;
         let mut left = Vec::new();
         for tab in &mut self.tabs {
             if let Some(job) = tab.console.leave() {

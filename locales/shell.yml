@@ -509,9 +509,6 @@ dock.output.open:
 dock.output.gone:
   en: "%{file} is not in the project any more"
   pl: "Pliku %{file} nie ma już w projekcie"
-dock.output.empty:
-  en: "The output appears after a task runs."
-  pl: "Wynik pojawi się po uruchomieniu zadania."
 dock.usages.empty:
   en: "Click a symbol and choose Show usages."
   pl: "Kliknij symbol i wybierz Pokaż użycia."
@@ -533,9 +530,6 @@ dock.tab.tests:
 dock.tab.debug:
   en: "Debug"
   pl: "Debugowanie"
-dock.tab.output:
-  en: "Output"
-  pl: "Wynik"
 dock.tab.usages:
   en: "Usages"
   pl: "Użycia"
@@ -711,9 +705,6 @@ dock.run.stop:
 dock.run.again:
   en: "Run %{name} again"
   pl: "Uruchom ponownie: %{name}"
-dock.run.close:
-  en: "Close output of %{name}"
-  pl: "Zamknij wynik: %{name}"
 leaving.command:
   en: "Command: %{command}"
   pl: "Polecenie: %{command}"
@@ -780,9 +771,6 @@ bars.warnings.many:
 dock.problems.none:
   en: "No problems"
   pl: "Brak problemów"
-dock.output.none:
-  en: "No output yet"
-  pl: "Nie ma jeszcze wyniku"
 dock.usages.none:
   en: "No usages to show"
   pl: "Brak użyć do pokazania"

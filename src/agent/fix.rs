@@ -184,14 +184,12 @@ impl App {
     }
 
     /// What the agent does or can do about the run whose output is shown.
-    pub(crate) fn fix_bar(&mut self, ui: &mut Ui, ctx: &Context) {
+    pub(crate) fn fix_bar(&mut self, ui: &mut Ui) {
         let Some(tab) = self.execution.runs.shown() else {
             return;
         };
         let (id, name) = (tab.id, tab.title());
-        let free = self.fix.is_none() && self.execution.runs.coming_fix().is_none();
         let mut stop = false;
-        let mut start = false;
         if let Some(fix) = self.fix.as_ref().filter(|fix| fix.run == Some(id)) {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -205,23 +203,9 @@ impl App {
                     .add(ActionButton::secondary(t!("agent.fix.stop")).toolbar())
                     .clicked();
             });
-        } else if tab.console.blames_project() {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(t!("agent.fix.run_failed", name = name)).color(pal().amber));
-                start = ui
-                    .add_enabled(
-                        self.agent_job.is_none() && free,
-                        ActionButton::secondary(t!("agent.fix.button")).toolbar(),
-                    )
-                    .on_hover_text(t!("agent.fix.button.tooltip"))
-                    .clicked();
-            });
         }
         if stop {
             self.stop_fixing();
-        }
-        if start {
-            self.fix_run(id, ctx);
         }
     }
 
@@ -232,7 +216,7 @@ impl App {
         };
         // The loop has a bar of its own.
         if self.is_being_fixed(id) {
-            self.fix_bar(ui, ctx);
+            self.fix_bar(ui);
             return;
         }
         let free = self.agent_job.is_none()

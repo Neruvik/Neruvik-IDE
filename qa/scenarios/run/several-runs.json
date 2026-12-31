@@ -35,7 +35,10 @@
     {"expect": {"visible": "Listening", "timeout_ms": 20000}},
     {"click": "Stop"},
     {"expect": {"visible": "Server (stopped)", "hidden": "Stop", "timeout_ms": 20000}},
-    {"click": "Close output of Server"},
-    {"expect": {"visible": "All tests passed", "hidden": "Server (stopped)"}}
+    {"click": "More for this command"},
+    {"click": "Clear the output"},
+    {"expect": {"visible": "Last runs", "hidden": "Clear the output"}},
+    {"click": "Tests (succeeded)"},
+    {"expect": {"visible": "All tests passed"}}
   ]
 }

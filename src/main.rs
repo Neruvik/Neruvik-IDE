@@ -146,7 +146,7 @@ use egui::{
     Color32, Context, FontId, Frame, Key, RichText, Stroke, TextFormat, Ui,
     text::{CCursor, CCursorRange, LayoutJob},
 };
-use execution::{AgentTurn, Attachment, Execution, Stream};
+use execution::{AgentTurn, Attachment, Execution};
 use language::{Client, Location, Range};
 use neruvik::Project;
 use serde_json::{Value, json};
@@ -258,10 +258,11 @@ enum Dock {
     Elasticsearch,
     Http,
     Sql,
-    Make,
+    /// What can be run, and the output of what ran.
+    Run,
     Tests,
     Debug,
-    Process(Stream),
+    Terminal,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Operation {
@@ -421,6 +422,7 @@ struct App {
     leaving: leaving::Leaving,
     command_line: String,
     command_history: execution::History,
+    run_panel: ui::RunPanel,
     make: Option<Vec<make::Target>>,
     preferences: preferences::Preferences,
     preferences_path: Option<PathBuf>,
@@ -613,6 +615,7 @@ impl App {
             leaving: leaving::Leaving::default(),
             command_line: String::new(),
             command_history: execution::History::default(),
+            run_panel: ui::RunPanel::default(),
             make: None,
             preferences,
             preferences_path,
@@ -1089,6 +1092,7 @@ impl App {
         }
         self.covering_panels(ctx, center);
         self.restart_window(ctx);
+        self.run_dialogs(ctx);
         self.dialogs(ctx);
         self.editing_dialogs(ctx);
         self.project_search(ctx);

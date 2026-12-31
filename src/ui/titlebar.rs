@@ -13,7 +13,7 @@ use super::parts::{self, Part, Strip};
 use crate::execution::RunId;
 use crate::git::branches::Kind;
 use crate::theme::{control, radius, text};
-use crate::{App, Context, Dock, Path, PathBuf, RunTarget, Stream, Stroke, Ui, chrome, pal};
+use crate::{App, Context, Dock, Path, PathBuf, RunTarget, Stroke, Ui, chrome, pal};
 use egui::{CornerRadius, Frame, Rect, Response, Role, Sense, StrokeKind, WidgetInfo, pos2, vec2};
 
 /// The height of the controls in the bar.
@@ -324,8 +324,7 @@ impl App {
             Action::Fix(id) => self.fix_run(id, ctx),
             Action::StopFixing => self.stop_fixing(),
             Action::ShowRun(id) => {
-                self.execution.runs.show(id);
-                self.panels.show(Dock::Process(Stream::Output));
+                self.show_run(id);
             }
             Action::Select(index) => self.choose_run(index),
             Action::EditRuns => self.open_run_editor(),
