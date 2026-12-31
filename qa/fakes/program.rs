@@ -215,6 +215,9 @@ fn turn(dir: &Path, input: &mut impl BufRead, prompt: &str) -> io::Result<()> {
         return Err(io::Error::other(format!("the prompt lacks {expected:?}")));
     }
 
+    if let Ok(uses) = fs::read_to_string(part("uses")) {
+        say(uses.trim_end())?;
+    }
     let mut allowed = true;
     if let Ok(question) = fs::read_to_string(part("ask")) {
         say(&question)?;

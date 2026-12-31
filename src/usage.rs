@@ -58,7 +58,7 @@ fn dollars_in(locale: &str, value: f64) -> String {
     clippy::cast_precision_loss,
     reason = "token counts shown to one decimal place"
 )]
-fn tokens(count: u64) -> String {
+pub fn tokens(count: u64) -> String {
     match count {
         0..1_000 => crate::i18n::plural("usage.tokens", count),
         1_000..1_000_000 => t!("usage.tokens_thousands", n = count / 1_000).into_owned(),

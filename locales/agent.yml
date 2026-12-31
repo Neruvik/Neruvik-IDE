@@ -209,9 +209,6 @@ agent_panel.hide:
 agent_panel.new_chat:
   en: "New conversation"
   pl: "Nowa rozmowa"
-agent_panel.tab_chat:
-  en: "Chat"
-  pl: "Rozmowa"
 agent_panel.tab_activity:
   en: "Activity"
   pl: "Aktywność"
@@ -338,9 +335,6 @@ agent_panel.codex_login:
 agent_panel.claude_login:
   en: "%{engine} is not logged in. Open a terminal, run “claude” and type /login, then send the question again."
   pl: "%{engine} nie jest zalogowany. Otwórz terminal, uruchom „claude” i wpisz /login, potem wyślij pytanie jeszcze raz."
-agent_panel.steps:
-  en: "Steps"
-  pl: "Kroki"
 agent_panel.output:
   en: "Output: %{name}"
   pl: "Wynik: %{name}"
@@ -393,29 +387,29 @@ agent.not_found:
   en: "No agent found. Install Claude Code (claude) or Codex (codex)."
   pl: "Nie znaleziono agenta. Zainstaluj Claude Code (claude) albo Codex (codex)."
 agent.step.read:
-  en: "Reading %{path}"
-  pl: "Czyta %{path}"
+  en: "Read"
+  pl: "Przeczytał"
 agent.step.edit:
-  en: "Changing %{path}"
-  pl: "Zmienia %{path}"
+  en: "Changed"
+  pl: "Zmienił"
 agent.step.write:
-  en: "Writing %{path}"
-  pl: "Zapisuje %{path}"
+  en: "Wrote"
+  pl: "Zapisał"
 agent.step.grep:
-  en: "Searching for “%{pattern}”"
-  pl: "Szuka „%{pattern}”"
+  en: "Searched for"
+  pl: "Szukał"
 agent.step.glob:
-  en: "Searching for files %{pattern}"
-  pl: "Szuka plików %{pattern}"
+  en: "Looked for files"
+  pl: "Szukał plików"
 agent.step.run:
-  en: "Running: %{command}"
-  pl: "Uruchamia: %{command}"
+  en: "Ran"
+  pl: "Uruchomił"
 agent.step.todo:
-  en: "Updating the step list"
-  pl: "Aktualizuje listę kroków"
+  en: "Updated the step list"
+  pl: "Zaktualizował listę kroków"
 agent.step.exit_code:
-  en: "  exit code %{code}"
-  pl: "  kod wyjścia %{code}"
+  en: "exit code %{code}"
+  pl: "kod wyjścia %{code}"
 agent.error:
   en: "Agent error"
   pl: "Błąd agenta"
@@ -573,11 +567,14 @@ agent.work.guard:
   en: "Guard: %{n} to review"
   pl: "Strażnik: %{n} do sprawdzenia"
 agent.work.review_hunks:
-  en: "Review hunks (%{n})"
-  pl: "Przejrzyj fragmenty (%{n})"
+  en: "Review"
+  pl: "Przejrzyj"
 agent.work.review_hunks.tooltip:
   en: "Each hunk with the agent's description; keep or undo them one by one"
   pl: "Każdy fragment z opisem agenta; zostaw albo cofnij pojedynczo"
+agent.work.show_diff.tooltip:
+  en: "All changes in one view"
+  pl: "Wszystkie zmiany w jednym widoku"
 agent.work.show_diff:
   en: "Show diff"
   pl: "Pokaż diff"
@@ -614,3 +611,51 @@ agent.mode:
 agent.picker:
   en: "AI agent"
   pl: "Agent AI"
+agent_panel.tab_activity.tooltip:
+  en: "What the agent did in this project, newest first"
+  pl: "Co agent robił w tym projekcie, od najnowszych"
+agent_panel.steps_count.one:
+  en: "%{n} step"
+  pl: "%{n} krok"
+agent_panel.steps_count.few:
+  en: "%{n} steps"
+  pl: "%{n} kroki"
+agent_panel.steps_count.many:
+  en: "%{n} steps"
+  pl: "%{n} kroków"
+agent_panel.working:
+  en: "Working"
+  pl: "Pracuje"
+agent_panel.done:
+  en: "Done"
+  pl: "Gotowe"
+agent_panel.stopped:
+  en: "Stopped"
+  pl: "Zatrzymane"
+agent_panel.make_change:
+  en: "Make the change"
+  pl: "Wprowadź zmianę"
+agent_panel.make_change.tooltip:
+  en: "The agent changes the files; you review the changes before keeping them"
+  pl: "Agent zmieni pliki; przejrzysz zmiany, zanim je zachowasz"
+agent_panel.make_change.request:
+  en: "Make the change that you described."
+  pl: "Wprowadź opisaną zmianę."
+agent_panel.write_test:
+  en: "Write a test"
+  pl: "Dopisz test"
+agent_panel.write_test.tooltip:
+  en: "The agent writes a test for what the answer is about, and runs it"
+  pl: "Agent dopisze test do tego, o czym jest odpowiedź, i go uruchomi"
+agent_panel.write_test.request:
+  en: "Write a test for what you described, and run it."
+  pl: "Dopisz test do tego, co opisujesz, i go uruchom."
+agent_panel.ask_again:
+  en: "Ask again"
+  pl: "Zapytaj ponownie"
+agent_panel.ask_again.tooltip:
+  en: "Puts the question into the message, so you can change it"
+  pl: "Wstawia pytanie do pola wiadomości, żeby można było je zmienić"
+agent_panel.copy_answer:
+  en: "Copy the answer"
+  pl: "Kopiuj odpowiedź"

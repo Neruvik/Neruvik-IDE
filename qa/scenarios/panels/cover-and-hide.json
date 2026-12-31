@@ -10,7 +10,7 @@
     {"click": "Cover the editor"},
     {"click": "Agent: panel options"},
     {"click": "Hide after a click elsewhere"},
-    {"click": "Chat"},
+    {"click": "Activity"},
     {"expect": {"visible": "Agent: panel options"}},
     {"click_text": {"at": [1, 1]}},
     {"expect": {"hidden": "Agent: panel options"}},

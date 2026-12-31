@@ -30,6 +30,9 @@ pub struct AgentTurn {
     /// A tool call to ask permission for first. Denied, the agent changes no files.
     #[serde(default)]
     asks: Option<ToolCall>,
+    /// The tools the agent says that it uses, in this order. They change nothing.
+    #[serde(default)]
+    uses: Vec<ToolCall>,
     /// The files the agent writes.
     #[serde(default)]
     writes: BTreeMap<PathBuf, String>,
@@ -309,6 +312,18 @@ fn write_agent(script: &Path, turns: &[AgentTurn]) -> io::Result<()> {
                 },
             });
             fs::write(part("ask"), question.to_string())?;
+        }
+        let uses: String = turn
+            .uses
+            .iter()
+            .map(|call| {
+                let tool = json!({"type": "tool_use", "name": call.tool, "input": call.input});
+                let step = json!({"type": "assistant", "message": {"content": [tool]}});
+                format!("{step}\n")
+            })
+            .collect();
+        if !uses.is_empty() {
+            fs::write(part("uses"), uses)?;
         }
         for (path, text) in &turn.writes {
             write(&part("files").join(probe::native(path)), text)?;

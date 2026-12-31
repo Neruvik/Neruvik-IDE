@@ -8,15 +8,19 @@ mod scrolling;
 
 use super::pictures::{self, Files, Pictures};
 use super::rich::{self, Content, Image, Paragraph};
+use crate::button::IconButton;
 use crate::documentation::{self, Part};
 use crate::grammars::grammar;
 use crate::panes::PaneId;
+use crate::theme::{radius, text as size};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{Ui, pal};
 use egui::text::LayoutJob;
 use egui::{FontId, Rect, TextBuffer, TextFormat, TextStyle};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Parser, Tag, TagEnd};
 use scrolling::{Anchor, Height, View};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
@@ -36,6 +40,20 @@ const SPACING: f32 = 6.0;
 /// milliseconds, and half a second for the largest files.
 const MEASURED_PER_FRAME: usize = 16 * 1024;
 
+/// The height of the bar above code that has a title.
+const CODE_BAR: f32 = 30.0;
+
+/// What can be done with the code in a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum CodeUse {
+    /// Copy it, with a button in its corner.
+    #[default]
+    Copy,
+    /// Copy it or put it into the open file, in a bar that names its language or its file.
+    /// Without an open file, `insert` is false.
+    Titled { insert: bool },
+}
+
 /// A text made ready to be drawn, for as long as it stays the same.
 #[derive(Default)]
 pub(crate) struct Prepared {
@@ -45,6 +63,9 @@ pub(crate) struct Prepared {
     /// What each pane shows.
     views: Vec<View>,
     pictures: Pictures,
+    code_use: CodeUse,
+    /// Code that is to be put into the open file.
+    taken: Rc<RefCell<Option<String>>>,
 }
 
 /// What the height of a block and the colors of its code depend on, other than the width.
@@ -135,26 +156,46 @@ impl Block {
         &self,
         ui: &mut Ui,
         cache: &mut CommonMarkCache,
-        colored: Rc<[Rc<LayoutJob>]>,
+        colored: &Rc<[Rc<LayoutJob>]>,
         (pictures, files): (&Pictures, Files<'_>),
+        (code_use, taken): (CodeUse, &Rc<RefCell<Option<String>>>),
     ) {
         let size = TextStyle::Monospace.resolve(ui.style()).size;
-        let draw_code = move |ui: &mut Ui, code: String| {
-            let code = code.strip_suffix('\n').unwrap_or(&code);
-            match colored.iter().find(|job| job.text == code) {
-                Some(job) => code_block(ui, code, job),
-                None => code_block(ui, code, &plain(code, size)),
+        let draw_code = |fence: &str| {
+            let colored = Rc::clone(colored);
+            let taken = Rc::clone(taken);
+            let title = title(fence).to_owned();
+            move |ui: &mut Ui, code: String| {
+                let code = code.strip_suffix('\n').unwrap_or(&code);
+                let known = colored.iter().find(|job| job.text == code);
+                let plain = known.is_none().then(|| plain(code, size));
+                let Some(job) = known.map(|job| &**job).or(plain.as_ref()) else {
+                    return;
+                };
+                match code_use {
+                    CodeUse::Copy => code_block(ui, code, job),
+                    CodeUse::Titled { insert } => {
+                        if titled_code(ui, (&title, code), job, insert) {
+                            *taken.borrow_mut() = Some(code.to_owned());
+                        }
+                    }
+                }
             }
         };
+        let draws: Vec<_> = self
+            .code
+            .iter()
+            .map(|code| draw_code(&code.fence))
+            .collect();
         match &self.shown {
             Some(Kind::Viewer(part)) => {
                 ui.spacing_mut().item_spacing.y = SPACING;
-                let viewer = self
-                    .code
-                    .iter()
-                    .fold(CommonMarkViewer::new(), |viewer, code| {
-                        viewer.render_codeblock_fn(code.fence.as_str(), Some(&draw_code))
-                    });
+                let viewer = self.code.iter().zip(&draws).fold(
+                    CommonMarkViewer::new(),
+                    |viewer, (code, draw)| {
+                        viewer.render_codeblock_fn(code.fence.as_str(), Some(draw))
+                    },
+                );
                 part.draw(ui, cache, viewer);
             }
             Some(Kind::Rich(paragraphs)) => {
@@ -249,6 +290,16 @@ impl Prepared {
         self.blocks.iter().all(|block| block.shown.is_none())
     }
 
+    /// Sets what can be done with code. The blocks are as high as before only with the same use.
+    pub(super) fn use_code(&mut self, code_use: CodeUse) {
+        self.code_use = code_use;
+    }
+
+    /// The code whose button to put it into the open file was pressed.
+    pub(super) fn take_code(&mut self) -> Option<String> {
+        self.taken.borrow_mut().take()
+    }
+
     /// Takes over the text. Blocks before and after an edit are kept with their heights.
     pub(super) fn update(&mut self, text: &str) {
         if self.text == text {
@@ -331,7 +382,8 @@ impl Prepared {
             }
             let colored = block.colored(colors, self.look.code_size);
             let drawn = ui.push_id(index, |ui| {
-                block.draw(ui, cache, colored, (&self.pictures, files));
+                let code = (self.code_use, &self.taken);
+                block.draw(ui, cache, &colored, (&self.pictures, files), code);
             });
             let place = drawn.response.rect;
             if clip.intersects(place.y_range()) {
@@ -437,7 +489,14 @@ impl Prepared {
             let builder = egui::UiBuilder::new().id_salt(*index).max_rect(place);
             let mut hidden = ui.new_child(builder);
             // The colors of code do not change its height.
-            block.draw(&mut hidden, cache, Rc::default(), (&self.pictures, files));
+            let code = (self.code_use, &self.taken);
+            block.draw(
+                &mut hidden,
+                cache,
+                &Rc::default(),
+                (&self.pictures, files),
+                code,
+            );
             block.set_height(Height {
                 pane,
                 points: hidden.min_rect().height(),
@@ -474,9 +533,61 @@ fn plain(code: &str, size: f32) -> LayoutJob {
     job
 }
 
-/// Code in a frame, with text that can be selected and a button that copies it.
-fn code_block(ui: &mut Ui, code: &str, job: &LayoutJob) {
-    let frame = ui.painter().add(egui::Shape::Noop);
+/// What to call the code after this fence: its file, if the fence names one, or its language.
+fn title(fence: &str) -> &str {
+    let mut words = fence.split([' ', ':', ',']).filter(|word| !word.is_empty());
+    let language = words.next().unwrap_or_default();
+    let mut all = std::iter::once(language).chain(words);
+    all.find(|word| word.contains(['/', '.']) && !word.contains(['{', '}', '=']))
+        .unwrap_or(language)
+}
+
+/// Code below a bar with its title and what can be done with it; true when it is to be put into
+/// the open file.
+fn titled_code(ui: &mut Ui, (title, code): (&str, &str), job: &LayoutJob, insert: bool) -> bool {
+    let line = ui.visuals().widgets.noninteractive.bg_stroke;
+    let frame = egui::Frame::new()
+        .fill(ui.visuals().extreme_bg_color)
+        .stroke(line)
+        .corner_radius(radius::CONTROL);
+    let mut pressed = false;
+    // The viewer lays its blocks out in a row that wraps.
+    let column = egui::Layout::top_down(egui::Align::Min);
+    let draw = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        let bar = egui::vec2(ui.available_width(), CODE_BAR);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        let bar = ui.allocate_ui_with_layout(bar, layout, |ui| {
+            ui.add_space(3.0);
+            let button = IconButton::new(MenuIcon::InsertText, t!("editor.preview.insert_code"));
+            pressed = ui.add(button.row().enabled(insert)).clicked();
+            let button = IconButton::new(MenuIcon::Copy, t!("editor.preview.copy_code"));
+            if ui.add(button.row()).clicked() {
+                ui.copy_text(code.to_owned());
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add_space(12.0);
+                let name = egui::RichText::new(title).monospace().size(size::CAPTION);
+                ui.add(egui::Label::new(name.color(pal().muted)).truncate());
+            });
+        });
+        let rect = bar.response.rect;
+        ui.painter().hline(rect.x_range(), rect.bottom(), line);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| code_text(ui, code, job, false));
+    };
+    ui.with_layout(column, |ui| frame.show(ui, draw));
+    pressed
+}
+
+/// Text of code that can be selected.
+fn code_text(
+    ui: &mut Ui,
+    code: &str,
+    job: &LayoutJob,
+    framed: bool,
+) -> egui::text_edit::TextEditOutput {
     let mut layouter = |ui: &Ui, _: &dyn TextBuffer, width: f32| {
         let mut job = job.clone();
         job.wrap.max_width = width;
@@ -487,11 +598,22 @@ fn code_block(ui: &mut Ui, code: &str, job: &LayoutJob) {
         clippy::disallowed_methods,
         reason = "code to read and select, not a field"
     )]
-    let output = egui::TextEdit::multiline(&mut text)
+    let edit = egui::TextEdit::multiline(&mut text)
         .layouter(&mut layouter)
         .desired_width(ui.available_width())
-        .desired_rows(1)
-        .show(ui);
+        .desired_rows(1);
+    let edit = if framed {
+        edit
+    } else {
+        edit.frame(egui::Frame::NONE)
+    };
+    edit.show(ui)
+}
+
+/// Code in a frame, with text that can be selected and a button that copies it.
+fn code_block(ui: &mut Ui, code: &str, job: &LayoutJob) {
+    let frame = ui.painter().add(egui::Shape::Noop);
+    let output = code_text(ui, code, job, true);
     let area = output.response.rect;
     ui.painter().set(
         frame,
@@ -509,7 +631,7 @@ fn code_block(ui: &mut Ui, code: &str, job: &LayoutJob) {
             .cursor_range
             .map(|range| range.as_sorted_char_range())
             .filter(|range| !range.is_empty())
-            .map(|range| text.char_range(range).to_owned());
+            .map(|range| code.char_range(range).to_owned());
         ui.copy_text(selected.unwrap_or_else(|| code.to_owned()));
     }
 }

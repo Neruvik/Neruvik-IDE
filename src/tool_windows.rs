@@ -673,7 +673,7 @@ fn least_width(panel: Panel) -> f32 {
 fn usual_width(panel: Panel, room: f32) -> f32 {
     match panel {
         Panel::Side(_) => (room * 0.174).clamp(224.0, 260.0),
-        Panel::Agent => (room * 0.234).clamp(292.0, 360.0),
+        Panel::Agent => (room * 0.305).clamp(320.0, 420.0),
         Panel::Http => 244.0,
         Panel::Dock(_) => (room * 0.3).clamp(280.0, 480.0),
     }

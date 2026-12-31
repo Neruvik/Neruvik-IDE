@@ -85,6 +85,13 @@ pub(crate) enum MenuIcon {
     PanelRight,
     Pin,
     Layers,
+    /// What was done before: a clock.
+    History,
+    /// Puts a text where the caret is.
+    InsertText,
+    /// A command typed after a slash.
+    Slash,
+    Eye,
 }
 
 /// The icons are drawn on a 16 by 16 grid and scaled to the rectangle.
@@ -556,6 +563,37 @@ fn paint_change(canvas: &Canvas<'_>, icon: MenuIcon) {
             ]);
             canvas.line(&[(8.0, 9.5), (8.0, 14.0)]);
         }
+        MenuIcon::History => {
+            canvas.arc((8.0, 8.0), 5.6, -150.0, 160.0);
+            canvas.line(&[(2.6, 2.4), (2.6, 5.4), (5.6, 5.4)]);
+            canvas.line(&[(8.0, 5.0), (8.0, 8.2), (10.2, 9.4)]);
+        }
+        MenuIcon::Slash => {
+            canvas.rect((2.5, 2.5), (13.5, 13.5), 2.0);
+            canvas.line(&[(6.2, 10.6), (9.8, 5.4)]);
+        }
+        MenuIcon::Eye => {
+            canvas.closed(&[
+                (1.5, 8.0),
+                (3.6, 5.3),
+                (6.2, 3.9),
+                (9.8, 3.9),
+                (12.4, 5.3),
+                (14.5, 8.0),
+                (12.4, 10.7),
+                (9.8, 12.1),
+                (6.2, 12.1),
+                (3.6, 10.7),
+            ]);
+            canvas.circle((8.0, 8.0), 1.9);
+        }
+        MenuIcon::InsertText => {
+            canvas.line(&[(9.5, 2.5), (13.5, 2.5)]);
+            canvas.line(&[(11.5, 2.5), (11.5, 13.5)]);
+            canvas.line(&[(9.5, 13.5), (13.5, 13.5)]);
+            canvas.line(&[(1.8, 8.0), (8.0, 8.0)]);
+            canvas.line(&[(5.6, 5.6), (8.0, 8.0), (5.6, 10.4)]);
+        }
         MenuIcon::Layers => {
             canvas.closed(&[(8.0, 1.8), (14.0, 5.0), (8.0, 8.2), (2.0, 5.0)]);
             canvas.line(&[(2.0, 8.0), (8.0, 11.2), (14.0, 8.0)]);
@@ -767,6 +805,10 @@ mod tests {
             MenuIcon::ChevronRight,
             MenuIcon::PanelRight,
             MenuIcon::Layers,
+            MenuIcon::History,
+            MenuIcon::InsertText,
+            MenuIcon::Slash,
+            MenuIcon::Eye,
         ];
         let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(16.0, 16.0));
         for icon in icons {
