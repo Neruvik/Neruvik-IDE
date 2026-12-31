@@ -4,10 +4,11 @@
 use crate::theme::text;
 use crate::{RichText, pal};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 /// A line or file in a diff that should not go out unnoticed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Finding {
     pub path: String,
     /// Line in the new version of the file; 0 for the file itself.
@@ -17,7 +18,7 @@ pub struct Finding {
     pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub enum Kind {
     Secret,
     Risk,

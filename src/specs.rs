@@ -1,18 +1,16 @@
-use super::{
-    App, Context, Key, Path, PathBuf, RichText, RunConfig, Ui, agent, caption, chrome, fs, name,
-    pal, workspace,
-};
-use crate::button::{ActionButton, IconButton};
-use crate::checkbox::Checkbox;
-use crate::empty_state::{EmptyState, open_project};
-use crate::text_field::TextField;
-use crate::theme::text;
-use crate::ui::menu_icons::MenuIcon;
+//! Plans: Markdown files in `.neruvik/specs` with a goal and a list of tasks, which the agent
+//! carries out here or in the background.
+
+use super::{App, Context, Path, PathBuf, RunConfig, agent, fs, name, workspace};
+use crate::preview::Answer;
+use std::collections::HashMap;
 use std::time::SystemTime;
 
 const DIR: &str = ".neruvik/specs";
 /// The heading of the tasks section, in either interface language, as it is parsed.
 const HEADINGS: [&str; 2] = ["## Tasks", "## Zadania"];
+/// The same for what the plan is for.
+const GOALS: [&str; 2] = ["## Goal", "## Cel"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Task {
@@ -107,8 +105,87 @@ pub fn add_tasks(text: &str, new: &[String]) -> String {
     result
 }
 
-pub fn template(title: &str) -> String {
-    t!("specs.template", title = title).into_owned()
+/// The lines of the task at `line`, with those that are set in below it.
+fn block(lines: &[&str], line: usize) -> std::ops::Range<usize> {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let own = indent(lines[line]);
+    let below = lines[line + 1..]
+        .iter()
+        .take_while(|other| !other.trim().is_empty() && indent(other) > own)
+        .count();
+    line..line + 1 + below
+}
+
+/// Takes the task at `line` out, with what is set in below it.
+pub fn remove(text: &str, line: usize) -> String {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    if line >= lines.len() {
+        return text.to_owned();
+    }
+    let gone = block(&lines, line);
+    let (before, after) = (&lines[..gone.start], &lines[gone.end..]);
+    [before, after].concat().concat()
+}
+
+/// Moves the task at `line` before the one at `before`, or below the last one.
+pub fn move_task(text: &str, line: usize, before: Option<usize>) -> String {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let Some(last) = tasks(text).last().map(|task| task.line) else {
+        return text.to_owned();
+    };
+    if line.max(before.unwrap_or(0)) > last {
+        return text.to_owned();
+    }
+    let moved = block(&lines, line);
+    let to = before.unwrap_or_else(|| block(&lines, last).end);
+    if (moved.start..=moved.end).contains(&to) {
+        return text.to_owned();
+    }
+    if !text.ends_with('\n') {
+        // The last line would run into the one that comes after it.
+        let moved = move_task(&format!("{text}\n"), line, before);
+        return moved.trim_end_matches('\n').to_owned();
+    }
+    let part = lines[moved.clone()].concat();
+    let mut result = String::with_capacity(text.len());
+    for (index, content) in lines.iter().enumerate() {
+        if index == to {
+            result.push_str(&part);
+        }
+        if !moved.contains(&index) {
+            result.push_str(content);
+        }
+    }
+    if to == lines.len() {
+        result.push_str(&part);
+    }
+    result
+}
+
+/// The title of a plan: its first heading.
+fn title(text: &str) -> Option<&str> {
+    let title = text.lines().find_map(|line| line.strip_prefix("# "))?;
+    Some(title.trim()).filter(|title| !title.is_empty())
+}
+
+/// What the plan is for, as it is written.
+pub fn goal(text: &str) -> String {
+    let named = |line: &&str| {
+        let line = line.trim();
+        GOALS.iter().any(|goal| line.eq_ignore_ascii_case(goal))
+    };
+    let lines = text.lines().skip_while(|line| !named(line)).skip(1);
+    let goal: Vec<&str> = lines.take_while(|line| !line.starts_with("## ")).collect();
+    goal.join("\n").trim().to_owned()
+}
+
+/// A new plan. Without a goal it says where to write one.
+pub fn template(title: &str, goal: &str) -> String {
+    let goal = match goal.trim() {
+        "" => t!("specs.template.goal"),
+        goal => std::borrow::Cow::Borrowed(goal),
+    };
+    t!("specs.template", title = title, goal = goal).into_owned()
 }
 
 fn file_name(title: &str) -> String {
@@ -151,12 +228,30 @@ At the end, summarize the changes in 1-3 sentences in {language}.\n\nSpecificati
     )
 }
 
+/// A plan that is being named in the dialog.
+#[derive(Default)]
+pub struct New {
+    pub title: String,
+    pub goal: String,
+}
+
 #[derive(Default)]
 pub struct Panel {
-    pub selected: Option<PathBuf>,
+    /// Tasks that run here are checked with the run configuration.
     pub verify: bool,
-    title: String,
-    cache: Option<(PathBuf, Option<SystemTime>, String)>,
+    /// The panel shows the plans and not the tasks in the background.
+    pub shown: bool,
+    pub new: Option<New>,
+    /// The task being typed below the list of a plan.
+    pub task: String,
+    /// The row of a plan that has the buttons, by its line.
+    pub at: Option<usize>,
+    /// The goal as it is drawn.
+    pub goal: Answer,
+    /// The plans that have a tab. A place stays that of its plan.
+    opened: Vec<PathBuf>,
+    /// The texts of the plans, with when their files changed.
+    texts: HashMap<PathBuf, (Option<SystemTime>, String)>,
 }
 
 impl Panel {
@@ -166,26 +261,51 @@ impl Panel {
             ..Self::default()
         }
     }
+
+    pub fn opened(&self, at: usize) -> Option<&Path> {
+        self.opened.get(at).map(PathBuf::as_path)
+    }
+
+    /// The place of the tab of this plan.
+    pub fn open(&mut self, spec: &Path) -> usize {
+        let known = self.opened.iter().position(|other| other == spec);
+        known.unwrap_or_else(|| {
+            self.opened.push(spec.to_path_buf());
+            self.opened.len() - 1
+        })
+    }
+
+    /// The title that a plan has in its text, or the name of its file.
+    pub fn title_of(&self, spec: &Path) -> String {
+        let text = self.texts.get(spec).map(|(_, text)| text.as_str());
+        text.and_then(title).map_or_else(
+            || {
+                let stem = spec.file_stem().unwrap_or_default();
+                stem.to_string_lossy().into_owned()
+            },
+            str::to_owned,
+        )
+    }
 }
 
 impl App {
-    fn spec_text(&mut self, spec: &Path) -> Option<String> {
+    pub(crate) fn spec_text(&mut self, spec: &Path) -> Option<String> {
         let root = self.workspace.as_ref()?.root().to_path_buf();
         let full = root.join(spec);
         let stamp = fs::metadata(&full).and_then(|meta| meta.modified()).ok();
-        if let Some((path, cached, text)) = &self.specs.cache
-            && path == spec
+        if let Some((cached, text)) = self.specs.texts.get(spec)
             && *cached == stamp
             && stamp.is_some()
         {
             return Some(text.clone());
         }
         let text = fs::read_to_string(&full).ok()?;
-        self.specs.cache = Some((spec.to_path_buf(), stamp, text.clone()));
+        let kept = (stamp, text.clone());
+        self.specs.texts.insert(spec.to_path_buf(), kept);
         Some(text)
     }
 
-    fn write_spec(&mut self, spec: &Path, text: &str) -> bool {
+    pub(crate) fn write_spec(&mut self, spec: &Path, text: &str) -> bool {
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return false;
         };
@@ -199,7 +319,7 @@ impl App {
             self.status = format!("{}: {error}", name(spec));
             return false;
         }
-        self.specs.cache = None;
+        self.specs.texts.remove(spec);
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.relative == spec)
             && let Ok(file) = crate::FileText::from_disk(text.into())
         {
@@ -212,7 +332,7 @@ impl App {
         if let Some(text) = self.spec_text(spec)
             && self.write_spec(spec, &add_tasks(&text, tasks))
         {
-            self.status = format!("Dodano zadania: {}", tasks.len());
+            self.status = crate::i18n::plural("specs.added", tasks.len());
         }
     }
 
@@ -243,7 +363,7 @@ impl App {
         self.workspace.as_ref()?.runs.get(self.task).cloned()
     }
 
-    fn spec_files(&self) -> Vec<PathBuf> {
+    pub(crate) fn spec_files(&self) -> Vec<PathBuf> {
         let Some(workspace) = &self.workspace else {
             return Vec::new();
         };
@@ -259,231 +379,60 @@ impl App {
         files
     }
 
-    fn create_spec(&mut self) {
-        let title = self.specs.title.trim().to_owned();
+    /// Makes the plan of the dialog and shows it. A plan with the same name is shown as it is.
+    pub(crate) fn create_spec(&mut self, new: &New) {
+        let title = new.title.trim();
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
         if title.is_empty() {
             return;
         }
-        let relative = Path::new(DIR).join(file_name(&title));
+        let relative = Path::new(DIR).join(file_name(title));
         let full = root.join(&relative);
         if full.exists() {
             self.status = t!("specs.exists", path = relative.display()).into_owned();
         } else if let Err(error) = fs::create_dir_all(root.join(DIR))
-            .and_then(|()| workspace::write_atomic(&full, template(&title).as_bytes()))
+            .and_then(|()| workspace::write_atomic(&full, template(title, &new.goal).as_bytes()))
         {
             self.status = error.to_string();
             return;
         }
-        self.specs.title.clear();
-        self.specs.selected = Some(relative.clone());
-        self.open_tab(&relative);
+        self.open_plan(&relative);
     }
 
-    pub(super) fn specs_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        self.sidebar_header(ui, crate::Sidebar::Specs, &t!("specs.panel.title"));
-        if self.workspace.is_none() {
-            if open_project(ui) {
-                self.pick_project(ui.ctx());
-            }
-            return;
-        }
-        self.background_tasks(ui, ctx);
-        ui.add_space(8.0);
-        self.new_spec_form(ui);
-        ui.add_space(8.0);
-        let Some(spec) = self.spec_list(ui) else {
-            return;
-        };
-        let Some(text) = self.spec_text(&spec) else {
-            return;
-        };
-        let list = tasks(&text);
-        let idle = self.agent_job.is_none() && self.fix.is_none();
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui
-                .add(ActionButton::secondary(t!("specs.edit")).toolbar())
-                .clicked()
-            {
-                self.open_tab(&spec);
-            }
-            if ui
-                .add_enabled(idle, ActionButton::secondary(t!("specs.plan")).toolbar())
-                .on_hover_text(t!("specs.plan.tooltip"))
-                .clicked()
-            {
-                self.start_agent(
-                    t!("specs.plan.label", name = name(&spec)).into_owned(),
-                    plan_prompt(&text),
-                    agent::Access::Read,
-                    agent::Purpose::Plan(spec.clone()),
-                    ctx,
-                );
-            }
-            let open = list.iter().filter(|task| !task.done).count();
-            if ui
-                .add_enabled(
-                    open > 0,
-                    ActionButton::secondary(t!("specs.all_background")).toolbar(),
-                )
-                .on_hover_text(t!("specs.all_background.tooltip"))
-                .clicked()
-            {
-                let all = list
-                    .iter()
-                    .filter(|task| !task.done)
-                    .map(|task| background_item(&spec, &text, task))
-                    .collect();
-                self.queue_tasks(all);
-            }
-        });
-        self.verify_option(ui);
-        ui.add_space(6.0);
-        caption(
-            ui,
-            &t!(
-                "specs.tasks.caption",
-                done = list.iter().filter(|task| task.done).count(),
-                total = list.len()
-            ),
+    pub(crate) fn open_plan(&mut self, spec: &Path) {
+        // The tab has the title of the plan, which is in its text.
+        let _ = self.spec_text(spec);
+        self.specs.at = None;
+        let at = self.specs.open(spec);
+        self.show_tool(crate::tools::Tool::Plan(at));
+    }
+
+    /// The agent reads the plan and the code, and adds tasks.
+    pub(crate) fn plan_with_agent(&mut self, spec: &Path, text: &str, ctx: &Context) {
+        self.start_agent(
+            t!("specs.plan.label", name = name(spec)).into_owned(),
+            plan_prompt(text),
+            agent::Access::Read,
+            agent::Purpose::Plan(spec.to_path_buf()),
+            ctx,
         );
-        if list.is_empty() {
-            ui.label(
-                RichText::new(t!("specs.tasks.empty"))
-                    .color(pal().muted)
-                    .size(text::SMALL),
-            );
-        }
-        let mut click = None;
-        egui::ScrollArea::vertical()
-            .id_salt("spec-tasks")
-            .show(ui, |ui| {
-                for task in &list {
-                    let working = self.task_busy(&task.text);
-                    let background = self.tasks.has(&TaskRef {
-                        spec: spec.clone(),
-                        line: task.line,
-                        text: task.text.clone(),
-                    });
-                    if let Some(clicked) = task_row(ui, task, working || background, idle) {
-                        click = Some((task, clicked));
-                    }
-                    ui.add_space(3.0);
-                }
-            });
-        let Some((task, click)) = click else {
-            return;
-        };
-        let reference = TaskRef {
-            spec,
-            line: task.line,
-            text: task.text.clone(),
-        };
-        match click {
-            TaskClick::Mark(done) => self.mark_spec_task(&reference, done),
-            TaskClick::Execute => {
-                self.start_agent(
-                    t!("specs.task.label", task = task.text).into_owned(),
-                    task_prompt(&text, &task.text),
-                    agent::Access::Edit,
-                    agent::Purpose::Task(reference),
-                    ctx,
-                );
-            }
-            TaskClick::Background => {
-                let item = background_item(&reference.spec, &text, task);
-                self.queue_tasks(vec![item]);
-            }
-        }
     }
 
-    fn new_spec_form(&mut self, ui: &mut Ui) {
-        ui.label(
-            RichText::new(t!("specs.new.intro"))
-                .color(pal().muted)
-                .size(text::SMALL),
+    /// The agent carries out one task in the project itself.
+    pub(crate) fn run_spec_task(&mut self, task: TaskRef, text: &str, ctx: &Context) {
+        self.start_agent(
+            t!("specs.task.label", task = task.text).into_owned(),
+            task_prompt(text, &task.text),
+            agent::Access::Edit,
+            agent::Purpose::Task(task),
+            ctx,
         );
-        ui.add_space(6.0);
-        let input = ui.add(TextField::new(&mut self.specs.title).hint(t!("specs.new.hint")));
-        let submit = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        let named = !self.specs.title.trim().is_empty();
-        if (ui
-            .add_enabled(
-                named,
-                ActionButton::primary(t!("specs.new.button")).toolbar(),
-            )
-            .clicked()
-            || submit)
-            && named
-        {
-            self.create_spec();
-        }
-    }
-
-    /// The specs in .neruvik/specs to pick from; the selected one.
-    fn spec_list(&mut self, ui: &mut Ui) -> Option<PathBuf> {
-        let files = self.spec_files();
-        if files.is_empty() {
-            EmptyState::new(MenuIcon::List, t!("specs.list.empty"))
-                .inline()
-                .show(ui);
-            return None;
-        }
-        if self
-            .specs
-            .selected
-            .as_ref()
-            .is_none_or(|selected| !files.contains(selected))
-        {
-            self.specs.selected = files.first().cloned();
-        }
-        let style = chrome::TreeStyle {
-            atlas: self.icon_atlas.as_ref(),
-            depth: 0,
-        };
-        let mut pick = None;
-        for file in &files {
-            let selected = self.specs.selected.as_ref() == Some(file);
-            if style.file(ui, file, &name(file), selected, None).clicked() {
-                pick = Some(file.clone());
-            }
-        }
-        if let Some(file) = pick {
-            self.specs.selected = Some(file);
-        }
-        self.specs.selected.clone()
-    }
-
-    /// Whether tasks are checked with the current run configuration, when there is one.
-    fn verify_option(&mut self, ui: &mut Ui) {
-        let run = self
-            .workspace
-            .as_ref()
-            .and_then(|workspace| workspace.runs.get(self.task))
-            .map(|config| config.name.clone());
-        match &run {
-            Some(run) => {
-                ui.add(Checkbox::new(
-                    &mut self.specs.verify,
-                    t!("specs.verify", run = run),
-                ))
-                .on_hover_text(t!("specs.verify.tooltip"));
-            }
-            None => {
-                ui.label(
-                    RichText::new(t!("specs.verify.none"))
-                        .color(pal().muted)
-                        .size(text::SMALL),
-                );
-            }
-        }
     }
 
     /// Whether the agent is doing this task or the fix loop is checking it.
-    fn task_busy(&self, text: &str) -> bool {
+    pub(crate) fn task_busy(&self, text: &str) -> bool {
         let running = self.agent_job.is_some()
             && self.agent_turns.last().is_some_and(
                 |turn| matches!(&turn.purpose, agent::Purpose::Task(task) if task.text == text),
@@ -497,15 +446,12 @@ impl App {
     }
 }
 
-enum TaskClick {
-    Mark(bool),
-    Execute,
-    /// In its own worktree, next to other tasks.
-    Background,
-}
-
 /// A spec task as a background task: its title, request and where it came from.
-fn background_item(spec: &Path, text: &str, task: &Task) -> (String, String, Option<TaskRef>) {
+pub(crate) fn background_item(
+    spec: &Path,
+    text: &str,
+    task: &Task,
+) -> (String, String, Option<TaskRef>) {
     (
         task.text.clone(),
         crate::tasks::spec_request(text, &task.text),
@@ -515,57 +461,6 @@ fn background_item(spec: &Path, text: &str, task: &Task) -> (String, String, Opt
             text: task.text.clone(),
         }),
     )
-}
-
-/// A task with its checkbox, and a run button or a spinner while it is worked on.
-fn task_row(ui: &mut Ui, task: &Task, working: bool, idle: bool) -> Option<TaskClick> {
-    let mut click = None;
-    ui.horizontal_top(|ui| {
-        let mut done = task.done;
-        if ui
-            .add(Checkbox::without_text(&mut done, &task.text))
-            .changed()
-        {
-            click = Some(TaskClick::Mark(done));
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            if working {
-                ui.spinner();
-            } else if !task.done
-                && ui
-                    .add(
-                        IconButton::run(t!("specs.task.execute.tooltip"))
-                            .row()
-                            .enabled(idle),
-                    )
-                    .clicked()
-            {
-                click = Some(TaskClick::Execute);
-            }
-            if !working
-                && !task.done
-                && ui
-                    .add(
-                        IconButton::new(
-                            MenuIcon::PlayInBackground,
-                            t!("specs.task.background.tooltip"),
-                        )
-                        .row(),
-                    )
-                    .clicked()
-            {
-                click = Some(TaskClick::Background);
-            }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                let mut label = RichText::new(&task.text).size(text::SMALL);
-                if task.done {
-                    label = label.color(pal().muted).strikethrough();
-                }
-                ui.add(egui::Label::new(label).wrap());
-            });
-        });
-    });
-    click
 }
 
 #[cfg(test)]
@@ -632,10 +527,38 @@ mod tests {
     fn new_tasks_go_to_the_end_of_the_tasks_section() {
         let result = add_tasks(SPEC, &["Testy rabatu".into()]);
         assert!(result.contains("- [?] nie zadanie\n- [ ] Testy rabatu\n\n## Notatki"));
-        let empty = add_tasks(&template("Nowa"), &["Pierwsze".into()]);
+        let empty = add_tasks(&template("Nowa", ""), &["Pierwsze".into()]);
         assert!(empty.ends_with("## Tasks\n\n- [ ] Pierwsze\n"));
         let missing = add_tasks("# Bez sekcji\n", &["A".into()]);
         assert_eq!(missing, "# Bez sekcji\n\n## Tasks\n\n- [ ] A\n");
+    }
+
+    #[test]
+    fn a_task_moves_with_what_is_below_it() {
+        let text = "## Tasks\n\n- [ ] A\n  - [ ] a\n- [ ] B\n- [x] C\n\nEnd\n";
+        assert_eq!(
+            move_task(text, 2, None),
+            "## Tasks\n\n- [ ] B\n- [x] C\n- [ ] A\n  - [ ] a\n\nEnd\n"
+        );
+        assert_eq!(
+            move_task(text, 5, Some(2)),
+            "## Tasks\n\n- [x] C\n- [ ] A\n  - [ ] a\n- [ ] B\n\nEnd\n"
+        );
+        assert_eq!(move_task(text, 2, Some(4)), text, "it is there already");
+        assert_eq!(
+            move_task("- [ ] A\n- [ ] B", 1, Some(0)),
+            "- [ ] B\n- [ ] A"
+        );
+        assert_eq!(remove(text, 2), "## Tasks\n\n- [ ] B\n- [x] C\n\nEnd\n");
+    }
+
+    #[test]
+    fn the_title_and_the_goal_are_read_from_the_text() {
+        assert_eq!(title(SPEC), Some("Rabaty"));
+        assert_eq!(goal(SPEC), "Rabat w koszyku.");
+        assert_eq!(goal("# Only a title\n"), "");
+        let new = template("Cart", "Count it.\n");
+        assert_eq!((title(&new), &*goal(&new)), (Some("Cart"), "Count it."));
     }
 
     #[test]

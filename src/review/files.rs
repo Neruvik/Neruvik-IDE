@@ -8,6 +8,7 @@ use crate::diff_view::model::{self, Cell, Kind, Row, Shown};
 use crate::theme::{Palette, text};
 use crate::ui::editor::{file_syntax_set, syntax_for};
 use crate::{hunks, pal};
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
@@ -105,8 +106,38 @@ fn print_of<'a>(lines: impl Iterator<Item = &'a str>) -> String {
     format!("{sum:016x}")
 }
 
+/// A file that a patch changes, with the lines it adds and removes.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub(crate) struct Changed {
+    pub path: String,
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// The files that a patch changes, in its order.
+pub(crate) fn changed(patch: &str) -> Vec<Changed> {
+    let file = |file: File| Changed {
+        path: file.path,
+        added: file.added,
+        removed: file.removed,
+    };
+    files(patch).into_iter().map(file).collect()
+}
+
+/// The part of a patch about one file.
+pub(crate) fn patch_of<'a>(patch: &'a str, path: &str) -> Option<&'a str> {
+    let is = |section: &&str| File::read(section).is_some_and(|file| file.path == path);
+    sections(patch).into_iter().find(is)
+}
+
 /// The files of a diff, in its order.
 pub(super) fn files(diff: &str) -> Vec<File> {
+    sections(diff).into_iter().filter_map(File::read).collect()
+}
+
+/// A diff cut into its files.
+fn sections(diff: &str) -> Vec<&str> {
     let mut sections = Vec::new();
     let mut from = None;
     let mut at = 0;
@@ -118,7 +149,7 @@ pub(super) fn files(diff: &str) -> Vec<File> {
         at += line.len();
     }
     sections.extend(from.map(|from| &diff[from..]));
-    sections.into_iter().filter_map(File::read).collect()
+    sections
 }
 
 impl File {
@@ -347,6 +378,16 @@ mod tests {
         );
         assert_eq!(files[2].old_path.as_deref(), Some("one.rs"));
         assert_eq!(files[0].name(), ("a.rs", "src"));
+    }
+
+    #[test]
+    fn a_patch_is_told_by_its_files() {
+        let changed = changed(DIFF);
+        assert_eq!(changed.len(), 4);
+        assert_eq!((changed[0].added, changed[0].removed), (3, 2));
+        let one = patch_of(DIFF, "gone.txt").unwrap_or_default();
+        assert!(one.starts_with("diff --git a/gone.txt") && one.ends_with("-bye\n"));
+        assert_eq!(patch_of(DIFF, "none"), None);
     }
 
     #[test]

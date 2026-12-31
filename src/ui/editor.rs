@@ -93,6 +93,8 @@ impl App {
             Some(tools::Tool::Settings) => self.settings_view(ui, ctx),
             Some(tools::Tool::Runs) if self.run_editor.is_some() => self.runs_ui(ui, ctx),
             Some(tools::Tool::Review) => self.review_ui(ui, ctx),
+            Some(tools::Tool::Task(id)) => self.task_page(ui, id, ctx),
+            Some(tools::Tool::Plan(at)) => self.plan_page(ui, at, ctx),
             Some(tools::Tool::HttpHistory) => self.http_history_ui(ui, ctx),
             Some(tools::Tool::Compare) => self.compare_ui(ui, ctx),
             Some(tools::Tool::Diff) if self.git.diff.is_some() => self.diff_ui(ui, ctx),
@@ -1907,7 +1909,7 @@ fn file_tab(document: &Document, index: usize) -> Tab<Option<PaneTab>> {
 /// The tab of a tool, such as the settings.
 fn tool_tab(tool: tools::Tool, title: &str, dirty: bool) -> Tab<Option<PaneTab>> {
     let tab = Tab::new(Some(PaneTab::Tool(tool)), title)
-        .about(tool.id())
+        .about(tool)
         .closable(t!("tabs.close", name = title))
         .unsaved(dirty);
     match tool {
@@ -1922,6 +1924,11 @@ fn tool_tab(tool: tools::Tool, title: &str, dirty: bool) -> Tab<Option<PaneTab>>
             let color = if selected { pal().accent } else { pal().muted };
             let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
             menu_icons::paint(ui, place, MenuIcon::GitMerge, color);
+        }),
+        tools::Tool::Task(_) | tools::Tool::Plan(_) => tab.icon(|ui, center, selected| {
+            let color = if selected { pal().accent } else { pal().muted };
+            let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+            menu_icons::paint(ui, place, MenuIcon::List, color);
         }),
         _ => tab,
     }
@@ -1991,7 +1998,7 @@ fn split_entries(ui: &mut Ui) -> Option<TabClick> {
 
 /// Where the tab of a tool was last drawn.
 pub(crate) fn tool_tab_rect_id(tool: tools::Tool) -> egui::Id {
-    egui::Id::unique(("tool-tab-rect", tool.id()))
+    egui::Id::unique(("tool-tab-rect", tool))
 }
 
 #[derive(Clone, Copy)]

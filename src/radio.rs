@@ -101,7 +101,13 @@ fn draw<T>(ui: &mut Ui, option: &Choice<T>, (id, sense): (egui::Id, Sense), on: 
     let small = FontId::proportional(text::SMALL);
     let about = WidgetText::from(option.about.as_str());
     let about = about.into_galley(ui, Some(egui::TextWrapMode::Wrap), room, small);
-    let height = checkbox::HEIGHT + about.size().y;
+    // A short option needs no explanation, and no empty line for it.
+    let below = if option.about.is_empty() {
+        0.0
+    } else {
+        about.size().y
+    };
+    let height = checkbox::HEIGHT + below;
     let width = left + label.size().x.max(about.size().x);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let response = ui.interact(rect, id, sense);

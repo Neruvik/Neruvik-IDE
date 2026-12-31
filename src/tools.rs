@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use super::{App, Frame, elastic_workspace, pal};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Tool {
     Agent,
     Settings,
@@ -19,10 +19,15 @@ pub enum Tool {
     Mysql,
     HttpHistory,
     HttpCompare,
+    /// A background task, by its id.
+    Task(u64),
+    /// A plan, by its place among those that were opened.
+    Plan(usize),
 }
 
 impl Tool {
-    /// Identifier for egui state that does not depend on the displayed title.
+    /// Identifier for egui state that does not depend on the displayed title. Tasks and plans have
+    /// a tab each, so the tool itself tells their tabs apart.
     pub fn id(self) -> &'static str {
         match self {
             Self::Agent => "agent",
@@ -40,6 +45,8 @@ impl Tool {
             Self::Mysql => "mysql",
             Self::HttpHistory => "http-history",
             Self::HttpCompare => "http-compare",
+            Self::Task(_) => "task",
+            Self::Plan(_) => "plan",
         }
     }
 
@@ -65,6 +72,8 @@ impl Tool {
             Self::Mysql => Cow::Borrowed("MySQL"),
             Self::HttpHistory => t!("http.history.title"),
             Self::HttpCompare => t!("http.compare.tab"),
+            Self::Task(_) => t!("tasks_panel.task"),
+            Self::Plan(_) => t!("specs.plan"),
         }
     }
 }
@@ -103,6 +112,8 @@ impl App {
             Tool::Mysql => self.mysql_workspace_open(),
             Tool::HttpHistory => self.http.history.is_some(),
             Tool::HttpCompare => self.http.compare.is_some(),
+            Tool::Task(id) => self.tasks.find(id).is_some(),
+            Tool::Plan(at) => self.specs.opened(at).is_some(),
         }
     }
 
@@ -148,6 +159,7 @@ impl App {
             }
             Tool::HttpHistory => self.http.history = None,
             Tool::HttpCompare => self.http.compare = None,
+            Tool::Task(_) | Tool::Plan(_) => self.tools.retain(|item| *item != tool),
         }
         self.prune_tools();
     }
@@ -163,6 +175,19 @@ impl App {
             && let Some(title) = self.review_title()
         {
             return title;
+        }
+        match tool {
+            Tool::Task(id) => {
+                if let Some(task) = self.tasks.find(id) {
+                    return task.title.clone();
+                }
+            }
+            Tool::Plan(at) => {
+                if let Some(plan) = self.specs.opened(at) {
+                    return self.specs.title_of(plan);
+                }
+            }
+            _ => {}
         }
         let file = match tool {
             Tool::Diff => self.git.diff.as_ref().and_then(|diff| diff.path.as_deref()),

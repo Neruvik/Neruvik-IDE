@@ -1,0 +1,43 @@
+{
+  "name": "A task of a plan runs in the background, is reviewed file by file and merged",
+  "feature": "agent.tasks",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/worktrees/\n.neruvik/tasks.json\n.neruvik/session.json\n.neruvik/usage.json\n",
+    ".neruvik/specs/greetings.md": "# Greetings\n\n## Goal\n\nGreet people at every hour.\n\n## Tasks\n\n- [ ] Greet in the evening\n- [ ] Greet at night\n"
+  },
+  "agent": [
+    {"asks": {"tool": "Bash", "input": {"command": "cargo test"}}, "uses": [{"tool": "Read", "input": {"file_path": "src/lib.rs"}}], "writes": {"src/evening.rs": "pub fn evening() {}\n", "src/bell.rs": "pub fn bell() {}\n"}, "answer": "There is a greeting for the **evening** now."}
+  ],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"click": "Tasks"},
+    {"click": "Plans, 1"},
+    {"click": "Greetings, 0 of 2"},
+    {"expect": {"visible": "Run 2 in the background"}},
+    {"click": "In the background"},
+    {"expect": {"visible": "Greet in the evening, Asking for permission", "timeout_ms": 20000}},
+    {"click": "Greet in the evening, Asking for permission"},
+    {"expect": {"visible": "The agent’s work, waits for you"}},
+    {"click": "Allow"},
+    {"expect": {"visible": "Your review, 0 of 2, waits for you", "timeout_ms": 20000}},
+    {"click": "src/bell.rs, not reviewed yet"},
+    {"click": "Background, 1"},
+    {"click": "Greet in the evening, Needs review"},
+    {"expect": {"visible": "Your review, 1 of 2, waits for you"}},
+    {"click": "src/evening.rs, not reviewed yet"},
+    {"click": "Greet in the evening, Reviewed, ready"},
+    {"click": "Merge to main"},
+    {"expect": {"visible": "Greet in the evening, Merged", "timeout_ms": 20000}},
+    {"expect": {"files": {"src/evening.rs": "pub fn evening() {}\n"}}},
+    {"click": "Plans, 1"},
+    {"click": "Greetings, 1 of 2"},
+    {"expect": {"visible": "Run 1 in the background"}},
+    {"click": "Tasks: panel options"},
+    {"click": "Remove the delivered tasks"},
+    {"click": "Background"},
+    {"expect": {"visible": "No tasks yet"}}
+  ]
+}

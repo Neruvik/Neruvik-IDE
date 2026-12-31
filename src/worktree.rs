@@ -207,6 +207,11 @@ pub fn commit(top: &Path, target: &str, message: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The commit that a checkout is on, as short as git writes it.
+pub fn head(top: &Path) -> Result<String, String> {
+    git_in(top, &["rev-parse", "--short", "HEAD"])
+}
+
 /// The task's changes as a patch: what its branch adds to `target`.
 pub fn patch(root: &Path, place: &Place) -> Result<String, String> {
     let mut command = git(root);
