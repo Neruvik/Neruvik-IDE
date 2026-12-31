@@ -1,14 +1,14 @@
 use super::Kind;
 use std::ops::Range;
 
-pub(super) struct Token<'a> {
+pub(in crate::database) struct Token<'a> {
     pub text: &'a str,
     pub bytes: Range<usize>,
     pub form: Form,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Form {
+pub(in crate::database) enum Form {
     Word,
     Name(char),
     Punctuation(char),
@@ -45,7 +45,10 @@ impl Token<'_> {
     }
 }
 
-pub(super) fn tokens(text: &str, kind: Option<Kind>) -> impl Iterator<Item = Token<'_>> {
+pub(in crate::database) fn tokens(
+    text: &str,
+    kind: Option<Kind>,
+) -> impl Iterator<Item = Token<'_>> {
     let mut offset = 0;
     std::iter::from_fn(move || {
         let rest = text[offset..].trim_start();

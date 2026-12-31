@@ -31,6 +31,7 @@ Build new or changed interface from the shared components and the values of `src
 - [The Runs panel](docs/ui/runs.md): what can be run, its states and its output
 - [The review of a pull request](docs/ui/pull-requests.md): changes with comments between the lines, and the verdict
 - [Tasks and plans](docs/ui/tasks.md): the work of agents in the background, and lists of tasks in files
+- [Databases](docs/ui/databases.md): the tree of sources, the dialog of a source, and the rows of a result
 - [The question of an agent](docs/ui/agent-question.md): a card where the agent is
 - [Checkbox and switch](docs/ui/checkbox.md): turn an option or a setting on or off
 - [Messages](docs/ui/messages.md): say what went wrong, what is done or what to know

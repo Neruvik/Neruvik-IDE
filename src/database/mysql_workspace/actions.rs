@@ -1,11 +1,9 @@
 use super::{
-    App, CellChange, Context, Job, Kind, MysqlOperation, MysqlWorkspace, PAGE, Source, Tab,
-    TableName, Target, Ui, View, field, identifier, invoke, literal, objects_sql, password,
+    App, CellChange, Context, Kind, MysqlOperation, PAGE, Source, Tab, TableName, Target, Ui, View,
+    field, identifier, literal, objects_sql,
 };
 use crate::{Attachment, button::ActionButton, checkbox::Checkbox, dialog, text_field::TextField};
 use std::path::PathBuf;
-use std::sync::mpsc;
-use std::time::Instant;
 
 pub(super) enum Action {
     Source(Source),
@@ -20,7 +18,6 @@ pub(super) enum Action {
 }
 
 pub(super) enum Modal {
-    Source,
     Edit(CellChange, bool),
     Review,
     Conflict(usize, Option<String>),
@@ -82,8 +79,6 @@ impl Default for CopyOptions {
 
 enum Apply {
     Cancel,
-    Test,
-    Source,
     Edit,
     Save,
     Current,
@@ -125,9 +120,7 @@ impl App {
             }
             Action::Load => self.mysql_load_table(self.db.mysql.columns.is_none(), ctx),
             Action::EditSource => {
-                self.db.draft = source;
-                self.db.secret.clear();
-                view.modal = Some(Modal::Source);
+                self.db.form = Some(super::super::form::Form::edit(&source));
             }
             Action::NewFile => self.new_sql_file(),
             Action::OpenFile(path) => self.open_tab(&path),
@@ -144,12 +137,7 @@ impl App {
                 if source.read_only {
                     self.mysql_console_read(&source, sql, ctx);
                 } else {
-                    self.start_query(
-                        &source,
-                        &sql,
-                        super::super::Purpose::Query(source.name.clone()),
-                        ctx,
-                    );
+                    self.start_query(&source, &sql, source.name.clone(), ctx);
                 }
             }
             Action::Export => self.mysql_export(),
@@ -163,28 +151,7 @@ impl App {
         let apply = dialog::Surface::new("mysql-workspace-dialog", 570.0).show(
             ctx,
             Apply::Cancel,
-            |ui, _| {
-                if matches!(modal, Modal::Source) {
-                    ui.heading("Edit MySQL source");
-                    self.db.source_form(ui);
-                    ui.add(Checkbox::new(&mut self.db.draft.read_only, "Read-only"));
-                    ui.label(&self.db.mysql.message);
-                    return ui
-                        .horizontal(|ui| {
-                            let test = button(ui, "Test connection");
-                            let save = button(ui, "Save");
-                            if test {
-                                Some(Apply::Test)
-                            } else if save {
-                                Some(Apply::Source)
-                            } else {
-                                cancel(ui)
-                            }
-                        })
-                        .inner;
-                }
-                modal.draw(ui, &self.db.mysql)
-            },
+            |ui, _| modal.draw(ui, &self.db.mysql),
         );
         if let Some(apply) = apply {
             self.apply_mysql_modal(ctx, modal, apply);
@@ -195,23 +162,6 @@ impl App {
 
     fn apply_mysql_modal(&mut self, ctx: &Context, modal: Modal, apply: Apply) {
         match (modal, apply) {
-            (Modal::Source, Apply::Test) => {
-                self.db.mysql.modal = Some(Modal::Source);
-                self.mysql_test(ctx);
-            }
-            (Modal::Source, Apply::Source) if self.db.draft.kind == Kind::Mysql => {
-                let source = self.db.draft.clone();
-                self.save_source(false);
-                if self
-                    .selected_source_ref()
-                    .is_some_and(|saved| *saved == source)
-                {
-                    self.open_mysql_workspace(&source, ctx);
-                } else {
-                    self.db.mysql.message.clone_from(&self.db.message);
-                    self.db.mysql.modal = Some(Modal::Source);
-                }
-            }
             (Modal::Edit(mut cell, null), Apply::Edit) => {
                 if null {
                     cell.value = None;
@@ -274,45 +224,6 @@ impl App {
         self.mysql_request(&source, Target::Save, operation, ctx);
     }
 
-    fn mysql_test(&mut self, ctx: &Context) {
-        if self.db.mysql.job.is_some() || self.db.draft.kind != Kind::Mysql {
-            return;
-        }
-        let source = self.db.draft.clone();
-        let secret = (!self.db.secret.is_empty()).then(|| self.db.secret.clone());
-        let Some(root) = self
-            .workspace
-            .as_ref()
-            .map(|project| project.root().to_path_buf())
-        else {
-            return;
-        };
-        let env = self.environment.clone();
-        let client = self.db.engine_host(Kind::Mysql).client();
-        let (sender, result) = mpsc::channel();
-        self.db.mysql.job = Some(Job {
-            key: format!("{env}/{}", source.name),
-            result,
-            target: Target::Test,
-            start: Instant::now(),
-        });
-        self.db.mysql.message = "Testing connection…".into();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let password = secret.or_else(|| password(&root, &env, &source.name));
-            let operation = MysqlOperation::Read(vec!["SELECT VERSION()".into()]);
-            let _ = sender.send(invoke(
-                &client,
-                &MysqlWorkspace {
-                    source,
-                    password,
-                    operation,
-                },
-            ));
-            ctx.request_repaint();
-        });
-    }
-
     fn mysql_save_copy_options(&mut self, options: &CopyOptions) {
         let Some(project) = &self.workspace else {
             return;
@@ -371,7 +282,6 @@ impl App {
 impl Modal {
     fn draw(&mut self, ui: &mut Ui, view: &View) -> Option<Apply> {
         match self {
-            Self::Source => None,
             Self::Edit(cell, null) => {
                 ui.heading(format!("Edit {}", cell.column));
                 ui.add_enabled_ui(!*null, |ui| {

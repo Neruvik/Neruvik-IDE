@@ -17,7 +17,8 @@
     {"click": "Allow and run"},
     {"expect": {"visible": "Running"}},
     {"click": "Data"},
-    {"click": "Workspace MySQL"},
+    {"right_click": "Workspace MySQL, MySQL / MariaDB"},
+    {"click": "Open the MySQL workspace"},
     {"expect": {"visible": "mysql_workspace_qa", "timeout_ms": 20000}},
     {"click": "mysql_workspace_qa"},
     {"expect": {"visible": "Workspace first row", "timeout_ms": 20000}},
@@ -27,6 +28,10 @@
     {"expect": {"visible": "Copy selection"}},
     {"click": "Copy"},
     {"expect": {"clipboard": "Workspace first row"}},
+    {"click": "Add to agent…"},
+    {"expect": {"visible": "Add context to agent"}},
+    {"click": "Add to conversation"},
+    {"expect": {"visible": "MySQL · qa.mysql_workspace_qa"}},
     {"click": "Structure"},
     {"expect": {"visible": "Nullable"}},
     {"click": "Indexes"},
@@ -34,11 +39,6 @@
     {"click": "Relations & constraints"},
     {"expect": {"visible": "chk_workspace_label"}},
     {"click": "DDL"},
-    {"expect": {"visible": "Copy DDL"}},
-    {"click": "Data"},
-    {"click": "Add to agent…"},
-    {"expect": {"visible": "Add context to agent"}},
-    {"click": "Add to conversation"},
-    {"expect": {"visible": "MySQL · qa.mysql_workspace_qa"}}
+    {"expect": {"visible": "Copy DDL"}}
   ]
 }

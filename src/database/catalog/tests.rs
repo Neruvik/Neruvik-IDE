@@ -49,7 +49,7 @@ fn completion_does_not_create_a_sqlite_file() -> std::io::Result<()> {
         ..Source::default()
     };
     let host = plugin::bundled(Kind::Sqlite);
-    let connect = catalog_connection(host.client(), temp.path(), &Scope::new("Local", source));
+    let connect = catalog_connection(host.client(), temp.path(), &source, Box::new(|| None));
     let result = connect();
     assert!(result.is_err());
     assert!(temp.path().read_dir()?.next().is_none());

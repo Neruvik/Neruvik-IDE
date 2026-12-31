@@ -642,10 +642,7 @@ impl App {
             if front == Panel::Http {
                 self.http_side_panel(ui);
             } else {
-                egui::ScrollArea::vertical()
-                    .id_salt("data-sources")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.database_panel(ui, ctx));
+                self.database_panel(ui, ctx);
             }
         });
     }

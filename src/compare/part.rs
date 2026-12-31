@@ -80,6 +80,7 @@ impl App {
             wrap: false,
             decorations: part.decorations,
             blanks: part.blanks,
+            block: None,
         };
         let start = code.min - vec2(0.0, TEXT_TOP);
         let mut child =

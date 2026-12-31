@@ -209,13 +209,15 @@ pub enum CaretLine {
     Plain(usize),
     /// A bar marks it too.
     Barred(usize),
+    /// The bar is beside the lines from the second to the third, which belong together.
+    Within(usize, usize, usize),
 }
 
 impl CaretLine {
     fn line(self) -> Option<usize> {
         match self {
             Self::None => None,
-            Self::Plain(line) | Self::Barred(line) => Some(line),
+            Self::Plain(line) | Self::Barred(line) | Self::Within(line, ..) => Some(line),
         }
     }
 }
@@ -302,13 +304,19 @@ impl Gutter<'_> {
     }
 
     fn paint_caret_bar(&self, ui: &Ui, rect: Rect) {
-        let (CaretLine::Barred(line), Some(column)) = (self.caret, self.columns.line_span()) else {
+        let Some(column) = self.columns.line_span() else {
             return;
         };
-        let top = self.text_top + self.rows.span(line).0;
+        let (first, last) = match self.caret {
+            CaretLine::Barred(line) => (line, line),
+            CaretLine::Within(_, first, last) => (first, last),
+            CaretLine::Plain(_) | CaretLine::None => return,
+        };
+        let top = self.text_top + self.rows.span(first).0;
+        let last = self.text_top + self.rows.span(last).0;
         ui.painter().vline(
             self.x(rect, column.start + CARET_BAR),
-            (top + 4.0)..=(top + self.style.row_height - 4.0),
+            (top + 4.0)..=(last + self.style.row_height - 4.0),
             Stroke::new(2.0_f32, self.style.colors.accent),
         );
     }

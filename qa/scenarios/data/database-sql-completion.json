@@ -44,7 +44,7 @@
     {"click": "Load next 500"},
     {"expect": {"visible": "Export to CSV…", "hidden": "Load next 500"}},
     {"caret": [1, 1]},
-    {"click": "Run ⌘/Ctrl+Enter"},
+    {"click": "Run"},
     {"expect": {"visible": "Lublin"}}
   ]
 }

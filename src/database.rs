@@ -1,10 +1,5 @@
 use crate::button::ActionButton;
 use crate::drop_down::DropDown;
-use crate::empty_state::EmptyState;
-use crate::list_row::ListRow;
-use crate::message::Message;
-use crate::text_field::TextField;
-use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use neruvik_database::driver;
 #[cfg(all(test, feature = "sqlite"))]
@@ -15,14 +10,18 @@ pub use neruvik_database::{Kind, Source, Tls};
 mod catalog;
 mod completion;
 mod csv;
+mod form;
+mod grid;
 mod mysql_workspace;
+mod panel;
 pub(super) mod plugin;
 mod result;
+mod statement;
+mod tree;
 mod worker;
 
 use super::{
-    App, BTreeMap, Context, Dock, Frame, Instant, Path, RichText, Sidebar, TryRecvError, Ui,
-    caption, credentials, fs, pal, workspace,
+    App, BTreeMap, Context, Dock, Instant, Path, Sidebar, TryRecvError, Ui, credentials, fs,
 };
 use csv::Fate;
 use driver::Row;
@@ -36,8 +35,6 @@ use worker::{Cancel, Command, Event, Worker};
 const PAGE_ROWS: usize = 500;
 /// The most rows the result grid holds; the CSV export writes the whole result.
 const MAX_ROWS: usize = 100_000;
-/// The most table names listed for one source.
-const LISTED_TABLES: usize = 10_000;
 const DIR: &str = ".neruvik/sql";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -94,43 +91,6 @@ fn quote_identifier(name: &str, kind: Kind) -> String {
     format!("{mark}{doubled}{mark}")
 }
 
-pub fn statement_at(text: &str, cursor: usize) -> String {
-    let mut statements = Vec::new();
-    let mut start = 0;
-    let mut quote = None;
-    for (index, c) in text.chars().enumerate() {
-        match (quote, c) {
-            (Some(q), c) if c == q => quote = None,
-            (None, '\'' | '"' | '`') => quote = Some(c),
-            (None, ';') => {
-                statements.push((start, index + 1));
-                start = index + 1;
-            }
-            // Inside a quote, or an ordinary character.
-            _ => {}
-        }
-    }
-    statements.push((start, text.chars().count()));
-    let slice = |(a, b): (usize, usize)| -> String {
-        text.chars()
-            .skip(a)
-            .take(b - a)
-            .collect::<String>()
-            .trim()
-            .to_owned()
-    };
-    let position = statements
-        .iter()
-        .position(|&(a, b)| cursor >= a && cursor <= b)
-        .unwrap_or(statements.len() - 1);
-    statements[..=position]
-        .iter()
-        .rev()
-        .map(|&range| slice(range))
-        .find(|statement| !statement.trim_end_matches(';').trim().is_empty())
-        .unwrap_or_default()
-}
-
 const SERVICE: &str = "Neruvik Database";
 /// The service name of passwords saved before the rename.
 const LEGACY_SERVICE: &str = "Kern Database";
@@ -143,20 +103,21 @@ fn entry(root: &Path, environment: &str, name: &str) -> Result<keyring::Entry, S
     credentials::entry(SERVICE, &account(root, environment, name))
 }
 
+/// Reads the saved password of a source when it is called.
+fn stored_password(root: &Path, environment: &str, name: &str) -> catalog::Secret {
+    let (root, environment, name) = (root.to_path_buf(), environment.to_owned(), name.to_owned());
+    Box::new(move || password(&root, &environment, &name))
+}
+
 fn password(root: &Path, environment: &str, name: &str) -> Option<String> {
     credentials::password(SERVICE, LEGACY_SERVICE, &account(root, environment, name)).ok()
 }
 
-enum Purpose {
+/// What the interface waits for from a worker.
+enum Wait {
     /// A query whose result the dock shows under this summary: the source and the
     /// first line of the SQL.
     Query(String),
-    Tables(String),
-}
-
-/// What the interface waits for from a worker.
-enum Wait {
-    Query(Purpose),
     Page,
     Export,
 }
@@ -171,6 +132,8 @@ struct Pending {
     /// Stops work the panel runs on a thread of its own, such as writing a CSV file.
     stop: Option<Arc<Fate>>,
     changes_schema: bool,
+    /// The table of the tree whose rows were asked for.
+    table: Option<TableName>,
 }
 
 impl Pending {
@@ -183,6 +146,7 @@ impl Pending {
             note: None,
             stop: None,
             changes_schema: false,
+            table: None,
         }
     }
 }
@@ -233,12 +197,14 @@ pub struct Panel {
     next_id: u64,
     result: Option<Result<Output, String>>,
     selected: Option<String>,
-    tables: BTreeMap<String, Vec<TableName>>,
+    tree: BTreeMap<String, tree::Branch>,
+    search: String,
     notices: Notices,
     engines: plugin::Hosts,
     versions: BTreeMap<String, String>,
-    draft: Source,
-    secret: String,
+    form: Option<form::Form>,
+    /// The source that a question about removing is open for.
+    removing: Option<String>,
     message: String,
     catalog: catalog::Catalog,
     mysql: mysql_workspace::View,
@@ -353,8 +319,8 @@ impl Panel {
         for (key, name) in keys {
             self.unlink(&key);
             self.versions.remove(&name);
-            self.tables.remove(&name);
         }
+        self.forget_branches(|_, source| source.kind == kind);
     }
 
     /// Wraps a worker in its link. The worker is gone when a shutdown fails to
@@ -384,6 +350,7 @@ impl Panel {
     /// read so far, but no more can be read or exported.
     fn unlink(&mut self, key: &str) {
         self.catalog.invalidate(key);
+        self.forget_branches(|branch, _| branch == key);
         if let Some(pending) = self.pending.take_if(|pending| pending.key == key)
             && let Some(stop) = &pending.stop
         {
@@ -454,6 +421,10 @@ impl Panel {
             self.catalog.receive(event);
             return;
         }
+        if self.answers_tree(key, &event) {
+            self.receive_tree(key, event);
+            return;
+        }
         match event {
             Event::Connected { version, cancel } => {
                 let Some(link) = self.links.get_mut(key) else {
@@ -476,23 +447,12 @@ impl Panel {
                 self.refresh_catalog_after(&pending);
                 let rest = if last { Rest::Complete } else { Rest::Open };
                 match pending.wait {
-                    Wait::Query(Purpose::Tables(source)) => {
-                        if !last {
-                            self.stop(key);
-                        }
-                        self.message = if last {
-                            String::new()
-                        } else {
-                            t!("database.message.tables_shown", count = rows.len()).into_owned()
-                        };
-                        let names = rows.into_iter().filter_map(TableName::from_row);
-                        self.tables.insert(source, names.collect());
-                    }
-                    Wait::Query(Purpose::Query(summary)) => {
+                    Wait::Query(summary) => {
                         let table = Table { columns, rows };
                         let elapsed = pending.started.elapsed();
                         let mut output = Output::new(key, id, table, rest, elapsed);
                         output.summary = summary;
+                        output.from = pending.table;
                         output.changes_schema = pending.changes_schema && !last;
                         self.result = Some(Ok(output));
                     }
@@ -516,8 +476,7 @@ impl Panel {
                 };
                 self.refresh_catalog_after(&pending);
                 match pending.wait {
-                    Wait::Query(Purpose::Tables(_)) => self.message = error,
-                    Wait::Query(Purpose::Query(_)) => self.result = Some(Err(error)),
+                    Wait::Query(_) => self.result = Some(Err(error)),
                     Wait::Page | Wait::Export => {
                         if let Some(output) = self.output(id) {
                             output.close(Some(error), true);
@@ -556,6 +515,9 @@ impl Panel {
                 .is_some_and(|result| result.changes_schema)
         {
             self.catalog.invalidate(&pending.key);
+            if let Some(branch) = self.tree.get_mut(&pending.key) {
+                branch.refresh();
+            }
         }
     }
 
@@ -640,7 +602,7 @@ impl App {
         self.selected_source_ref().cloned()
     }
 
-    fn start_query(&mut self, source: &Source, sql: &str, purpose: Purpose, ctx: &Context) {
+    fn start_query(&mut self, source: &Source, sql: &str, summary: String, ctx: &Context) {
         if self.db.pending.is_some() {
             return;
         }
@@ -648,16 +610,12 @@ impl App {
             return;
         };
         let key = format!("{}/{}", self.environment, source.name);
-        let want = match purpose {
-            Purpose::Query(_) => PAGE_ROWS,
-            Purpose::Tables(_) => LISTED_TABLES,
-        };
         self.db.next_id += 1;
         let id = self.db.next_id;
         let command = || Command::Query {
             id,
             sql: sql.to_owned(),
-            want,
+            want: PAGE_ROWS,
         };
         let link = self.db.link(&key, source, &root, &self.environment, ctx);
         if link.worker.commands.send(command()).is_err() {
@@ -672,10 +630,8 @@ impl App {
         // The worker closes the open result of this source before the new query. A new
         // query replaces the result of another source too: close it, or its cursor
         // keeps holding the connection, and SQLite's lock on the file, until then.
-        let replaces = matches!(purpose, Purpose::Query(_));
         if let Some(Ok(output)) = &mut self.db.result
             && output.rest == Rest::Open
-            && (output.key == key || replaces)
         {
             if output.key != key
                 && let Some(link) = self.db.links.get(&output.key)
@@ -684,24 +640,27 @@ impl App {
             }
             output.close(Some(t!("database.result.replaced").into_owned()), false);
         }
-        let changes_schema = match purpose {
-            Purpose::Query(_) => completion::changes_schema(sql, source.kind),
-            Purpose::Tables(_) => true,
-        };
-        let mut pending = Pending::new(key, id, Wait::Query(purpose));
-        pending.changes_schema = changes_schema;
+        let mut pending = Pending::new(key, id, Wait::Query(summary));
+        pending.changes_schema = completion::changes_schema(sql, source.kind);
         self.db.pending = Some(pending);
     }
 
     pub(super) fn execute_sql_tab(&mut self, ctx: &Context) {
+        self.run_sql_tab(false, ctx);
+    }
+
+    /// Runs what is selected or under the cursor, or asks how the server would do it.
+    fn run_sql_tab(&mut self, plan: bool, ctx: &Context) {
         let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) else {
             return;
         };
         if tab.relative.extension().and_then(|ext| ext.to_str()) != Some("sql") {
             return;
         }
+        let kind = self.selected_source_ref().map(|source| source.kind);
         let selection = self.selected_text(ctx);
-        let sql = selection.unwrap_or_else(|| statement_at(&tab.text, tab.view.cursor));
+        let mut sql =
+            selection.unwrap_or_else(|| statement::statement_at(&tab.text, tab.view.cursor, kind));
         self.panels.show(Dock::Sql);
         if sql.trim().is_empty() {
             self.db
@@ -724,19 +683,55 @@ impl App {
             );
             return;
         }
+        let first = sql.trim().lines().next().unwrap_or_default();
+        let mut summary = format!("{} \u{b7} {first}", source.name);
+        if plan {
+            let Some(ask) = statement::plan(&sql, source.kind) else {
+                self.db
+                    .show_error(t!("database.error.no_plan").into_owned());
+                return;
+            };
+            summary = t!("database.result.plan", query = summary).into_owned();
+            sql = ask;
+        }
         if source.kind == Kind::Mysql && source.read_only {
             self.mysql_console_read(&source, sql, ctx);
             return;
         }
-        let summary = format!(
-            "{} · {}",
-            source.name,
-            sql.lines().next().unwrap_or_default()
-        );
-        self.start_query(&source, &sql, Purpose::Query(summary), ctx);
+        self.start_query(&source, &sql, summary, ctx);
+    }
+
+    /// Shows the rows of a table.
+    fn preview_table(&mut self, source: &Source, table: &TableName, ctx: &Context) {
+        if self.db.pending.is_some() {
+            return;
+        }
+        let summary = format!("{} \u{b7} {}", source.name, table.display());
+        let sql = format!("SELECT * FROM {}", table.quoted(source.kind));
+        self.start_query(source, &sql, summary, ctx);
+        if let Some(pending) = &mut self.db.pending {
+            pending.table = Some(table.clone());
+        }
+    }
+
+    /// The lines of the statement that would run, counted from zero.
+    pub(super) fn sql_lines(&self, index: usize) -> Option<std::ops::RangeInclusive<usize>> {
+        /// A longer file is not looked through in every frame.
+        const LONGEST: usize = 200_000;
+        let tab = self.tabs.get(index)?;
+        let sql = tab.relative.extension().is_some_and(|ext| ext == "sql");
+        if !sql || tab.text.len() > LONGEST {
+            return None;
+        }
+        let kind = self.selected_source_ref().map(|source| source.kind);
+        let range = statement::range_at(&tab.text, tab.view.cursor, kind)?;
+        let lines = |text: &str| text.bytes().filter(|byte| *byte == b'\n').count();
+        let first = lines(&tab.text[..range.start]);
+        Some(first..=first + lines(&tab.text[range]))
     }
 
     pub(super) fn poll_database(&mut self) {
+        self.db.poll_tree();
         let mut events = self.db.take_notices();
         for (key, link) in &self.db.links {
             loop {
@@ -769,11 +764,12 @@ impl App {
             }
         }
         for (key, event) in events {
-            let query =
-                matches!(event, Event::Page { .. } | Event::Failed { .. })
-                    && self.db.pending.as_ref().is_some_and(|pending| {
-                        matches!(pending.wait, Wait::Query(Purpose::Query(_)))
-                    });
+            let query = matches!(event, Event::Page { .. } | Event::Failed { .. })
+                && self
+                    .db
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| matches!(pending.wait, Wait::Query(_)));
             self.db.receive(&key, event);
             if query && self.db.pending.is_none() {
                 self.panels.show(Dock::Sql);
@@ -784,12 +780,12 @@ impl App {
     pub(super) fn sql_bar(&mut self, ui: &mut Ui, ctx: &Context) {
         let sources = self.database_sources();
         let selected = self.selected_source();
-        let can_run = selected
-            .as_ref()
-            .is_none_or(|source| self.db.engine_enabled(source.kind));
-        let (mut run, mut cancel) = (false, false);
+        let ready = self.db.pending.is_none()
+            && selected
+                .as_ref()
+                .is_none_or(|source| self.db.engine_enabled(source.kind));
+        let (mut run, mut plan, mut cancel) = (false, false, false);
         ui.horizontal(|ui| {
-            ui.label(format!("SQL · {}", self.environment));
             let usable = sources
                 .iter()
                 .filter(|source| self.db.engine_enabled(source.kind));
@@ -802,167 +798,38 @@ impl App {
                 None => list,
             };
             list.show(ui, &mut self.db.selected);
-            run = ui
-                .add_enabled(
-                    can_run && self.db.pending.is_none(),
-                    ActionButton::primary(t!("database.sql.run")).toolbar(),
-                )
-                .on_hover_text(t!("database.sql.run.tooltip"))
+            let button = ActionButton::primary(t!("database.sql.run"))
+                .icon(MenuIcon::Play)
+                .toolbar()
+                .enabled(ready);
+            let hint = t!("database.sql.run.tooltip");
+            let keys = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter);
+            run = crate::tooltip::tooltip(ui.add(button), &hint, Some(keys)).clicked();
+            let button = ActionButton::quiet(t!("database.sql.plan"))
+                .toolbar()
+                .enabled(ready);
+            plan = ui
+                .add(button)
+                .on_hover_text(t!("database.sql.plan.tooltip"))
                 .clicked();
             if self.db.pending.is_some() {
                 ui.spinner();
+                let button = ActionButton::secondary(t!("database.result.cancel"))
+                    .toolbar()
+                    .enabled(self.db.cancellable());
                 cancel = ui
-                    .add_enabled(
-                        self.db.cancellable(),
-                        ActionButton::secondary(t!("database.result.cancel")).toolbar(),
-                    )
+                    .add(button)
                     .on_hover_text(t!("database.result.cancel.tooltip"))
                     .clicked();
             }
         });
         self.sync_sql_catalog();
-        if run {
-            self.execute_sql_tab(ctx);
+        if run || plan {
+            self.run_sql_tab(plan, ctx);
         }
         if cancel {
             self.db.cancel(ctx);
         }
-    }
-
-    pub(super) fn database_panel(&mut self, ui: &mut Ui, ctx: &Context) {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        let sources = self.database_sources();
-        let mut action = None;
-        let mut elastic = false;
-        Frame::new().inner_margin(12.0).show(ui, |ui| {
-            if self.elastic_available() {
-                let button = ActionButton::secondary(t!("database.panel.elasticsearch")).toolbar();
-                elastic = ui.add(button).clicked();
-                ui.add_space(8.0);
-            }
-            ui.label(
-                RichText::new(t!(
-                    "database.panel.environment",
-                    environment = self.environment
-                ))
-                .size(text::SMALL)
-                .color(pal().muted),
-            );
-            ui.add_space(6.0);
-            if sources.is_empty() {
-                EmptyState::new(MenuIcon::Layers, t!("database.panel.no_sources"))
-                    .inline()
-                    .show(ui);
-            }
-            for source in &sources {
-                if let Some(clicked) = self.db.source_row(ui, source) {
-                    action = Some(clicked);
-                }
-            }
-            ui.add_space(8.0);
-            if !self.db.message.is_empty() {
-                Message::warning(&self.db.message).show(ui);
-                ui.add_space(8.0);
-            }
-            if ui
-                .add(ActionButton::secondary(t!("database.panel.new_file")).toolbar())
-                .clicked()
-            {
-                action = Some(Action::NewFile);
-            }
-            ui.separator();
-            caption(ui, &t!("database.panel.source_caption"));
-            self.db.source_form(ui);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(ActionButton::primary(t!("database.panel.save_source")).toolbar())
-                    .clicked()
-                {
-                    action = Some(Action::Save);
-                }
-                if sources.iter().any(|s| s.name == self.db.draft.name)
-                    && ui
-                        .add(ActionButton::secondary(t!("database.panel.remove")).toolbar())
-                        .clicked()
-                {
-                    action = Some(Action::Remove);
-                }
-            });
-            ui.label(
-                RichText::new(t!("database.panel.note"))
-                    .size(text::CAPTION)
-                    .color(pal().muted),
-            );
-        });
-        if elastic {
-            self.open_elastic_workspace(ctx);
-        }
-        match action {
-            Some(Action::Tables(source)) if source.kind == Kind::Mysql => {
-                self.open_mysql_workspace(&source, ctx);
-            }
-            Some(Action::Tables(source)) => {
-                self.db.selected = Some(source.name.clone());
-                let name = source.name.clone();
-                self.start_query(&source, source.kind.tables(), Purpose::Tables(name), ctx);
-            }
-            Some(Action::Preview(source, table)) => {
-                let summary = format!("{} · {}", source.name, table.display());
-                let sql = format!("SELECT * FROM {}", table.quoted(source.kind));
-                self.start_query(&source, &sql, Purpose::Query(summary), ctx);
-            }
-            Some(Action::Edit(source)) => {
-                self.db.draft = source;
-                self.db.secret.clear();
-            }
-            Some(Action::Save) => self.save_source(false),
-            Some(Action::Remove) => self.save_source(true),
-            Some(Action::NewFile) => self.new_sql_file(),
-            None => {}
-        }
-    }
-
-    fn save_source(&mut self, remove: bool) {
-        let result = (|| -> Result<(), String> {
-            let draft = self.db.draft.clone();
-            let key = format!("{}/{}", self.environment, draft.name);
-            if draft.name.trim().is_empty() {
-                return Err(t!("database.error.name_missing").into_owned());
-            }
-            let workspace = self
-                .workspace
-                .as_mut()
-                .ok_or_else(|| t!("database.error.no_project").into_owned())?;
-            if !remove && !self.db.secret.is_empty() {
-                entry(workspace.root(), &self.environment, &draft.name)?
-                    .set_password(&self.db.secret)
-                    .map_err(|e| t!("database.error.credentials", error = e).into_owned())?;
-                self.db.secret.clear();
-            }
-            // The password may have changed: connect again on the next query, also
-            // when the settings below cannot be saved.
-            self.db.unlink(&key);
-            let mut settings = workspace.settings.clone();
-            let sources = settings
-                .databases
-                .entry(self.environment.clone())
-                .or_default();
-            sources.retain(|source| source.name != draft.name);
-            if !remove {
-                sources.push(draft);
-            }
-            workspace::write_json(&workspace.root().join(".neruvik/config.json"), &settings)
-                .map_err(|e| t!("database.error.settings", error = e).into_owned())?;
-            workspace.settings = settings;
-            Ok(())
-        })();
-        self.db.message = result.err().unwrap_or_else(|| {
-            if remove {
-                t!("database.message.removed").into_owned()
-            } else {
-                t!("database.message.saved").into_owned()
-            }
-        });
     }
 
     fn new_sql_file(&mut self) {
@@ -1004,135 +871,6 @@ impl App {
     }
 }
 
-enum Action {
-    Tables(Source),
-    Preview(Source, TableName),
-    Edit(Source),
-    Save,
-    Remove,
-    NewFile,
-}
-
-/// The room for the labels of the form beside its fields.
-const LABELS: f32 = 84.0;
-
-impl Panel {
-    /// A data source with its kind and version, and its tables once listed.
-    fn source_row(&self, ui: &mut Ui, source: &Source) -> Option<Action> {
-        let mut action = None;
-        let enabled = self.engine_enabled(source.kind);
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(enabled, ActionButton::quiet(&source.name).row())
-                .on_hover_text(t!("database.source.tables.tooltip"))
-                .clicked()
-            {
-                action = Some(Action::Tables(source.clone()));
-            }
-            let kind = match (enabled, self.versions.get(&source.name)) {
-                (false, _) => t!(
-                    "database.error.engine_disabled",
-                    driver = source.kind.title()
-                )
-                .into_owned(),
-                (true, Some(version)) => format!("{} {version}", source.kind.title()),
-                (true, None) => source.kind.title().to_owned(),
-            };
-            ui.label(RichText::new(kind).size(text::SMALL).color(pal().muted));
-            if ui
-                .add(ActionButton::secondary(t!("database.source.edit")).row())
-                .clicked()
-            {
-                action = Some(Action::Edit(source.clone()));
-            }
-        });
-        for table in self
-            .tables
-            .get(&source.name)
-            .filter(|_| enabled)
-            .into_iter()
-            .flatten()
-        {
-            let font = egui::FontId::monospace(text::SMALL);
-            let row = ListRow::new().line(ui, &table.display(), font, 24.0);
-            let row = row.on_hover_text(t!("database.source.preview.tooltip"));
-            if row.clicked() {
-                action = Some(Action::Preview(source.clone(), table.clone()));
-            }
-        }
-        action
-    }
-
-    /// The fields of the source being edited: a file for SQLite, a server otherwise.
-    fn source_form(&mut self, ui: &mut Ui) {
-        let engines = &self.engines;
-        let draft = &mut self.draft;
-        // In a narrow panel the fields are as wide as the room beside their labels.
-        let width = (ui.available_width() - LABELS).clamp(80.0, 280.0);
-        egui::Grid::new("db-form")
-            .num_columns(2)
-            .spacing([8.0, 6.0])
-            .show(ui, |ui| {
-                ui.label(t!("database.form.name"));
-                ui.add(TextField::new(&mut draft.name).width(width));
-                ui.end_row();
-                ui.label(t!("database.form.kind"));
-                let kinds = [Kind::Postgres, Kind::Mysql, Kind::Sqlite];
-                let kinds = kinds.into_iter().filter(|kind| {
-                    let status = || engines.host(*kind).status();
-                    *kind == draft.kind || status() != neruvik_plugin_host::Status::Disabled
-                });
-                DropDown::new(
-                    t!("database.form.kind"),
-                    kinds.map(|kind| (kind, kind.title())),
-                )
-                .width(width)
-                .show(ui, &mut draft.kind);
-                ui.end_row();
-                if draft.kind == Kind::Sqlite {
-                    ui.label(t!("database.form.file"));
-                    ui.add(
-                        TextField::new(&mut draft.path)
-                            .width(width)
-                            .hint("data/app.db"),
-                    );
-                    ui.end_row();
-                    return;
-                }
-                for (label, value, hint) in [
-                    ("Host".into(), &mut draft.host, "localhost"),
-                    ("Port".into(), &mut draft.port, ""),
-                    (t!("database.form.user"), &mut draft.user, ""),
-                    (t!("database.form.database"), &mut draft.database, ""),
-                ] {
-                    ui.label(label);
-                    ui.add(TextField::new(value).width(width).hint(hint));
-                    ui.end_row();
-                }
-                ui.label(t!("database.form.tls"));
-                // Saving the form keeps the mode shown, so it no longer depends on the
-                // environment.
-                let mut tls = draft.encryption();
-                DropDown::new(
-                    t!("database.form.tls"),
-                    Tls::ALL.map(|mode| (mode, mode.title())),
-                )
-                .width(width)
-                .show(ui, &mut tls);
-                draft.tls = Some(tls);
-                ui.end_row();
-                ui.label(t!("database.form.password"));
-                ui.add(
-                    TextField::new(&mut self.secret)
-                        .width(width)
-                        .secret(true)
-                        .hint(t!("database.form.password.hint")),
-                );
-                ui.end_row();
-            });
-    }
-}
-
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
@@ -1165,7 +903,7 @@ mod tests {
 
     /// Runs a query the way the SQL bar does and waits for its answer.
     fn query(app: &mut App, ctx: &Context, source: &Source, sql: &str) {
-        app.start_query(source, sql, Purpose::Query(sql.to_owned()), ctx);
+        app.start_query(source, sql, sql.to_owned(), ctx);
         assert!(app.db.pending.is_some(), "{}", app.db.message);
         let deadline = Instant::now() + Duration::from_secs(20);
         while app.db.pending.is_some() {
@@ -1353,8 +1091,7 @@ mod tests {
         let endless =
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n";
         query(&mut app, &ctx, &first, endless);
-        app.db.draft = first.clone();
-        app.save_source(false);
+        app.save_source(&form::Form::edit(&first)).expect("saved");
         let output = app
             .db
             .result
@@ -1380,15 +1117,14 @@ mod tests {
         let (mut app, first, _) = app_with_two_sources(temp.path(), &ctx);
         // Endless, and holding SQLite's read lock while it runs.
         let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n WHERE (SELECT count(*) FROM notes) >= 0";
-        app.start_query(&first, endless, Purpose::Query(String::new()), &ctx);
+        app.start_query(&first, endless, String::new(), &ctx);
         let deadline = Instant::now() + Duration::from_secs(20);
         while !app.db.cancellable() {
             assert!(Instant::now() < deadline, "the worker never connected");
             std::thread::sleep(Duration::from_millis(10));
             app.poll_database();
         }
-        app.db.draft = first.clone();
-        app.save_source(false);
+        app.save_source(&form::Form::edit(&first)).expect("saved");
         assert!(app.db.pending.is_none());
         let writer = rusqlite::Connection::open(&file).expect("writer");
         writer
@@ -1408,7 +1144,7 @@ mod tests {
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n";
         query(&mut app, &ctx, &first, endless);
         app.more_rows(PAGE_ROWS);
-        app.start_query(&first, "SELECT 2", Purpose::Query("other".into()), &ctx);
+        app.start_query(&first, "SELECT 2", "other".into(), &ctx);
         let deadline = Instant::now() + Duration::from_secs(20);
         while app.db.pending.is_some() {
             assert!(Instant::now() < deadline, "no answer to the next page");
@@ -1452,15 +1188,6 @@ mod tests {
             written.is_ok(),
             "the cursor still locks the file: {written:?}"
         );
-    }
-
-    #[test]
-    fn statement_under_cursor() {
-        let text = "SELECT 1;\nSELECT ';' AS x;\n\nSELECT 3";
-        assert_eq!(statement_at(text, 2), "SELECT 1;");
-        assert_eq!(statement_at(text, 14), "SELECT ';' AS x;");
-        assert_eq!(statement_at(text, text.chars().count()), "SELECT 3");
-        assert_eq!(statement_at("SELECT 1;\n\n", 11), "SELECT 1;");
     }
 
     #[test]

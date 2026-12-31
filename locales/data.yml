@@ -45,8 +45,8 @@ database.sql.no_source:
   en: "No source"
   pl: "Brak źródła"
 database.sql.run:
-  en: "Run ⌘/Ctrl+Enter"
-  pl: "Wykonaj ⌘/Ctrl+Enter"
+  en: "Run"
+  pl: "Uruchom"
 database.sql.run.tooltip:
   en: "Runs the selection or the statement under the cursor"
   pl: "Wykonuje zaznaczenie albo instrukcję, w której stoi kursor"
@@ -60,53 +60,41 @@ database.panel.title:
   en: "Databases"
   pl: "Bazy danych"
 database.panel.environment:
-  en: "Environment %{environment}"
-  pl: "Środowisko %{environment}"
+  en: "Environment"
+  pl: "Środowisko"
 database.panel.no_sources:
   en: "No data sources"
   pl: "Brak źródeł danych"
 database.panel.new_file:
   en: "New .sql file"
   pl: "Nowy plik .sql"
-database.panel.source_caption:
-  en: "DATA SOURCE"
-  pl: "ŹRÓDŁO DANYCH"
 database.panel.save_source:
-  en: "Save source"
-  pl: "Zapisz źródło"
+  en: "Save"
+  pl: "Zapisz"
 database.panel.remove:
-  en: "Delete"
+  en: "Remove"
   pl: "Usuń"
-database.panel.note:
-  en: "Neruvik connects to the database directly, without psql, mysql or sqlite3, and keeps the connection open until the source settings change. ~/.pgpass, ~/.my.cnf and libpq environment variables such as PGHOST or PGSSLROOTCERT are not read; only a source saved without an encryption setting follows PGSSLMODE. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
-  pl: "Neruvik łączy się z bazą bezpośrednio, bez psql, mysql ani sqlite3, i trzyma połączenie otwarte do zmiany ustawień źródła. Pliki ~/.pgpass i ~/.my.cnf oraz zmienne środowiskowe libpq, takie jak PGHOST czy PGSSLROOTCERT, nie są czytane; tylko źródło zapisane bez ustawienia szyfrowania kieruje się PGSSLMODE. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
 database.message.removed:
   en: "Source removed."
   pl: "Usunięto źródło."
 database.message.saved:
   en: "Source saved."
   pl: "Zapisano źródło."
-database.source.tables.tooltip:
-  en: "Show tables"
-  pl: "Pokaż tabele"
 database.source.preview.tooltip:
   en: "SELECT * FROM … — rows load in pages"
   pl: "SELECT * FROM … — wiersze wczytywane stronami"
 database.source.edit:
-  en: "Edit"
-  pl: "Edytuj"
+  en: "Edit…"
+  pl: "Edytuj…"
 database.form.name:
   en: "Name"
   pl: "Nazwa"
-database.form.kind:
-  en: "Type"
-  pl: "Rodzaj"
 database.form.file:
   en: "File"
   pl: "Plik"
 database.form.user:
   en: "User"
-  pl: "Login"
+  pl: "Użytkownik"
 database.form.database:
   en: "Database"
   pl: "Baza"
@@ -531,3 +519,150 @@ database.sql.none:
 database.panel.elasticsearch:
   en: "Open Elasticsearch"
   pl: "Otwórz Elasticsearch"
+database.error.no_file:
+  en: "There is no file %{path} yet. The first query makes it."
+  pl: "Nie ma jeszcze pliku %{path}. Utworzy go pierwsze zapytanie."
+database.error.name_taken:
+  en: "There is already a source called %{name}"
+  pl: "Jest już źródło o nazwie %{name}"
+database.error.no_plan:
+  en: "Only one SELECT, INSERT, UPDATE or DELETE has a plan. Put the cursor in it."
+  pl: "Plan ma tylko jedno zapytanie SELECT, INSERT, UPDATE albo DELETE. Ustaw w nim kursor."
+database.sql.plan:
+  en: "Query plan"
+  pl: "Plan zapytania"
+database.sql.plan.tooltip:
+  en: "Asks the server how it would run the statement, without running it"
+  pl: "Pyta serwer, jak wykonałby instrukcję, bez wykonywania jej"
+database.panel.no_sources.about:
+  en: "Add a database to look at its tables and to run queries."
+  pl: "Dodaj bazę, aby przeglądać jej tabele i wykonywać zapytania."
+database.panel.search:
+  en: "Search tables…"
+  pl: "Szukaj tabeli…"
+database.panel.refresh:
+  en: "Refresh the sources"
+  pl: "Odśwież źródła"
+database.panel.reading:
+  en: "Reading the tables…"
+  pl: "Wczytywanie tabel…"
+database.panel.no_tables:
+  en: "No tables"
+  pl: "Brak tabel"
+database.tree.key:
+  en: "%{name}, %{kind}, primary key"
+  pl: "%{name}, %{kind}, klucz główny"
+database.tree.view:
+  en: "view"
+  pl: "widok"
+database.tree.connected:
+  en: "%{about}, connected"
+  pl: "%{about}, połączono"
+database.tree.connected_used:
+  en: "%{about}, connected, used for queries"
+  pl: "%{about}, połączono, używane do zapytań"
+database.tree.used:
+  en: "%{about}, used for queries"
+  pl: "%{about}, używane do zapytań"
+database.tree.not_set_up:
+  en: "not set up"
+  pl: "nieskonfigurowane"
+database.tree.about_rows:
+  en: "%{name}\nAbout %{rows}, as the server counts them"
+  pl: "%{name}\nOkoło: %{rows}, według licznika serwera"
+database.tree.preview:
+  en: "Show the rows"
+  pl: "Pokaż wiersze"
+database.tree.columns:
+  en: "Show or hide the columns"
+  pl: "Pokaż lub ukryj kolumny"
+database.tree.copy_name:
+  en: "Copy the name"
+  pl: "Kopiuj nazwę"
+database.source.use:
+  en: "Use for queries"
+  pl: "Używaj do zapytań"
+database.source.workspace:
+  en: "Open the MySQL workspace"
+  pl: "Otwórz przestrzeń MySQL"
+database.source.refresh:
+  en: "Refresh the tables"
+  pl: "Odśwież tabele"
+database.source.remove:
+  en: "Remove…"
+  pl: "Usuń…"
+database.source.more:
+  en: "More for %{name}"
+  pl: "Więcej dla: %{name}"
+database.remove.title:
+  en: "Remove %{name}?"
+  pl: "Usunąć źródło %{name}?"
+database.remove.about:
+  en: "Only its settings in the project are removed. The database stays as it is."
+  pl: "Znikną tylko jego ustawienia w projekcie. Baza pozostanie bez zmian."
+database.form.new:
+  en: "New data source"
+  pl: "Nowe źródło danych"
+database.form.edit:
+  en: "Settings of %{name}"
+  pl: "Ustawienia źródła %{name}"
+database.form.host:
+  en: "Host"
+  pl: "Host"
+database.form.port:
+  en: "Port"
+  pl: "Port"
+database.form.read_only:
+  en: "Read only in the MySQL workspace and in queries"
+  pl: "Tylko do odczytu w przestrzeni MySQL i w zapytaniach"
+database.form.file.note:
+  en: "The path is relative to the project. A file that is not there yet is made by the first query."
+  pl: "Ścieżka względem projektu. Pliku, którego jeszcze nie ma, utworzy pierwsze zapytanie."
+database.form.password.note:
+  en: "The password goes to the keychain of the system, not to a file of the project."
+  pl: "Hasło trafia do pęku kluczy systemu, a nie do pliku projektu."
+database.form.check:
+  en: "Check the connection"
+  pl: "Sprawdź połączenie"
+database.form.check_failed:
+  en: "No connection"
+  pl: "Brak połączenia"
+database.result.rows:
+  en: "Rows of the result"
+  pl: "Wiersze wyniku"
+database.result.row:
+  en: "Row %{number}"
+  pl: "Wiersz %{number}"
+database.result.next_row:
+  en: "Next row"
+  pl: "Następny wiersz"
+database.result.previous_row:
+  en: "Previous row"
+  pl: "Poprzedni wiersz"
+database.result.copy_row:
+  en: "Copy the row as JSON"
+  pl: "Kopiuj wiersz jako JSON"
+database.result.filter:
+  en: "Filter loaded rows…"
+  pl: "Filtruj wczytane…"
+database.result.no_match:
+  en: "No matching rows"
+  pl: "Brak pasujących wierszy"
+database.result.no_match.about:
+  en: "The filter looks only at the rows that are loaded."
+  pl: "Filtr przeszukuje tylko wczytane wiersze."
+database.result.keys:
+  en: "Arrows go from cell to cell · %{keys} copies the cell"
+  pl: "Strzałki zmieniają komórkę · %{keys} kopiuje komórkę"
+database.result.filtered:
+  en: "%{shown} of %{all} loaded rows"
+  pl: "%{shown} z %{all} wczytanych wierszy"
+database.result.whole:
+  en: "All rows are loaded"
+  pl: "Wszystkie wiersze wczytane"
+database.result.part:
+  en: "Only a part is loaded: the order and the filter are of that part"
+  pl: "Wczytano tylko część: kolejność i filtr dotyczą tej części"
+database.result.plan:
+  en: "Plan · %{query}"
+  pl: "Plan · %{query}"

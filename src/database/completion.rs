@@ -3,7 +3,8 @@ mod lex;
 
 use super::{Kind, TableName, quote_identifier};
 use crate::{byte_at, completion::Local};
-use lex::{Form, Token, tokens};
+use lex::Token;
+pub(super) use lex::{Form, tokens};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 

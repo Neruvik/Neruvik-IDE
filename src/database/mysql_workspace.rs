@@ -29,7 +29,6 @@ enum Target {
     Objects,
     Table,
     Page,
-    Test,
     Save,
     Index,
     Console,
@@ -366,6 +365,12 @@ fn invoke(client: &Client, request: &MysqlWorkspace) -> Result<MysqlReply, Strin
 }
 
 impl View {
+    /// Whether it shows the source with this name, and can open it again.
+    pub(super) fn shows(&self, name: Option<&str>) -> bool {
+        let shown = self.source.as_ref().map(|source| source.name.as_str());
+        shown.is_some() && shown == name
+    }
+
     fn receive(
         &mut self,
         target: Target,
@@ -413,16 +418,6 @@ impl View {
                     .and_then(|table| table.rows.into_iter().next())
                     .and_then(|row| row.into_iter().nth(1).flatten())
                     .unwrap_or_default();
-            }
-            Target::Test => {
-                self.message = format!(
-                    "Connected to MySQL {}",
-                    results
-                        .next()
-                        .as_ref()
-                        .and_then(|result| value(result, 0, 0))
-                        .unwrap_or_default()
-                );
             }
             Target::Save | Target::Index => {
                 self.changes.clear();

@@ -85,7 +85,7 @@
     },
     {
       "expect": {
-        "visible": "Save source",
+        "visible": "New data source",
         "hidden": "Open HTTP history"
       }
     },

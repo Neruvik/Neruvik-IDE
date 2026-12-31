@@ -217,20 +217,26 @@ impl App {
             .relative
             .extension()
             .and_then(|e| e.to_str())
-            .unwrap_or_default();
-        match extension {
+            .unwrap_or_default()
+            .to_owned();
+        let bar = egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4));
+        match &*extension {
             "es" if self.elastic_available() => {
-                ui.horizontal(|ui| {
-                    ui.label(format!("Elasticsearch · {}", self.environment));
-                    if ui
-                        .add(ActionButton::primary(t!("editor.run.execute")).toolbar())
-                        .clicked()
-                    {
-                        self.execute_elastic_tab(ctx);
-                    }
+                let row = bar.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Elasticsearch · {}", self.environment));
+                        let run = ActionButton::primary(t!("editor.run.execute"));
+                        ui.add(run.toolbar()).clicked()
+                    })
+                    .inner
                 });
+                if row.inner {
+                    self.execute_elastic_tab(ctx);
+                }
             }
-            "sql" => self.sql_bar(ui, ctx),
+            "sql" => {
+                bar.show(ui, |ui| self.sql_bar(ui, ctx));
+            }
             "http" => self.http_bar(ui, ctx, index),
             _ => {}
         }
@@ -273,6 +279,11 @@ impl App {
         let minimap = show_map.then(|| minimap_rect(ui));
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
         let editor_top = ui.cursor().left_top();
+        // The query that would run.
+        let block = self.sql_lines(index).map(|lines| {
+            let shown = DisplayLines(self.tabs[index].view.folds.projection());
+            shown.display(*lines.start())..=shown.display(*lines.end())
+        });
         let look = Look {
             font: FontId::monospace(self.preferences.font_size),
             row_height: self.preferences.row_height(),
@@ -286,6 +297,7 @@ impl App {
             wrap: self.preferences.wrap,
             decorations: &[],
             blanks: false,
+            block,
         };
         let mut edit = Edit::default();
         ui.scope(|ui| {
@@ -5432,6 +5444,7 @@ mod beside_tests {
                     wrap: false,
                     decorations: &[],
                     blanks: false,
+                    block: None,
                 };
                 let other = PLACES.into_iter().filter(|place| *place != front);
                 for place in std::iter::once(front).chain(other) {

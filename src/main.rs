@@ -1123,6 +1123,7 @@ impl App {
             ctx.request_repaint();
         }
         self.tasks_dialogs(ctx);
+        self.database_dialogs(ctx);
         self.compare_window(ctx);
         self.stash_branch_window(ctx);
         self.rewrite_window(ctx);
