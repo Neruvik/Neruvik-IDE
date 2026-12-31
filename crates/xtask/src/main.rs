@@ -109,13 +109,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shell_runs_and_the_scripts_are_there() -> Result<(), String> {
+    fn the_shell_runs_and_the_staging_script_is_present() -> Result<(), String> {
         let mut command = Command::new(shell()?);
-        // The scripts need these beside the shell itself.
+        // The staging script needs these beside the shell itself.
         run(command.args(["-c", "command -v sed && command -v mktemp && uname -s"]))?;
-        for script in SCRIPTS {
-            assert!(root().join("scripts").join(script).is_file(), "{script}");
-        }
+        assert!(root().join(STAGE).is_file(), "{STAGE}");
         Ok(())
     }
 }
