@@ -10,6 +10,8 @@
     {"keys": "Mod+A"},
     {"type": "Manage plugins"},
     {"click": "Manage plugins"},
+    {"click": "Search plugins"},
+    {"type": "Elasticsearch"},
     {"expect": {"visible": "The plugin requests a permission that its registration does not allow."}}
   ]
 }

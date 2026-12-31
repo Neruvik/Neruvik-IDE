@@ -9,7 +9,6 @@ case "$(uname -s)" in
 esac
 export NERUVIK_QA_PACKAGED_BIN_DIR="$directory"
 cd "$(dirname "$0")/.."
-cargo test --locked -p neruvik-elastic --test worker -- packaged_worker_lifecycle --ignored --exact
 cargo test --locked -p neruvik-http-script --test process -- packaged_script_worker --ignored --exact
 python=python3
 if ! command -v "$python" >/dev/null 2>&1; then
@@ -25,6 +24,13 @@ directory = Path(sys.argv[1])
 manifests = directory
 if directory.name == "MacOS" and directory.parent.name == "Contents" and directory.parent.parent.suffix == ".app":
     manifests = directory.parent / "Resources"
+for path in (
+    directory / "neruvik-elastic",
+    directory / "neruvik-elastic.exe",
+    directory / "neruvik-elastic.json",
+    manifests / "neruvik-elastic.json",
+):
+    assert not path.exists(), f"Elasticsearch unexpectedly bundled: {path}"
 exercise = run_path("scripts/check-plugin-examples.py")["exercise"]
 for name, plugin_id, capability in (
     ("neruvik-http-client", "neruvik.http", "neruvik.http.v1"),

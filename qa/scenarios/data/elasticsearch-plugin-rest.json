@@ -95,6 +95,12 @@
       "click": "Manage plugins"
     },
     {
+      "click": "Search plugins"
+    },
+    {
+      "type": "Elasticsearch"
+    },
+    {
       "click": "Restart"
     },
     {

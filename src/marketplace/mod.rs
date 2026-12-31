@@ -115,6 +115,10 @@ impl Marketplace {
         self.installed(id).is_some()
     }
 
+    pub(crate) fn elastic_active(&self) -> bool {
+        self.native.is_some()
+    }
+
     /// The SHA-256 of the package that runs under this ID.
     fn running(&self, id: &str) -> Option<&str> {
         let vsix = self.vsix.iter();
@@ -379,11 +383,10 @@ impl App {
     ) -> Result<(), String> {
         match kind {
             NativeKind::Elastic => {
-                if !self.preferences.elasticsearch_enabled {
-                    return Err(t!("marketplace.error.enable_elastic").into_owned());
-                }
-                self.close_elastic_views();
-                self.restore_bundled_elastic();
+                host.client()
+                    .start(&rust_i18n::locale())
+                    .map_err(|error| transfer::native_error(&error))?;
+                self.stop_marketplace_elastic();
                 let mut previous = std::mem::replace(&mut self.elastic_host, host);
                 previous.stop();
                 std::thread::spawn(move || drop(previous));
@@ -419,10 +422,6 @@ impl App {
         if entry.is_some_and(|entry| entry.package.release.format == Format::Vsix) {
             // One VS Code extension runs at a time.
             self.extension_off();
-        }
-        if id == neruvik_plugin_api::ELASTIC_ID && !self.preferences.elasticsearch_enabled {
-            // The package takes the place of the bundled one, which is off.
-            self.enable_elastic(true);
         }
         self.marketplace.allow(id);
     }
@@ -464,8 +463,7 @@ impl App {
             .as_ref()
             .is_some_and(|active| active.release.id == plugin)
         {
-            self.close_elastic_views();
-            self.restore_bundled_elastic();
+            self.stop_marketplace_elastic();
         }
     }
 
@@ -493,7 +491,7 @@ impl App {
             self.restore_database(kind);
         }
         self.stop_marketplace_vsix();
-        self.restore_bundled_elastic();
+        self.stop_marketplace_elastic();
     }
 
     fn stop_marketplace_vsix(&mut self) {
@@ -502,15 +500,14 @@ impl App {
         }
     }
 
-    fn restore_bundled_elastic(&mut self) {
+    fn stop_marketplace_elastic(&mut self) {
         if let Some(active) = self.marketplace.native.take() {
-            let mut host = std::mem::replace(
-                &mut self.elastic_host,
-                crate::native_plugins::bundled(
-                    neruvik_plugin_host::BundledPlugin::elastic(),
-                    self.preferences.elasticsearch_enabled,
-                ),
-            );
+            self.note_pending_elastic_write();
+            self.close_tool(crate::tools::Tool::Elasticsearch);
+            self.elastic = crate::elasticsearch::Panel::default();
+            self.panels.hide(crate::Dock::Elasticsearch);
+            let mut host =
+                std::mem::replace(&mut self.elastic_host, crate::elasticsearch::uninstalled());
             host.stop();
             std::thread::spawn(move || {
                 drop(host);

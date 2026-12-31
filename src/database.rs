@@ -835,7 +835,7 @@ impl App {
         let mut action = None;
         let mut elastic = false;
         Frame::new().inner_margin(12.0).show(ui, |ui| {
-            if self.preferences.elasticsearch_enabled {
+            if self.elastic_available() {
                 let button = ActionButton::secondary(t!("database.panel.elasticsearch")).toolbar();
                 elastic = ui.add(button).clicked();
                 ui.add_space(8.0);

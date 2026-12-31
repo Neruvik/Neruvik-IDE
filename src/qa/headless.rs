@@ -34,14 +34,10 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     if !cfg!(feature = "sqlite") && scenario.feature == "data.database" {
         return Ok(None);
     }
-    let uses_marketplace = matches!(
-        scenario.feature.as_str(),
-        "extensions.marketplace"
-            | "extensions.native-registration"
-            | "extensions.run-targets"
-            | "extensions.sdk-counter"
-    ) || marketplace_database(&scenario.feature).is_some();
-    if !cfg!(feature = "marketplace") && uses_marketplace {
+    let uses_marketplace = uses_marketplace(&scenario);
+    if (uses_marketplace && !cfg!(feature = "marketplace"))
+        || !super::has_elastic_fixtures(file, &scenario)
+    {
         return Ok(None);
     }
     if !scenario.modes.contains(&Mode::Headless) {
@@ -327,6 +323,17 @@ fn click(
 /// The platform whose shortcuts to simulate: `NERUVIK_QA_OS` (`mac`, `windows` or
 /// `linux`) when set, the host's otherwise. Code that checks the platform at compile time
 /// still follows the host.
+fn uses_marketplace(scenario: &Scenario) -> bool {
+    matches!(
+        scenario.feature.as_str(),
+        "extensions.marketplace"
+            | "extensions.native-registration"
+            | "extensions.run-targets"
+            | "extensions.sdk-counter"
+            | "extensions.elasticsearch-marketplace"
+    ) || marketplace_database(&scenario.feature).is_some()
+}
+
 fn simulated_os() -> OperatingSystem {
     match std::env::var("NERUVIK_QA_OS").as_deref() {
         Ok("mac") => OperatingSystem::Mac,
@@ -350,14 +357,19 @@ fn isolated_app(
     app.preferences_path = None;
     app.panels = crate::tool_windows::ToolWindows::restored(&preferences.tool_windows);
     app.preferences = preferences;
-    let elastic_root = trusted_root
-        .map(Path::to_owned)
-        .or_else(|| std::env::var_os("NERUVIK_QA_ELASTIC_PLUGIN_DIR").map(PathBuf::from));
+    let elastic_root = trusted_root.map(Path::to_owned).or_else(|| {
+        (scenario.feature != "extensions.elasticsearch-marketplace")
+            .then(|| std::env::var_os("NERUVIK_QA_ELASTIC_PLUGIN_DIR").map(PathBuf::from))
+            .flatten()
+    });
     if let Some(directory) = elastic_root {
+        app.elastic_fixture = true;
         app.elastic_host = neruvik_plugin_host::Host::installed_at(directory);
     }
-    app.elastic_host
-        .set_enabled(app.preferences.elasticsearch_enabled);
+    if app.elastic_fixture {
+        app.elastic_host
+            .set_enabled(app.preferences.elasticsearch_enabled);
+    }
     if let Some(directory) = std::env::var_os("NERUVIK_QA_WATCH_PLUGIN_DIR") {
         app.watch_host = crate::watch::host_at(directory.into());
     }
@@ -482,6 +494,23 @@ fn with_marketplace(
             crate::marketplace::tests::seed_run_targets_ui(profile)?;
             // Here the example comes from the catalog alone.
             app.target_plugins = crate::run_targets::plugins::Registry::empty();
+        }
+        "extensions.elasticsearch-marketplace" => {
+            let directory = PathBuf::from(
+                std::env::var_os("NERUVIK_QA_ELASTIC_CATALOG")
+                    .ok_or("Missing Elasticsearch catalog")?,
+            );
+            let public_key = std::fs::read_to_string(directory.join("public-key.txt"))
+                .map_err(|error| error.to_string())?;
+            for step in &mut scenario.steps {
+                if let scenario::Step::Paste(text) = step {
+                    match text.as_str() {
+                        "${ELASTIC_CATALOG}" => *text = directory.display().to_string(),
+                        "${ELASTIC_PUBLIC_KEY}" => *text = public_key.trim().to_owned(),
+                        _ => {}
+                    }
+                }
+            }
         }
         "extensions.sdk-counter" => {
             let (catalog, key) = crate::marketplace::tests::counter_catalog(profile)?;

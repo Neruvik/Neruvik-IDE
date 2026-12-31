@@ -505,6 +505,7 @@ struct App {
     shift_down: bool,
     elastic: elasticsearch::Panel,
     elastic_host: neruvik_plugin_host::Host,
+    elastic_fixture: bool,
     #[cfg(feature = "marketplace")]
     marketplace: marketplace::Marketplace,
     elastic_workspace: elastic_workspace::Panel,
@@ -556,10 +557,7 @@ impl App {
         let recent_path = workspace::recent_path();
         let target_storage = run_targets::Storage::beside(preferences_path.as_deref());
         let preferences = preferences::Preferences::load(preferences_path.as_deref());
-        let elastic_host = native_plugins::bundled(
-            neruvik_plugin_host::BundledPlugin::elastic(),
-            preferences.elasticsearch_enabled,
-        );
+        let elastic_host = elasticsearch::uninstalled();
         #[cfg(feature = "marketplace")]
         let marketplace = marketplace::Marketplace::new(
             if cfg!(test) {
@@ -688,6 +686,7 @@ impl App {
             shift_down: false,
             elastic: elasticsearch::Panel::default(),
             elastic_host,
+            elastic_fixture: false,
             #[cfg(feature = "marketplace")]
             marketplace,
             elastic_workspace: elastic_workspace::Panel::default(),

@@ -130,6 +130,9 @@ def bench(mode, revision, args):
         results += series(f"{mode}/editor", source, env, flags, "src/ui/editor.rs",
                           "rect.max.y -= {}.0", (6, 7, 8), args.samples)
 
+        if not (source / "crates/elastic/src/lib.rs").exists() and revision is None:
+            return results
+
         suffix = ".exe" if os.name == "nt" else ""
         binaries = target / "debug"
         backend = "src/elasticsearch.rs"

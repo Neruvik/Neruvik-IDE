@@ -13,7 +13,7 @@ const USAGE: &str = "Usage: cargo all [--release]";
 const WORKERS: &str = "neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,\
                        neruvik-watch/worker";
 
-const SCRIPTS: [&str; 2] = ["stage-elastic-plugin.sh", "stage-optional-plugins.sh"];
+const STAGE: &str = "scripts/stage-optional-plugins.sh";
 
 fn main() -> ExitCode {
     let options: Vec<String> = std::env::args().skip(1).collect();
@@ -57,12 +57,9 @@ fn build(release: bool) -> Result<(), String> {
     let shell = shell()?;
     // The shell of Git for Windows takes slashes everywhere.
     let place = directory.to_string_lossy().replace('\\', "/");
-    for script in SCRIPTS {
-        let script = format!("scripts/{script}");
-        run(Command::new(&shell)
-            .current_dir(&root)
-            .args([&script, &place]))?;
-    }
+    run(Command::new(&shell)
+        .current_dir(&root)
+        .args([STAGE, &place]))?;
     let program = format!("neruvik{}", std::env::consts::EXE_SUFFIX);
     println!("Ready: {}", directory.join(program).display());
     Ok(())
@@ -112,13 +109,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shell_runs_and_the_scripts_are_there() -> Result<(), String> {
+    fn the_shell_runs_and_the_staging_script_is_present() -> Result<(), String> {
         let mut command = Command::new(shell()?);
-        // The scripts need these beside the shell itself.
+        // The staging script needs these beside the shell itself.
         run(command.args(["-c", "command -v sed && command -v mktemp && uname -s"]))?;
-        for script in SCRIPTS {
-            assert!(root().join("scripts").join(script).is_file(), "{script}");
-        }
+        assert!(root().join(STAGE).is_file(), "{STAGE}");
         Ok(())
     }
 }
