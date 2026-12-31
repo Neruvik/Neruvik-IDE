@@ -30,6 +30,16 @@ pub(crate) fn title(ui: &mut Ui, label: &str, numbers: bool) {
 /// The title of a column that the rows can be ordered by. A click orders them, and a second one
 /// reverses that: this is up to the caller. `order` is the one of this column now.
 pub(crate) fn sortable(ui: &mut Ui, label: &str, numbers: bool, order: Option<Order>) -> Response {
+    sortable_with(ui, (label, ""), numbers, order)
+}
+
+/// The same with a muted note after the title, such as the type of the values.
+pub(crate) fn sortable_with(
+    ui: &mut Ui,
+    (label, note): (&str, &str),
+    numbers: bool,
+    order: Option<Order>,
+) -> Response {
     let size = ui.available_size();
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
@@ -54,12 +64,23 @@ pub(crate) fn sortable(ui: &mut Ui, label: &str, numbers: bool, order: Option<Or
     let arrow = if order.is_some() { table::ARROW } else { 0.0 };
     let format = text::weighted(text::CAPTION, text::SEMIBOLD, ink);
     let title = parts::text(ui, label, format, rect.width() - arrow);
+    let room = rect.width() - arrow - title.size().x - table::NOTE_GAP;
+    let note = (!note.is_empty() && room > table::LEAST_NOTE)
+        .then(|| parts::plain(ui, note, text::CAPTION, pal().muted))
+        .filter(|note| note.size().x <= room);
+    let beside = note
+        .as_ref()
+        .map_or(0.0, |note| table::NOTE_GAP + note.size().x);
     let left = if numbers {
-        rect.right() - title.size().x
+        rect.right() - title.size().x - beside
     } else {
         rect.left()
     };
     parts::paint_text(ui, &title, left, rect.center().y);
+    if let Some(note) = &note {
+        let left = left + title.size().x + table::NOTE_GAP;
+        parts::paint_text(ui, note, left, rect.center().y);
+    }
     if let Some(order) = order {
         let icon = match order {
             Order::Up => MenuIcon::ArrowUp,
@@ -69,7 +90,7 @@ pub(crate) fn sortable(ui: &mut Ui, label: &str, numbers: bool, order: Option<Or
         let x = if numbers {
             left - half
         } else {
-            left + title.size().x + half
+            left + title.size().x + beside + half
         };
         let square = Rect::from_center_size(pos2(x, rect.center().y), Vec2::splat(12.0));
         menu_icons::paint(ui, square, icon, pal().accent);
@@ -155,7 +176,7 @@ pub(crate) fn value(value: Option<&str>) -> RichText {
 /// A cell with only such a value.
 pub(crate) fn value_cell(ui: &mut Ui, content: Option<&str>, numbers: bool) {
     aligned(ui, numbers, |ui| {
-        ui.add(Label::new(value(content)).truncate());
+        ui.add(Label::new(value(content)).truncate().selectable(false));
     });
 }
 
@@ -182,7 +203,8 @@ pub(crate) fn pick(
     name.clicked() || row.response().clicked()
 }
 
-fn aligned<R>(ui: &mut Ui, right: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
+/// Lays out a cell, at the right for numbers.
+pub(crate) fn aligned<R>(ui: &mut Ui, right: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
     if right {
         ui.with_layout(Layout::right_to_left(Align::Center), add)
             .inner

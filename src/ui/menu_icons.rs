@@ -92,6 +92,11 @@ pub(crate) enum MenuIcon {
     /// A command typed after a slash.
     Slash,
     Eye,
+    Database,
+    /// A table, and its columns.
+    Table,
+    Columns,
+    Key,
 }
 
 /// The icons are drawn on a 16 by 16 grid and scaled to the rectangle.
@@ -572,6 +577,29 @@ fn paint_change(canvas: &Canvas<'_>, icon: MenuIcon) {
             canvas.rect((2.5, 2.5), (13.5, 13.5), 2.0);
             canvas.line(&[(6.2, 10.6), (9.8, 5.4)]);
         }
+        MenuIcon::Database => {
+            canvas.arc((8.0, 5.6), 5.2, 196.0, 344.0);
+            canvas.arc((8.0, 2.8), 5.2, 16.0, 164.0);
+            canvas.arc((8.0, 6.6), 5.2, 16.0, 164.0);
+            canvas.arc((8.0, 10.4), 5.2, 16.0, 164.0);
+            canvas.line(&[(3.0, 4.2), (3.0, 11.8)]);
+            canvas.line(&[(13.0, 4.2), (13.0, 11.8)]);
+        }
+        MenuIcon::Table => {
+            canvas.rect((1.8, 2.5), (14.2, 13.5), 1.5);
+            canvas.line(&[(1.8, 6.2), (14.2, 6.2)]);
+            canvas.line(&[(6.2, 6.2), (6.2, 13.5)]);
+        }
+        MenuIcon::Columns => {
+            canvas.rect((1.8, 2.5), (14.2, 13.5), 1.5);
+            canvas.line(&[(6.0, 2.5), (6.0, 13.5)]);
+            canvas.line(&[(10.0, 2.5), (10.0, 13.5)]);
+        }
+        MenuIcon::Key => {
+            canvas.circle((5.2, 10.8), 3.0);
+            canvas.line(&[(7.4, 8.6), (13.6, 2.4)]);
+            canvas.line(&[(10.8, 5.2), (12.9, 7.3)]);
+        }
         MenuIcon::Eye => {
             canvas.closed(&[
                 (1.5, 8.0),
@@ -809,6 +837,10 @@ mod tests {
             MenuIcon::InsertText,
             MenuIcon::Slash,
             MenuIcon::Eye,
+            MenuIcon::Database,
+            MenuIcon::Table,
+            MenuIcon::Columns,
+            MenuIcon::Key,
         ];
         let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(16.0, 16.0));
         for icon in icons {

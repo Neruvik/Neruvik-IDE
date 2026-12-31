@@ -237,6 +237,9 @@ pub mod table {
     pub const ARROW: f32 = 16.0;
     pub const DOT: f32 = 8.0;
     pub const DOT_GAP: f32 = 8.0;
+    /// Before a note in a title, and the least room to show one.
+    pub const NOTE_GAP: f32 = 6.0;
+    pub const LEAST_NOTE: f32 = 20.0;
 }
 
 /// The measures of [`crate::panel_header`].

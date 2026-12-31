@@ -230,28 +230,89 @@ impl App {
             action
         };
         match action {
-            Some(Action::Test) => {
-                let Some(workspace) = &self.workspace else {
-                    return;
-                };
-                if let Err(error) = require_current_auth(workspace, panel) {
-                    panel.connection.result = Some(Err(error));
-                    return;
-                }
-                let mut connection = std::mem::take(&mut panel.connection);
-                connection.start(ctx, self.elastic_host.client(), panel, workspace.root());
-                panel.connection = connection;
-            }
+            Some(Action::Test) => self.check_elastic(ctx),
             Some(Action::Save) => match self.save_elastic_connection() {
-                Ok(()) => {
-                    let environment = self.elastic_workspace.environment.clone();
-                    self.select_elastic_environment(environment, ctx);
-                    self.elastic_workspace.page = Page::Overview;
-                }
+                Ok(()) => self.show_saved_elastic(ctx),
                 Err(error) => self.elastic_workspace.status = error,
             },
             None => {}
         }
+    }
+
+    fn show_saved_elastic(&mut self, ctx: &Context) {
+        let environment = self.elastic_workspace.environment.clone();
+        self.select_elastic_environment(environment, ctx);
+        self.elastic_workspace.page = Page::Overview;
+    }
+
+    /// Gets the settings ready for the dialog of a source, as they are saved.
+    pub(crate) fn prepare_elastic_form(&mut self, ctx: &Context) {
+        if self.elastic_workspace.environment != self.environment {
+            self.select_elastic_environment(self.environment.clone(), ctx);
+            return;
+        }
+        let saved = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.settings.elasticsearch.get(&self.environment));
+        let panel = &mut self.elastic_workspace;
+        panel.draft = saved.cloned().unwrap_or_default();
+        panel.secret.clear();
+        panel.connection = Test::default();
+    }
+
+    /// The settings of the connection in the dialog of a source.
+    pub(crate) fn elastic_fields(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let busy = self.elastic_checking();
+        let panel = &mut self.elastic_workspace;
+        ui.add_enabled_ui(!busy, |ui| panel.connection_fields(ui));
+    }
+
+    pub(crate) fn elastic_checking(&self) -> bool {
+        self.elastic_workspace.connection.job.is_some()
+    }
+
+    /// What the last check found: the cluster and its version, or why there is none.
+    pub(crate) fn elastic_checked(&self) -> Option<Result<String, String>> {
+        let response = match self.elastic_workspace.connection.result.as_ref()? {
+            Ok(response) => response,
+            Err(error) => return Some(Err(error.clone())),
+        };
+        let identity = serde_json::from_str::<Value>(&response.body).unwrap_or_default();
+        let version = identity["version"]["number"].as_str();
+        Some(match version {
+            Some(version) if response.success() => Ok(format!("Elasticsearch {version}")),
+            _ if response.success() => Err(t!("es.connection.identity_missing").into_owned()),
+            _ => Err(format!("HTTP {}\n{}", response.code, response.body)),
+        })
+    }
+
+    /// The version of the cluster of this environment, once its workspace has read it.
+    pub(crate) fn elastic_version(&self) -> Option<String> {
+        let panel = &self.elastic_workspace;
+        let version = panel.dashboard.version.as_ref()?;
+        (panel.environment == self.environment).then(|| version.clone())
+    }
+
+    pub(crate) fn check_elastic(&mut self, ctx: &Context) {
+        let panel = &mut self.elastic_workspace;
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        if let Err(error) = require_current_auth(workspace, panel) {
+            panel.connection.result = Some(Err(error));
+            return;
+        }
+        let mut connection = std::mem::take(&mut panel.connection);
+        connection.start(ctx, self.elastic_host.client(), panel, workspace.root());
+        panel.connection = connection;
+    }
+
+    pub(crate) fn save_elastic(&mut self, ctx: &Context) -> Result<(), String> {
+        self.save_elastic_connection()?;
+        self.show_saved_elastic(ctx);
+        Ok(())
     }
 
     fn save_elastic_connection(&mut self) -> Result<(), String> {

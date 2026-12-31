@@ -1,8 +1,6 @@
 //! Background schema reads for SQL completion. These own no result in the SQL dock.
 use super::completion::{Context as SqlContext, Fetch, Schema};
-use super::{
-    Command, Event, Kind, Panel, Rest, Row, Source, TableName, Worker, password, plugin, worker,
-};
+use super::{Command, Event, Kind, Panel, Rest, Row, Source, TableName, Worker, plugin, worker};
 use crate::{App, Document, Workspace, completion::Item};
 use egui::Context;
 use std::fmt::Write;
@@ -323,7 +321,8 @@ impl Panel {
                 .catalog
                 .worker
                 .get_or_insert_with(|| {
-                    let connect = catalog_connection(host.client(), root, scope);
+                    let secret = super::stored_password(root, &scope.environment, &source.name);
+                    let connect = catalog_connection(host.client(), root, source, secret);
                     let ctx = ctx.clone();
                     worker::spawn(connect, move || ctx.request_repaint())
                 })
@@ -352,16 +351,20 @@ fn sql_tab(tab: &Document) -> bool {
             .is_some_and(|extension| extension == "sql")
 }
 
-fn catalog_connection(
+/// Reads the password of a source when a connection needs it.
+pub(super) type Secret = Box<dyn Fn() -> Option<String> + Send>;
+
+/// Opens a source to look at it. A `SQLite` file is not made or changed by that.
+pub(super) fn catalog_connection(
     client: neruvik_plugin_host::Client,
     root: &Path,
-    scope: &Scope,
+    source: &Source,
+    secret: Secret,
 ) -> worker::Connect {
     let root = root.to_path_buf();
-    let source = scope.source.clone();
-    let environment = scope.environment.clone();
+    let source = source.clone();
     Box::new(move || {
-        let (root, source) = if source.kind == Kind::Sqlite {
+        let (root, source) = if source.kind == Kind::Sqlite && source.path.trim() != ":memory:" {
             // The foreground connection can create a database. Completion must not.
             let path = source.path.trim();
             let mut uri = url::Url::from_file_path(root.join(path))
@@ -380,7 +383,7 @@ fn catalog_connection(
             root,
             &source,
             true,
-            || password(root, &environment, &source.name),
+            &secret,
             plugin::SessionUse::Catalog,
         )
     })
@@ -425,7 +428,7 @@ fn column_query(kind: Kind, table: &TableName) -> String {
     }
 }
 
-fn hex(text: &str) -> String {
+pub(super) fn hex(text: &str) -> String {
     let mut encoded = String::with_capacity(text.len() * 2);
     for byte in text.bytes() {
         let _ = write!(encoded, "{byte:02x}");

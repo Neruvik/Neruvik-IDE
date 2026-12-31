@@ -170,6 +170,8 @@ pub(crate) struct Look<'a> {
     pub(crate) decorations: &'a [Decoration],
     /// Spaces and tabs are drawn.
     pub(crate) blanks: bool,
+    /// Lines of the shown text that belong together, marked with a bar in the gutter.
+    pub(crate) block: Option<std::ops::RangeInclusive<usize>>,
 }
 
 /// What the context menu offers besides the entries of every file.
@@ -692,6 +694,8 @@ impl EditorView<'_> {
             },
             caret: if self.access == Access::Read {
                 CaretLine::None
+            } else if let Some(block) = &self.look.block {
+                CaretLine::Within(active_line, *block.start(), *block.end())
             } else if self.look.current_line {
                 CaretLine::Barred(active_line)
             } else {

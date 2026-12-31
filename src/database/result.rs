@@ -3,18 +3,17 @@
 use super::csv::{Export, Fate};
 use super::driver::Row;
 use super::worker::Command;
-use super::{MAX_ROWS, Notice, PAGE_ROWS, Pending, Table, Wait, notify};
+use super::{MAX_ROWS, Notice, PAGE_ROWS, Pending, Table, TableName, Wait, grid, notify};
 use crate::App;
+use crate::badge::{Badge, Tone};
 use crate::button::ActionButton;
+use crate::chrome::text_cell;
 use crate::empty_state::EmptyState;
 use crate::message::Message;
-use crate::table;
-use crate::theme::message;
-use crate::theme::pal;
-use crate::theme::table::ROW;
+use crate::text_field::TextField;
+use crate::theme::{control, message, pal, text};
 use crate::ui::menu_icons::MenuIcon;
-use egui::{Align, Context, Layout, RichText, Ui};
-use egui_extras::{Column, TableBuilder};
+use egui::{Context, FontId, Rect, RichText, Sense, Ui, UiBuilder, vec2};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -22,6 +21,10 @@ use std::time::Duration;
 
 /// Loaded rows written between two checks for a cancel request.
 const EXPORT_CHUNK: usize = 1000;
+
+/// The line below the rows, and the search above them.
+const FOOT: f32 = 28.0;
+const SEARCH: f32 = 190.0;
 
 /// Whether the rows of a result not read yet can still be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +45,9 @@ pub struct Output {
     pub rest: Rest,
     /// The source and the first line of the query, set with the first page.
     pub summary: String,
+    /// The table whose rows these are, when they were asked for from the tree.
+    pub(super) from: Option<TableName>,
+    pub(super) view: grid::View,
     /// A script can still change its schema when the remaining rows are read.
     pub(super) changes_schema: bool,
     elapsed: Duration,
@@ -57,6 +63,8 @@ impl Output {
             table,
             rest,
             summary: String::new(),
+            from: None,
+            view: grid::View::default(),
             changes_schema: false,
             elapsed,
             note: None,
@@ -91,55 +99,48 @@ enum Action {
     Cancel,
 }
 
-/// The grid of a result: only the rows in view are laid out.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "one of the few places that lay out a table"
-)]
-fn grid(ui: &mut Ui, result: &Table) {
-    let numbers: Vec<_> = (0..result.columns.len())
-        .map(|at| table::numeric(result.rows.iter().map(|row| row.get(at)?.as_deref())))
-        .collect();
-    egui::ScrollArea::horizontal()
-        .id_salt("sql-result-columns")
-        .show(ui, |ui| {
-            let mut builder = TableBuilder::new(ui)
-                .id_salt("sql-result")
-                .resizable(true)
-                .auto_shrink([false, false])
-                // The dock can be lower than the default minimum of 200 points.
-                .min_scrolled_height(0.0)
-                .cell_layout(Layout::left_to_right(Align::Center));
-            for _ in &result.columns {
-                builder = builder.column(Column::initial(160.0).at_least(40.0).clip(true));
-            }
-            builder
-                .header(ROW, |mut header| {
-                    for (column, numbers) in result.columns.iter().zip(&numbers) {
-                        header.col(|ui| table::title(ui, column, *numbers));
-                    }
-                })
-                .body(|body| {
-                    body.rows(ROW, result.rows.len(), |mut row| {
-                        let values = &result.rows[row.index()];
-                        for (index, numbers) in numbers.iter().enumerate() {
-                            let value = values.get(index).and_then(Option::as_deref);
-                            row.col(|ui| table::value_cell(ui, value, *numbers));
-                        }
-                    });
-                });
-        });
-}
-
 impl App {
-    /// The result card in the dock.
+    /// The result in the dock.
     pub(crate) fn sql_view(&mut self, ui: &mut Ui) {
-        let action = self.result_bar(ui);
-        if let Some(Ok(output)) = &self.db.result
-            && !output.table.columns.is_empty()
-        {
-            ui.add_space(4.0);
-            grid(ui, &output.table);
+        let mut action = self.waiting_bar(ui);
+        let busy = self.db.pending.is_some();
+        // The types of the columns are known for a table of the tree.
+        let table = match &self.db.result {
+            Some(Ok(output)) => output.from.clone().map(|table| (output.key.clone(), table)),
+            _ => None,
+        };
+        let fields = table.and_then(|(key, table)| {
+            let fields = self.db.table_fields(&key, &table)?;
+            Some(fields.to_vec())
+        });
+        match &mut self.db.result {
+            None if busy => {}
+            None => {
+                EmptyState::new(MenuIcon::List, t!("database.sql.none"))
+                    .about(t!("database.sql.empty"))
+                    .show(ui);
+            }
+            Some(Err(error)) => {
+                // A long server error scrolls inside the dock instead of being clipped.
+                let room = (ui.available_height() - 2.0 * f32::from(message::ABOVE)).max(40.0);
+                Message::error(&*error).code().highest(room).show(ui);
+            }
+            Some(Ok(output)) => {
+                action = result_bar(ui, output, busy).or(action);
+                if let Some((note, true)) = &output.note {
+                    Message::error(note).show(ui);
+                }
+                if !output.table.columns.is_empty() {
+                    let whole = ui.available_rect_before_wrap();
+                    let (rows, foot) = whole.split_top_bottom_at_y(whole.bottom() - FOOT);
+                    let builder = UiBuilder::new().max_rect(rows);
+                    let mut inner = ui.new_child(builder);
+                    let fields = fields.as_deref();
+                    grid::show(&mut inner, &output.table, fields, &mut output.view);
+                    foot_line(ui, foot, output);
+                    ui.allocate_rect(whole, Sense::hover());
+                }
+            }
         }
         let ctx = ui.ctx().clone();
         match action {
@@ -150,66 +151,30 @@ impl App {
         }
     }
 
-    /// The summary, the note and the buttons above the grid.
-    fn result_bar(&self, ui: &mut Ui) -> Option<Action> {
-        let busy = self.db.pending.is_some();
+    /// How long the query has run, and the button that ends it.
+    fn waiting_bar(&self, ui: &mut Ui) -> Option<Action> {
+        let pending = self.db.pending.as_ref()?;
         let mut action = None;
-        if busy {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                let waited = self
-                    .db
-                    .pending
-                    .as_ref()
-                    .map_or(0, |p| p.started.elapsed().as_secs());
-                ui.label(
-                    RichText::new(t!("database.result.waiting", seconds = waited))
-                        .color(pal().muted),
-                );
-                if ui
-                    .add_enabled(
-                        self.db.cancellable(),
-                        ActionButton::secondary(t!("database.result.cancel")).toolbar(),
-                    )
-                    .on_hover_text(t!("database.result.cancel.tooltip"))
-                    .clicked()
-                {
-                    action = Some(Action::Cancel);
-                }
-            });
-            if let Some(note) = self.db.pending.as_ref().and_then(|p| p.note.as_ref()) {
-                Message::error(note).show(ui);
+        ui.horizontal(|ui| {
+            ui.spinner();
+            let waited = pending.started.elapsed().as_secs();
+            let waited = t!("database.result.waiting", seconds = waited);
+            ui.label(RichText::new(waited).color(pal().muted));
+            let cancel = ActionButton::secondary(t!("database.result.cancel"))
+                .toolbar()
+                .enabled(self.db.cancellable());
+            let cancel = ui.add(cancel);
+            if cancel
+                .on_hover_text(t!("database.result.cancel.tooltip"))
+                .clicked()
+            {
+                action = Some(Action::Cancel);
             }
-            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        });
+        if let Some(note) = &pending.note {
+            Message::error(note).show(ui);
         }
-        let output = match &self.db.result {
-            None => {
-                if !busy {
-                    EmptyState::new(MenuIcon::List, t!("database.sql.none"))
-                        .about(t!("database.sql.empty"))
-                        .show(ui);
-                }
-                return action;
-            }
-            Some(Err(error)) => {
-                // A long server error scrolls inside the dock instead of being clipped.
-                let room = (ui.available_height() - 2.0 * f32::from(message::ABOVE)).max(40.0);
-                Message::error(error).code().highest(room).show(ui);
-                return action;
-            }
-            Some(Ok(output)) => output,
-        };
-        let summary = format!("{} · {}", output.summary, output.status());
-        ui.label(RichText::new(summary).color(pal().muted));
-        if output.table.columns.is_empty() {
-            ui.label(t!("database.sql.done"));
-        } else if let Some(clicked) = result_buttons(ui, output, busy) {
-            action = Some(clicked);
-        }
-        if let Some((note, failed)) = &output.note {
-            let color = if *failed { pal().error } else { pal().muted };
-            ui.add(egui::Label::new(RichText::new(note).color(color)).wrap());
-        }
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
         action
     }
 
@@ -349,61 +314,131 @@ impl ExportJob {
     }
 }
 
-/// Reading more rows and exporting; empty while a request runs.
+/// What was asked, how much came back, a search in it, and what can be done with it.
+fn result_bar(ui: &mut Ui, output: &mut Output, busy: bool) -> Option<Action> {
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let format = text::weighted(text::BODY, text::SEMIBOLD, pal().ink);
+        let summary = output.summary.trim();
+        if !summary.is_empty() {
+            let most = (ui.available_width() * 0.35).max(80.0);
+            let title = crate::ui::parts::text(ui, summary, format, most);
+            let size = vec2(title.size().x, control::TOOLBAR);
+            let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Label, true, summary.to_owned())
+            });
+            crate::ui::parts::paint_text(ui, &title, rect.left(), rect.center().y);
+            if title.elided {
+                response.on_hover_text(summary);
+            }
+        }
+        if output.table.columns.is_empty() {
+            let done = Badge::new(t!("database.sql.done"), Tone::Success);
+            ui.add(done);
+            return;
+        }
+        let tone = match output.rest {
+            Rest::Complete => Tone::Success,
+            Rest::Open => Tone::Accent,
+            Rest::Closed => Tone::Neutral,
+        };
+        ui.add(Badge::new(output.status(), tone));
+        let filter = TextField::search(&mut output.view.filter)
+            .hint(t!("database.result.filter"))
+            .toolbar()
+            .width(SEARCH);
+        ui.add(filter);
+        action = result_buttons(ui, output, busy);
+    });
+    if output.rest == Rest::Open && output.table.rows.len() >= MAX_ROWS {
+        let limit = t!("database.result.limit", max = MAX_ROWS);
+        Message::warning(limit).show(ui);
+    }
+    ui.add_space(4.0);
+    action
+}
+
+/// Reading more rows and exporting.
 fn result_buttons(ui: &mut Ui, output: &Output, busy: bool) -> Option<Action> {
     let mut action = None;
     let loaded = output.table.rows.len();
     let room = MAX_ROWS.saturating_sub(loaded);
-    ui.horizontal(|ui| {
-        if output.rest == Rest::Open {
-            let next = PAGE_ROWS.min(room);
-            if ui
-                .add_enabled(
-                    !busy && next > 0,
-                    ActionButton::secondary(t!("database.result.more", count = next)).toolbar(),
-                )
-                .clicked()
-            {
-                action = Some(Action::More(next));
-            }
-            if ui
-                .add_enabled(
-                    !busy && room > 0,
-                    ActionButton::secondary(t!("database.result.all")).toolbar(),
-                )
-                .on_hover_text(t!("database.result.all.tooltip", max = MAX_ROWS))
-                .clicked()
-            {
-                action = Some(Action::More(room));
-            }
+    let button = |label, enabled| ActionButton::secondary(label).toolbar().enabled(enabled);
+    if output.rest == Rest::Open {
+        let next = PAGE_ROWS.min(room);
+        let more = t!("database.result.more", count = next);
+        if ui.add(button(more, !busy && next > 0)).clicked() {
+            action = Some(Action::More(next));
         }
-        let (label, hint) = match output.rest {
-            Rest::Closed => (
-                t!("database.result.export_loaded", count = loaded),
-                t!("database.result.export_loaded.tooltip"),
-            ),
-            Rest::Open => (
-                t!("database.result.export_all"),
-                t!("database.result.export_all.tooltip"),
-            ),
-            Rest::Complete => (
-                t!("database.result.export"),
-                t!("database.result.export.tooltip"),
-            ),
-        };
-        if ui
-            .add_enabled(!busy, ActionButton::secondary(label).toolbar())
-            .on_hover_text(hint)
-            .clicked()
-        {
-            action = Some(Action::Export);
+        let all = ui.add(button(t!("database.result.all"), !busy && room > 0));
+        let hint = t!("database.result.all.tooltip", max = MAX_ROWS);
+        if all.on_hover_text(hint).clicked() {
+            action = Some(Action::More(room));
         }
-    });
-    if output.rest == Rest::Open && room == 0 {
-        let limit = t!("database.result.limit", max = MAX_ROWS);
-        Message::warning(limit).show(ui);
+    }
+    let (label, hint) = match output.rest {
+        Rest::Closed => (
+            t!("database.result.export_loaded", count = loaded),
+            t!("database.result.export_loaded.tooltip"),
+        ),
+        Rest::Open => (
+            t!("database.result.export_all"),
+            t!("database.result.export_all.tooltip"),
+        ),
+        Rest::Complete => (
+            t!("database.result.export"),
+            t!("database.result.export.tooltip"),
+        ),
+    };
+    if ui.add(button(label, !busy)).on_hover_text(hint).clicked() {
+        action = Some(Action::Export);
     }
     action
+}
+
+/// Whether these are all the rows, and the keys of the rows.
+fn foot_line(ui: &Ui, rect: Rect, output: &Output) {
+    let line = egui::Stroke::new(1.0_f32, pal().line);
+    ui.painter().hline(rect.x_range(), rect.top(), line);
+    let small = || FontId::proportional(text::SMALL);
+    let copy = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::C);
+    let keys = t!(
+        "database.result.keys",
+        keys = ui.ctx().format_shortcut(&copy)
+    );
+    let keys = ui
+        .painter()
+        .layout_no_wrap(keys.into_owned(), small(), pal().muted);
+    let loaded = output.table.rows.len();
+    let state = match (&output.note, output.rest) {
+        (Some((note, false)), _) => note.clone(),
+        _ if output.view.shown() < loaded => {
+            let shown = output.view.shown();
+            t!("database.result.filtered", shown = shown, all = loaded).into_owned()
+        }
+        (_, Rest::Complete) => t!("database.result.whole").into_owned(),
+        (_, Rest::Open | Rest::Closed) => t!("database.result.part").into_owned(),
+    };
+    let fits = rect.width() > keys.size().x + 260.0;
+    let end = if fits {
+        let left = rect.right() - keys.size().x - 4.0;
+        let top = rect.center().y - keys.size().y / 2.0;
+        ui.painter()
+            .galley(egui::pos2(left, top), keys, pal().muted);
+        left - 12.0
+    } else {
+        rect.right()
+    };
+    let left = rect.left() + 4.0;
+    let name = state.clone();
+    text_cell(ui, rect, (left, end - left), (&state, small(), pal().muted));
+    let place = Rect::from_min_size(rect.min, vec2(end - left, rect.height()));
+    let response = ui.interact(place, ui.unique_id().with("result-state"), Sense::hover());
+    let info = || egui::WidgetInfo::labeled(egui::Role::Label, true, &name);
+    response.widget_info(info);
+    response.on_hover_text(&state);
 }
 
 #[cfg(all(test, feature = "sqlite"))]
