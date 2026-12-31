@@ -1,0 +1,13 @@
+{
+  "name": "An empty panel of scratches says what they are for and makes the first one",
+  "feature": "files.scratch",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Scratches"},
+    {"expect": {"visible": "No scratches yet"}},
+    {"click": "New scratch…"},
+    {"click": "Create"},
+    {"expect": {"hidden": "No scratches yet", "dirty": false}}
+  ]
+}

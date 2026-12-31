@@ -800,7 +800,13 @@ fn start(
             };
             let target = place.target;
             let errors = Tail::default();
-            let streams = (&errors, apart);
+            let streams = if apart {
+                Streams::Apart(&errors)
+            } else if place.exits.is_empty() {
+                Streams::Together
+            } else {
+                Streams::Both(&errors)
+            };
             let finished = execute(command, input, streams, place.stops, &tx, &stopped, &ctx);
             status = finished.unwrap_or_else(|error| match target {
                 // The client of the target is missing: the project is not to blame.
@@ -855,6 +861,18 @@ enum Input {
     Program(String),
 }
 
+/// How the output of a program and its errors are read.
+#[derive(Clone, Copy)]
+enum Streams<'a> {
+    /// From one pipe, so that they come in the order in which they were written.
+    Together,
+    /// From two pipes, because the end of the errors tells why the program ended. What is written
+    /// to both at almost the same time can come in another order.
+    Both(&'a Tail),
+    /// As events of their own, see [`run_apart`].
+    Apart(&'a Tail),
+}
+
 /// The end of what a program wrote to its standard error.
 #[derive(Clone, Default)]
 struct Tail(Arc<Mutex<String>>);
@@ -895,35 +913,10 @@ fn end(
     JobResult::MayRun
 }
 
-fn execute(
-    mut command: Command,
-    input: Input,
-    (errors, apart): (&Tail, bool),
-    stops: Stops,
-    tx: &mpsc::SyncSender<JobEvent>,
-    stopped: &Receiver<()>,
-    ctx: &egui::Context,
-) -> io::Result<JobResult> {
-    own_group(&mut command);
-    command.env("NO_COLOR", "1");
-    let mut agent_stderr = matches!(input, Input::Agent(..))
-        .then(tempfile::tempfile)
-        .transpose()?;
-    let stderr = if let Some(log) = &agent_stderr {
-        Stdio::from(log.try_clone()?)
-    } else {
-        Stdio::piped()
-    };
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(stderr)
-        .stdin(match &input {
-            Input::Agent(..) => Stdio::piped(),
-            Input::Program(text) => process::stdin(text),
-        })
-        .spawn()?;
+/// Hands a program that was just started what it reads.
+fn write_input(child: &mut std::process::Child, input: Input) {
     match input {
-        Input::Program(text) => process::feed(&mut child, text),
+        Input::Program(text) => process::feed(child, text),
         Input::Agent(input, more) => {
             if let Some(mut pipe) = child.stdin.take() {
                 std::thread::spawn(move || {
@@ -940,7 +933,50 @@ fn execute(
             }
         }
     }
+}
+
+fn execute(
+    mut command: Command,
+    input: Input,
+    streams: Streams<'_>,
+    stops: Stops,
+    tx: &mpsc::SyncSender<JobEvent>,
+    stopped: &Receiver<()>,
+    ctx: &egui::Context,
+) -> io::Result<JobResult> {
+    own_group(&mut command);
+    command.env("NO_COLOR", "1");
+    let mut agent_stderr = matches!(input, Input::Agent(..))
+        .then(tempfile::tempfile)
+        .transpose()?;
+    let mut both = None;
+    let (stdout, stderr) = if let Some(log) = &agent_stderr {
+        (Stdio::piped(), Stdio::from(log.try_clone()?))
+    } else if matches!(streams, Streams::Together) {
+        let (reader, writer) = io::pipe()?;
+        both = Some(reader);
+        (Stdio::from(writer.try_clone()?), Stdio::from(writer))
+    } else {
+        (Stdio::piped(), Stdio::piped())
+    };
+    let mut child = command
+        .stdout(stdout)
+        .stderr(stderr)
+        .stdin(match &input {
+            Input::Agent(..) => Stdio::piped(),
+            Input::Program(text) => process::stdin(text),
+        })
+        .spawn()?;
+    // It holds the writing end of the pipe, which would never end.
+    drop(command);
+    write_input(&mut child, input);
+    let (errors, apart) = match streams {
+        Streams::Together => (None, false),
+        Streams::Both(tail) => (Some(tail.clone()), false),
+        Streams::Apart(tail) => (Some(tail.clone()), true),
+    };
     let streams = [
+        both.map(|s| (Box::new(s) as Box<dyn Read + Send>, None)),
         child
             .stdout
             .take()
@@ -948,7 +984,7 @@ fn execute(
         child
             .stderr
             .take()
-            .map(|s| (Box::new(s) as Box<dyn Read + Send>, Some(errors.clone()))),
+            .map(|s| (Box::new(s) as Box<dyn Read + Send>, errors)),
     ];
     let output = Arc::new(Output {
         forwarding: Mutex::new(true),
@@ -1255,6 +1291,35 @@ mod tests {
             }
         }
         assert_eq!((output.trim(), errors.trim()), ("out", "err"));
+    }
+
+    #[test]
+    fn output_and_errors_come_in_the_order_they_were_written() {
+        let command = if cfg!(windows) {
+            let mut command = tool("cmd.exe");
+            let script = "for /L %i in (1,1,100) do @(echo out %i& echo err %i 1>&2)";
+            command.args(["/C", script]);
+            command
+        } else {
+            let mut command = tool("sh");
+            let script = "for i in $(seq 100); do echo out $i; echo err $i >&2; done";
+            command.args(["-c", script]);
+            command
+        };
+        let job = run_prepared(vec![Step::from((None, command))], &egui::Context::default());
+        let mut output = String::new();
+        loop {
+            match job.events.recv_timeout(Duration::from_secs(30)).unwrap() {
+                JobEvent::Output(text) => output.push_str(&text),
+                JobEvent::Errors(text) => panic!("apart: {text}"),
+                JobEvent::Done(_) => break,
+            }
+        }
+        let lines: Vec<_> = output.lines().map(str::trim).collect();
+        let expected: Vec<_> = (1..=100)
+            .flat_map(|i| [format!("out {i}"), format!("err {i}")])
+            .collect();
+        assert_eq!(lines, expected);
     }
 
     #[cfg(unix)]

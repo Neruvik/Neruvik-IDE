@@ -2,6 +2,7 @@
 
 use crate::button::ActionButton;
 use crate::empty_state::EmptyState;
+use crate::theme::row;
 use crate::tool_window::{self, ToolWindow};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Dock, Document, FileText, Location, MAX_FILE, byte_at, language, search};
@@ -24,8 +25,9 @@ pub(crate) enum Kind {
     Implementations,
 }
 
-struct Hit {
-    location: Location,
+/// A place in the code, with its line once that was shown.
+pub(crate) struct Hit {
+    pub(crate) location: Location,
     path: PathBuf,
     snippet: Option<[String; 3]>,
 }
@@ -47,15 +49,28 @@ impl App {
     }
 
     pub(crate) fn receive_locations(&mut self, kind: Kind, result: &Value) {
+        if self.workspace.is_some() {
+            let hits = self.hits(language::locations(result));
+            self.references = Some(Peek { kind, hits });
+        }
+    }
+
+    /// Lists places in the panel of usages, without the window in the editor.
+    pub(crate) fn list_locations(&mut self, locations: Vec<Location>) {
+        self.usages = self.hits(locations.into_iter());
+        self.panels.show(Dock::Usages);
+    }
+
+    fn hits(&self, locations: impl Iterator<Item = Location>) -> Vec<Hit> {
         let Some(workspace) = &self.workspace else {
-            return;
+            return Vec::new();
         };
         let root = workspace.root();
         let file_uri_root = language::uri(root)
             .ok()
             .and_then(|uri| uri.to_file_path().ok());
         let display_root = file_uri_root.as_deref().unwrap_or(root);
-        let hits = language::locations(result)
+        locations
             .filter_map(|location| {
                 let path = location.uri.to_file_path().ok()?;
                 let path = match path.strip_prefix(display_root) {
@@ -68,16 +83,30 @@ impl App {
                     snippet: None,
                 })
             })
-            .collect();
-        self.references = Some(Peek { kind, hits });
+            .collect()
     }
 
     pub(crate) fn pin_references(&mut self) {
         if let Some(peek) = self.references.take_if(|peek| peek.kind == Kind::Usages) {
-            self.usages = peek.hits.into_iter().map(|hit| hit.location).collect();
+            self.usages = peek.hits;
             self.panels.show(Dock::Usages);
             self.focus_editor = true;
         }
+    }
+
+    /// The panel of usages. Returns the place that was pressed.
+    pub(super) fn usages_view(&mut self, ui: &mut Ui) -> Option<Location> {
+        if self.usages.is_empty() {
+            EmptyState::new(MenuIcon::Search, t!("dock.usages.none"))
+                .about(t!("dock.usages.empty"))
+                .show(ui);
+            return None;
+        }
+        let area = egui::ScrollArea::vertical()
+            .id_salt("usages")
+            .auto_shrink([false, false]);
+        let pressed = rows(ui, area, &mut self.usages, &self.tabs)?;
+        Some(self.usages[pressed].location.clone())
     }
 
     fn open_reference(&mut self, index: usize) {
@@ -143,21 +172,26 @@ impl Peek {
             }
             tool_window::rule(ui);
         }
-        ui.spacing_mut().item_spacing.y = 2.0;
-        let mut action = None;
-        let mut sources = HashMap::new();
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .max_height(height)
-            .auto_shrink([false, true])
-            .show_rows(ui, 44.0, self.hits.len(), |ui, rows| {
-                for index in rows {
-                    if self.hits[index].row(ui, tabs, &mut sources).clicked() {
-                        action = Some(Action::Open(index));
-                    }
-                }
-            });
-        action
+            .auto_shrink([false, true]);
+        rows(ui, area, &mut self.hits, tabs).map(Action::Open)
     }
+}
+
+/// The places with their lines of code. Returns the one that was pressed.
+fn rows(ui: &mut Ui, area: egui::ScrollArea, hits: &mut [Hit], tabs: &[Document]) -> Option<usize> {
+    ui.spacing_mut().item_spacing.y = 2.0;
+    let mut pressed = None;
+    let mut sources = HashMap::new();
+    area.show_rows(ui, row::TALL, hits.len(), |ui, rows| {
+        for index in rows {
+            if hits[index].row(ui, tabs, &mut sources).clicked() {
+                pressed = Some(index);
+            }
+        }
+    });
+    pressed
 }
 
 impl Hit {
@@ -321,7 +355,16 @@ mod tests {
         app.response(&request, &reply);
         app.pin_references();
         assert!(app.panels.shows(Dock::Usages));
-        assert_eq!(app.usages[0].uri, uri);
+        assert_eq!(app.usages[0].location.uri, uri);
+        // The panel shows the line of code as the window did, also one that was not in view there.
+        app.usages[0].snippet = None;
+        let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+            assert!(app.usages_view(ui).is_none());
+        });
+        assert_eq!(
+            app.usages[0].snippet.as_ref().expect("a line of code"),
+            &["/*🦀*/ ", "symbol", "();"]
+        );
         assert!(app.references.is_none());
 
         app.response(&request, &json!({"result":null}));

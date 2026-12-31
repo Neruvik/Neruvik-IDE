@@ -1,5 +1,5 @@
 use crate::button::{ActionButton, IconButton};
-use crate::empty_state::open_project;
+use crate::empty_state::{EmptyState, open_project};
 use crate::menu;
 use crate::panel_header::PanelHeader;
 use crate::theme;
@@ -269,13 +269,6 @@ impl App {
 
     fn scratch_panel(&mut self, ui: &mut Ui) {
         self.sidebar_header(ui, Sidebar::Scratches, &t!("sidebar.scratches.title"));
-        if self.workspace.is_some()
-            && ui
-                .add(ActionButton::secondary(t!("sidebar.scratches.new")).toolbar())
-                .clicked()
-        {
-            self.scratch.open = true;
-        }
         let Some(workspace) = &self.workspace else {
             if open_project(ui) {
                 self.pick_project(ui.ctx());
@@ -298,11 +291,24 @@ impl App {
                     )
                 })
                 .collect::<BTreeMap<_, _>>(),
+            // The first scratch makes the folder.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(error) => {
-                ui.label(error.to_string());
+                EmptyState::failed(t!("sidebar.scratches.failed"))
+                    .about(error.to_string())
+                    .show(ui);
                 return;
             }
         };
+        let new = ActionButton::secondary(t!("sidebar.scratches.new")).icon(MenuIcon::Plus);
+        if paths.is_empty() {
+            let empty = EmptyState::new(MenuIcon::FilePlus, t!("sidebar.scratches.none"));
+            let empty = empty.about(t!("sidebar.scratches.none.about"));
+            self.scratch.open |= empty.action(new).show(ui);
+            return;
+        }
+        self.scratch.open |= ui.add(new.toolbar()).clicked();
+        ui.add_space(6.0);
         let open = egui::ScrollArea::vertical()
             .show(ui, |ui| {
                 paths.into_iter().find_map(|(path, label)| {
