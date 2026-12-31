@@ -1111,12 +1111,18 @@ impl App {
                     | tools::Tool::Runs
                     | tools::Tool::Compare
                     | tools::Tool::Diff
+                    | tools::Tool::Review
+                    | tools::Tool::HttpHistory
+                    | tools::Tool::HttpCompare
+                    | tools::Tool::Task(_)
+                    | tools::Tool::Plan(_)
             )
         }) && self.tool_rect.is_none()
             && !(self.panels.is_open(tool_windows::Edge::Bottom) && self.panels.maximized)
         {
             ctx.request_repaint();
         }
+        self.tasks_dialogs(ctx);
         self.compare_window(ctx);
         self.stash_branch_window(ctx);
         self.rewrite_window(ctx);

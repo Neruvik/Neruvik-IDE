@@ -553,13 +553,15 @@ impl App {
 
     /// Opens the panel that has the question which waits, and moves the focus to it if `focus`.
     pub(crate) fn show_question(&mut self, ctx: &Context, focus: bool) {
-        let asked_by_task = self.tasks.tasks.iter().find_map(|task| task.ask.as_ref());
+        let mut tasks = self.tasks.tasks.iter();
+        let asked_by_task = tasks.find_map(|task| Some((task.id, task.ask.as_ref()?.id.clone())));
         let id = if let Some(ask) = &self.permission {
             self.panels.show(Panel::Agent);
             ask.id.clone()
-        } else if let Some(ask) = asked_by_task {
+        } else if let Some((task, ask)) = asked_by_task {
             self.panels.show(Sidebar::Specs);
-            ask.id.clone()
+            self.show_tool(crate::tools::Tool::Task(task));
+            ask
         } else {
             return;
         };

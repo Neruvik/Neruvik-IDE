@@ -330,7 +330,7 @@ fn requests(ui: &mut Ui) -> Option<Click> {
 
 /// What the agent did so far. Only reading is one quiet line; changes and commands are a card
 /// that shows them. While it works, the latest steps are there.
-fn steps(ui: &mut Ui, turn: &AgentTurn) {
+pub(super) fn steps(ui: &mut Ui, turn: &AgentTurn) {
     let running = turn.result.is_none();
     let quiet = !running && turn.steps.iter().all(|step| step.quiet);
     let id = ui.make_persistent_id(("steps", running));

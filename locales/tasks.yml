@@ -45,8 +45,8 @@ tasks.review.diff_title:
   en: "Task: %{title}"
   pl: "Zadanie: %{title}"
 tasks.conflicts.all_resolved:
-  en: "Resolved %{file}. All of the task’s conflicts are done: “Finish merge” on the card."
-  pl: "Rozwiązano %{file}. Wszystkie konflikty zadania gotowe: „Dokończ scalanie” na karcie."
+  en: "Resolved %{file}. All conflicts of the task are done: finish the merge on its page."
+  pl: "Rozwiązano %{file}. Wszystkie konflikty zadania są gotowe: dokończ scalanie na jego stronie."
 tasks.conflicts.some_left:
   en: "Resolved %{file}; %{left}."
   pl: "Rozwiązano %{file}; %{left}."
@@ -59,60 +59,36 @@ tasks.conflicts.files_left.few:
 tasks.conflicts.files_left.many:
   en: "%{n} files left"
   pl: "zostało %{n} plików"
-tasks_panel.title.running:
-  en: "BACKGROUND · %{n} running"
-  pl: "W TLE · pracuje %{n}"
-tasks_panel.title.total:
-  en: "BACKGROUND · %{n}"
-  pl: "W TLE · %{n}"
 tasks_panel.clear_finished:
-  en: "Clear finished"
-  pl: "Usuń zakończone z listy"
-tasks_panel.clear_finished.tooltip:
-  en: "Take merged tasks and tasks with a pull request off the list"
-  pl: "Zdejmij z listy zadania scalone i te z otwartym PR"
+  en: "Remove the delivered tasks"
+  pl: "Usuń oddane zadania"
 tasks_panel.paste.hint:
-  en: "Paste a task list, one per line; each gets its own worktree and agent"
-  pl: "Wklej listę zadań, po jednym w linii; każde dostanie własny worktree i agenta"
+  en: "Show the discount in the summary"
+  pl: "Pokaż rabat w podsumowaniu"
 tasks_panel.parallel.label:
-  en: "Tasks at once"
-  pl: "Zadań naraz"
-tasks_panel.parallel.tooltip:
-  en: "How many agents work at once (each builds and tests separately)"
-  pl: "Ilu agentów pracuje jednocześnie (każdy buduje i testuje osobno)"
+  en: "Agents at once"
+  pl: "Agentów naraz"
 tasks_panel.queue:
-  en: "Add to queue (%{n})"
-  pl: "Do kolejki (%{n})"
+  en: "Add to the queue"
+  pl: "Dodaj do kolejki"
 tasks_panel.status.settings_save_failed:
   en: "Saving settings: %{error}"
   pl: "Zapis ustawień: %{error}"
 tasks_panel.outcome.title:
-  en: "When a task is done"
-  pl: "Gdy zadanie jest gotowe"
-tasks_panel.outcome.merge_long:
+  en: "When the work is done"
+  pl: "Gdy praca jest gotowa"
+tasks_panel.outcome.merge:
   en: "Merge into the branch"
   pl: "Scal z gałęzią"
-tasks_panel.outcome.pr_long:
+tasks_panel.outcome.pr:
   en: "Open a pull request"
   pl: "Otwórz pull request"
-tasks_panel.outcome.merge:
-  en: "Merge"
-  pl: "Scal"
-tasks_panel.outcome.merge.tooltip:
-  en: "After review, the changes go straight to the project’s current branch"
-  pl: "Po przeglądzie zmiany trafią prosto do bieżącej gałęzi projektu"
-tasks_panel.outcome.pr:
-  en: "PR"
-  pl: "PR"
-tasks_panel.outcome.pr.tooltip:
-  en: "After review, Neruvik pushes the task branch and opens a pull request"
-  pl: "Po przeglądzie Neruvik wypchnie gałąź zadania i otworzy pull request"
 tasks_panel.state.queued:
   en: "Queued"
   pl: "W kolejce"
 tasks_panel.state.queued.tooltip:
-  en: "Starts on its own when there is room; a notice above the list says what holds it up"
-  pl: "Zacznie się samo, gdy zwolni się miejsce; komunikat nad listą mówi, co je wstrzymuje"
+  en: "Starts on its own when there is room. A notice above the list says what holds it up."
+  pl: "Zacznie się samo, gdy zwolni się miejsce. Komunikat nad listą mówi, co je wstrzymuje."
 tasks_panel.state.preparing:
   en: "Creating worktree…"
   pl: "Tworzy worktree…"
@@ -123,8 +99,8 @@ tasks_panel.state.asking.tooltip:
   en: "The agent waits for your answer below"
   pl: "Agent czeka na Twoją odpowiedź poniżej"
 tasks_panel.state.working:
-  en: "Agent working…"
-  pl: "Agent pracuje…"
+  en: "Agent working"
+  pl: "Agent pracuje"
 tasks_panel.state.committing:
   en: "Committing…"
   pl: "Zapisuje commit…"
@@ -176,11 +152,8 @@ tasks_panel.state.conflicts.many:
 tasks_panel.state.conflicts.tooltip:
   en: "Click a file below to resolve it, then finish the merge"
   pl: "Kliknij plik poniżej, aby go rozwiązać, a potem dokończ scalanie"
-tasks_panel.findings:
-  en: "Guard: %{n} to check"
-  pl: "Strażnik: %{n} do sprawdzenia"
 tasks_panel.answer:
-  en: "Agent’s answer"
+  en: "The agent’s answer"
   pl: "Odpowiedź agenta"
 tasks_panel.pause:
   en: "Pause"
@@ -192,11 +165,11 @@ tasks_panel.stop.tooltip:
   en: "Stop the agent and keep what it has done so far"
   pl: "Zatrzymaj agenta i zachowaj to, co już zrobił"
 tasks_panel.show_changes:
-  en: "Show changes"
-  pl: "Pokaż zmiany"
+  en: "Review the changes"
+  pl: "Przejrzyj zmiany"
 tasks_panel.show_changes.tooltip:
-  en: "Open the diff of this task's branch"
-  pl: "Otwórz różnice z gałęzi tego zadania"
+  en: "Open the changes of all files; you can deliver the work then"
+  pl: "Otwórz zmiany wszystkich plików; potem możesz oddać pracę"
 tasks_panel.deliver.merge_to:
   en: "Merge to %{target}"
   pl: "Scal do %{target}"
@@ -204,23 +177,17 @@ tasks_panel.deliver.merge_to_branch:
   en: "Merge to branch"
   pl: "Scal do gałęzi"
 tasks_panel.deliver.pr:
-  en: "Create PR"
-  pl: "Utwórz PR"
+  en: "Create the pull request"
+  pl: "Utwórz pull request"
 tasks_panel.deliver.pr_anyway:
-  en: "Create PR despite warnings"
-  pl: "Utwórz PR mimo ostrzeżeń"
-tasks_panel.deliver.review_first.tooltip:
-  en: "Review the changes first: “Show changes”"
-  pl: "Najpierw przejrzyj zmiany: „Pokaż zmiany”"
+  en: "Create the pull request despite warnings"
+  pl: "Utwórz pull request mimo ostrzeżeń"
 tasks_panel.retry:
   en: "Retry"
   pl: "Ponów"
 tasks_panel.retry.tooltip:
   en: "Put the task back in the queue"
   pl: "Wstaw zadanie z powrotem do kolejki"
-tasks_panel.remove:
-  en: "Remove"
-  pl: "Usuń"
 tasks_panel.remove.tooltip:
   en: "Take the task off the list; it has no changes to lose"
   pl: "Zdejmij zadanie z listy; nie ma w nim zmian do stracenia"
@@ -245,30 +212,18 @@ tasks_panel.remove_from_list:
 tasks_panel.remove_from_list.tooltip:
   en: "Take the task off the list; the merged work or the pull request stays"
   pl: "Zdejmij zadanie z listy; scalona praca lub PR zostaje"
-tasks_panel.outcome.caption:
-  en: "OUTCOME"
-  pl: "WYNIK"
 tasks_panel.follow_up.hint:
-  en: "Follow-up for the agent…"
-  pl: "Poprawka dla agenta…"
+  en: "Write what the agent should change…"
+  pl: "Napisz, co agent ma zmienić…"
 tasks_panel.follow_up.send:
   en: "Fix"
   pl: "Popraw"
 tasks_panel.follow_up.send.tooltip:
   en: "Send this to the agent, which continues on the same branch"
   pl: "Wyślij to agentowi, który będzie pracował dalej na tej samej gałęzi"
-tasks_panel.follow_up.empty.tooltip:
-  en: "First write what the agent should change"
-  pl: "Najpierw napisz, co agent ma zmienić"
 tasks_panel.discard.confirm:
-  en: "Remove the worktree and the branch with the work?"
-  pl: "Usunąć worktree i gałąź z pracą?"
-tasks_panel.discard.yes:
-  en: "Yes, discard"
-  pl: "Tak, odrzuć"
-tasks_panel.discard.no:
-  en: "No"
-  pl: "Nie"
+  en: "Discard the work?"
+  pl: "Odrzucić pracę?"
 tasks_panel.discard.start:
   en: "Discard work"
   pl: "Odrzuć pracę"
@@ -282,44 +237,41 @@ specs.exists:
   en: "%{path} already exists."
   pl: "%{path} już istnieje."
 specs.edit:
-  en: "Edit"
-  pl: "Edytuj"
+  en: "Edit the file"
+  pl: "Edytuj plik"
 specs.plan:
   en: "Plan"
   pl: "Zaplanuj"
 specs.plan.tooltip:
-  en: "The agent reads the spec and the code, then appends a task list"
-  pl: "Agent czyta specyfikację i kod, a potem dopisuje listę zadań"
+  en: "The agent reads the plan and the code, and adds tasks"
+  pl: "Agent czyta plan i kod, a potem dopisuje zadania"
 specs.plan.label:
   en: "Plan: %{name}"
   pl: "Zaplanuj: %{name}"
 specs.all_background:
-  en: "All in background"
-  pl: "Wszystkie w tle"
+  en: "Run in the background"
+  pl: "Wykonaj w tle"
 specs.all_background.tooltip:
-  en: "Every unfinished task gets its own worktree and agent; they work in parallel"
-  pl: "Każde niezrobione zadanie dostaje własny worktree i agenta; pracują równolegle"
-specs.tasks.caption:
-  en: "TASKS · %{done}/%{total}"
-  pl: "ZADANIA · %{done}/%{total}"
+  en: "Every open task gets its own copy of the project and an agent"
+  pl: "Każde otwarte zadanie dostaje własną kopię projektu i agenta"
 specs.tasks.empty:
-  en: "No tasks. Use “Plan” or add “- [ ] task” under the “Tasks” heading."
-  pl: "Brak zadań. Użyj „Zaplanuj” albo dopisz „- [ ] zadanie” w sekcji Zadania."
+  en: "No tasks yet"
+  pl: "Nie ma jeszcze zadań"
 specs.task.label:
   en: "Task: %{task}"
   pl: "Zadanie: %{task}"
 specs.new.intro:
-  en: "Describe what to build, and the agent will break it into tasks and carry them out one by one."
-  pl: "Opisz, co ma powstać, a agent rozpisze to na zadania i wykona je po kolei."
+  en: "Describe what to build. The agent splits it into tasks and carries them out."
+  pl: "Opisz, co ma powstać. Agent rozpisze to na zadania i je wykona."
 specs.new.hint:
-  en: "New spec name"
-  pl: "Nazwa nowej specyfikacji"
+  en: "Discounts in the cart"
+  pl: "Koszyk z rabatami"
 specs.new.button:
-  en: "New spec"
-  pl: "Nowa specyfikacja"
+  en: "New plan"
+  pl: "Nowy plan"
 specs.list.empty:
-  en: "No specs in .neruvik/specs"
-  pl: "Brak specyfikacji w .neruvik/specs"
+  en: "No plans yet"
+  pl: "Nie ma jeszcze planów"
 specs.verify:
   en: "Check with “%{run}”"
   pl: "Sprawdzaj przez „%{run}”"
@@ -327,14 +279,14 @@ specs.verify.tooltip:
   en: "After a task, Neruvik runs the configuration, and on failure the agent fixes the code (up to 3 attempts)"
   pl: "Po zadaniu Neruvik uruchamia konfigurację, a przy błędzie agent poprawia kod (do 3 prób)"
 specs.verify.none:
-  en: "Without a Run configuration, tasks are not checked by tests."
-  pl: "Bez konfiguracji Run zadania nie są sprawdzane testami."
+  en: "Without a run configuration no tests check the tasks"
+  pl: "Bez konfiguracji uruchamiania zadań nie sprawdzają testy"
 specs.task.execute.tooltip:
-  en: "Run this task (the agent changes files)"
-  pl: "Wykonaj to zadanie (agent zmienia pliki)"
+  en: "The agent changes the files of the project"
+  pl: "Agent zmienia pliki projektu"
 specs.task.background.tooltip:
-  en: "Run in the background: its own worktree and agent, next to other tasks"
-  pl: "Wykonaj w tle: własny worktree i agent, obok innych zadań"
+  en: "In its own copy of the project, next to other tasks"
+  pl: "We własnej kopii projektu, obok innych zadań"
 runs.template.custom:
   en: "Custom"
   pl: "Własna"
@@ -447,8 +399,8 @@ specs.file_name:
   en: "spec"
   pl: "specyfikacja"
 specs.template:
-  en: "# %{title}\n\n## Goal\n\nDescribe what should be built and why.\n\n## Requirements\n\n- \n\n## Tasks\n\n"
-  pl: "# %{title}\n\n## Cel\n\nOpisz, co ma powstać i dlaczego.\n\n## Wymagania\n\n- \n\n## Zadania\n\n"
+  en: "# %{title}\n\n## Goal\n\n%{goal}\n\n## Requirements\n\n- \n\n## Tasks\n\n"
+  pl: "# %{title}\n\n## Cel\n\n%{goal}\n\n## Wymagania\n\n- \n\n## Zadania\n\n"
 specs.save_first:
   en: "Save the changes in %{name} first."
   pl: "Zapisz najpierw zmiany w %{name}."
@@ -456,5 +408,272 @@ specs.task_done:
   en: "Done: %{text}"
   pl: "Zrobione: %{text}"
 specs.task_missing:
-  en: "Task “%{text}” was not found in the spec."
-  pl: "Nie znaleziono zadania „%{text}” w specyfikacji."
+  en: "Task “%{text}” was not found in the plan."
+  pl: "Nie znaleziono zadania „%{text}” w planie."
+tasks_panel.task:
+  en: "Task"
+  pl: "Zadanie"
+tasks_panel.background:
+  en: "Background"
+  pl: "W tle"
+tasks_panel.plans:
+  en: "Plans"
+  pl: "Plany"
+tasks_panel.new:
+  en: "New tasks"
+  pl: "Nowe zadania"
+tasks_panel.new.about:
+  en: "One per line. Each gets its own copy of the project and an agent."
+  pl: "Jedno w linii. Każde dostaje własną kopię projektu i agenta."
+tasks_panel.new.keys:
+  en: "%{keys} adds"
+  pl: "%{keys} dodaje"
+tasks_panel.empty:
+  en: "No tasks yet"
+  pl: "Nie ma jeszcze zadań"
+tasks_panel.empty.about:
+  en: "Agents work here in the background, each in its own copy of the project."
+  pl: "Tu agenci pracują w tle, każdy we własnej kopii projektu."
+tasks_panel.clear_finished.none:
+  en: "No task is delivered yet"
+  pl: "Żadne zadanie nie jest jeszcze oddane"
+tasks_panel.group.waiting:
+  en: "Waiting for you"
+  pl: "Czekają na Ciebie"
+tasks_panel.group.working:
+  en: "Working"
+  pl: "Pracują"
+tasks_panel.group.queued:
+  en: "In the queue"
+  pl: "W kolejce"
+tasks_panel.group.delivered:
+  en: "Delivered"
+  pl: "Oddane"
+tasks_panel.at_once.one:
+  en: "%{n} agent at once"
+  pl: "%{n} agent naraz"
+tasks_panel.at_once.few:
+  en: "%{n} agents at once"
+  pl: "%{n} agentów naraz"
+tasks_panel.at_once.many:
+  en: "%{n} agents at once"
+  pl: "%{n} agentów naraz"
+tasks_panel.today:
+  en: "today %{cost}"
+  pl: "dziś %{cost}"
+tasks_panel.files.one:
+  en: "%{n} file"
+  pl: "%{n} plik"
+tasks_panel.files.few:
+  en: "%{n} files"
+  pl: "%{n} pliki"
+tasks_panel.files.many:
+  en: "%{n} files"
+  pl: "%{n} plików"
+tasks_panel.state.failed:
+  en: "Failed"
+  pl: "Nie udało się"
+tasks_panel.paste:
+  en: "The new tasks"
+  pl: "Nowe zadania"
+tasks_panel.parallel.about:
+  en: "each builds and tests on its own"
+  pl: "każdy buduje i testuje osobno"
+tasks_panel.queue_some.one:
+  en: "Add %{n} to the queue"
+  pl: "Dodaj %{n} do kolejki"
+tasks_panel.queue_some.few:
+  en: "Add %{n} to the queue"
+  pl: "Dodaj %{n} do kolejki"
+tasks_panel.queue_some.many:
+  en: "Add %{n} to the queue"
+  pl: "Dodaj %{n} do kolejki"
+tasks_panel.outcome.merge.about:
+  en: "After your review, straight into the current branch."
+  pl: "Po Twoim przeglądzie, prosto do bieżącej gałęzi."
+tasks_panel.outcome.pr.about:
+  en: "After your review, Neruvik pushes the branch."
+  pl: "Po Twoim przeglądzie Neruvik wypchnie gałąź."
+tasks_panel.from_plan:
+  en: "from the plan"
+  pl: "z planu"
+tasks_panel.worked:
+  en: "%{time} of work"
+  pl: "%{time} pracy"
+tasks_panel.changes:
+  en: "Changes"
+  pl: "Zmiany"
+tasks_panel.file.new:
+  en: "%{path}, not reviewed yet"
+  pl: "%{path}, jeszcze nieprzejrzany"
+tasks_panel.findings.one:
+  en: "Guard: %{n} thing to check"
+  pl: "Strażnik: %{n} rzecz do sprawdzenia"
+tasks_panel.findings.few:
+  en: "Guard: %{n} things to check"
+  pl: "Strażnik: %{n} rzeczy do sprawdzenia"
+tasks_panel.findings.many:
+  en: "Guard: %{n} things to check"
+  pl: "Strażnik: %{n} rzeczy do sprawdzenia"
+tasks_panel.findings.about:
+  en: "Look at these lines before the work goes out."
+  pl: "Obejrzyj te wiersze, zanim oddasz pracę."
+tasks_panel.conflicts:
+  en: "The merge stopped"
+  pl: "Scalanie się zatrzymało"
+tasks_panel.conflicts.done:
+  en: "All conflicts are resolved. Finish the merge."
+  pl: "Wszystkie konflikty są rozwiązane. Dokończ scalanie."
+tasks_panel.proposed.about:
+  en: "The work is on its branch and waits there."
+  pl: "Praca jest na swojej gałęzi i tam czeka."
+tasks_panel.deliver.more:
+  en: "Other ways to deliver"
+  pl: "Inne sposoby oddania"
+tasks_panel.deliver.review_first:
+  en: "Review the changes first"
+  pl: "Najpierw przejrzyj zmiany"
+tasks_panel.follow_up.about:
+  en: "Goes on in the same branch"
+  pl: "Pracuje dalej na tej samej gałęzi"
+tasks_panel.discard.about:
+  en: "The branch and the copy of the project of “%{title}” will be deleted. This cannot be undone."
+  pl: "Gałąź i kopia projektu zadania „%{title}” zostaną usunięte. Nie da się tego cofnąć."
+tasks_panel.steps:
+  en: "Steps"
+  pl: "Przebieg"
+tasks_panel.step.copy:
+  en: "Its own copy of the project"
+  pl: "Osobna kopia projektu"
+tasks_panel.step.work:
+  en: "The agent’s work"
+  pl: "Praca agenta"
+tasks_panel.step.commit:
+  en: "Commit"
+  pl: "Commit"
+tasks_panel.step.review:
+  en: "Your review"
+  pl: "Twój przegląd"
+tasks_panel.step.merge:
+  en: "Merge"
+  pl: "Scalenie"
+tasks_panel.step.merge_with:
+  en: "Merge into %{target}"
+  pl: "Scalenie z %{target}"
+tasks_panel.step.pr:
+  en: "Pull request"
+  pl: "Pull request"
+tasks_panel.step.seen:
+  en: "%{n} of %{all}"
+  pl: "%{n} z %{all}"
+tasks_panel.far.not:
+  en: "not yet"
+  pl: "jeszcze nie"
+tasks_panel.far.now:
+  en: "now"
+  pl: "teraz"
+tasks_panel.far.yours:
+  en: "waits for you"
+  pl: "czeka na Ciebie"
+tasks_panel.far.done:
+  en: "done"
+  pl: "gotowe"
+tasks_panel.far.failed:
+  en: "failed"
+  pl: "nie udało się"
+tasks_panel.after_review:
+  en: "After the review"
+  pl: "Po przeglądzie"
+specs.edit.tooltip:
+  en: "Open the Markdown file of the plan"
+  pl: "Otwórz plik Markdown z planem"
+specs.plan_again:
+  en: "Plan again"
+  pl: "Zaplanuj od nowa"
+specs.plan_first:
+  en: "Plan with agent"
+  pl: "Zaplanuj z agentem"
+specs.missing:
+  en: "Could not read the plan"
+  pl: "Nie udało się odczytać planu"
+specs.goal:
+  en: "Goal"
+  pl: "Cel"
+specs.count:
+  en: "%{done} of %{all}"
+  pl: "%{done} z %{all}"
+specs.added.one:
+  en: "%{n} task added"
+  pl: "Dodano %{n} zadanie"
+specs.added.few:
+  en: "%{n} tasks added"
+  pl: "Dodano %{n} zadania"
+specs.added.many:
+  en: "%{n} tasks added"
+  pl: "Dodano %{n} zadań"
+specs.run_background.one:
+  en: "Run %{n} in the background"
+  pl: "Wykonaj %{n} w tle"
+specs.run_background.few:
+  en: "Run %{n} in the background"
+  pl: "Wykonaj %{n} w tle"
+specs.run_background.many:
+  en: "Run %{n} in the background"
+  pl: "Wykonaj %{n} w tle"
+specs.tasks.empty.about:
+  en: "The agent can read the goal and the code, and write them. You can also add them below."
+  pl: "Agent może przeczytać cel i kod, a potem je rozpisać. Możesz też dodać je poniżej."
+specs.task.new:
+  en: "Add a task…"
+  pl: "Dodaj zadanie…"
+specs.task.here:
+  en: "the agent works on it"
+  pl: "agent nad tym pracuje"
+specs.task.done:
+  en: "done"
+  pl: "zrobione"
+specs.task.more:
+  en: "More for %{task}"
+  pl: "Więcej dla %{task}"
+specs.task.mark:
+  en: "Mark as done"
+  pl: "Oznacz jako zrobione"
+specs.task.reopen:
+  en: "Open again"
+  pl: "Otwórz ponownie"
+specs.task.up:
+  en: "Move up"
+  pl: "Przenieś wyżej"
+specs.task.down:
+  en: "Move down"
+  pl: "Przenieś niżej"
+specs.task.remove:
+  en: "Remove from the plan"
+  pl: "Usuń z planu"
+specs.task.run_here:
+  en: "Run here"
+  pl: "Wykonaj tutaj"
+specs.task.in_background:
+  en: "In the background"
+  pl: "W tle"
+specs.about_file:
+  en: "The tasks are a plain list in the file of the plan."
+  pl: "Zadania są zwykłą listą w pliku planu."
+specs.about_file.text:
+  en: "Change them here or in the editor. Neruvik ticks off what is delivered."
+  pl: "Możesz je zmieniać tutaj albo w edytorze. Gotowe odhacza Neruvik po oddaniu pracy."
+specs.new.name:
+  en: "Name"
+  pl: "Nazwa"
+specs.new.goal.hint:
+  en: "What should be built, and why?"
+  pl: "Co ma powstać i dlaczego?"
+specs.new.create:
+  en: "Create the plan"
+  pl: "Utwórz plan"
+specs.new.keys:
+  en: "%{keys} creates"
+  pl: "%{keys} tworzy"
+specs.template.goal:
+  en: "Describe what should be built and why."
+  pl: "Opisz, co ma powstać i dlaczego."

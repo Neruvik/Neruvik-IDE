@@ -31,6 +31,7 @@ mod talk;
 mod tests;
 
 use files::File;
+pub(crate) use files::{Changed, changed, patch_of};
 use finish::{Ends, Finish};
 pub use kept::{Kept, Memory, Pending, Spot};
 pub use model::{

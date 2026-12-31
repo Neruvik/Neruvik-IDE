@@ -76,6 +76,10 @@ impl<T: Number> NumberField<T> {
     }
 
     /// The height of toolbars.
+    #[cfg_attr(
+        not(feature = "marketplace"),
+        expect(dead_code, reason = "only the Marketplace has one in a toolbar")
+    )]
     pub(crate) fn toolbar(mut self) -> Self {
         self.toolbar = true;
         self

@@ -1,0 +1,32 @@
+{
+  "name": "A plan is made in a dialog and its tasks are written, moved and ticked off on its page",
+  "feature": "agent.plans",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"click": "Tasks"},
+    {"click": "Plans"},
+    {"expect": {"visible": "No plans yet"}},
+    {"click": "New plan"},
+    {"type": "Cart with discounts"},
+    {"click": "Goal"},
+    {"type": "Count the discount."},
+    {"keys": "Mod+Enter"},
+    {"expect": {"visible": "No tasks yet"}},
+    {"click": "Add a task…"},
+    {"type": "Tests"},
+    {"keys": "Enter"},
+    {"type": "Model"},
+    {"keys": "Enter"},
+    {"expect": {"visible": "Cart with discounts, 0 of 2"}},
+    {"click": "More for Tests"},
+    {"click": "Move down"},
+    {"expect": {"visible": "More for Model"}},
+    {"click": "More for Model"},
+    {"click": "Mark as done"},
+    {"expect": {"visible": "Cart with discounts, 1 of 2"}},
+    {"click": "Edit the file"},
+    {"expect": {"active": ".neruvik/specs/cart-with-discounts.md", "text_contains": "- [x] Model\n- [ ] Tests\n"}}
+  ]
+}
