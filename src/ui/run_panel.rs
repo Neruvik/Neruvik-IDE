@@ -291,7 +291,9 @@ impl App {
                     let known = files
                         .iter()
                         .find(|file| **file == below || **file == path)?;
-                    Some(known.to_string_lossy().into_owned())
+                    // As links have it, also on Windows.
+                    let parts = known.iter().map(|part| part.to_string_lossy());
+                    Some(parts.collect::<Vec<_>>().join("/"))
                 };
                 said.problem = problem(log, &resolve);
             }
