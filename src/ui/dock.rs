@@ -1,6 +1,5 @@
 use crate::button::{ActionButton, IconButton};
 use crate::empty_state::EmptyState;
-use crate::list_row::ListRow;
 use crate::menu;
 use crate::panel_header::PanelHeader;
 use crate::segmented::{Choice, Segmented};
@@ -161,6 +160,7 @@ impl App {
                 self.sql_view(ui);
                 return None;
             }
+            Dock::Usages => return self.usages_view(ui).map(DockClick::Open),
             Dock::Tests => {
                 self.tests_view(ui, ctx);
                 return None;
@@ -311,21 +311,6 @@ impl App {
                     ui.spinner();
                 }
                 None
-            }
-            Dock::Usages => {
-                if self.usages.is_empty() {
-                    EmptyState::new(MenuIcon::Search, t!("dock.usages.none"))
-                        .about(t!("dock.usages.empty"))
-                        .show(ui);
-                    return None;
-                }
-                let mut open = None;
-                for location in &self.usages {
-                    if self.location_row(ui, location, "").clicked() {
-                        open = Some(DockClick::Open(location.clone()));
-                    }
-                }
-                open
             }
             Dock::Elasticsearch => {
                 text_rows(ui, "dock-elastic", &self.elastic.result, None, |_| None);
@@ -513,25 +498,6 @@ impl App {
         if remember {
             self.persist_session();
         }
-    }
-
-    fn location_row(&self, ui: &mut Ui, location: &Location, detail: &str) -> egui::Response {
-        let Ok(path) = location.uri.to_file_path() else {
-            return ui.label(detail);
-        };
-        let display = self
-            .workspace
-            .as_ref()
-            .and_then(|workspace| path.strip_prefix(workspace.root()).ok())
-            .unwrap_or(&path);
-        let text = format!(
-            "{}:{}:{}  {detail}",
-            display.display(),
-            location.range.start.line + 1,
-            location.range.start.character + 1
-        );
-        let font = egui::FontId::proportional(theme::text::BODY);
-        ListRow::new().line(ui, &text, font, theme::row::PADDING)
     }
 }
 

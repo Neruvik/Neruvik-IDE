@@ -344,6 +344,15 @@ sidebar.project.map_tooltip:
 sidebar.scratches.title:
   en: "Scratches"
   pl: "Scratche"
+sidebar.scratches.none:
+  en: "No scratches yet"
+  pl: "Nie ma jeszcze scratchy"
+sidebar.scratches.none.about:
+  en: "Files for trying things out and for notes. They are kept in .neruvik/scratches, apart from your code."
+  pl: "Pliki na próby i notatki. Są w .neruvik/scratches, osobno od Twojego kodu."
+sidebar.scratches.failed:
+  en: "Scratches cannot be read"
+  pl: "Nie można odczytać scratchy"
 sidebar.scratches.new:
   en: "New scratch…"
   pl: "Nowy scratch…"

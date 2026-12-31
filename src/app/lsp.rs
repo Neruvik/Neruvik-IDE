@@ -1,7 +1,7 @@
 //! Requests to the language servers, their replies, and starting them again.
 
 use crate::{
-    App, Client, Dock, Document, Operation, Request, Settings, Waiting, code_actions, completion,
+    App, Client, Document, Operation, Request, Settings, Waiting, code_actions, completion,
     documentation, folding, formatting, language, tools, ui,
 };
 use egui::Context;
@@ -627,8 +627,7 @@ impl App {
                 if let [location] = locations.as_slice() {
                     self.navigate(location);
                 } else {
-                    self.usages = locations;
-                    self.panels.show(Dock::Usages);
+                    self.list_locations(locations);
                 }
             }
             Operation::CallHierarchy => {
@@ -651,7 +650,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace;
+    use crate::{Dock, workspace};
     use std::{fs, path::PathBuf, time::Duration};
 
     #[cfg(unix)]
@@ -1116,9 +1115,9 @@ mod tests {
         let location = editor
             .usages
             .iter()
+            .map(|hit| hit.location.clone())
             .find(|location| location.uri.as_str().ends_with("/Action.php"))
-            .cloned()
-            .unwrap_or_else(|| panic!("{}; {:?}", editor.status, editor.usages));
+            .unwrap_or_else(|| panic!("{}", editor.status));
         assert!(editor.panels.shows(Dock::Usages));
         editor.navigate(&location);
         assert_eq!(

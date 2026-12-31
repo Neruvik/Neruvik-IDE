@@ -477,7 +477,7 @@ struct App {
     /// A request waiting for its server to finish starting.
     queued: Option<Waiting>,
     next_id: u64,
-    usages: Vec<Location>,
+    usages: Vec<ui::references::Hit>,
     references: Option<ui::references::Peek>,
     diagnostics: diagnostics::LanguageServers,
     extensions: extension_host::Extensions,
