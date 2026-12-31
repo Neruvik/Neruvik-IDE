@@ -255,7 +255,7 @@ impl Panel {
 
 impl App {
     pub(super) fn open_elastic_workspace(&mut self, ctx: &Context) {
-        if !self.preferences.elasticsearch_enabled {
+        if !self.elastic_available() {
             return;
         }
         if !self.elastic_workspace.is_open() {
@@ -265,7 +265,7 @@ impl App {
     }
 
     pub(super) fn configure_elastic_environment(&mut self, ctx: &Context) {
-        if !self.preferences.elasticsearch_enabled {
+        if !self.elastic_available() {
             return;
         }
         self.select_elastic_environment(self.environment.clone(), ctx);
@@ -311,10 +311,10 @@ impl App {
         mode: &'static str,
         followup: indices::Followup,
     ) {
-        let window = &mut self.elastic_workspace;
-        if !self.preferences.elasticsearch_enabled || window.job.is_some() {
+        if !self.elastic_available() || self.elastic_workspace.job.is_some() {
             return;
         }
+        let window = &mut self.elastic_workspace;
         let Some(workspace) = &self.workspace else {
             return;
         };
@@ -579,7 +579,7 @@ impl App {
     }
 
     fn start_elastic_dashboard(&mut self, ctx: &Context) {
-        if !self.preferences.elasticsearch_enabled {
+        if !self.elastic_available() {
             return;
         }
         let panel = &mut self.elastic_workspace;
@@ -851,6 +851,8 @@ mod tests {
         let active_file = app.active;
 
         app.open_elastic_workspace(&ctx);
+        assert_eq!(app.tools, [] as [tools::Tool; 0]);
+        app.elastic_fixture = true;
         app.open_elastic_workspace(&ctx);
         assert_eq!(app.tools, [tools::Tool::Elasticsearch]);
         assert_eq!(app.tool, Some(tools::Tool::Elasticsearch));

@@ -205,7 +205,19 @@ fn fetch(
     Ok(format!("HTTP {status}\n\n{response}"))
 }
 
+pub(super) fn uninstalled() -> neruvik_plugin_host::Host {
+    neruvik_plugin_host::Host::uninstalled(neruvik_plugin_host::BundledPlugin::elastic())
+}
+
 impl App {
+    pub(super) fn elastic_available(&self) -> bool {
+        #[cfg(feature = "marketplace")]
+        if self.marketplace.elastic_active() {
+            return true;
+        }
+        self.elastic_fixture && self.preferences.elasticsearch_enabled
+    }
+
     /// Turns the Elasticsearch plugin on or off in all projects.
     pub(super) fn enable_elastic(&mut self, on: bool) {
         self.note_pending_elastic_write();
@@ -237,7 +249,7 @@ impl App {
 
     fn start_elastic(&mut self, ctx: &Context, query: String) {
         self.sync_elastic_environment();
-        if !self.preferences.elasticsearch_enabled || self.elastic.job.is_some() {
+        if !self.elastic_available() || self.elastic.job.is_some() {
             return;
         }
         let Some(workspace) = &self.workspace else {

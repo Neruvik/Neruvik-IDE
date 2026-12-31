@@ -115,12 +115,19 @@ impl App {
             name,
             kind,
         };
-        let elastic = neruvik_plugin_api::ELASTIC_ID;
         let http = neruvik_http::transport::PLUGIN_ID;
-        let mut plugins = vec![
-            plugin(elastic, "Elasticsearch".into(), Kind::Elastic),
-            plugin(http, t!("sidebar.plugins.http").into_owned(), Kind::Http),
-        ];
+        let mut plugins = vec![plugin(
+            http,
+            t!("sidebar.plugins.http").into_owned(),
+            Kind::Http,
+        )];
+        if self.elastic_fixture {
+            plugins.push(plugin(
+                neruvik_plugin_api::ELASTIC_ID,
+                "Elasticsearch".into(),
+                Kind::Elastic,
+            ));
+        }
         plugins.extend(
             native_plugins::languages::bundled()
                 .map(|one| plugin(&one.id, t!(&one.name_key).into_owned(), Kind::Language)),

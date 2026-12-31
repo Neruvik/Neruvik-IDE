@@ -216,7 +216,7 @@ impl App {
             .and_then(|e| e.to_str())
             .unwrap_or_default();
         match extension {
-            "es" if self.preferences.elasticsearch_enabled => {
+            "es" if self.elastic_available() => {
                 ui.horizontal(|ui| {
                     ui.label(format!("Elasticsearch · {}", self.environment));
                     if ui

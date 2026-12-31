@@ -1,14 +1,18 @@
 # Native integration plugin protocol
 
-The bundled `neruvik.elasticsearch` integration illustrates the native plugin protocol. The IDE
+The `neruvik.elasticsearch` Marketplace integration illustrates the native plugin protocol. The IDE
 renders views and owns project settings, credential storage and process lifetime. The worker
 supplies view definitions and performs requests to the configured Elasticsearch server.
 
 ## Installation and trust
 
 Each host instance supervises one registry entry with its own status, generation, and pending
-calls. The distribution registers an expected identity and executable basename using
-`neruvik_plugin_host::BundledPlugin`. For Elasticsearch the IDE resolves `neruvik-elastic.json` in the executable directory of the running IDE. A macOS app bundle looks in `Contents/Resources` first and uses the executable directory when the manifest is absent there. The only approved launcher for this ID is `neruvik-elastic` or `neruvik-elastic.exe` on Windows. The manifest and launcher must be regular files that resolve inside their respective directories. The host checks both on every launch. The fixed slot prevents duplicate registrations. Additional manifests and paths in project settings, the current directory and PATH are outside discovery.
+calls. The host checks both the manifest and launcher on every launch. For bundled workers, the
+IDE searches its executable directory. A macOS app bundle checks `Contents/Resources` first for
+the manifest. Elasticsearch uses only the private installation directory prepared by Marketplace
+from a verified catalog. Its launcher is `neruvik-elastic` or `neruvik-elastic.exe` on Windows.
+Both files must resolve inside their trusted installation directories. Project settings, the
+current directory and PATH do not supply launcher paths.
 
 ```json
 {
@@ -50,8 +54,8 @@ and can contain up to 96 bytes. The Marketplace renders text fields, selectors,
 buttons and [settings forms](#settings-form-fields), and forwards button events
 and changes of fields with `refresh` with the mounted revision.
 **Close plugin panel** releases that revision and leaves the worker running.
-Named regions, integration output tabs and host actions are reserved for bundled
-integrations. Closing the project or choosing **Stop** stops the worker.
+Named regions, integration output tabs and host actions require an integration
+with corresponding renderers and action handlers in the IDE. Closing the project or choosing **Stop** stops the worker.
 
 ### Permissions and dependencies
 

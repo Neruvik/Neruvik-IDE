@@ -43,6 +43,8 @@
     {"keys": "Mod+P"},
     {"type": "Manage plugins"},
     {"click": "Manage plugins"},
+    {"click": "Search plugins"},
+    {"type": "Elasticsearch"},
     {"click": "Restart"},
     {"click": "Open Elasticsearch"},
     {"click": "Index operations"},

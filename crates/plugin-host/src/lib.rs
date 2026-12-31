@@ -204,6 +204,11 @@ impl Host {
         Self::installed_bundled_at(BundledPlugin::elastic(), root)
     }
 
+    /// A disabled slot that cannot resolve an executable from the IDE installation.
+    pub fn uninstalled(plugin: BundledPlugin) -> Self {
+        Self::with_root(plugin, None, false, Vec::new())
+    }
+
     /// Uses an explicit trusted installation directory, independent of any project.
     pub fn installed_bundled_at(plugin: BundledPlugin, root: PathBuf) -> Self {
         Self::with_root(plugin, Some(root), true, Vec::new())

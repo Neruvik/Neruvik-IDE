@@ -3285,23 +3285,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "neruvik-elastic"
-version = "0.1.0"
-dependencies = [
- "neruvik-locales",
- "neruvik-plugin-api",
- "neruvik-plugin-host",
- "neruvik-plugin-sdk",
- "reqwest",
- "rust-i18n",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "url",
-]
-
-[[package]]
 name = "neruvik-framework"
 version = "0.1.0"
 dependencies = [

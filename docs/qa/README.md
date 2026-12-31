@@ -211,3 +211,10 @@ A scenario with `known_issue` reproduces a bug that is not fixed yet. Its run mu
 The results are posted to the `#qa-reports` Discord channel.
 
 The workflow also runs on pull requests that change it or `scripts/qa-summary.py`. There, a platform whose job never got a runner is listed as not tested instead of failing the run; the nightly run counts it as failed.
+
+Build Elasticsearch in its own repository and pass the staged worker through
+`NERUVIK_QA_ELASTIC_PLUGIN_DIR`. The Marketplace scenario takes the directory
+of a signed local catalog through `NERUVIK_QA_ELASTIC_CATALOG`. CI can set
+`NERUVIK_ELASTIC_PLUGIN_REVISION` to a published commit of the plugin repository
+to build and exercise both artifacts. The Elasticsearch scenarios that require
+these artifacts are skipped when the corresponding artifact is absent.
