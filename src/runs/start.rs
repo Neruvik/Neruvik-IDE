@@ -1,13 +1,13 @@
 //! Starts runs beside each other. What runs already is started again only after a question, and
 //! only once it has ended completely.
 
-use super::{Chosen, launch, quote, script, steps};
+use super::{Chosen, launch, name_of, quote, script, steps};
 use crate::dialog::{Answer, Confirm};
 use crate::execution::{Console, Finished, Key, Restart, RunId, Start, Started, Tab};
 use crate::run_targets::Launcher;
 use crate::testing::Pick;
 use crate::workspace::RunConfig;
-use crate::{App, Closing, Context, Dock, RichText, RunTarget, Stream};
+use crate::{App, Closing, Context, RichText, RunTarget};
 use std::collections::BTreeMap;
 
 impl Start {
@@ -21,6 +21,17 @@ impl Start {
             tab: None,
             fix: None,
         }
+    }
+}
+
+/// What runs a target of the Makefile.
+pub(crate) fn make_config(target: &str) -> RunConfig {
+    RunConfig {
+        name: format!("make {target}"),
+        program: "make".into(),
+        args: quote(target),
+        directory: ".".into(),
+        ..RunConfig::default()
     }
 }
 
@@ -51,14 +62,8 @@ impl App {
     }
 
     pub(crate) fn run_make(&mut self, target: &str, ctx: &Context) {
-        let config = RunConfig {
-            name: format!("make {target}"),
-            program: "make".into(),
-            args: quote(target),
-            directory: ".".into(),
-            ..RunConfig::default()
-        };
-        self.start_run(Start::new(Key::Make(target.into()), config), ctx);
+        let start = Start::new(Key::Make(target.into()), make_config(target));
+        self.start_run(start, ctx);
     }
 
     /// Starts the run of a tab again: as its configuration is now, or as it was when the project
@@ -95,13 +100,19 @@ impl App {
         };
         if self.closing == Closing::Ending
             || runs.asking.is_some()
+            || runs.confirming.is_some()
             || runs.restarts(&start.key, &workspace.runs)
         {
             return;
         }
         let way = runs.in_the_way(&start, &workspace.runs);
         if way.is_empty() {
-            self.begin_run(start, true, ctx);
+            // The agent runs it again without a question.
+            if start.fix.is_none() && self.run_panel.memory.asks(&name_of(&start.key)) {
+                self.execution.runs.confirming = Some(start);
+            } else {
+                self.begin_run(start, true, ctx);
+            }
             return;
         }
         // Nothing is ended for a run that cannot start.
@@ -131,8 +142,7 @@ impl App {
             // It ended while the question was open.
             self.begin_run(start, true, ctx);
         } else {
-            self.execution.runs.show(way[0]);
-            self.panels.show(Dock::Process(Stream::Output));
+            self.show_run(way[0]);
             self.execution.runs.restart(start, way);
         }
     }
@@ -196,8 +206,7 @@ impl App {
             }
         }
         if show {
-            runs.show(id);
-            self.panels.show(Dock::Process(Stream::Output));
+            self.show_run(id);
         }
         if let Some(mut fix) = fix {
             fix.run = Some(id);
@@ -247,11 +256,24 @@ impl App {
                 }
                 continue;
             };
+            self.remember_run(id);
             self.run_finished(id, &result, stopped, ctx);
             for restart in self.execution.runs.ended(id, &result) {
                 self.go_on_with(restart, ctx);
             }
         }
+    }
+
+    /// Keeps how a run ended, for the list of the Run panel.
+    fn remember_run(&mut self, id: RunId) {
+        let Some(tab) = self.execution.runs.tab(id) else {
+            return;
+        };
+        let (name, state) = (name_of(&tab.what.key), tab.console.state());
+        let took = tab.console.time().unwrap_or_default();
+        let memory = &mut self.run_panel.memory;
+        memory.add(name, crate::history::now(), took, state);
+        self.persist_session();
     }
 
     fn go_on_with(&mut self, restart: Restart, ctx: &Context) {

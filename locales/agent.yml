@@ -515,9 +515,6 @@ agent.fix.fixing:
 agent.fix.stop:
   en: "Stop fixing"
   pl: "Przerwij naprawę"
-agent.fix.run_failed:
-  en: "“%{name}” ended with an error."
-  pl: "„%{name}” zakończyło się błędem."
 agent.fix.button:
   en: "Fix with agent"
   pl: "Napraw z agentem"

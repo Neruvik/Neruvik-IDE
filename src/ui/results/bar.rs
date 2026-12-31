@@ -20,6 +20,8 @@ const HEIGHT: f32 = 42.0;
 const ROOMY: f32 = 860.0;
 /// Below this the choice of groups is only an icon, and nothing is said in words.
 const NARROW: f32 = 520.0;
+/// The least room for the search.
+const LEAST_FIND: f32 = 90.0;
 /// The width of the choice of pages below that, and in one row with all the rest.
 const PAGES: f32 = 122.0;
 /// A panel that is lower has all in one row, with less said in words.
@@ -233,7 +235,10 @@ impl ResultsView {
                 if roomy {
                     ui.add_space(4.0);
                     let room = ui.available_width().min(190.0);
-                    self.find(ui, room);
+                    // Cut to its icon it could not be used, and it would lie on what is beside it.
+                    if room >= LEAST_FIND {
+                        self.find(ui, room);
+                    }
                 }
             });
         });

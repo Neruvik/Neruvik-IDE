@@ -131,7 +131,7 @@ fn scrolled(text: &str) -> Harness<'static, App> {
         .with_size(egui::vec2(400.0, 200.0))
         .build_ui_state(
             |ui, app: &mut App| {
-                app.dock_text(ui, Dock::Elasticsearch, true);
+                app.dock_text(ui, Dock::Elasticsearch);
             },
             app,
         );

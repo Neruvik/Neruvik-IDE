@@ -14,8 +14,8 @@ use crate::tabs;
 use crate::theme;
 use crate::tool_windows::{Edge, Panel, tabs_of};
 use crate::{
-    App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
-    chrome, fixes, language, make, pal, testing, workspace,
+    App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Ui, chrome,
+    fixes, language, pal, workspace,
 };
 
 /// Lets a panel at the bottom cover the window, or takes it back.
@@ -38,19 +38,16 @@ enum Shell {
 impl App {
     /// A result panel: its title and what it shows.
     pub(super) fn dock_panel(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) {
-        if self.make.is_none() {
-            self.make = self
-                .workspace
-                .as_ref()
-                .map(|workspace| make::targets(workspace.root()));
+        if dock == Dock::Run {
+            self.run_panel(ui, ctx);
+            return;
         }
-        let selected = self.dock_header(ui, ctx, dock);
+        let selected = self.dock_header(ui, dock);
         // The response draws its own rows and rules, edge to edge.
         let margin = if matches!(
             dock,
             Dock::Http | Dock::Problems | Dock::History | Dock::Branches | Dock::Tests
-        ) || dock == Dock::Process(Stream::Output)
-        {
+        ) {
             egui::Margin::ZERO
         } else {
             egui::Margin::symmetric(12, 6)
@@ -64,24 +61,11 @@ impl App {
             .inner;
         match click {
             Some(DockClick::Open(location)) => self.navigate(&location),
-            Some(DockClick::Link(link)) => {
-                let tab = self.execution.runs.shown_mut();
-                let links = tab.and_then(|tab| tab.console.linked().1);
-                let there = links.is_some_and(|links| links.leads(&link));
-                self.open_link(&link, there);
-            }
             Some(DockClick::Fix(line)) => {
                 self.fix_error(&fixes::Source::Problems(vec![line]), "", ctx);
             }
             Some(DockClick::Module(fix)) => (fix.run)(self, &fix.argument),
             Some(DockClick::FixAll) => self.fix_problems(ctx),
-            Some(DockClick::Make(MakeAction::Run(target))) => self.run_make(&target, ctx),
-            Some(DockClick::Make(MakeAction::Open(line))) => {
-                self.open_at(
-                    Path::new("Makefile"),
-                    language::Position { line, character: 0 },
-                );
-            }
             None => {}
         }
     }
@@ -103,7 +87,7 @@ impl App {
 
     /// The title of a result panel, then its menu, maximize and hide on the right. Panels that share
     /// a place have their tabs instead of the title; this gives the selected one.
-    fn dock_header(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) -> Option<egui::Id> {
+    fn dock_header(&mut self, ui: &mut Ui, dock: Dock) -> Option<egui::Id> {
         let panel = Panel::Dock(dock);
         if tabs_of(panel).is_empty() {
             PanelHeader::new(&dock_title(dock)).show(ui, |ui| self.dock_buttons(ui, panel));
@@ -119,7 +103,7 @@ impl App {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.add_space(5.0);
                     self.dock_buttons(ui, panel);
-                    selected = Some(self.dock_tabs(ui, ctx, dock));
+                    selected = Some(self.dock_tabs(ui, dock));
                 },
             );
         });
@@ -130,13 +114,17 @@ impl App {
     /// From the right: hide, the menu, and at the bottom maximize.
     fn dock_buttons(&mut self, ui: &mut Ui, panel: Panel) {
         self.panel_buttons(ui, panel, &t!("dock.hide_tooltip"));
-        if self.panels.setup(panel).slot.edge() == Edge::Bottom
-            && ui.add(maximize_button(self.panels.maximized)).clicked()
-        {
-            self.panels.maximized = !self.panels.maximized;
+        if self.panels.setup(panel).slot.edge() == Edge::Bottom {
+            self.maximize_button(ui);
         }
         if panel == Dock::Search.into() {
             self.unpin_button(ui);
+        }
+    }
+
+    pub(super) fn maximize_button(&mut self, ui: &mut Ui) {
+        if ui.add(maximize_button(self.panels.maximized)).clicked() {
+            self.panels.maximized = !self.panels.maximized;
         }
     }
 
@@ -148,10 +136,10 @@ impl App {
         }
     }
 
-    /// The content of a result panel; a location or Make target the user clicked.
+    /// The content of a result panel; a location the user clicked.
     fn dock_body(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) -> Option<DockClick> {
         match dock {
-            Dock::Process(Stream::Terminal) => {
+            Dock::Terminal => {
                 self.terminal_modes(ui);
                 if self.shell.interactive {
                     self.shell_view(ui, ctx);
@@ -159,9 +147,6 @@ impl App {
                 }
                 self.failed_command_bar(ui, ctx);
                 self.terminal_input(ui, ctx);
-            }
-            Dock::Process(Stream::Output) => {
-                return self.output_view(ui, ctx);
             }
             Dock::History => {
                 self.history_view(ui, ctx);
@@ -194,8 +179,8 @@ impl App {
             }
             _ => {}
         }
-        if matches!(dock, Dock::Process(_) | Dock::Elasticsearch) {
-            return self.dock_text(ui, dock, true);
+        if matches!(dock, Dock::Terminal | Dock::Elasticsearch) {
+            return self.dock_text(ui, dock);
         }
         let mut click = None;
         egui::ScrollArea::vertical()
@@ -205,41 +190,14 @@ impl App {
         click
     }
 
-    /// The tabs of the runs, and what the shown one has: its results, or what it wrote.
-    fn output_view(&mut self, ui: &mut Ui, ctx: &Context) -> Option<DockClick> {
-        let page = self.run_results(ui, ctx);
-        if page == Some(testing::Page::Tests) {
-            return None;
-        }
-        Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, 6))
-            .show(ui, |ui| {
-                match self.no_results() {
-                    Some(text) => self.no_results_bar(ui, &text, ctx),
-                    None => self.fix_bar(ui, ctx),
-                }
-                // The bar of a run with tests has the button that copies.
-                self.dock_text(ui, Dock::Process(Stream::Output), page.is_none())
-            })
-            .inner
-    }
-
     /// The text of a program or an answer. It scrolls both ways, and the button that copies it
     /// stays in place.
-    fn dock_text(&mut self, ui: &mut Ui, dock: Dock, copies: bool) -> Option<DockClick> {
-        let run = self.execution.runs.shown();
-        let run = run.filter(|_| dock == Dock::Process(Stream::Output));
-        let id = ("dock-content", run.map(|tab| tab.id));
+    fn dock_text(&mut self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
         let text = match dock {
-            Dock::Process(Stream::Terminal) => self.execution.terminal.log(),
-            Dock::Process(Stream::Output) => {
-                let shown = self.execution.runs.shown();
-                shown.map_or("", |tab| tab.console.log())
-            }
+            Dock::Terminal => self.execution.terminal.log(),
             _ => &self.elastic.result,
         };
-        let copies = copies && (!text.is_empty() || dock == Dock::Elasticsearch);
-        if copies
+        if (!text.is_empty() || dock == Dock::Elasticsearch)
             && ui
                 .add(ActionButton::secondary(t!("common.copy")).toolbar())
                 .clicked()
@@ -248,11 +206,45 @@ impl App {
         }
         let mut click = None;
         egui::ScrollArea::both()
-            .id_salt(id)
+            .id_salt("dock-content")
             .auto_shrink([false, false])
             .stick_to_bottom(dock != Dock::Elasticsearch)
             .show(ui, |ui| click = self.dock_content(ui, dock));
         click
+    }
+
+    /// What the shown run wrote, in all the room that is left. A copy button lies over its corner,
+    /// except for a run of tests, whose bar has one. Returns the link that was clicked.
+    pub(super) fn run_text(&mut self, ui: &mut Ui) -> Option<Link> {
+        let tab = self.execution.runs.shown_mut()?;
+        let (id, tests) = (tab.id, tab.tests.is_some());
+        let (log, links) = tab.console.linked();
+        let area = ui.available_rect_before_wrap();
+        // Outputs of the same length and with the same ends are not the same.
+        let tint = if tests { test_line } else { run_line };
+        let shown = egui::ScrollArea::both()
+            .id_salt(("run-output", id))
+            .auto_shrink([false, false])
+            .min_scrolled_height(0.0)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if log.is_empty() {
+                    return None;
+                }
+                ui.push_id(id, |ui| text_rows(ui, ("dock-log", id), log, links, tint))
+                    .inner
+            });
+        if !tests && !log.is_empty() && ui.rect_contains_pointer(area) {
+            let size = egui::Vec2::splat(theme::control::ROW);
+            let corner = area.right_top() - egui::vec2(size.x + 8.0, 0.0);
+            let place = egui::Rect::from_min_size(corner, size);
+            let id = ui.scope_id().with("copy-output");
+            let copy = IconButton::new(MenuIcon::Copy, t!("common.copy")).outlined();
+            if copy.show_at(ui, id, place).clicked() {
+                ui.ctx().copy_text(log.to_owned());
+            }
+        }
+        shown.inner
     }
 
     /// Interactive shell or single commands, with the shell's copy and restart buttons.
@@ -310,7 +302,7 @@ impl App {
 
     fn dock_content(&mut self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
         match dock {
-            Dock::Process(Stream::Terminal) => {
+            Dock::Terminal => {
                 let terminal = &self.execution.terminal;
                 if !terminal.log().is_empty() {
                     text_rows(ui, "dock-terminal", terminal.log(), None, |_| None);
@@ -319,23 +311,6 @@ impl App {
                     ui.spinner();
                 }
                 None
-            }
-            Dock::Process(Stream::Output) => {
-                let Some(tab) = self.execution.runs.shown_mut() else {
-                    EmptyState::new(MenuIcon::Play, t!("dock.output.none"))
-                        .about(t!("dock.output.empty"))
-                        .show(ui);
-                    return None;
-                };
-                let (id, tests) = (tab.id, tab.tests.is_some());
-                let (log, links) = tab.console.linked();
-                if log.is_empty() {
-                    return None;
-                }
-                // Outputs of the same length and with the same ends are not the same.
-                let tint = if tests { test_line } else { |_: &str| None };
-                let link = ui.push_id(id, |ui| text_rows(ui, ("dock-log", id), log, links, tint));
-                link.inner.map(DockClick::Link)
             }
             Dock::Usages => {
                 if self.usages.is_empty() {
@@ -357,7 +332,6 @@ impl App {
                 None
             }
             Dock::Problems => self.problem_list(ui),
-            Dock::Make => self.make_targets(ui).map(DockClick::Make),
             _ => None,
         }
     }
@@ -444,31 +418,6 @@ impl App {
             location.range.start.line + 1,
             location.range.start.character + 1
         )
-    }
-
-    /// Makefile targets with a run button and a link to their line.
-    fn make_targets(&self, ui: &mut Ui) -> Option<MakeAction> {
-        let mut action = None;
-        for target in self.make.iter().flatten() {
-            ui.horizontal(|ui| {
-                let run = IconButton::run(format!("make {}", target.name)).row();
-                if ui.add(run).clicked() {
-                    action = Some(MakeAction::Run(target.name.clone()));
-                }
-                ui.label(RichText::new(&target.name).monospace().color(pal().ink));
-                if !target.description.is_empty() {
-                    ui.label(RichText::new(&target.description).color(pal().muted));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let link =
-                        crate::link::Link::new(format!("Makefile:{}", target.line + 1)).code();
-                    if ui.add(link).clicked() {
-                        action = Some(MakeAction::Open(target.line));
-                    }
-                });
-            });
-        }
-        action
     }
 
     fn terminal_input(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -586,36 +535,27 @@ impl App {
     }
 }
 
-enum MakeAction {
-    Run(String),
-    Open(usize),
-}
-
 /// What a click in the dock asks for, handled once the panel is drawn.
 enum DockClick {
     Open(Location),
-    /// Open a file that the output of a run names.
-    Link(Link),
     /// Hand one problem, as `path:line: message`, to the agent.
     Fix(String),
     /// What a feature offers to do about its own problem.
     Module(crate::problems::Fix),
     /// Hand every error to the agent.
     FixAll,
-    Make(MakeAction),
 }
 
 /// The title of a result panel.
 pub(super) fn dock_title(dock: Dock) -> Cow<'static, str> {
     match dock {
-        Dock::Process(Stream::Terminal) => t!("rail.terminal"),
+        Dock::Terminal => t!("rail.terminal"),
         Dock::Problems => t!("dock.tab.problems"),
         Dock::Tests => t!("dock.tab.tests"),
         Dock::Debug => t!("dock.tab.debug"),
         Dock::History => t!("dock.tab.history"),
         Dock::Branches => t!("dock.tab.branches"),
-        Dock::Process(Stream::Output) => t!("dock.tab.output"),
-        Dock::Make => Cow::Borrowed("Make"),
+        Dock::Run => t!("run_panel.title"),
         Dock::Elasticsearch => Cow::Borrowed("Elasticsearch"),
         Dock::Http => Cow::Borrowed("HTTP"),
         Dock::Sql => Cow::Borrowed("SQL"),
@@ -711,6 +651,21 @@ pub(super) fn text_rows(
         });
     }
     clicked
+}
+
+/// The color of a line that a program wrote: errors, warnings and what went well.
+fn run_line(line: &str) -> Option<egui::Color32> {
+    let text = line.trim_start().to_ascii_lowercase();
+    let begins = |signs: &[&str]| signs.iter().any(|sign| text.starts_with(sign));
+    if line.starts_with("› ") {
+        Some(pal().muted)
+    } else if begins(&["error:", "error[", "fatal:"]) || text.contains("*** [") {
+        Some(pal().error)
+    } else if begins(&["warning:"]) {
+        Some(pal().amber)
+    } else {
+        None
+    }
 }
 
 /// The color of a line in the console of a run with tests: its command, and errors of a compiler.

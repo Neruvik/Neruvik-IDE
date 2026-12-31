@@ -11,7 +11,7 @@ use crate::theme::bar;
 use crate::theme::text;
 use crate::tool_windows::{DATA, Edge, Fit, Panel, RESULTS, Slot, ToolWindows, strip, tabs_of};
 use crate::ui::menu_icons::MenuIcon;
-use crate::{App, Color32, Context, Dock, FontId, Frame, Sidebar, Stream, Stroke, Ui, i18n, pal};
+use crate::{App, Color32, Context, Dock, FontId, Frame, Sidebar, Stroke, Ui, i18n, pal};
 use egui::{Id, LayerId, Order, Pos2, Rect, Response, Sense, vec2};
 use std::borrow::Cow;
 
@@ -232,6 +232,13 @@ impl App {
                 }
                 button.count(errors + warnings, errors > 0, spoken.join(", "))
             }
+            Panel::Dock(Dock::Run) => match self.runs_news() {
+                Some(crate::execution::State::Running) => {
+                    button.runs(false, t!("run_panel.news.running", name = name))
+                }
+                Some(_) => button.runs(true, t!("run_panel.news.failed", name = name)),
+                None => button,
+            },
             _ => button,
         }
     }
@@ -261,7 +268,6 @@ impl App {
     pub(super) fn result_docks(&self) -> Vec<Dock> {
         let there = |dock: Dock| match dock {
             Dock::Tests => self.tests.runner.is_some(),
-            Dock::Process(Stream::Output) => !self.execution.runs.tabs().is_empty(),
             Dock::Http => self.http.has_result(),
             Dock::Elasticsearch => !self.elastic.result.is_empty(),
             Dock::Sql => self.db.has_result(),
@@ -296,7 +302,7 @@ impl App {
     pub(crate) fn show_panel(&mut self, panel: Panel) {
         self.panels.show(panel);
         match panel {
-            Panel::Dock(Dock::Process(Stream::Terminal)) => self.shell.focus = true,
+            Panel::Dock(Dock::Terminal) => self.shell.focus = true,
             Panel::Dock(Dock::Tests) => self.tests.enter(),
             Panel::Dock(Dock::Search) => self.search.focus = true,
             Panel::Side(Sidebar::Git) | Panel::Dock(Dock::History | Dock::Branches) => {
@@ -312,10 +318,6 @@ impl App {
         if panel == Panel::Agent {
             return false;
         }
-        let make = || {
-            let targets = self.make.as_ref();
-            targets.is_some_and(|targets| !targets.is_empty())
-        };
         self.panels.is_there(panel)
             || match panel {
                 RESULTS => !self.result_docks().is_empty(),
@@ -325,7 +327,7 @@ impl App {
                     let debugger = &self.debugger;
                     debugger.session.is_some() || debugger.building || debugger.error.is_some()
                 }
-                Panel::Dock(Dock::Make) => make(),
+                Panel::Dock(Dock::Run) => self.workspace.is_some(),
                 _ => true,
             }
     }
@@ -895,7 +897,7 @@ mod tests {
     use egui::{Event, Modifiers, PointerButton, pos2};
     use std::{fs, io};
 
-    const TERMINAL: Panel = Panel::Dock(Dock::Process(Stream::Terminal));
+    const TERMINAL: Panel = Panel::Dock(Dock::Terminal);
     const PROBLEMS: Panel = Panel::Dock(Dock::Problems);
     const PROJECT: Panel = Panel::Side(Sidebar::Project);
 

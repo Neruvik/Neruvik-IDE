@@ -42,7 +42,7 @@ pub(crate) struct BarButton<T> {
     /// Whether its panel is open, and the ID of that panel.
     panel: Option<(bool, Id)>,
     lit: bool,
-    news: bool,
+    news: Option<News>,
     count: Option<Count>,
 }
 
@@ -56,7 +56,7 @@ impl<T> BarButton<T> {
             name: None,
             panel: None,
             lit: false,
-            news: false,
+            news: None,
             count: None,
         }
     }
@@ -77,7 +77,14 @@ impl<T> BarButton<T> {
 
     /// Something new is there: a dot, and `name` says what it is, such as "Git, new changes".
     pub(crate) fn news(mut self, name: impl Into<String>) -> Self {
-        self.news = true;
+        self.news = Some(News::Changed);
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Something runs behind it, or failed there: a dot in the color of that. `name` says it.
+    pub(crate) fn runs(mut self, failed: bool, name: impl Into<String>) -> Self {
+        self.news = Some(if failed { News::Failed } else { News::Running });
         self.name = Some(name.into());
         self
     }
@@ -94,6 +101,14 @@ impl<T> BarButton<T> {
     fn spoken(&self) -> &str {
         self.name.as_ref().unwrap_or(&self.title)
     }
+}
+
+/// What the dot of a button stands for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum News {
+    Changed,
+    Running,
+    Failed,
 }
 
 /// What a button did in this frame.
@@ -336,12 +351,21 @@ impl Shown<'_> {
             Some(count) => bar::GAP + badge_width(count) + right - 2.0,
             None => right,
         };
+        if self.dot_after(button) {
+            width += bar::GAP + bar::DOT;
+        }
         Laid {
             title,
             count,
             left,
             width,
         }
+    }
+
+    /// At the bottom the dot of what runs has room after the title.
+    fn dot_after<T>(&self, button: &BarButton<T>) -> bool {
+        let runs = button.news.is_some_and(|news| news != News::Changed);
+        self.side == Side::Bottom && self.labels && runs
     }
 
     fn button<T: Copy + Hash + Debug>(
@@ -418,14 +442,26 @@ impl Shown<'_> {
             }
             (_, false) => icon(rect.center()),
         }
-        if button.news && self.side != Side::Bottom {
-            let at = if self.labels {
-                vec2(41.5, 8.5)
-            } else {
-                vec2(31.5, 10.5)
+        let shown = button.news.filter(|news| {
+            // Its name says it at the bottom, where a dot stands only for what runs.
+            self.side != Side::Bottom || *news != News::Changed
+        });
+        if let Some(news) = shown {
+            let at = match self.side {
+                Side::Bottom if self.labels => {
+                    vec2(rect.width() - 10.0 - bar::DOT / 2.0, rect.height() / 2.0)
+                }
+                Side::Bottom => vec2(control::ICON + 9.0, 7.0),
+                _ if self.labels => vec2(41.5, 8.5),
+                _ => vec2(31.5, 10.5),
+            };
+            let color = match news {
+                News::Changed => pal().amber,
+                News::Running => pal().accent,
+                News::Failed => pal().error,
             };
             ui.painter()
-                .circle_filled(rect.min + at, bar::DOT / 2.0, pal().amber);
+                .circle_filled(rect.min + at, bar::DOT / 2.0, color);
         }
         if button.lit {
             ui.painter().rect_filled(self.mark(rect), 1.0, pal().accent);

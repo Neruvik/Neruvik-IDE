@@ -3,12 +3,16 @@
 pub(crate) mod card;
 pub(crate) mod detect;
 mod editor;
+mod findings;
 pub(crate) mod follow;
+mod memory;
 pub(crate) mod start;
 mod target_view;
 mod view;
 
 pub(crate) use editor::Editor;
+pub(crate) use findings::{Problem, address, problem};
+pub(crate) use memory::{Memory, Outcome, Past, name_of, usual};
 #[cfg(feature = "marketplace")]
 pub(crate) use view::PluginOffer;
 

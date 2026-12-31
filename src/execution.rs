@@ -8,12 +8,6 @@ pub(crate) use tabs::{Key, Restart, RunId, Runs, Start, Started, Tab};
 
 use super::{Job, JobEvent, JobResult, PathBuf, TryRecvError};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Stream {
-    Terminal,
-    Output,
-}
-
 /// The programs that the person started: one command of the Terminal panel at a time, and any
 /// number of runs, each with its own output.
 #[derive(Default)]

@@ -13,6 +13,7 @@
     {"click": "Default"},
     {"click": "Run file some file.py"},
     {"expect": {"visible": "active-script", "timeout_ms": 20000}},
+    {"keys": "Mod+J"},
     {"click": "Default"},
     {"click": "Run Tests once"},
     {"expect": {"visible": "selected-suite", "timeout_ms": 20000}},
