@@ -120,6 +120,8 @@ pub struct Session {
     pub terminal_history: Vec<String>,
     /// How the runs ended, and what is pinned in the Run panel.
     pub(crate) programs: crate::runs::Memory,
+    /// The reviews of pull requests that have no verdict yet.
+    pub(crate) reviews: crate::review::Memory,
 }
 
 pub fn read_json<T: Default + DeserializeOwned>(path: &Path) -> io::Result<T> {

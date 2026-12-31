@@ -1099,7 +1099,6 @@ impl App {
         self.shelves_window(ctx);
         self.proposal_window(ctx);
         self.trace_window(ctx);
-        self.review_window(ctx);
         self.commit_window(ctx);
         self.prune_tools();
         if self.tool.is_some_and(|tool| {

@@ -25,7 +25,7 @@ pub(crate) fn text(ui: &Ui, text: &str, format: egui::TextFormat, width: f32) ->
 }
 
 /// A text in the normal weight.
-pub(super) fn plain(ui: &Ui, content: &str, size: f32, color: Color32) -> Arc<Galley> {
+pub(crate) fn plain(ui: &Ui, content: &str, size: f32, color: Color32) -> Arc<Galley> {
     let format = egui::TextFormat::simple(egui::FontId::proportional(size), color);
     text(ui, content, format, f32::INFINITY)
 }

@@ -471,6 +471,7 @@ impl App {
         self.load_map();
         self.command_history = execution::History::from_entries(session.terminal_history);
         self.run_panel.memory = session.programs;
+        self.reviews.memory = session.reviews;
         // Every file that did not open is reported, after what opening the project said.
         let notice = std::mem::take(&mut self.status);
         let mut failed = Vec::new();
@@ -569,6 +570,7 @@ impl App {
                 ),
                 terminal_history: self.command_history.entries().to_vec(),
                 programs: self.run_panel.memory.clone(),
+                reviews: self.reviews.memory.clone(),
             };
             if let Err(error) =
                 workspace::write_json(&workspace.root().join(".neruvik/session.json"), &session)

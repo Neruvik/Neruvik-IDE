@@ -11,7 +11,7 @@ use crate::documentation;
 use crate::file_kind::FileKind;
 use crate::panes::{self, Direction, PaneId, Side};
 use crate::{App, Document, Ui, pal};
-pub(crate) use answer::{Answer, Around, Pressed};
+pub(crate) use answer::{Answer, Around, Place, Pressed};
 use blocks::Colors;
 pub(crate) use blocks::Prepared;
 #[cfg(test)]

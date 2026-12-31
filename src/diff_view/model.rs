@@ -59,6 +59,8 @@ pub struct Row {
     pub text: String,
     /// Byte ranges of the words that differ from the line this one was paired with.
     pub words: Vec<Range<usize>>,
+    /// The colors of the code: up to which byte each one goes. Without them the text is plain.
+    pub colors: Vec<(usize, egui::Color32)>,
 }
 
 impl Row {
@@ -69,6 +71,7 @@ impl Row {
             new,
             text: text.to_owned(),
             words: Vec::new(),
+            colors: Vec::new(),
         }
     }
 }

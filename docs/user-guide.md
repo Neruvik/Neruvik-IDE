@@ -121,6 +121,8 @@ The **Branches** tab (at the bottom, beside History, or **Manage branches…** i
 
 The PR panel uses the authenticated GitHub CLI (`gh`) or GitLab CLI (`glab`) depending on `origin`. It can display diffs, checks, discussions, and review actions. Review actions operate through the corresponding CLI as the signed-in user. Local agent actions use the currently checked-out code; verify the branch before applying them.
 
+A pull request opens on a page of its own. **Changes** shows its files with the comments below their lines, inline or side by side; **Conversation** has everything that was said, by time. Click a line to write a comment. Comments wait until **Finish review** sends them together with a verdict: only comments, a request for changes, or an approval. Until then they stay with the project on this computer. A reply in a thread is sent at once. **Viewed** marks and folds a file that you are done with; the mark goes away when the pull request changes that file, and GitHub or GitLab does not know of it.
+
 ### Tests
 
 The **Tests** tab of the results lists the tests of the project and runs all of them, the failed ones or one. It knows Rust (`cargo test`), Go (`go test`), Python (pytest) and PHP (PHPUnit and Codeception). A project with several of them has a list to choose from, and the choice is kept for the project; tests that run already go on when you choose another kind. Listing tests runs code of the project, so it happens when you open the panel, click a mark or press a button: a panel that was open already when you open another project only offers **Refresh list**. The marks beside test functions in the editor run one test and show how it ended.
