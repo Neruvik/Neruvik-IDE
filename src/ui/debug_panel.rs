@@ -2,12 +2,13 @@
 //! call stack, the variables and the output. Without a program it lists the breakpoints.
 
 mod columns;
+mod listening;
 mod notes;
 mod points;
 
 use crate::button::{ActionButton, IconButton, paint_spinner};
 use crate::chrome::bottom_border;
-use crate::debugger::{Breakpoint, Exceptions, Session, State, Target};
+use crate::debugger::{Breakpoint, Exceptions, NewWatch, Question, Session, State, Target};
 use crate::empty_state::EmptyState;
 use crate::link::Link;
 use crate::message::Message;
@@ -17,7 +18,7 @@ use crate::theme::{badge, control, text};
 use crate::tool_windows::{Edge, Panel};
 use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{App, Context, Dock, Ui, name, pal};
-use columns::{output, stack, title, variables};
+use columns::{output, question, stack, title, variables};
 use egui::{
     Align, FontId, Frame, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Pos2, Rect,
     RichText, Sense, Stroke, UiBuilder, pos2, vec2,
@@ -38,6 +39,8 @@ const LEAST: f32 = 130.0;
 /// What a person asked for.
 enum Click {
     Start,
+    /// Waits for Xdebug.
+    Listen,
     Command(&'static str),
     Stop,
     Frame(usize),
@@ -63,6 +66,14 @@ enum Click {
     Typed(String),
     Change,
     Leave,
+    /// A watched expression that is typed. None ends it.
+    NewWatch(Option<NewWatch>),
+    /// Watches an expression, in place of another one.
+    Watch(Option<String>, String),
+    Unwatch(String),
+    /// What is typed below the output, and what is to be calculated.
+    Question(Question),
+    Ask,
 }
 
 /// What the header says about the program.
@@ -96,6 +107,41 @@ impl App {
     fn debug_click(&mut self, click: Click, ctx: &Context) {
         match click {
             Click::Start => self.start_debugging(ctx),
+            Click::Listen => self.listen_for_xdebug(ctx),
+            Click::NewWatch(watch) => self.debugger.new_watch = watch,
+            Click::Question(question) => self.debugger.question = question,
+            Click::Ask => {
+                let question = self.debugger.question.send();
+                if let (Some(question), Some(session)) = (question, &mut self.debugger.session) {
+                    session.ask(&question);
+                }
+            }
+            Click::Unwatch(watch) => {
+                self.debugger.watches.retain(|it| *it != watch);
+                self.watches_changed();
+            }
+            Click::Watch(old, watch) => {
+                let debugger = &mut self.debugger;
+                debugger.new_watch = None;
+                let watches = &mut debugger.watches;
+                let at = watches.iter().position(|it| Some(it) == old.as_ref());
+                if !watches.contains(&watch) {
+                    match at {
+                        Some(at) => watches[at] = watch,
+                        None => watches.push(watch),
+                    }
+                }
+                self.watches_changed();
+            }
+            Click::Stop => {
+                if let Some(session) = &mut self.debugger.session {
+                    session.stop();
+                    // Nothing has ended that could start again.
+                    if session.listens.is_some() {
+                        self.debugger.session = None;
+                    }
+                }
+            }
             Click::Show => self.show_frame(),
             Click::Outside => self.debugger.outside ^= true,
             Click::Open(path, line) => {
@@ -129,7 +175,6 @@ impl App {
                 };
                 match click {
                     Click::Command(command) => session.command(command),
-                    Click::Stop => session.stop(),
                     Click::Toggle(index) => session.press(index),
                     Click::Edit(index) => session.edit(index),
                     Click::Change => session.change(),
@@ -226,6 +271,12 @@ impl App {
         };
         match &session.state {
             State::Starting => pill(ui, mood, &t!("debug_panel.status.starting")),
+            State::Running if let Some(port) = session.listens => {
+                pill(ui, mood, &t!("debug_panel.status.listening"));
+                ui.add(small(
+                    t!("debug_panel.listening.port", port = port).into_owned(),
+                ));
+            }
             State::Running => {
                 pill(ui, mood, &t!("debug_panel.status.running"));
                 let seconds = session.since.elapsed().as_secs();
@@ -265,6 +316,7 @@ impl App {
                     below(ui, session, outside, &points)
                 }
             }
+            Some(Mood::Runs) if let Some(port) = self.listens() => self.listening(ui, wide, port),
             Some(mood) => {
                 let session = self
                     .debugger
@@ -279,8 +331,12 @@ impl App {
         }
     }
 
-    /// The breakpoints, and the button that starts.
-    fn breakpoints(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
+    fn listens(&self) -> Option<u16> {
+        self.debugger.session.as_ref()?.listens
+    }
+
+    /// The list of the breakpoints at the side, or above the rest.
+    fn breakpoint_list(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
         let list = self.points();
         let mut click = None;
         if !list.rows.is_empty() || list.exceptions.is_some() {
@@ -302,8 +358,16 @@ impl App {
                 contents(&mut ui.new_child(UiBuilder::new().max_rect(rect)));
             }
         }
+        click
+    }
+
+    /// The breakpoints, and the buttons that start.
+    fn breakpoints(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
+        let click = self.breakpoint_list(ui, wide);
+        let php = self.has_php();
         let target = self.debug_target();
-        let empty = EmptyState::new(MenuIcon::Bug, t!("debug_panel.nothing"));
+        let empty = EmptyState::new(MenuIcon::Bug, t!("debug_panel.nothing")).wide();
+        let listen = || ActionButton::secondary(t!("debug_panel.listen"));
         let empty = match &target {
             Ok(target) => {
                 let what = match target {
@@ -313,16 +377,22 @@ impl App {
                 let start = ActionButton::primary(t!("debug_panel.start", name = what));
                 let keys = KeyboardShortcut::new(Modifiers::NONE, Key::F5);
                 let keys = ui.ctx().format_shortcut(&keys);
-                empty
-                    .about(t!("debug_panel.hint", keys = keys))
-                    .action(start.icon(MenuIcon::Play))
+                let empty = empty.action(start.icon(MenuIcon::Play));
+                if php {
+                    empty
+                        .about(t!("debug_panel.listen.hint"))
+                        .other(listen())
+                        .note(t!("debug_panel.listen.keys", keys = keys))
+                } else {
+                    empty.about(t!("debug_panel.hint", keys = keys))
+                }
             }
+            Err(_) if php => empty.about(t!("debug_panel.listen.hint")).other(listen()),
             Err(error) => empty.about(error),
         };
-        if empty.show(ui) {
-            click = Some(Click::Start);
-        }
-        click
+        let pressed = empty.show_both(ui);
+        let pressed = pressed.map(|other| if other { Click::Listen } else { Click::Start });
+        pressed.or(click)
     }
 
     /// The breakpoints, and the exceptions when the program can stop at them.
@@ -345,6 +415,8 @@ impl App {
             exceptions: (php || python).then(|| self.debugger.exceptions.clone()),
             php,
             new_class: self.debugger.new_class.clone(),
+            new_watch: self.debugger.new_watch.clone(),
+            question: self.debugger.question.clone(),
             listed: self.debugger.lists_breakpoints,
         }
     }
@@ -515,7 +587,7 @@ fn column(ui: &mut Ui, id: &str, right: bool, room: f32, contents: impl FnOnce(&
 
 /// The call stack, the variables and the output beside each other.
 fn beside(ui: &mut Ui, session: &Session, outside: bool, points: &Points) -> Option<Click> {
-    let (mut frame, mut variable, mut tab) = (None, None, None);
+    let (mut frame, mut variable, mut tab, mut asked) = (None, None, None, None);
     let room = ui.available_width();
     column(ui, "debug-stack", false, room, |ui| {
         let own = session.frames.iter().filter(|frame| session.is_own(frame));
@@ -537,7 +609,13 @@ fn beside(ui: &mut Ui, session: &Session, outside: bool, points: &Points) -> Opt
     });
     column(ui, "debug-output", true, room, |ui| {
         title(ui, &t!("debug_panel.output"), None, &session.program);
-        output(ui, session, true);
+        let whole = ui.available_rect_before_wrap();
+        let (text, foot) = whole.split_top_bottom_at_y(whole.bottom() - columns::QUESTION);
+        let place = UiBuilder::new().max_rect(text).id_salt("debug-output");
+        output(&mut ui.new_child(place), session, true);
+        let place = UiBuilder::new().max_rect(foot).id_salt("debug-question");
+        asked = question(&mut ui.new_child(place), points);
+        ui.allocate_rect(whole, Sense::hover());
     });
     egui::CentralPanel::default()
         .frame(Frame::new().fill(pal().base))
@@ -548,10 +626,10 @@ fn beside(ui: &mut Ui, session: &Session, outside: bool, points: &Points) -> Opt
             egui::ScrollArea::vertical()
                 .id_salt("debug-variables")
                 .auto_shrink([false, false])
-                .show(ui, |ui| variable = variables(ui, session));
+                .show(ui, |ui| variable = variables(ui, session, points));
         });
     let tab = tab.map(|tab| Click::List(tab == 1));
-    frame.or(variable).or(tab)
+    frame.or(variable).or(tab).or(asked)
 }
 
 /// The same below each other, in sections that fold.
@@ -565,10 +643,16 @@ fn below(ui: &mut Ui, session: &Session, outside: bool, points: &Points) -> Opti
             let header = SectionHeader::new(t!("debug_panel.call_stack")).count(own.count());
             let frame = header.fold(ui, "debug-stack", true, |ui| stack(ui, session, outside));
             let header = SectionHeader::new(t!("debug_panel.variables"));
-            let variable = header.fold(ui, "debug-variables", true, |ui| variables(ui, session));
+            let variable = header.fold(ui, "debug-variables", true, |ui| {
+                variables(ui, session, points)
+            });
             click = frame.flatten().or(variable.flatten());
             let header = SectionHeader::new(t!("debug_panel.output")).note(&session.program);
-            header.fold(ui, "debug-output", true, |ui| output(ui, session, false));
+            let asked = header.fold(ui, "debug-output", true, |ui| {
+                output(ui, session, false);
+                question(ui, points)
+            });
+            click = click.take().or(asked.flatten());
             let header = SectionHeader::new(t!("debug_panel.breakpoints")).count(points.rows.len());
             let point = header.fold(ui, "debug-points", false, |ui| points::rows(ui, points));
             click = click.take().or(point.flatten());
@@ -596,7 +680,9 @@ fn running(ui: &mut Ui, session: &Session, mood: Mood) {
                     .with_max_x(foot.right() - 12.0),
             )
             .layout(Layout::left_to_right(Align::Center));
-        let about = if session.pauses() {
+        let about = if let Some(port) = session.listens {
+            t!("debug_panel.listening", port = port)
+        } else if session.pauses() {
             t!("debug_panel.running.about")
         } else {
             t!("debug_panel.running.never_pauses")

@@ -1157,3 +1157,69 @@ debug_panel.pause.never:
 debugger.stopped:
   en: "Stopped by you"
   pl: "Zatrzymany przez Ciebie"
+debugger.error.port:
+  en: "Port %{port} is taken by another program. Close it, or set `debug_port` in `.neruvik/config.json` and `xdebug.client_port` in `php.ini` to another number."
+  pl: "Port %{port} zajmuje inny program. Zamknij go albo ustaw inny numer jako `debug_port` w `.neruvik/config.json` i `xdebug.client_port` w `php.ini`."
+debugger.error.listen:
+  en: "Nothing can listen on port %{port}: %{error}"
+  pl: "Nie można nasłuchiwać na porcie %{port}: %{error}"
+debugger.php.connected:
+  en: "Connected: %{file}"
+  pl: "Połączono: %{file}"
+debugger.php.connected.unknown:
+  en: "Connected: %{file}. It is not a file of this project, so your breakpoints are not in it. Add the container as a run target with its paths."
+  pl: "Połączono: %{file}. Tego pliku nie ma w projekcie, więc nie ma w nim Twoich punktów przerwania. Dodaj kontener jako cel uruchamiania razem ze ścieżkami."
+debugger.php.only_last:
+  en: "Only available in the function at the top of the call stack"
+  pl: "Dostępne tylko w funkcji na szczycie stosu wywołań"
+debug_panel.watched:
+  en: "Watched"
+  pl: "Obserwowane"
+debug_panel.watch:
+  en: "Watch"
+  pl: "Obserwuj"
+debug_panel.watch.add:
+  en: "Watch an expression"
+  pl: "Obserwuj wyrażenie"
+debug_panel.watch.change:
+  en: "Change the expression"
+  pl: "Zmień wyrażenie"
+debug_panel.watch.remove:
+  en: "Stop watching"
+  pl: "Przestań obserwować"
+debug_panel.evaluate:
+  en: "Evaluate an expression…"
+  pl: "Wylicz wyrażenie…"
+debug_panel.evaluate.php:
+  en: "Evaluate a PHP expression…"
+  pl: "Wylicz wyrażenie PHP…"
+debug_panel.listen:
+  en: "Listen for connections"
+  pl: "Nasłuchuj połączeń"
+debug_panel.listen.hint:
+  en: "Run a file, or wait for a request from a browser, tests or a container."
+  pl: "Uruchom plik albo czekaj na żądanie z przeglądarki, testów lub kontenera."
+debug_panel.listen.keys:
+  en: "%{keys} runs the file"
+  pl: "%{keys} uruchamia plik"
+debug_panel.status.listening:
+  en: "Listening"
+  pl: "Nasłuchuje"
+debug_panel.listening.port:
+  en: "port %{port}"
+  pl: "port %{port}"
+debug_panel.listening:
+  en: "Waiting for Xdebug on port %{port}"
+  pl: "Czekam na Xdebug na porcie %{port}"
+debug_panel.listening.about:
+  en: "Open a page with Xdebug turned on. It stops at your breakpoints."
+  pl: "Otwórz stronę z włączonym Xdebug. Zatrzyma się na Twoich punktach."
+debug_panel.listening.where:
+  en: "Settings for php.ini. In a container client_host is host.docker.internal."
+  pl: "Ustawienia dla php.ini. W kontenerze client_host to host.docker.internal."
+debug_panel.listening.copy:
+  en: "Copy the settings"
+  pl: "Kopiuj ustawienia"
+debug_panel.listen.xdebug:
+  en: "Listen for Xdebug"
+  pl: "Nasłuchuj Xdebug"

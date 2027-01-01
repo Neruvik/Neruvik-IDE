@@ -20,7 +20,7 @@ Panels that belong together are tabs of one:
 - **History**, at the bottom, has the commits and the branches.
 - **Runs**, at the bottom, has the targets of the Makefile and the run configurations in one list with their states, and beside it the output of the chosen one. A dot on its button says that something runs, or that the last run failed.
 - **Results**, at the bottom, has the tests, the last HTTP response and the results of Elasticsearch and SQL. Its icon is only there while it has something to show, as are those of **Usages** and **Debug**. **Show tests** and **Show debugger**, in the menu of the run configuration and in the search (`Cmd/Ctrl+K`), open them at any time.
-- **Debug**, at the bottom, lists the breakpoints while nothing is debugged; click beside the number of a line to set one. A click with the right button there, or `…` in the list, opens the settings of a breakpoint: a condition, a number of hits, and a text to print in place of a stop, where `{…}` is an expression. With a condition only the hits count at which it is true. The checkbox in the list turns a breakpoint off and keeps it. For PHP and Python the program can also stop at exceptions: all, those that nobody catches, or those of a class that you add with **+**; PHP can stop at warnings and errors too. While the program is stopped, a double click on a value, or **Change the value** in its menu, takes an expression for a new one. `F5` starts the open Python or PHP file or the Rust project, and continues after a stop. Python needs the package `debugpy`, Rust needs `lldb-dap` or `gdb` 14, and PHP needs Xdebug 3, which does not have to be turned on or set up. Xdebug cannot pause a running program, and a breakpoint that is set while it runs counts from the next stop. When the program stops, the panel has the call stack, the variables and the output. A value that changed since the last stop is marked, and the editor shows the values after the lines of the function. Frames outside the project are folded into one row.
+- **Debug**, at the bottom, lists the breakpoints while nothing is debugged. See [Debugging](#debugging).
 
 The agent is hidden in a project that you open for the first time. **Agent** in the title bar shows and hides it, and each project keeps how you left it.
 
@@ -165,6 +165,37 @@ With Node.js 20.19 or later on your PATH, open **Settings → Plugins**, choose 
 The pilot supports CommonJS extensions that declare `onLanguage:javascript`. It provides open document snapshots, document events, and diagnostic collections. If activation fails, the status message points to the host log in `.neruvik/logs/`.
 
 The **Problems** panel lists findings from the active extension and language servers together with their sources. In the editor, hover over an underline to see its messages and rule codes. Editing a file clears extensions' findings from the previous revision until the extension publishes results for the current text.
+
+## Debugging
+
+`F5` starts the open Python or PHP file or the Rust project, and continues after a stop. The adapter follows from that:
+
+| Program | Adapter | It needs |
+| --- | --- | --- |
+| An open `.py` file | `debugpy` | the package `debugpy` in `python3` |
+| The Rust project, with any other file | `lldb-dap`, or `gdb` without it | one of them, `gdb` from version 14 |
+| An open `.php` file | a part of the editor | Xdebug 3, which does not have to be turned on or set up |
+
+For Python and Rust another program that speaks the Debug Adapter Protocol can take the place of the adapter: `"debug_adapter": ["/opt/llvm/bin/lldb-dap"]` in `.neruvik/config.json`, with its arguments after it.
+
+**Breakpoints.** Click beside the number of a line to set one. A click with the right button there, or `…` in the list, opens its settings: a condition, a number of hits, and a text to print in place of a stop, where `{…}` is an expression. With a condition only the hits count at which it is true. The checkbox in the list turns a breakpoint off and keeps it. For PHP and Python the program can also stop at exceptions: all, those that nobody catches, or those of a class that you add with **+**. PHP can stop at warnings and errors too.
+
+**While the program is stopped,** the panel has the call stack, the variables and the output. A value that changed since the last stop is marked, and the editor shows the values after the lines of the function. Frames outside the project are folded into one row.
+
+- A double click on a value, or **Change the value** in its menu, takes an expression for a new one.
+- **Watched** has the values of your expressions at every stop: add one with **+**, or choose **Watch** in the menu of a variable.
+- The field below the output calculates an expression once. It can also change something, such as `$total = 5`. The arrow keys up and down lead to those before.
+
+### PHP from a browser, tests or a container
+
+**Listen for connections** in the panel, or **Listen for Xdebug** in the search (`Cmd/Ctrl+K`), waits for programs that the editor did not start. The panel shows what `php.ini` needs; in a container `xdebug.client_host` is `host.docker.internal`. Each request then gets your breakpoints, and the output says which file connected. When a page asks another page of the same site, both can stop.
+
+- The files can be in another place than the project, such as `/var/www/html`. The paths of the [run targets](#detected-configurations) of the project decide, and without one that fits the end of the path does. When the output says that the file is not in the project, add the container as a run target with its paths.
+- The port is 9003, as Xdebug has it. `"debug_port": 9010` in `.neruvik/config.json` changes it.
+- Only programs on this computer and in its private networks can connect.
+- **Stop** ends the waiting, and the pages go on without the debugger.
+
+Xdebug cannot pause a running program, and a breakpoint that is set while it runs counts from the next stop. It calculates expressions only in the function at the top of the call stack.
 
 ## Agent workflows
 

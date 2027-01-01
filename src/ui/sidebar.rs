@@ -509,6 +509,7 @@ impl App {
             SearchItem::Shelves,
             SearchItem::Tests,
             SearchItem::Debugger,
+            SearchItem::Listen,
             SearchItem::Settings,
         ];
         results.extend(actions.into_iter().filter(|action| {
@@ -543,6 +544,7 @@ impl App {
             SearchItem::Shelves => self.open_shelves(),
             SearchItem::Tests => self.show_panel(crate::Dock::Tests.into()),
             SearchItem::Debugger => self.show_panel(crate::Dock::Debug.into()),
+            SearchItem::Listen => self.listen_for_xdebug(ctx),
             SearchItem::Settings => self.open_preferences(preferences::Page::Editor),
             SearchItem::SearchMeaning(query) => self.search_meaning(query, ctx),
             SearchItem::SearchCode(query) => self.open_project_search(ctx, Some(query)),
@@ -634,6 +636,8 @@ pub(super) enum SearchItem {
     Shelves,
     Tests,
     Debugger,
+    /// Waits for Xdebug.
+    Listen,
     Settings,
     SearchCode(String),
     SearchMeaning(String),
@@ -656,6 +660,7 @@ impl SearchItem {
             Self::Shelves => t!("sidebar.action.shelves"),
             Self::Tests => t!("sidebar.action.tests"),
             Self::Debugger => t!("sidebar.action.debugger"),
+            Self::Listen => t!("debug_panel.listen.xdebug"),
             Self::Settings => t!("rail.settings"),
             Self::SearchMeaning(_) => t!("sidebar.action.search_meaning"),
             Self::SearchCode(_) => t!("sidebar.action.search_code"),
@@ -677,6 +682,7 @@ impl SearchItem {
             Self::Shelves => MenuIcon::Shelves,
             Self::Tests => MenuIcon::CircleCheck,
             Self::Debugger => MenuIcon::PlayInBackground,
+            Self::Listen => MenuIcon::Bug,
             Self::SearchCode(_) => MenuIcon::Search,
         }
     }
@@ -727,6 +733,7 @@ impl SearchItem {
             | Self::SearchMeaning(_)
             | Self::SearchCode(_) => app.workspace.is_some(),
             Self::Save => app.active.is_some(),
+            Self::Listen => app.has_php() && !app.debugger.active(),
         }
     }
 }

@@ -5,7 +5,7 @@ use super::columns::around;
 use crate::badge::Badge;
 use crate::button::IconButton;
 use crate::checkbox::{Checkbox, box_at};
-use crate::debugger::{Breakpoint, Exceptions, Look};
+use crate::debugger::{Breakpoint, Exceptions, Look, NewWatch, Question};
 use crate::list_row::ListRow;
 use crate::text_field::TextField;
 use crate::theme::{control, row, text};
@@ -36,6 +36,8 @@ pub(super) struct Points {
     pub(super) exceptions: Option<Exceptions>,
     pub(super) php: bool,
     pub(super) new_class: Option<String>,
+    pub(super) new_watch: Option<NewWatch>,
+    pub(super) question: Question,
     /// They are in front of the call stack.
     pub(super) listed: bool,
 }

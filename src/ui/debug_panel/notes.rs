@@ -29,8 +29,11 @@ impl App {
         let Some(frame) = session.frames.get(session.frame) else {
             return Vec::new();
         };
-        let locals = session.variables.iter().skip(1);
+        // What is watched is not in the code.
+        let scopes = session.variables.iter();
+        let locals = scopes.skip_while(|row| !row.is_scope() || row.is_watched());
         let locals = locals
+            .skip(1)
             .take_while(|row| !row.is_scope())
             .filter(|row| row.depth == 1);
         let lines = function(&tab.text, line, &frame.name);
@@ -143,6 +146,8 @@ class Cart:
             expanded: false,
             place: name.into(),
             changed: false,
+            expression: None,
+            failed: false,
         }
     }
 

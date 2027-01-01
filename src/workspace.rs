@@ -39,6 +39,9 @@ pub struct Settings {
     pub tasks_parallel: usize,
     /// A Debug Adapter Protocol command used instead of the one Neruvik picks.
     pub debug_adapter: Vec<String>,
+    /// Where the debugger waits for Xdebug; without it, at the port that Xdebug uses by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debug_port: Option<u16>,
     /// Files and directories, relative to the project, that the tree shows but that are neither
     /// searched nor watched. The key is from when only directories could be excluded.
     #[serde(rename = "excluded_dirs")]

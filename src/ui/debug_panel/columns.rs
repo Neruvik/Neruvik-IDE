@@ -2,9 +2,11 @@
 //! and the breakpoints.
 
 use super::Click;
+use super::points::Points;
 use crate::badge::Badge;
+use crate::button::IconButton;
 use crate::chrome::text_cell;
-use crate::debugger::{Session, StackFrame, ValueEdit, Variable};
+use crate::debugger::{NewWatch, Session, StackFrame, ValueEdit, Variable};
 use crate::i18n::plural;
 use crate::list_row::ListRow;
 use crate::menu::{self, Item};
@@ -14,9 +16,10 @@ use crate::theme::{control, text};
 use crate::ui::menu_icons::MenuIcon;
 use crate::ui::parts;
 use crate::{Ui, name, pal};
+use egui::text::LayoutJob;
 use egui::{
     Align, Color32, FontId, Frame, Key, Label, Layout, Margin, Modifiers, Rect, Response, RichText,
-    Sense, Stroke, UiBuilder, pos2, vec2,
+    Sense, Stroke, TextFormat, UiBuilder, pos2, vec2,
 };
 use std::borrow::Cow;
 
@@ -24,6 +27,8 @@ use std::borrow::Cow;
 const TITLE: f32 = 28.0;
 /// How far each level of the variables goes in.
 const STEP: f32 = 16.0;
+/// The field below the output.
+pub(super) const QUESTION: f32 = 40.0;
 /// Beside the rows.
 const AROUND: i8 = 6;
 
@@ -134,27 +139,55 @@ fn frame_row(ui: &mut Ui, frame: &StackFrame, (chosen, own): (bool, bool)) -> Re
 }
 
 /// The variables of the chosen frame: the name, the value and the type each have a column.
-pub(super) fn variables(ui: &mut Ui, session: &Session) -> Option<Click> {
+pub(super) fn variables(ui: &mut Ui, session: &Session, points: &Points) -> Option<Click> {
     let mut click = None;
     around(ui, |ui| {
         let names = (ui.available_width() * 0.3).clamp(110.0, 240.0);
         let edit = session.edit.as_ref();
+        let typed = points.new_watch.as_ref();
         for (index, variable) in session.variables.iter().enumerate() {
             let pressed = ui.push_id(&variable.place, |ui| {
                 if variable.is_scope() {
                     let children = session.variables[index + 1..].iter();
                     let children = children.take_while(|row| !row.is_scope());
                     let count = children.filter(|row| row.depth == 1).count();
-                    scope_row(ui, variable, count)
+                    let (pressed, adds) = scope_row(ui, variable, count);
+                    if adds {
+                        click = Some(Click::NewWatch(Some(NewWatch {
+                            fresh: true,
+                            ..NewWatch::default()
+                        })));
+                    }
+                    if let Some(new) =
+                        typed.filter(|new| variable.is_watched() && new.old.is_none())
+                    {
+                        click = watch_field(ui, new).or(click.take());
+                    }
+                    pressed
+                } else if let Some(new) = typed
+                    .filter(|new| variable.is_watch() && new.old.as_ref() == Some(&variable.name))
+                {
+                    click = watch_field(ui, new);
+                    false
                 } else if let Some(edit) = edit.filter(|edit| edit.place == variable.place) {
                     click = edit_row(ui, variable, names, edit);
                     false
                 } else {
                     let changes = session.can_change(variable);
-                    let (pressed, edits) = variable_row(ui, variable, names, changes);
-                    if edits {
-                        click = Some(Click::Edit(index));
-                    }
+                    let (pressed, chosen) = variable_row(ui, variable, names, changes);
+                    click = match chosen {
+                        Some(Chosen::Change) if variable.is_watch() => {
+                            Some(Click::NewWatch(Some(NewWatch {
+                                old: Some(variable.name.clone()),
+                                text: variable.name.clone(),
+                                fresh: true,
+                            })))
+                        }
+                        Some(Chosen::Change) => Some(Click::Edit(index)),
+                        Some(Chosen::Watch(expression)) => Some(Click::Watch(None, expression)),
+                        Some(Chosen::Unwatch) => Some(Click::Unwatch(variable.name.clone())),
+                        None => click.take(),
+                    };
                     pressed
                 }
             });
@@ -190,7 +223,8 @@ fn scope_name(name: &str) -> Cow<'_, str> {
     }
 }
 
-fn scope_row(ui: &mut Ui, scope: &Variable, count: usize) -> bool {
+/// Whether the group was pressed, and whether an expression is to be added to it.
+fn scope_row(ui: &mut Ui, scope: &Variable, count: usize) -> (bool, bool) {
     let look = ListRow::new().expanded(scope.expanded);
     let title = scope_name(&scope.name);
     let (rect, response) = look.show(ui, &title);
@@ -205,7 +239,93 @@ fn scope_row(ui: &mut Ui, scope: &Variable, count: usize) -> bool {
         let count = parts::plain(ui, &count.to_string(), text::SMALL, pal().muted);
         parts::paint_text(ui, &count, rect.left() + 34.0 + name.size().x, middle);
     }
-    toggles(ui, &response, scope)
+    let adds = scope.is_watched() && {
+        let size = vec2(control::ROW, control::ROW);
+        let center = pos2(rect.right() - 14.0, middle);
+        let add = IconButton::new(MenuIcon::Plus, t!("debug_panel.watch.add")).row();
+        let id = response.id.with("add");
+        add.show_at(ui, id, Rect::from_center_size(center, size))
+            .clicked()
+    };
+    (!adds && toggles(ui, &response, scope), adds)
+}
+
+/// The field for a watched expression.
+fn watch_field(ui: &mut Ui, new: &NewWatch) -> Option<Click> {
+    let size = vec2(ui.available_width(), control::HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let place = rect
+        .with_min_x(rect.left() + 34.0)
+        .with_max_x(rect.right() - 8.0);
+    let place = UiBuilder::new()
+        .max_rect(place)
+        .layout(Layout::left_to_right(Align::Center));
+    let mut text = new.text.clone();
+    let field = TextField::new(&mut text).code().toolbar();
+    let field = field.name(t!("debug_panel.watch.add"));
+    let response = ui.new_child(place).add(field);
+    if new.fresh {
+        response.request_focus();
+    } else if response.lost_focus() {
+        let enter = ui.input(|input| input.key_pressed(Key::Enter));
+        let text = text.trim();
+        return Some(if enter && !text.is_empty() {
+            Click::Watch(new.old.clone(), text.to_owned())
+        } else {
+            Click::NewWatch(None)
+        });
+    }
+    (new.fresh || response.changed()).then(|| {
+        Click::NewWatch(Some(NewWatch {
+            old: new.old.clone(),
+            text,
+            fresh: false,
+        }))
+    })
+}
+
+/// The field for an expression to calculate once. The arrow keys lead to the ones before.
+pub(super) fn question(ui: &mut Ui, points: &Points) -> Option<Click> {
+    let size = vec2(ui.available_width(), QUESTION);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let line = Stroke::new(1.0_f32, pal().line);
+    ui.painter().hline(rect.x_range(), rect.top(), line);
+    let place = UiBuilder::new()
+        .max_rect(rect.shrink2(vec2(6.0, 0.0)))
+        .layout(Layout::left_to_right(Align::Center));
+    let mut question = points.question.clone();
+    let hint = if points.php {
+        t!("debug_panel.evaluate.php")
+    } else {
+        t!("debug_panel.evaluate")
+    };
+    let id = ui.scope_id().with("question");
+    let mut walked = false;
+    if ui.memory(|memory| memory.has_focus(id)) {
+        for (key, older) in [(Key::ArrowUp, true), (Key::ArrowDown, false)] {
+            if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
+                question.walk(older);
+                walked = true;
+            }
+        }
+    }
+    let field = TextField::new(&mut question.text).id(id).code().toolbar();
+    let field = field.icon(MenuIcon::ChevronRight).hint(&hint).name(hint);
+    let response = ui.new_child(place).add(field);
+    if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+        // One question often follows another.
+        response.request_focus();
+        return Some(Click::Ask);
+    }
+    (walked || response.changed()).then_some(Click::Question(question))
+}
+
+/// What was chosen for a row.
+enum Chosen {
+    /// Another value, or another expression.
+    Change,
+    Watch(String),
+    Unwatch,
 }
 
 /// A variable whose new value is typed.
@@ -248,8 +368,14 @@ fn edit_row(ui: &mut Ui, variable: &Variable, names: f32, edit: &ValueEdit) -> O
     response.changed().then_some(Click::Typed(text))
 }
 
-/// Whether the row was pressed, and whether its value is to be changed.
-fn variable_row(ui: &mut Ui, variable: &Variable, names: f32, changes: bool) -> (bool, bool) {
+/// Whether the row was pressed, and what was chosen for it.
+fn variable_row(
+    ui: &mut Ui,
+    variable: &Variable,
+    names: f32,
+    changes: bool,
+) -> (bool, Option<Chosen>) {
+    let watch = variable.is_watch();
     let branch = variable.reference != 0;
     let mut look = ListRow::new();
     if branch {
@@ -288,7 +414,11 @@ fn variable_row(ui: &mut Ui, variable: &Variable, names: f32, changes: bool) -> 
         right -= 12.0;
     }
     let line = variable.value.replace('\n', " ");
-    let ink = value_ink(&line);
+    let ink = if variable.failed {
+        pal().muted
+    } else {
+        value_ink(&line)
+    };
     let room = (right - value).max(0.0);
     if variable.changed {
         let shown = crate::chrome::cut_text(ui, &line, room, code.clone(), ink);
@@ -302,10 +432,23 @@ fn variable_row(ui: &mut Ui, variable: &Variable, names: f32, changes: bool) -> 
     let on_value = response
         .interact_pointer_pos()
         .is_some_and(|at| at.x >= value - 4.0);
-    let mut edits = changes && on_value && response.double_clicked();
+    let edits = (watch || changes && on_value) && response.double_clicked();
+    let mut chosen = edits.then_some(Chosen::Change);
     menu::context(&response).show(|ui| {
         if changes && Item::new(t!("debug_panel.change_value")).chosen(ui) {
-            edits = true;
+            chosen = Some(Chosen::Change);
+        }
+        if watch {
+            if Item::new(t!("debug_panel.watch.change")).chosen(ui) {
+                chosen = Some(Chosen::Change);
+            }
+            if Item::new(t!("debug_panel.watch.remove")).chosen(ui) {
+                chosen = Some(Chosen::Unwatch);
+            }
+        } else if let Some(expression) = &variable.expression
+            && Item::new(t!("debug_panel.watch")).chosen(ui)
+        {
+            chosen = Some(Chosen::Watch(expression.clone()));
         }
         let copy = Item::new(t!("debug_panel.copy_value")).icon(MenuIcon::Copy);
         if copy.chosen(ui) {
@@ -318,7 +461,7 @@ fn variable_row(ui: &mut Ui, variable: &Variable, names: f32, changes: bool) -> 
     if cut || variable.changed {
         response.on_hover_ui(|ui| hint(ui, variable));
     }
-    (pressed, edits)
+    (pressed, chosen)
 }
 
 /// The whole value, which can have several lines.
@@ -349,14 +492,26 @@ fn value_ink(value: &str) -> Color32 {
     }
 }
 
+/// The output, in which what the program did not write has another color.
+fn written(session: &Session) -> LayoutJob {
+    let format = |ink| TextFormat::simple(FontId::monospace(text::SMALL), ink);
+    let (output, mut at) = (&session.output, 0);
+    let mut job = LayoutJob::default();
+    for note in &session.notes {
+        job.append(&output[at..note.start], 0.0, format(pal().ink));
+        job.append(&output[note.clone()], 0.0, format(pal().amber));
+        at = note.end;
+    }
+    job.append(&output[at..], 0.0, format(pal().ink));
+    job
+}
+
 /// What the program wrote.
 pub(super) fn output(ui: &mut Ui, session: &Session, scrolls: bool) {
     let contents = |ui: &mut Ui| {
         let margin = Margin::symmetric(12, 8);
         Frame::new().inner_margin(margin).show(ui, |ui| {
-            let text = RichText::new(&session.output);
-            let text = text.monospace().size(text::SMALL).color(pal().ink);
-            ui.add(Label::new(text).selectable(true).wrap());
+            ui.add(Label::new(written(session)).selectable(true).wrap());
         });
     };
     if scrolls {
