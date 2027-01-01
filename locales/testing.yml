@@ -530,9 +530,12 @@ debugger.error.cargo:
 debugger.error.adapter:
   en: "Cannot start the adapter %{command}: %{error}"
   pl: "Nie można uruchomić adaptera %{command}: %{error}"
-debugger.error.adapter_python:
-  en: "Cannot start the adapter %{command}: %{error}. Install debugpy: pip install debugpy"
-  pl: "Nie można uruchomić adaptera %{command}: %{error}. Zainstaluj debugpy: pip install debugpy"
+debugger.error.no_python:
+  en: "Python 3 was not found: neither in .venv or venv of the project, nor as python3 or python."
+  pl: "Nie znaleziono Pythona 3: ani w .venv lub venv projektu, ani jako python3 lub python."
+debugger.error.no_debugpy:
+  en: "To debug Python, install debugpy: %{python} -m pip install debugpy"
+  pl: "Do debugowania Pythona zainstaluj debugpy: %{python} -m pip install debugpy"
 trace.error.no_symbol:
   en: "The server found no function or method under the cursor. Put the cursor on a name and try again."
   pl: "Serwer nie znalazł funkcji ani metody pod kursorem. Ustaw kursor na nazwie i spróbuj ponownie."

@@ -21,9 +21,9 @@ impl Hits {
     }
 
     /// As the adapter reads it.
-    fn written(self, dialect: Dialect) -> String {
+    fn written(self, dialect: &Dialect) -> String {
         let sign = match self {
-            _ if dialect == Dialect::Native => "",
+            _ if *dialect == Dialect::Native => "",
             Self::From(_) => ">=",
             Self::Exactly(_) => "==",
             Self::Every(_) => "%",
@@ -33,30 +33,30 @@ impl Hits {
 }
 
 /// What adapters make of a condition and a number of hits.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) enum Dialect {
     /// Only the hits with a condition that is true count.
     #[default]
     Both,
     /// Debuggers of native code only know a number, from which on they stop.
     Native,
-    /// The adapter of Python stops for either of them.
-    Python,
+    /// The adapter stops for either of them, so they become one condition after this pattern.
+    Either(String),
 }
 
-/// A condition of Python that counts how often it is true. The program keeps the count.
-fn counted(condition: &str, hits: Hits, (file, line): (&str, usize)) -> String {
-    let counts = match hits {
+/// One condition for both, as the plugin of the language writes it.
+fn counted(pattern: &str, condition: &str, hits: Hits, (file, line): (&str, usize)) -> String {
+    let test = match hits {
         Hits::From(count) => format!(">= {count}"),
         Hits::Exactly(count) => format!("== {count}"),
         Hits::Every(count) => format!("% {count} == 0"),
     };
-    let key = json!(format!("{file}:{line}"));
-    let kept = "__import__('sys').__dict__.setdefault('_neruvik_hits', {})";
-    format!(
-        "({condition}) and (lambda hits: hits.append(0) or len(hits) {counts})\
-         ({kept}.setdefault({key}, []))"
-    )
+    let place = json!(format!("{file}:{line}")).to_string();
+    // What the person wrote comes last, so that nothing in it is replaced.
+    pattern
+        .replace("${test}", &test)
+        .replace("${place}", &place)
+        .replace("${condition}", condition)
 }
 
 /// A breakpoint of a line.
@@ -119,16 +119,16 @@ impl Breakpoint {
 pub type Lines = BTreeMap<usize, Breakpoint>;
 
 /// The breakpoints that are on, for an adapter.
-pub(super) fn request(lines: &Lines, file: &str, dialect: Dialect) -> Vec<Value> {
+pub(super) fn request(lines: &Lines, file: &str, dialect: &Dialect) -> Vec<Value> {
     let on = lines.iter().filter(|(_, breakpoint)| !breakpoint.off);
     on.map(|(line, breakpoint)| {
         let mut row = json!({"line": line + 1});
         let condition = &breakpoint.condition;
-        match breakpoint.hits {
-            Some(hits) if dialect == Dialect::Python && !condition.is_empty() => {
-                row["condition"] = json!(counted(condition, hits, (file, *line)));
+        match (breakpoint.hits, dialect) {
+            (Some(hits), Dialect::Either(pattern)) if !condition.is_empty() => {
+                row["condition"] = json!(counted(pattern, condition, hits, (file, *line)));
             }
-            hits => {
+            (hits, _) => {
                 if !condition.is_empty() {
                     row["condition"] = json!(condition);
                 }
@@ -219,16 +219,14 @@ mod tests {
             {"line": 2},
             {"line": 5, "condition": "total > 2", "hitCondition": ">=3", "logMessage": "total {total}"},
         ]);
-        assert_eq!(json!(request(&lines, "a.py", Dialect::Both)), expected);
-        let native = request(&lines, "a.rs", Dialect::Native);
+        assert_eq!(json!(request(&lines, "a.py", &Dialect::Both)), expected);
+        let native = request(&lines, "a.rs", &Dialect::Native);
         assert_eq!(native[1]["hitCondition"], "3");
-        let python = request(&lines, "a.py", Dialect::Python);
-        assert_eq!(python[1].get("hitCondition"), None);
-        let condition = python[1]["condition"].as_str().unwrap_or_default();
-        assert!(
-            condition.starts_with("(total > 2) and (lambda"),
-            "{condition}"
-        );
+        let either = Dialect::Either("(${condition}) and count(${place}) ${test}".into());
+        let either = request(&lines, "a.py", &either);
+        assert_eq!(either[1].get("hitCondition"), None);
+        let condition = r#"(total > 2) and count("a.py:4") >= 3"#;
+        assert_eq!(either[1]["condition"], condition);
     }
 
     #[test]

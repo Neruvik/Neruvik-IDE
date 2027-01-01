@@ -39,6 +39,23 @@ pub struct Debugger {
     /// Which hits of a breakpoint can stop the program, besides those from a number on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hits: Vec<Hits>,
+    /// One condition for a breakpoint that has a condition and a number of hits, for an adapter
+    /// that would stop for either of them. `${condition}` stands for the condition, `${test}` for
+    /// what has to be true of the number of hits, such as `== 3`, `>= 3` or `% 3 == 0`, and
+    /// `${place}` for a text in double quotes that only this breakpoint has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted: Option<String>,
+    /// The program can stop at exceptions: at all, at those that nobody catches, and at those of a
+    /// class. Absent when a person cannot choose them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceptions: Option<Exceptions>,
+}
+
+/// What a person can choose about exceptions.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Exceptions {
+    /// The name of a class, for the field where others are typed: `ValueError`.
+    pub example: String,
 }
 
 /// A way to count the hits of a breakpoint. A condition of the breakpoint is counted only when it
@@ -82,6 +99,13 @@ impl Debuggers {
                     && !debugger.files.is_empty()
                     && debugger.files.len() <= MAX_ENDINGS
                     && debugger.files.iter().all(ending)
+                    && debugger.counted.as_ref().is_none_or(|counted| {
+                        counted.len() <= MAX_TEXT && counted.contains("${condition}")
+                    })
+                    && debugger
+                        .exceptions
+                        .as_ref()
+                        .is_none_or(|exceptions| exceptions.example.len() <= MAX_NAME)
             })
     }
 }
@@ -99,6 +123,10 @@ pub struct StartRequest {
     pub os: Option<Os>,
     /// An empty directory for what is built. Neruvik removes it after the session.
     pub scratch: String,
+    /// The adapter and its arguments, when the project names one of its own. It takes the place of
+    /// the one that the plugin would find.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adapter: Vec<String>,
     #[serde(default)]
     pub results: Vec<ProbeResult>,
     pub locale: String,
@@ -166,6 +194,7 @@ mod tests {
             name: "Go".into(),
             files,
             hits: vec![Hits::Every],
+            ..Debugger::default()
         };
         Debuggers {
             debuggers: vec![debugger],
@@ -181,6 +210,11 @@ mod tests {
         let mut twice = list(&["go"]);
         twice.debuggers.extend(list(&["mod"]).debuggers);
         assert!(!twice.is_valid(), "the same ID");
+        let mut counted = list(&["py"]);
+        counted.debuggers[0].counted = Some("${condition} and ${test}".into());
+        assert!(counted.is_valid());
+        counted.debuggers[0].counted = Some("${test}".into());
+        assert!(!counted.is_valid(), "the condition is lost");
     }
 
     #[test]

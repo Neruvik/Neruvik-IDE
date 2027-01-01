@@ -8,6 +8,7 @@ mod points;
 
 use crate::button::{ActionButton, IconButton, paint_spinner};
 use crate::chrome::bottom_border;
+use crate::debugger::plugins::Found;
 use crate::debugger::{Breakpoint, Exceptions, NewWatch, Question, Session, State, Target};
 use crate::empty_state::EmptyState;
 use crate::link::Link;
@@ -378,10 +379,9 @@ impl App {
         let empty = match &target {
             Ok(target) => {
                 let what = match target {
-                    Target::Python(path)
-                    | Target::Php(path)
-                    | Target::Other(path, _)
-                    | Target::Plugin(path, _) => name(path),
+                    Target::Php(path) | Target::Other(path, _) | Target::Plugin(path, _) => {
+                        name(path)
+                    }
                     Target::Native => t!("debug_panel.project").into_owned(),
                 };
                 let start = ActionButton::primary(t!("debug_panel.start", name = what));
@@ -409,20 +409,24 @@ impl App {
     fn points(&mut self) -> Points {
         let session = self.debugger.session.as_ref();
         let session = session.filter(|_| self.debugger.active());
-        let (php, python) = match (session, self.debug_target()) {
+        let of = |found: &Found| found.debugger.exceptions.clone().map(|it| it.example);
+        let (php, example) = match (session, self.debug_target()) {
             (Some(session), _) => {
-                let ending = Path::new(&session.program).extension();
-                (session.is_php(), ending.is_some_and(|it| it == "py"))
+                let found = self.debugger.known.find(Path::new(&session.program));
+                (session.is_php(), found.and_then(of))
             }
-            (None, Ok(target)) => (
-                matches!(target, Target::Php(_)),
-                matches!(target, Target::Python(_)),
-            ),
-            (None, Err(_)) => (false, false),
+            (None, Ok(Target::Plugin(_, found))) => (false, of(&found)),
+            (None, target) => (matches!(target, Ok(Target::Php(_))), None),
+        };
+        let example = if php {
+            Some("App\\CartError".to_owned())
+        } else {
+            example
         };
         Points {
             rows: self.breakpoint_lines(),
-            exceptions: (php || python).then(|| self.debugger.exceptions.clone()),
+            exceptions: example.is_some().then(|| self.debugger.exceptions.clone()),
+            example: example.unwrap_or_default(),
             php,
             new_class: self.debugger.new_class.clone(),
             new_watch: self.debugger.new_watch.clone(),

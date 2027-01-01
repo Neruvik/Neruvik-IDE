@@ -27,6 +27,7 @@ impl Provider for Go {
             name: "Go".into(),
             files: vec!["go".into()],
             hits: vec![Hits::Exactly, Hits::Every],
+            ..Debugger::default()
         }]
     }
 
@@ -140,6 +141,7 @@ mod tests {
             root: "/shop".into(),
             os: Some(Os::Linux),
             scratch: "/tmp/one".into(),
+            adapter: Vec::new(),
             results: results.iter().map(result).collect(),
             locale: "en".into(),
         }

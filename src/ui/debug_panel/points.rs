@@ -34,6 +34,8 @@ pub(super) struct Points {
     pub(super) rows: Vec<Point>,
     /// None when the program cannot stop at them.
     pub(super) exceptions: Option<Exceptions>,
+    /// The name of an exception in the language.
+    pub(super) example: String,
     pub(super) php: bool,
     pub(super) new_class: Option<String>,
     pub(super) new_watch: Option<NewWatch>,
@@ -264,14 +266,9 @@ fn exception_rows(ui: &mut Ui, list: &Points, exceptions: &Exceptions) -> Option
         line(ui, |ui| {
             let field = TextField::new(&mut class).toolbar().code();
             let field = field.name(t!("debug_panel.exceptions.class"));
-            let example = if list.php {
-                "App\\CartError"
-            } else {
-                "ValueError"
-            };
             let id = ui.scope_id().with("new-class");
             let fresh = ui.ctx().read_response(id).is_none();
-            let response = ui.add(field.hint(example).id(id));
+            let response = ui.add(field.hint(&list.example).id(id));
             if fresh {
                 response.request_focus();
             }

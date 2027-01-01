@@ -1,16 +1,16 @@
 //! The debugger: a Debug Adapter Protocol client. Breakpoints are set in the gutter,
 //! F5 starts the program under the adapter, and when it stops Neruvik shows the call stack
-//! and the variables, steps, and goes on. Python runs under debugpy; Rust, C and C++
+//! and the variables, steps, and goes on. Rust, C and C++ run
 //! under lldb-dap or gdb (`gdb -i dap`); `debug_adapter` in `.neruvik/config.json` names
 //! any other adapter for them. PHP runs under Xdebug, for which [`xdebug`] is the adapter.
 
 mod adapters;
 mod breakpoints;
-#[cfg(test)]
-mod by_port;
 mod client;
 mod dbgp;
 pub(crate) mod plugins;
+#[cfg(test)]
+mod real_adapters;
 mod xdebug;
 #[cfg(test)]
 mod xdebug_from_outside;
@@ -240,6 +240,8 @@ enum Preparing {
 /// A plugin says how to start a file.
 struct Asked {
     file: PathBuf,
+    /// See [`neruvik_plugin_api::debuggers::Debugger::counted`].
+    counted: Option<String>,
     answer: Receiver<Result<plugins::Prepared, String>>,
     cancel: crate::run_targets::Cancel,
 }
@@ -329,8 +331,6 @@ impl Debugger {
 /// What kind of program the debugger starts.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// A Python file, run by debugpy.
-    Python(PathBuf),
     /// The project's binary, built first.
     Native,
     /// A PHP file, run by PHP with Xdebug.
@@ -350,10 +350,6 @@ pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String
         return Ok(custom.to_vec());
     }
     match target {
-        Target::Python(_) => {
-            let python = if cfg!(windows) { "python" } else { "python3" };
-            Ok(vec![python.into(), "-m".into(), "debugpy.adapter".into()])
-        }
         Target::Native => {
             for program in ["lldb-dap", "lldb-vscode"] {
                 if workspace::locate(program).is_some() {
@@ -373,11 +369,6 @@ pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String
 /// The launch arguments for a target.
 pub fn launch_arguments(target: &Target, program: &Path, root: &Path) -> Value {
     match target {
-        Target::Python(_) => json!({
-            "type": "python", "request": "launch", "name": "Neruvik",
-            "program": program, "cwd": root, "console": "internalConsole",
-            "justMyCode": true, "stopOnEntry": false,
-        }),
         Target::Other(_, adapter) => adapter.launch(program, root),
         Target::Native | Target::Php(_) | Target::Plugin(..) => json!({
             "name": "Neruvik", "program": program, "cwd": root, "args": [], "stopOnEntry": false,
@@ -459,7 +450,7 @@ impl Session {
     }
 
     fn set_breakpoints(&mut self, file: &Path, lines: &breakpoints::Lines) {
-        let breakpoints = breakpoints::request(lines, &file.to_string_lossy(), self.dialect);
+        let breakpoints = breakpoints::request(lines, &file.to_string_lossy(), &self.dialect);
         self.send(
             "setBreakpoints",
             &json!({"source": {"path": file, "name": name(file)}, "breakpoints": breakpoints}),
@@ -1063,7 +1054,7 @@ impl App {
         };
         match target {
             Target::Plugin(path, found) => self.prepare_plugin(path, found, root, ctx),
-            Target::Python(ref path) | Target::Php(ref path) | Target::Other(ref path, _) => {
+            Target::Php(ref path) | Target::Other(ref path, _) => {
                 self.launch_debugger(&target, &root.join(path), ctx);
             }
             Target::Native => {
@@ -1169,7 +1160,6 @@ impl App {
             Some(path) if let Some(found) = self.debugger.known.find(path) => {
                 Ok(Target::Plugin(path.clone(), found.clone()))
             }
-            Some(path) if is("py") => Ok(Target::Python(path.clone())),
             Some(path) if is("php") => Ok(Target::Php(path.clone())),
             _ if root.is_some_and(|root| root.join("Cargo.toml").is_file()) => Ok(Target::Native),
             _ if self.debugger.known.is_asking() => Err(t!("debugger.asks_plugins").into_owned()),
@@ -1197,7 +1187,6 @@ impl App {
             Ok(mut session) => {
                 session.watches.clone_from(&self.debugger.watches);
                 session.dialect = match target {
-                    Target::Python(_) => breakpoints::Dialect::Python,
                     Target::Native => breakpoints::Dialect::Native,
                     Target::Php(_) | Target::Other(..) | Target::Plugin(..) => {
                         breakpoints::Dialect::Both
@@ -1211,15 +1200,7 @@ impl App {
             }
             Err(error) => {
                 let command = command.command.join(" ");
-                let message = if matches!(target, Target::Python(_)) {
-                    t!(
-                        "debugger.error.adapter_python",
-                        command = command,
-                        error = error
-                    )
-                } else {
-                    t!("debugger.error.adapter", command = command, error = error)
-                };
+                let message = t!("debugger.error.adapter", command = command, error = error);
                 self.debugger.error = Some(message.into_owned());
             }
         }
@@ -1242,19 +1223,23 @@ impl App {
         ctx: &Context,
     ) {
         let plugins = self.debugger.known.plugins();
+        let counted = found.debugger.counted.clone();
+        let settings = self.workspace.as_ref().map(|it| &it.settings);
+        let adapter = settings.map_or_else(Vec::new, |it| it.debug_adapter.clone());
         let cancel = crate::run_targets::Cancel::default();
         let (sender, answer) = mpsc::channel();
         let (path, cancelled) = (root.join(&file), cancel.clone());
         let (tools, ctx) = (workspace::tools_dir(), ctx.clone());
         std::thread::spawn(move || {
             workspace::set_tools_dir(tools);
-            let prepared = plugins::prepare(&plugins, &found, (&path, &root), &cancelled);
+            let prepared = plugins::prepare(&plugins, &found, adapter, (&path, &root), &cancelled);
             let _ = sender.send(prepared);
             ctx.request_repaint();
         });
         self.debugger.session = None;
         self.debugger.preparing = Some(Preparing::File(Asked {
             file,
+            counted,
             answer,
             cancel,
         }));
@@ -1281,6 +1266,8 @@ impl App {
             }
         };
         let program = name(&asked.file);
+        let counted = asked.counted.clone();
+        let dialect = counted.map_or_else(Default::default, breakpoints::Dialect::Either);
         self.debugger.preparing = None;
         let Some(root) = self.workspace.as_ref().map(crate::Workspace::root) else {
             return;
@@ -1299,7 +1286,7 @@ impl App {
             });
             session.map(|session| Session {
                 program,
-                dialect: breakpoints::Dialect::Both,
+                dialect,
                 watches: self.debugger.watches.clone(),
                 _scratch: Some(scratch),
                 ..session
@@ -1550,8 +1537,6 @@ pub(crate) mod tests {
 
     #[test]
     fn adapters_follow_the_target_and_the_setting() {
-        let python = adapter(&Target::Python(PathBuf::from("a.py")), &[]).unwrap_or_default();
-        assert_eq!(python[1..], ["-m", "debugpy.adapter"]);
         let custom = vec!["my-dap".to_owned(), "--stdio".to_owned()];
         assert_eq!(adapter(&Target::Native, &custom), Ok(custom.clone()));
     }
@@ -1654,7 +1639,7 @@ while True:
     }
 
     #[test]
-    #[ignore = "uruchamia adapter DAP w Pythonie"]
+    #[ignore = "needs Python, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
     fn a_program_stops_at_a_breakpoint_shows_variables_and_ends() -> Result<(), String> {
         let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
         let root = temp.path();

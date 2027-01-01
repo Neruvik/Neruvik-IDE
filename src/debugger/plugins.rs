@@ -143,6 +143,7 @@ pub(super) struct Prepared {
 pub(super) fn prepare(
     plugins: &Plugins,
     found: &Found,
+    adapter: Vec<String>,
     (file, root): (&Path, &Path),
     cancel: &Cancel,
 ) -> Result<Prepared, String> {
@@ -155,6 +156,7 @@ pub(super) fn prepare(
         root: text(root),
         os: Some(this_system().0),
         scratch: text(scratch.path()),
+        adapter,
         results: Vec::new(),
         locale: rust_i18n::locale().to_string(),
     };
@@ -279,7 +281,7 @@ mod tests {
                 id: "one".into(),
                 name: "One".into(),
                 files: files.iter().map(|file| (*file).to_owned()).collect(),
-                hits: Vec::new(),
+                ..Debugger::default()
             },
         };
         let known = Known {
