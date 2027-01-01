@@ -280,7 +280,7 @@ pub(super) fn read_query(path: &Path) -> io::Result<String> {
     Ok(query)
 }
 
-fn validate(query: &str) -> Result<(), String> {
+pub(super) fn validate(query: &str) -> Result<(), String> {
     crate::elasticsearch::parse_query(query)?;
     if query.len() as u64 > MAX_FILE {
         return Err(t!("es_rest.error.too_large").into_owned());

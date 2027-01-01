@@ -3,7 +3,8 @@
   "feature": "data.elasticsearch",
   "fixture": "rust-basic",
   "files": {
-    ".neruvik/config.json": "{\n  \"elasticsearch\": {\n    \"Local\": {\n      \"url\": \"${HTTP}\",\n      \"username\": \"\",\n      \"auth\": \"none\"\n    }\n  }\n}\n"
+    ".neruvik/config.json": "{\n  \"elasticsearch\": {\n    \"Local\": {\n      \"url\": \"${HTTP}\",\n      \"username\": \"\",\n      \"auth\": \"none\"\n    }\n  }\n}\n",
+    ".neruvik/elasticsearch/cheap.es": "POST /products/_search\n{\"size\":5}"
   },
   "http": {
     "GET /": {
@@ -81,12 +82,7 @@
       }
     },
     {
-      "expect": {
-        "visible": "Open query file…"
-      }
-    },
-    {
-      "click": "Save"
+      "click": "More for this query"
     },
     {
       "expect": {
@@ -95,7 +91,48 @@
     },
     {
       "expect": {
+        "visible": "Open query file…"
+      }
+    },
+    {
+      "keys": "Escape"
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect": {
         "visible": "Save .es"
+      }
+    },
+    {
+      "keys": "Escape"
+    },
+    {
+      "click": "cheap, Saved"
+    },
+    {
+      "click": "Query DSL"
+    },
+    {
+      "keys": "Mod+A"
+    },
+    {
+      "type": "{\"size\":7}"
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect": {
+        "visible": "Query saved"
+      }
+    },
+    {
+      "expect": {
+        "files": {
+          ".neruvik/elasticsearch/cheap.es": "POST /products/_search\n{\n  \"size\": 7\n}"
+        }
       }
     }
   ],
