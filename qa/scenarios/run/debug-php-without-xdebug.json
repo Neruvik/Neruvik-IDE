@@ -1,0 +1,25 @@
+{
+  "name": "Debugging a PHP file says that PHP has no Xdebug",
+  "feature": "run.debugger",
+  "fixture": "rust-basic",
+  "files": {"cart.php": "<?php\n$total = 1;\necho $total;\n"},
+  "modes": ["headless"],
+  "notes": "The stand-in for PHP prints what PHP prints without the extension. The file is debugged although the project has a Cargo.toml.",
+  "commands": {
+    "php": [
+      {"args": ["-r"], "stdout": "xdebug="}
+    ]
+  },
+  "steps": [
+    {"open": "cart.php"},
+    {"caret": [2, 1]},
+    {"keys": "F9"},
+    {"keys": "Mod+K"},
+    {"type": "Show debugger"},
+    {"frames": 30},
+    {"click": "Show debugger"},
+    {"expect": {"visible": "cart.php:2, $total = 1;"}},
+    {"click": "Debug cart.php"},
+    {"expect": {"visible": "PHP has no Xdebug. Install it (pecl install xdebug, or the package php-xdebug).", "timeout_ms": 20000}}
+  ]
+}

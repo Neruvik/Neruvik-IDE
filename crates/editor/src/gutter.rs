@@ -108,6 +108,12 @@ pub enum Icon {
     /// A glyph on a rounded label filled with the mark's color.
     Label(&'static str),
     Dot,
+    /// A dot with two bars: a breakpoint with a condition.
+    DotBars,
+    /// A breakpoint that prints and does not stop.
+    Diamond,
+    /// A breakpoint that is off.
+    Ring,
     /// Where the program stopped.
     Arrow,
     /// The same at a breakpoint: the arrow is in its dot.
@@ -182,6 +188,8 @@ pub enum Event {
     Action { line: usize, action: ActionId },
     /// The gutter beside a line, away from what has its own meaning.
     Line { line: usize },
+    /// The gutter beside a line, with the other button of the mouse.
+    Menu { line: usize },
     /// The fold arrow of a line.
     Fold { line: usize },
     /// The annotation of a line.
@@ -198,6 +206,7 @@ impl Event {
                 action,
             },
             Self::Line { line } => Self::Line { line: map(line) },
+            Self::Menu { line } => Self::Menu { line: map(line) },
             Self::Fold { line } => Self::Fold { line: map(line) },
             Self::Annotation { line } => Self::Annotation { line: map(line) },
         }
@@ -466,6 +475,27 @@ impl Gutter<'_> {
                 ui.painter()
                     .circle_filled(center, self.style.row_height * 0.22, color);
             }
+            Icon::DotBars => {
+                let height = self.style.row_height;
+                ui.painter().circle_filled(center, height * 0.28, color);
+                for side in [-1.0, 1.0] {
+                    let y = center.y + side * height * 0.08;
+                    let x = Rangef::point(center.x).expand(height * 0.13);
+                    ui.painter().hline(x, y, Stroke::new(1.5, colors.on_mark));
+                }
+            }
+            Icon::Diamond => {
+                let size = self.style.row_height * 0.28;
+                let corners = [(0.0, -size), (size, 0.0), (0.0, size), (-size, 0.0)];
+                let corners = corners.map(|(x, y)| center + vec2(x, y)).to_vec();
+                ui.painter()
+                    .add(Shape::convex_polygon(corners, color, Stroke::NONE));
+            }
+            Icon::Ring => {
+                let size = self.style.row_height * 0.2;
+                ui.painter()
+                    .circle_stroke(center, size, Stroke::new(1.5, color));
+            }
             Icon::Arrow | Icon::DotArrow => {
                 let height = self.style.row_height;
                 let on_dot = mark.icon == Icon::DotArrow;
@@ -517,10 +547,14 @@ impl Gutter<'_> {
     }
 
     fn clicked(&self, rect: Rect, response: &Response) -> Option<Event> {
-        let pointer = response
-            .interact_pointer_pos()
-            .filter(|_| response.clicked())?;
+        let pointer = response.interact_pointer_pos()?;
         let line = self.line_at(pointer.y);
+        if response.secondary_clicked() {
+            return Some(Event::Menu { line });
+        }
+        if !response.clicked() {
+            return None;
+        }
         Some(self.columns.hit(
             self.offset(rect, pointer.x),
             line,
@@ -688,13 +722,17 @@ mod tests {
         }
 
         fn click(&mut self, x: f32, y: f32) -> Option<Event> {
+            self.press(PointerButton::Primary, x, y)
+        }
+
+        fn press(&mut self, button: PointerButton, x: f32, y: f32) -> Option<Event> {
             let pos = pos2(x, y);
             self.frame(vec![egui::Event::PointerMoved(pos)]);
             let mut clicked = None;
             for pressed in [true, false] {
                 let button = egui::Event::PointerButton {
                     pos,
-                    button: PointerButton::Primary,
+                    button,
                     pressed,
                     modifiers: Modifiers::NONE,
                 };
@@ -727,6 +765,8 @@ mod tests {
             harness.time += 1.0;
         }
         assert_eq!(harness.click(98.0, 5.0), Some(Event::Fold { line: 0 }));
+        let menu = harness.press(PointerButton::Secondary, 98.0, 5.0);
+        assert_eq!(menu, Some(Event::Menu { line: 0 }));
         assert_eq!(harness.click(98.0, 25.0), Some(Event::Line { line: 1 }));
         let run = Event::Action {
             line: 1,

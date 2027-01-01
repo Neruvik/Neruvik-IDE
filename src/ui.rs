@@ -2,6 +2,7 @@
 
 mod agent_inputs;
 mod agent_panel;
+pub(crate) mod breakpoint;
 mod conversation;
 mod debug_panel;
 mod dock;
@@ -75,6 +76,7 @@ impl LineDialog {
 
 impl App {
     pub(super) fn dialogs(&mut self, ctx: &Context) {
+        self.show_breakpoint_settings(ctx);
         self.search_window(ctx);
         if self.scratch.open {
             let question = Confirm::new(
