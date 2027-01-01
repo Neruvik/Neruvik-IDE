@@ -12,11 +12,11 @@ mod completion;
 mod csv;
 mod form;
 mod grid;
-mod mysql_workspace;
 mod panel;
 pub(super) mod plugin;
 mod result;
 mod statement;
+mod table_page;
 mod tree;
 mod worker;
 
@@ -157,6 +157,8 @@ enum Notice {
     CancelFailed(String),
     /// A worker's shutdown could not stop its statement.
     Shutdown(worker::Shutdown),
+    /// The rows of a query in a session that can only read, and whether some are missing.
+    Read(Result<(Table, bool), String>),
     /// A CSV export written without the worker ended.
     Exported(Result<(PathBuf, u64), String>),
 }
@@ -207,7 +209,8 @@ pub struct Panel {
     removing: Option<String>,
     message: String,
     catalog: catalog::Catalog,
-    mysql: mysql_workspace::View,
+    /// The tables that are open in tabs.
+    tables: BTreeMap<u64, table_page::Page>,
 }
 
 impl Panel {
@@ -397,6 +400,20 @@ impl Panel {
                     };
                 }
                 Notice::Exported(result) => events.push((key, Event::Exported { id, result })),
+                Notice::Read(Err(error)) => events.push((key, Event::Failed { id, error })),
+                Notice::Read(Ok((table, cut))) => {
+                    let page = Event::Page {
+                        id,
+                        columns: table.columns,
+                        rows: table.rows,
+                        last: !cut,
+                    };
+                    events.push((key.clone(), page));
+                    if cut {
+                        let error = t!("database.result.cut").into_owned();
+                        events.push((key, Event::Failed { id, error }));
+                    }
+                }
             }
         }
         events
@@ -695,7 +712,7 @@ impl App {
             sql = ask;
         }
         if source.kind == Kind::Mysql && source.read_only {
-            self.mysql_console_read(&source, sql, ctx);
+            self.read_only_query(&source, sql, summary, ctx);
             return;
         }
         self.start_query(&source, &sql, summary, ctx);

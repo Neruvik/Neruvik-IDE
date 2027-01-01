@@ -7,6 +7,7 @@ mod debug_panel;
 mod dock;
 pub(crate) mod editor;
 mod highlight;
+pub(crate) use editor::CODE_THEME;
 #[cfg(test)]
 pub(crate) use highlight::timings as text_timings;
 pub(crate) use highlight::{colored_lines, colored_text};
@@ -128,7 +129,8 @@ impl App {
         let unsaved_files =
             files.is_some() || window && self.tabs.iter().any(crate::Document::dirty);
         let unsaved_runs = window && self.runs_dirty();
-        let unsaved = unsaved_files || unsaved_runs;
+        let unsaved_cells = window && self.tables_dirty();
+        let unsaved = unsaved_files || unsaved_runs || unsaved_cells;
         let running = if window { self.tasks.running() } else { 0 };
         let going = if files.is_none() {
             self.going()
@@ -170,6 +172,9 @@ impl App {
             }
             if unsaved_runs {
                 ui.label(t!("shell.closing.unsaved_runs"));
+            }
+            if unsaved_cells {
+                ui.label(t!("shell.closing.unsaved_cells"));
             }
             if plain {
                 self.quit_question(ui);

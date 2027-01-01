@@ -232,7 +232,7 @@ impl App {
     fn composer_context(&mut self, ui: &mut Ui) {
         if let Some(attachment) = &self.attachment {
             let summary = if attachment.database {
-                format!("MySQL · {}", attachment.path.display())
+                attachment.path.display().to_string()
             } else {
                 format!(
                     "{} · {}–{}",
@@ -592,7 +592,7 @@ impl App {
             |attachment| {
                 if attachment.database {
                     format!(
-                        "{body}\n\nMySQL context for {}:\n{}",
+                        "{body}\n\nFrom the database, {}:\n{}",
                         attachment.path.display(),
                         attachment.text
                     )

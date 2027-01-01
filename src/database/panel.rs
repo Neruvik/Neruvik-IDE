@@ -1,7 +1,7 @@
 //! The panel of the databases: a tree of sources, their tables and columns.
 
 use super::tree::{Branch, Field, LISTED, Object};
-use super::{Kind, Source, TableName, form};
+use super::{Source, TableName, form};
 use crate::button::{ActionButton, IconButton, paint_spinner};
 use crate::chrome::text_cell;
 use crate::drop_down::DropDown;
@@ -44,7 +44,6 @@ enum Action {
     Use(String),
     Refresh(Source),
     NewFile(String),
-    Workspace(Source),
     Edit(Source),
     Remove(String),
     Elastic,
@@ -368,7 +367,8 @@ impl App {
         let name = object.shown();
         let open = branch.opened.contains(&object.name);
         let chosen = match &self.db.result {
-            Some(Ok(output)) => {
+            _ if self.table_in_front(&source.name) == Some(&object.name) => true,
+            Some(Ok(output)) if self.tool.is_none() => {
                 output.from.as_ref() == Some(&object.name)
                     && output.key == format!("{}/{}", self.environment, source.name)
             }
@@ -507,7 +507,7 @@ impl App {
             }
             Action::Preview(source, table) => {
                 self.db.selected = Some(source.name.clone());
-                self.preview_table(&source, &table, ctx);
+                self.open_table(&source, &table, ctx);
             }
             Action::Use(name) => self.db.selected = Some(name),
             Action::Refresh(source) => {
@@ -521,7 +521,6 @@ impl App {
                 self.db.selected = Some(name);
                 self.new_sql_file();
             }
-            Action::Workspace(source) => self.open_mysql_workspace(&source, ctx),
             Action::Edit(source) => self.db.form = Some(form::Form::edit(&source)),
             Action::Remove(name) => self.db.removing = Some(name),
             Action::Elastic => self.open_elastic_workspace(ctx),
@@ -622,12 +621,6 @@ fn source_menu(ui: &mut Ui, source: &Source, enabled: bool, chosen: bool) -> Opt
     let file = Item::new(t!("database.panel.new_file")).icon(MenuIcon::FilePlus);
     if file.chosen(ui) {
         action = Some(Action::NewFile(source.name.clone()));
-    }
-    if source.kind == Kind::Mysql {
-        let open = Item::new(t!("database.source.workspace")).icon(MenuIcon::Table);
-        if open.unless(off.clone()).chosen(ui) {
-            action = Some(Action::Workspace(source.clone()));
-        }
     }
     let refresh = Item::new(t!("database.source.refresh")).icon(MenuIcon::Refresh);
     if refresh.unless(off).chosen(ui) {
