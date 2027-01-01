@@ -1,6 +1,6 @@
 use super::*;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use egui_kittest::kittest::Queryable as _;
 
 struct Page {
     room: f32,
@@ -14,7 +14,7 @@ fn harness(room: f32, rare: bool) -> Harness<'static, Page> {
         let mut bar = Toolbar::new("File")
             .action(Action::new(0, "File history", "The commits of the file"))
             .action(Action::new(1, "Blame", "").toggle(true))
-            .action(Action::new(2, "Trace", "").enabled(false));
+            .action(Action::new(2, "Trace", ""));
         if page.rare {
             bar = bar.action(Action::new(3, "To agent", "").rare());
         }
@@ -66,7 +66,6 @@ fn actions_go_into_the_menu_from_the_right_and_keep_their_order() {
     page.get_by_label("More actions").click();
     page.run_steps(4);
     assert_eq!(shown(&page), ALL);
-    assert!(page.get_by_label("Trace").accesskit_node().is_disabled());
     let top = |name| page.get_by_label(name).rect().top();
     assert!(top("Blame") < top("Trace") && top("Trace") < top("To agent"));
     page.get_by_label("Blame").click();

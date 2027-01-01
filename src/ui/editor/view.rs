@@ -183,6 +183,8 @@ pub(super) struct Menu {
     pub(super) folds: bool,
 }
 
+/// Between the end of a line and what the debugger says after it.
+const NOTE_GAP: f32 = 24.0;
 /// How far below the top of a view its first line starts.
 pub(crate) const TEXT_TOP: f32 = 2.0;
 
@@ -204,6 +206,8 @@ pub(super) struct EditorView<'app> {
     pub(super) ghost: Option<&'app str>,
     /// The gutter's marks, on lines of the display text.
     pub(super) marks: &'app [Mark],
+    /// What the debugger says after the end of a line of the shown text.
+    pub(super) notes: &'app [(usize, String)],
     /// The blame column left of the line numbers, when it is on.
     pub(super) blame: Option<BlameColumn<'app>>,
     /// The blocks of the real text that can be folded.
@@ -761,6 +765,36 @@ impl EditorView<'_> {
         }
     }
 
+    /// Writes the values of the debugger after the ends of their lines.
+    fn paint_notes(&self, ui: &Ui, output: &crate::text_edit::TextEditOutput, rows: &LineRows) {
+        if self.notes.is_empty() {
+            return;
+        }
+        let clip = ui.clip_rect();
+        let top = output.galley_pos.y;
+        let visible = rows.visible(clip.top() - top, clip.bottom() - top);
+        let text = output.galley.text();
+        let mut ends = Vec::new();
+        let mut at = 0;
+        for line in text.split('\n') {
+            at += line.chars().count();
+            ends.push(at);
+            at += 1;
+        }
+        for (line, note) in self.notes.iter().filter(|(line, _)| visible.contains(line)) {
+            let Some(end) = ends.get(*line) else {
+                continue;
+            };
+            let end = output.galley.pos_from_cursor(CCursor::new(*end));
+            let end = end.translate(output.galley_pos.to_vec2());
+            let font = FontId::monospace(self.look.font.size - 1.0);
+            let note = ui.painter().layout_no_wrap(note.clone(), font, pal().muted);
+            let y = end.center().y - note.size().y / 2.0;
+            let at = egui::pos2(end.right() + NOTE_GAP, y);
+            ui.painter().galley(at, note, pal().muted);
+        }
+    }
+
     /// Puts the caret at `target` and scrolls it into view.
     fn move_caret(&self, ui: &Ui, output: &crate::text_edit::TextEditOutput, target: usize) {
         let mut state =
@@ -970,6 +1004,9 @@ impl EditorView<'_> {
             ..Edit::default()
         };
         self.follow_caret(ui, &output, tab, &mut edit);
+        if !edit.changed {
+            self.paint_notes(ui, &output, &rows);
+        }
         let pair = Self::paint_brackets(ui, &output, tab.view.highlight.as_mut());
         if let Some(target) = pair
             .filter(|_| self.jump_bracket && !carets.is_multi())

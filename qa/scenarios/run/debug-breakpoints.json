@@ -1,0 +1,26 @@
+{
+  "name": "The breakpoints are listed with their code, lead to their lines and can be removed",
+  "feature": "run.debugger",
+  "fixture": "rust-basic",
+  "files": {"app.py": "rate = 2\n\ndef total(items):\n    return sum(items) * rate\n\nprint(total([1, 2]))\n"},
+  "modes": ["headless"],
+  "steps": [
+    {"open": "app.py"},
+    {"caret": [4, 1]},
+    {"keys": "F9"},
+    {"caret": [6, 1]},
+    {"keys": "F9"},
+    {"caret": [1, 1]},
+    {"keys": "Mod+K"},
+    {"type": "Show debugger"},
+    {"frames": 30},
+    {"click": "Show debugger"},
+    {"expect": {"visible": "Nothing is debugged"}},
+    {"expect": {"visible": "Debug app.py"}},
+    {"click": "app.py:4, return sum(items) * rate"},
+    {"expect": {"active": "app.py", "cursor": [4, 1]}},
+    {"click": "Remove the breakpoint app.py:4"},
+    {"expect": {"hidden": "app.py:4, return sum(items) * rate"}},
+    {"expect": {"visible": "app.py:6, print(total([1, 2]))"}}
+  ]
+}
