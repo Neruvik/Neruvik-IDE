@@ -2,7 +2,10 @@
 //! F5 starts the program under the adapter, and when it stops Neruvik shows the call stack
 //! and the variables, steps, and goes on. Python runs under debugpy; Rust, C and C++
 //! under lldb-dap or gdb (`gdb -i dap`); `debug_adapter` in `.neruvik/config.json` names
-//! any other adapter.
+//! any other adapter for them. PHP runs under Xdebug, for which [`xdebug`] is the adapter.
+
+mod dbgp;
+mod xdebug;
 
 use crate::{App, Context, Path, PathBuf, name, workspace};
 use serde_json::{Value, json};
@@ -16,7 +19,7 @@ use std::{
 
 /// One adapter process and the messages it sends.
 struct Client {
-    /// Tests have none.
+    /// Tests have none, nor has an adapter that is a part of the editor.
     child: Option<Child>,
     input: mpsc::SyncSender<String>,
     messages: Receiver<Value>,
@@ -179,6 +182,8 @@ pub struct Session {
     pub output: String,
     /// The program, for the panel.
     pub program: String,
+    /// A running program can be paused.
+    pub pauses: bool,
 }
 
 /// Breakpoints, the session, and the build that comes before a native one.
@@ -234,11 +239,13 @@ pub enum Target {
     Python(PathBuf),
     /// The project's binary, built first.
     Native,
+    /// A PHP file, run by PHP with Xdebug.
+    Php(PathBuf),
 }
 
 /// The adapter command for a target, from the project's setting or what is installed.
 pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String> {
-    if !custom.is_empty() {
+    if !custom.is_empty() && !matches!(target, Target::Php(_)) {
         return Ok(custom.to_vec());
     }
     match target {
@@ -257,6 +264,8 @@ pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String
             }
             Err(t!("debugger.error.no_adapter").into_owned())
         }
+        // A part of the editor.
+        Target::Php(_) => Ok(Vec::new()),
     }
 }
 
@@ -268,7 +277,7 @@ pub fn launch_arguments(target: &Target, program: &Path, root: &Path) -> Value {
             "program": program, "cwd": root, "console": "internalConsole",
             "justMyCode": true, "stopOnEntry": false,
         }),
-        Target::Native => json!({
+        Target::Native | Target::Php(_) => json!({
             "name": "Neruvik", "program": program, "cwd": root, "args": [], "stopOnEntry": false,
         }),
     }
@@ -291,7 +300,11 @@ pub fn cargo_binary(output: &str) -> Option<PathBuf> {
 
 impl Session {
     fn start(root: &Path, command: &[String], launch: Value, ctx: &Context) -> io::Result<Self> {
-        let mut client = Client::start(root, command, ctx)?;
+        let mut client = if command.is_empty() {
+            xdebug::client(root, ctx)
+        } else {
+            Client::start(root, command, ctx)?
+        };
         let mut pending = HashMap::new();
         let id = client.request(
             "initialize",
@@ -321,6 +334,7 @@ impl Session {
             variables: Vec::new(),
             output: String::new(),
             program,
+            pauses: true,
         }
     }
 
@@ -458,6 +472,8 @@ struct Handled {
     configure: bool,
     /// The program stopped at a new place: the editor shows it.
     stopped: bool,
+    /// Why the adapter did not start the program.
+    refused: Option<String>,
 }
 
 fn handle(session: &mut Session, message: &Value) -> Handled {
@@ -472,8 +488,11 @@ fn handle(session: &mut Session, message: &Value) -> Handled {
                         .as_str()
                         .or(message["body"]["error"]["format"].as_str())
                         .map_or_else(|| t!("debugger.error.no_description"), Into::into);
-                    session.state =
-                        State::Ended(t!("debugger.error.refused", reason = reason).into_owned());
+                    handled.refused = Some(if message["body"]["whole"] == true {
+                        reason.into_owned()
+                    } else {
+                        t!("debugger.error.refused", reason = reason).into_owned()
+                    });
                 }
                 return handled;
             }
@@ -489,6 +508,7 @@ fn handle(session: &mut Session, message: &Value) -> Handled {
 fn response(session: &mut Session, pending: &Pending, body: &Value, handled: &mut Handled) {
     match pending {
         Pending::Initialize => {
+            session.pauses = body["supportsPauseRequest"] != false;
             let launch = session.launch.clone();
             session.send("launch", &launch, Pending::Launch);
         }
@@ -692,7 +712,9 @@ impl App {
             }
         };
         match target {
-            Target::Python(ref path) => self.launch_debugger(&target, &root.join(path), ctx),
+            Target::Python(ref path) | Target::Php(ref path) => {
+                self.launch_debugger(&target, &root.join(path), ctx);
+            }
             Target::Native => {
                 let (sender, receiver) = mpsc::channel();
                 let repaint = ctx.clone();
@@ -734,6 +756,7 @@ impl App {
         };
         match &active {
             Some(path) if is("py") => Ok(Target::Python(path.clone())),
+            Some(path) if is("php") => Ok(Target::Php(path.clone())),
             _ if root.is_some_and(|root| root.join("Cargo.toml").is_file()) => Ok(Target::Native),
             Some(_) if is("go") => Err(t!("debugger.error.go").into_owned()),
             _ => Err(t!("debugger.error.unsupported_file").into_owned()),
@@ -812,6 +835,11 @@ impl App {
                         session.state = State::Running;
                     }
                     stopped |= handled.stopped;
+                    if handled.refused.is_some() {
+                        self.debugger.error = handled.refused;
+                        self.debugger.session = None;
+                        return;
+                    }
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -1170,5 +1198,109 @@ while True:
             session.state
         );
         Ok(())
+    }
+
+    const PHP: &str = r#"<?php
+class Cart {
+    protected ?string $note = null;
+
+    public function __construct(private array $items) {}
+    public function total(float $discount): float {
+        $total = 0;
+        foreach ($this->items as $name => $item) {
+            $total += $item;
+        }
+        return $total * (1 - $discount);
+    }
+}
+echo "Zażółć\n";
+$cart = new Cart(['a "b" \\ ż' => 100, 'many' => 64.5]);
+$many = range(1, 250);
+echo $cart->total(0.5), "\n";
+fwrite(STDERR, "done\n");
+exit(3);
+"#;
+
+    fn session(app: &App) -> &Session {
+        app.debugger.session.as_ref().expect("a session")
+    }
+
+    fn value<'a>(app: &'a App, name: &str) -> Option<&'a str> {
+        let mut rows = session(app).variables.iter();
+        rows.find(|row| row.name == name).map(|row| &*row.value)
+    }
+
+    fn press(app: &mut App, name: &str) {
+        let mut rows = session(app).variables.iter();
+        let index = rows.position(|row| row.name == name).expect(name);
+        let session = app.debugger.session.as_mut().expect("a session");
+        session.press(index);
+    }
+
+    #[test]
+    #[ignore = "needs PHP with Xdebug 3"]
+    fn php_stops_steps_and_ends_under_xdebug() {
+        let temp = tempfile::tempdir().expect("a directory");
+        let root = temp.path().join("mój sklep");
+        fs::create_dir(&root).expect("a directory");
+        fs::write(root.join("cart.php"), PHP).expect("a file");
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(&root, &ctx);
+        let file = Path::new("cart.php");
+        app.open_tab(file);
+        app.toggle_breakpoint(file, 8);
+        app.start_debugging(&ctx);
+        let at = |app: &App, line: usize, name: &str| {
+            let frame = session(app).frames.first();
+            frame.is_some_and(|frame| frame.line == line) && value(app, name).is_some()
+        };
+        assert!(
+            wait(&mut app, &ctx, |app| at(app, 9, "$total")),
+            "{:?} {:?}",
+            session(&app).state,
+            session(&app).output
+        );
+        assert_eq!(app.debugger.stopped_at(&root, file), Some(8));
+        assert!(!session(&app).pauses);
+        let names: Vec<&str> = session(&app).frames.iter().map(|it| &*it.name).collect();
+        assert_eq!(names, ["Cart->total", "{main}"]);
+        assert_eq!(value(&app, "$item"), Some("100"));
+        assert_eq!(value(&app, "$name"), Some(r#""a "b" \ ż""#));
+        assert_eq!(value(&app, "$this"), Some("2 properties"));
+        press(&mut app, "$this");
+        assert!(wait(&mut app, &ctx, |app| value(app, "items").is_some()));
+        press(&mut app, "items");
+        assert!(wait(&mut app, &ctx, |app| value(app, "many").is_some()));
+        assert_eq!(value(&app, r#"a "b" \ ż"#), Some("100"));
+
+        // A breakpoint that comes while the program is stopped counts at once.
+        // Nothing runs in the line with the brace, so the next one has to do.
+        app.toggle_breakpoint(file, 9);
+        app.debug_step("continue");
+        assert!(wait(&mut app, &ctx, |app| at(app, 9, "$total")));
+        assert_eq!(value(&app, "$item"), Some("64.5"));
+        let total = session(&app)
+            .variables
+            .iter()
+            .find(|row| row.name == "$total");
+        assert!(total.is_some_and(|row| row.changed));
+        app.debug_step("continue");
+        assert!(wait(&mut app, &ctx, |app| at(app, 11, "$total")));
+        app.debug_step("stepOut");
+        assert!(wait(&mut app, &ctx, |app| at(app, 17, "$many")));
+        press(&mut app, "$many");
+        assert!(wait(&mut app, &ctx, |app| value(app, "\u{2026}").is_some()));
+        assert_eq!(value(&app, "\u{2026}"), Some("150 more"));
+        press(&mut app, "\u{2026}");
+        assert!(wait(&mut app, &ctx, |app| value(app, "150").is_some()));
+        app.debug_step("next");
+        assert!(wait(&mut app, &ctx, |app| at(app, 18, "$cart")));
+        app.debug_step("continue");
+        assert!(wait(&mut app, &ctx, |app| !app.debugger.active()));
+        let session = session(&app);
+        assert!(matches!(&session.state, State::Ended(why) if why.contains("code 3")));
+        assert_eq!(session.output, "Zażółć\n82.25\ndone\n");
     }
 }

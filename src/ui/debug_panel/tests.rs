@@ -81,7 +81,7 @@ fn the_steps_keep_their_places() {
     let places = |mood: Mood| {
         let draw = move |ui: &mut Ui| {
             crate::theme::apply(ui.ctx(), "material");
-            ui.horizontal(|ui| steps(ui, mood, false));
+            ui.horizontal(|ui| steps(ui, mood, true, false));
         };
         let mut harness = Harness::new_ui(draw);
         harness.run_steps(3);

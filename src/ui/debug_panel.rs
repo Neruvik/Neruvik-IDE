@@ -121,6 +121,7 @@ impl App {
     /// The title, what the program does, the steps, and the buttons that every panel has.
     fn debug_header(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
         let mood = self.mood();
+        let pauses = self.debugger.session.as_ref().is_none_or(|it| it.pauses);
         let panel = Panel::Dock(Dock::Debug);
         let mut click = None;
         let name = t!("dock.tab.debug");
@@ -137,7 +138,7 @@ impl App {
                 ui.painter()
                     .vline(right, line, Stroke::new(1.0_f32, pal().line));
                 ui.add_space(8.0);
-                click = steps(ui, mood, true);
+                click = steps(ui, mood, pauses, true);
             }
         });
         if let Some(mood) = mood {
@@ -158,7 +159,7 @@ impl App {
                 .id_salt("debug-steps")
                 .max_rect(bar.shrink2(vec2(8.0, 0.0)))
                 .layout(Layout::left_to_right(Align::Center));
-            click = steps(&mut ui.new_child(place), mood, false).or(click);
+            click = steps(&mut ui.new_child(place), mood, pauses, false).or(click);
         }
         click
     }
@@ -258,7 +259,7 @@ impl App {
         let empty = match &target {
             Ok(target) => {
                 let what = match target {
-                    Target::Python(path) => name(path),
+                    Target::Python(path) | Target::Php(path) => name(path),
                     Target::Native => t!("debug_panel.project").into_owned(),
                 };
                 let start = ActionButton::primary(t!("debug_panel.start", name = what));
@@ -306,7 +307,7 @@ impl App {
 }
 
 /// The buttons for what the program does next. They never change their places.
-fn steps(ui: &mut Ui, mood: Mood, from_right: bool) -> Option<Click> {
+fn steps(ui: &mut Ui, mood: Mood, pauses: bool, from_right: bool) -> Option<Click> {
     let (stopped, runs) = (mood == Mood::Stopped, mood == Mood::Runs);
     let plain = |key| KeyboardShortcut::new(Modifiers::NONE, key);
     let shift = |key| KeyboardShortcut::new(Modifiers::SHIFT, key);
@@ -320,6 +321,11 @@ fn steps(ui: &mut Ui, mood: Mood, from_right: bool) -> Option<Click> {
     let stop = IconButton::new(MenuIcon::Stop, t!("debug_panel.stop"));
     let stop = stop.shortcut(shift(Key::F5));
     let live = mood != Mood::Ended;
+    let pause = if pauses {
+        t!("debug_panel.pause")
+    } else {
+        t!("debug_panel.pause.never")
+    };
     let mut buttons = [
         (
             Click::Start,
@@ -355,7 +361,7 @@ fn steps(ui: &mut Ui, mood: Mood, from_right: bool) -> Option<Click> {
         ),
         (
             Click::Command("pause"),
-            IconButton::new(MenuIcon::Pause, t!("debug_panel.pause")).enabled(runs),
+            IconButton::new(MenuIcon::Pause, pause).enabled(runs && pauses),
         ),
         (
             Click::Stop,
@@ -499,7 +505,12 @@ fn running(ui: &mut Ui, session: &Session, mood: Mood) {
                     .with_max_x(foot.right() - 12.0),
             )
             .layout(Layout::left_to_right(Align::Center));
-        let note = RichText::new(t!("debug_panel.running.about"))
+        let about = if session.pauses {
+            t!("debug_panel.running.about")
+        } else {
+            t!("debug_panel.running.never_pauses")
+        };
+        let note = RichText::new(about)
             .font(FontId::proportional(text::SMALL))
             .color(pal().muted);
         ui.new_child(place).add(Label::new(note).truncate());

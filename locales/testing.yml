@@ -462,8 +462,50 @@ debugger.error.go:
   en: "Go: Neruvik does not support Delve yet (dlv dap connects only over TCP)."
   pl: "Go: Neruvik nie obsługuje jeszcze Delve (dlv dap łączy się tylko przez TCP)."
 debugger.error.unsupported_file:
-  en: "Open a Python file or a Rust project (Cargo.toml) to debug it."
-  pl: "Otwórz plik Pythona albo projekt Rust (Cargo.toml), żeby go debugować."
+  en: "Open a Python or PHP file, or a Rust project (Cargo.toml), to debug it."
+  pl: "Otwórz plik Pythona albo PHP, albo projekt Rust (Cargo.toml), żeby go debugować."
+debugger.error.no_php:
+  en: "PHP is not installed, or it is not in PATH."
+  pl: "PHP nie jest zainstalowane albo nie ma go w PATH."
+debugger.error.php:
+  en: "PHP cannot be started: %{error}"
+  pl: "Nie można uruchomić PHP: %{error}"
+debugger.error.no_xdebug:
+  en: "PHP has no Xdebug. Install it (pecl install xdebug, or the package php-xdebug)."
+  pl: "PHP nie ma Xdebug. Zainstaluj go (pecl install xdebug albo pakiet php-xdebug)."
+debugger.error.old_xdebug:
+  en: "Xdebug %{version} is too old. Neruvik needs version 3."
+  pl: "Xdebug %{version} jest za stary. Neruvik potrzebuje wersji 3."
+debugger.php.elements.one:
+  en: "%{n} element"
+  pl: "%{n} element"
+debugger.php.elements.few:
+  en: "%{n} elements"
+  pl: "%{n} elementy"
+debugger.php.elements.many:
+  en: "%{n} elements"
+  pl: "%{n} elementów"
+debugger.php.fields.one:
+  en: "%{n} property"
+  pl: "%{n} pole"
+debugger.php.fields.few:
+  en: "%{n} properties"
+  pl: "%{n} pola"
+debugger.php.fields.many:
+  en: "%{n} properties"
+  pl: "%{n} pól"
+debugger.php.more.one:
+  en: "%{n} more"
+  pl: "jeszcze %{n}"
+debugger.php.more.few:
+  en: "%{n} more"
+  pl: "jeszcze %{n}"
+debugger.php.more.many:
+  en: "%{n} more"
+  pl: "jeszcze %{n}"
+debugger.php.uninitialized:
+  en: "not initialized"
+  pl: "bez wartości"
 debugger.error.no_binary:
   en: "cargo build did not produce a program (bin) to run."
   pl: "cargo build nie zbudował programu (bin) do uruchomienia."
@@ -986,6 +1028,12 @@ debug_panel.copy_name:
 debug_panel.running.about:
   en: "The call stack and the variables are here once the program stops at a breakpoint or after Pause."
   pl: "Stos i zmienne pokażą się, gdy program stanie na punkcie przerwania albo po wciśnięciu Wstrzymaj."
+debug_panel.running.never_pauses:
+  en: "The call stack and the variables are here once the program stops at a breakpoint."
+  pl: "Stos i zmienne pokażą się, gdy program stanie na punkcie przerwania."
+debug_panel.pause.never:
+  en: "Xdebug cannot pause a running program"
+  pl: "Xdebug nie potrafi wstrzymać działającego programu"
 debugger.stopped:
   en: "Stopped by you"
   pl: "Zatrzymany przez Ciebie"

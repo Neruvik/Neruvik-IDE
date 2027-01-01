@@ -41,7 +41,7 @@ impl App {
 /// The lines from the head of the function with this name to `line`, which is not one of them.
 fn function(text: &str, line: usize, name: &str) -> Range<usize> {
     let name = name.split(['(', '<']).next().unwrap_or_default();
-    let name = name.rsplit([':', '.']).next().unwrap_or_default();
+    let name = name.rsplit([':', '.', '>']).next().unwrap_or_default();
     let blocks = blocks(text);
     let around = blocks
         .iter()
@@ -89,7 +89,7 @@ fn is_short(variable: &Variable) -> bool {
     !value.is_empty()
         && !value.contains('\n')
         && (variable.reference == 0 || value.len() <= LONGEST && !value.contains("0x"))
-        && !matches!(variable.name.as_str(), "self" | "this")
+        && !matches!(variable.name.as_str(), "self" | "this" | "$this")
 }
 
 fn cut(value: &str) -> String {
