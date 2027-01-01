@@ -458,12 +458,15 @@ debugger.ended_code:
 debugger.adapter_ended:
   en: "The adapter ended"
   pl: "Adapter zakończył pracę"
-debugger.error.go:
-  en: "Go: Neruvik does not support Delve yet (dlv dap connects only over TCP)."
-  pl: "Go: Neruvik nie obsługuje jeszcze Delve (dlv dap łączy się tylko przez TCP)."
+debugger.error.no_delve:
+  en: "To debug Go, install Delve: go install github.com/go-delve/delve/cmd/dlv@latest"
+  pl: "Do debugowania Go zainstaluj Delve: go install github.com/go-delve/delve/cmd/dlv@latest"
+debugger.error.no_connection:
+  en: "The adapter does not answer on port %{port}. %{output}"
+  pl: "Adapter nie odpowiada na porcie %{port}. %{output}"
 debugger.error.unsupported_file:
-  en: "Open a Python or PHP file, or a Rust project (Cargo.toml), to debug it."
-  pl: "Otwórz plik Pythona albo PHP, albo projekt Rust (Cargo.toml), żeby go debugować."
+  en: "Open a Python, PHP or Go file, or a Rust project (Cargo.toml), to debug it. For other languages name an adapter in .neruvik/config.json as \"debuggers\"."
+  pl: "Otwórz plik Pythona, PHP albo Go, albo projekt Rust (Cargo.toml), żeby go debugować. Dla innych języków wskaż adapter w .neruvik/config.json jako \"debuggers\"."
 debugger.error.no_php:
   en: "PHP is not installed, or it is not in PATH."
   pl: "PHP nie jest zainstalowane albo nie ma go w PATH."

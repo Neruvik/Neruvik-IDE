@@ -1,0 +1,139 @@
+//! Adapters that listen on a port: Delve for Go, and one from the settings for Ruby.
+
+use super::live::{press, session, value, wait};
+use super::*;
+use std::fs;
+
+const MAIN: &str = r#"package main
+
+import "fmt"
+
+type Cart struct{ items []int }
+
+var rate = 2
+
+func (c Cart) total() int {
+	sum := 0
+	for _, item := range c.items {
+		sum += item
+	}
+	return sum * rate
+}
+
+func main() {
+	fmt.Println(Cart{[]int{1, 2, 3, 4}}.total())
+	panic("lost")
+}
+"#;
+
+/// The example of the user guide.
+#[test]
+#[ignore = "needs Ruby with its debugger"]
+fn ruby_runs_under_an_adapter_from_the_settings() {
+    let guide = include_str!("../../docs/user-guide.md");
+    let example = guide
+        .split("```json")
+        .find(|it| it.contains("\"debuggers\""));
+    let example = example.and_then(|it| it.split("```").next());
+    let example: Value = serde_json::from_str(example.expect("an example")).expect("JSON");
+    let temp = tempfile::tempdir().expect("a directory");
+    let text = "total = 1\nputs 'hello'\ntotal += 2\nputs total\n";
+    fs::write(temp.path().join("shop.rb"), text).expect("a file");
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, None);
+    app.recent_path = None;
+    app.open_project(temp.path(), &ctx);
+    if let Some(workspace) = &mut app.workspace {
+        let debuggers = example["debuggers"].clone();
+        workspace.settings.debuggers = serde_json::from_value(debuggers).expect("adapters");
+    }
+    let file = Path::new("shop.rb");
+    app.open_tab(file);
+    app.toggle_breakpoint(file, 2);
+    app.start_debugging(&ctx);
+    let stopped = wait(&mut app, &ctx, |app| {
+        app.debugger.error.is_some()
+            || value(app, "total") == Some("1") && session(app).frames[0].line == 3
+    });
+    assert!(app.debugger.error.is_none(), "{:?}", app.debugger.error);
+    let now = session(&app);
+    assert!(
+        stopped,
+        "{:?} {} {:?}",
+        now.state, now.output, now.variables
+    );
+    app.debug_step("continue");
+    assert!(wait(&mut app, &ctx, |app| !app.debugger.active()));
+    let output = &session(&app).output;
+    assert!(
+        output.contains("hello\n") && output.contains("3\n"),
+        "{output}"
+    );
+}
+
+#[test]
+#[ignore = "needs Go with Delve"]
+fn go_stops_at_conditions_and_panics_under_delve() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let root = temp.path().join("shop");
+    fs::create_dir(&root).expect("a directory");
+    fs::write(root.join("go.mod"), "module shop\n\ngo 1.20\n").expect("a file");
+    fs::write(root.join("main.go"), MAIN).expect("a file");
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, None);
+    app.recent_path = None;
+    app.open_project(&root, &ctx);
+    let file = Path::new("main.go");
+    app.open_tab(file);
+    let breakpoint = Breakpoint {
+        condition: "item > 1".into(),
+        hits: Some(Hits::From(2)),
+        ..Breakpoint::default()
+    };
+    app.change_breakpoint(file, 11, Some(breakpoint));
+    app.debugger.watches = vec!["sum * 10".into()];
+    app.start_debugging(&ctx);
+    assert!(app.debugger.error.is_none(), "{:?}", app.debugger.error);
+    let stopped = wait(&mut app, &ctx, |app| {
+        value(app, "item").is_some() && value(app, "sum * 10") == Some("30")
+    });
+    let now = session(&app);
+    assert!(
+        stopped,
+        "{:?} {} {:?}",
+        now.state, now.output, now.variables
+    );
+    assert_eq!(now.program, "main.go");
+    assert_eq!(value(&app, "item"), Some("3"));
+    assert_eq!(now.frames[0].line, 12);
+
+    let debugger = &mut app.debugger;
+    let now = debugger.session.as_mut().expect("a session");
+    let sum = now.variables.iter().position(|row| row.name == "sum");
+    now.edit(sum.expect("the sum"));
+    now.edit.as_mut().expect("a value").text = "30".into();
+    now.change();
+    assert!(wait(&mut app, &ctx, |app| value(app, "sum") == Some("30")));
+    assert!(wait(&mut app, &ctx, |app| value(app, "c").is_some()));
+    press(&mut app, "c");
+    assert!(wait(&mut app, &ctx, |app| value(app, "items").is_some()));
+
+    app.change_breakpoint(file, 11, None);
+    app.debug_step("continue");
+    let about = |app: &App| matches!(&session(app).state, State::Stopped { about, .. } if about.contains("lost"));
+    let stopped = wait(&mut app, &ctx, about);
+    let now = session(&app);
+    assert!(stopped, "{:?} {}", now.state, now.output);
+    assert!(now.output.contains("74\n"), "{}", now.output);
+    app.debug_step("continue");
+    assert!(wait(&mut app, &ctx, |app| !app.debugger.active()));
+    let files = fs::read_dir(&root).expect("the project").flatten();
+    let mut names: Vec<_> = files.map(|file| file.file_name()).collect();
+    names.retain(|name| name != ".neruvik");
+    names.sort();
+    assert_eq!(
+        names,
+        ["go.mod", "main.go"],
+        "nothing is left in the project"
+    );
+}

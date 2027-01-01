@@ -168,11 +168,12 @@ The **Problems** panel lists findings from the active extension and language ser
 
 ## Debugging
 
-`F5` starts the open Python or PHP file or the Rust project, and continues after a stop. The adapter follows from that:
+`F5` starts the open Python, PHP or Go file or the Rust project, and continues after a stop. The adapter follows from that:
 
 | Program | Adapter | It needs |
 | --- | --- | --- |
 | An open `.py` file | `debugpy` | the package `debugpy` in `python3` |
+| An open `.go` file: its package, or the tests of it from a `_test.go` file | Delve | `dlv`, in the path or where `go install` puts it |
 | The Rust project, with any other file | `lldb-dap`, or `gdb` without it | one of them, `gdb` from version 14 |
 | An open `.php` file | a part of the editor | Xdebug 3, which does not have to be turned on or set up |
 
@@ -196,6 +197,28 @@ For Python and Rust another program that speaks the Debug Adapter Protocol can t
 - **Stop** ends the waiting, and the pages go on without the debugger.
 
 Xdebug cannot pause a running program, and a breakpoint that is set while it runs counts from the next stop. It calculates expressions only in the function at the top of the call stack.
+
+### Adapters for other languages
+
+`debuggers` in `.neruvik/config.json` has adapters for more languages, or other ones for the languages above. The first one that has the ending of the open file starts.
+
+```json
+{
+  "debuggers": [
+    {
+      "files": ["rb"],
+      "command": ["rdbg", "--open", "--port=${port}", "${file}"],
+      "launch": { "request": "attach", "localfs": true, "nonstop": true }
+    }
+  ]
+}
+```
+
+- `files` has the endings of the files, and `command` is the adapter with its arguments. It speaks the Debug Adapter Protocol by its standard input and output. With `${port}` in an argument it listens on that port of this computer instead, and Neruvik picks a free one.
+- `launch` is what the adapter gets to start the program, as its documentation has it, such as the `launch.json` of Visual Studio Code. `"request": "attach"` connects to a program that runs already.
+- `${file}`, `${fileDirname}` and `${workspaceFolder}` are the open file, its directory and the project, in `command` and in `launch`.
+- Adapters that open a second session for the program, such as the one of Visual Studio Code for JavaScript, do not work yet.
+
 
 ## Agent workflows
 

@@ -173,15 +173,18 @@ const ALL: [&str; 4] = ["all", "raised", "cpp_throw", "throw"];
 impl Exceptions {
     /// For an adapter with these capabilities. None when it knows no exceptions.
     pub(super) fn request(&self, capabilities: &Value) -> Option<Value> {
-        let known = capabilities["exceptionBreakpointFilters"].as_array()?;
-        let known: Vec<&str> = known
+        let filters = capabilities["exceptionBreakpointFilters"].as_array()?;
+        // Those that an adapter has on by itself are the worst ones, such as a panic of Go.
+        let on = filters.iter().filter(|it| it["default"] == true);
+        let on: Vec<&str> = on.filter_map(|it| it["filter"].as_str()).collect();
+        let known: Vec<&str> = filters
             .iter()
             .filter_map(|it| it["filter"].as_str())
             .collect();
         let all = known.iter().find(|filter| ALL.contains(filter));
         let wanted = |filter: &&&str| {
             self.all && Some(*filter) == all
-                || self.uncaught && **filter == "uncaught"
+                || self.uncaught && (**filter == "uncaught" || on.contains(*filter))
                 || self.errors && **filter == "errors"
         };
         let mut body = json!({"filters": known.iter().filter(wanted).collect::<Vec<_>>()});
@@ -261,5 +264,22 @@ mod tests {
         exceptions.all = true;
         let expected = json!({"filters": ["raised", "uncaught"]});
         assert_eq!(exceptions.request(&python), Some(expected));
+    }
+
+    #[test]
+    fn what_an_adapter_stops_at_by_itself_stays_on() {
+        let filters = json!({"exceptionBreakpointFilters": [
+            {"filter": "unrecovered-panic", "default": true},
+            {"filter": "cpp_throw", "default": false},
+        ]});
+        let asked = |uncaught| {
+            let exceptions = Exceptions {
+                uncaught,
+                ..Exceptions::default()
+            };
+            exceptions.request(&filters).expect("it has filters")["filters"].clone()
+        };
+        assert_eq!(asked(true), json!(["unrecovered-panic"]));
+        assert_eq!(asked(false), json!([]));
     }
 }

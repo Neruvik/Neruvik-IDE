@@ -371,7 +371,7 @@ impl App {
         let empty = match &target {
             Ok(target) => {
                 let what = match target {
-                    Target::Python(path) | Target::Php(path) => name(path),
+                    Target::Python(path) | Target::Php(path) | Target::Other(path, _) => name(path),
                     Target::Native => t!("debug_panel.project").into_owned(),
                 };
                 let start = ActionButton::primary(t!("debug_panel.start", name = what));
