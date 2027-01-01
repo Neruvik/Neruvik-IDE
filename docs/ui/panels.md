@@ -19,10 +19,11 @@ Code: `src/panel_header.rs`. The top of every panel is 40 high, with the title a
 Code: `src/toolbar.rs`. A row of actions that puts what does not fit into the menu "…" at its end, from the right. Nothing is cut, and nothing goes into a second row.
 
 - Add the `Action`s in the order of their use: the last one leaves the bar first.
-- `outlined` is for the one that people press the most. The others have no outline. `toggle` stays pressed, and has a tick in the menu.
+- `toggle` stays pressed, and has a tick in the menu.
 - `rare` is only in the menu.
 - Give an `icon` for the menu, and the `shortcut` for the tooltip and the menu.
-- `show(ui, room)` draws it in a row, and `show_at_end(ui, area)` at the right of a bar that is laid out by hand.
+- `show_at_end(ui, area)` draws it at the right of a bar that is laid out by hand.
+- Actions that must not change their places, such as the steps of the debugger, are icons in the header of the panel in place of a `Toolbar`.
 
 ```rust
 let blame = Action::new(Does::Blame, t!("editor.toolbar.blame"), hint).toggle(on);

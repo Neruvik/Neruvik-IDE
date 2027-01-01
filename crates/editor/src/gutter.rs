@@ -108,6 +108,10 @@ pub enum Icon {
     /// A glyph on a rounded label filled with the mark's color.
     Label(&'static str),
     Dot,
+    /// Where the program stopped.
+    Arrow,
+    /// The same at a breakpoint: the arrow is in its dot.
+    DotArrow,
 }
 
 /// A mark on a line.
@@ -461,6 +465,19 @@ impl Gutter<'_> {
             Icon::Dot => {
                 ui.painter()
                     .circle_filled(center, self.style.row_height * 0.22, color);
+            }
+            Icon::Arrow | Icon::DotArrow => {
+                let height = self.style.row_height;
+                let on_dot = mark.icon == Icon::DotArrow;
+                let (size, ink) = if on_dot {
+                    ui.painter().circle_filled(center, height * 0.32, color);
+                    (height * 0.15, colors.on_mark)
+                } else {
+                    (height * 0.2, color)
+                };
+                let tip = center + vec2(size * 0.6, 0.0);
+                let line = vec![tip + vec2(-size, -size), tip, tip + vec2(-size, size)];
+                ui.painter().line(line, Stroke::new(2.0, ink));
             }
             Icon::Label(glyph) => {
                 let size = vec2(26.0, self.style.row_height - 4.0);

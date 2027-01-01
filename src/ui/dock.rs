@@ -31,6 +31,10 @@ impl App {
             self.run_panel(ui, ctx);
             return;
         }
+        if dock == Dock::Debug {
+            self.debug_panel(ui, ctx);
+            return;
+        }
         let selected = self.dock_header(ui, dock);
         // The response draws its own rows and rules, edge to edge.
         let margin = if matches!(
@@ -175,10 +179,6 @@ impl App {
             }
             Dock::Search => {
                 self.search_view(ui, ctx);
-                return None;
-            }
-            Dock::Debug => {
-                self.debug_view(ui, ctx);
                 return None;
             }
             Dock::Http => {

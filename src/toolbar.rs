@@ -8,7 +8,7 @@ use crate::tooltip::tooltip;
 use crate::ui::menu_icons::MenuIcon;
 use crate::ui::menu_list;
 use egui::accesskit::Role as Kind;
-use egui::{KeyboardShortcut, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{KeyboardShortcut, Rect, Ui, UiBuilder, pos2, vec2};
 
 /// Between two actions.
 const GAP: f32 = 4.0;
@@ -21,8 +21,6 @@ pub(crate) struct Action<T> {
     icon: Option<MenuIcon>,
     shortcut: Option<KeyboardShortcut>,
     on: Option<bool>,
-    enabled: bool,
-    outlined: bool,
     rare: bool,
 }
 
@@ -36,8 +34,6 @@ impl<T> Action<T> {
             icon: None,
             shortcut: None,
             on: None,
-            enabled: true,
-            outlined: false,
             rare: false,
         }
     }
@@ -59,17 +55,6 @@ impl<T> Action<T> {
         self
     }
 
-    pub(crate) fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
-        self
-    }
-
-    /// People press it the most. Add it first, so that it leaves the bar last.
-    pub(crate) fn outlined(mut self) -> Self {
-        self.outlined = true;
-        self
-    }
-
     /// It is only in the menu. Add it after those of the bar.
     pub(crate) fn rare(mut self) -> Self {
         self.rare = true;
@@ -79,10 +64,9 @@ impl<T> Action<T> {
     fn button(&self) -> ActionButton {
         let button = match self.on {
             Some(on) => ActionButton::toggle(&self.label, on),
-            None if self.outlined => ActionButton::secondary(&self.label),
             None => ActionButton::quiet(&self.label),
         };
-        button.toolbar().enabled(self.enabled)
+        button.toolbar()
     }
 
     fn entry(&self, ui: &Ui) -> Item {
@@ -112,7 +96,7 @@ impl<T> Action<T> {
     }
 }
 
-#[must_use = "a toolbar is only drawn by `show` or `show_at_end`"]
+#[must_use = "a toolbar is only drawn by `show_at_end`"]
 pub(crate) struct Toolbar<T> {
     name: String,
     actions: Vec<Action<T>>,
@@ -152,14 +136,6 @@ impl<T: Clone> Toolbar<T> {
             fits
         });
         (fits.count(), used + menu)
-    }
-
-    /// Draws it in a row, in as much of `room` as it needs. Returns what was picked.
-    pub(crate) fn show(self, ui: &mut Ui, room: f32) -> Option<T> {
-        let (count, width) = self.fit(ui, room);
-        let size = vec2(width, control::TOOLBAR);
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        self.draw(ui, rect, count)
     }
 
     /// Draws it at the right end of `area` of a bar that is laid out by hand. Returns what was
@@ -208,7 +184,7 @@ impl<T: Clone> Toolbar<T> {
                     menu::separator(ui);
                 }
                 let entry = action.entry(ui);
-                let entry = ui.add_enabled(action.enabled, entry);
+                let entry = ui.add(entry);
                 let entry = if action.hint.is_empty() {
                     entry
                 } else {

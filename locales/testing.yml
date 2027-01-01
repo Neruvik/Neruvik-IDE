@@ -387,17 +387,11 @@ results.skipped.many:
   en: "%{n} skipped"
   pl: "%{n} pominiętych"
 debug_panel.hint:
-  en: "Click the margin next to a line number to set a breakpoint, then press F5. Python: debugpy; Rust/C/C++: lldb-dap or gdb."
-  pl: "Kliknij margines obok numeru wiersza, żeby postawić pułapkę, potem F5. Python: debugpy; Rust/C/C++: lldb-dap albo gdb."
-debug_panel.actions:
-  en: "Debugger"
-  pl: "Debuger"
+  en: "Click beside the number of a line, and the program stops there. %{keys} starts it."
+  pl: "Kliknij obok numeru linii, żeby program tam stanął. %{keys} uruchamia."
 debug_panel.continue:
   en: "Continue"
   pl: "Dalej"
-debug_panel.debug:
-  en: "Debug"
-  pl: "Debuguj"
 debug_panel.step_over:
   en: "Step over"
   pl: "Przeskocz"
@@ -409,31 +403,31 @@ debug_panel.step_out:
   pl: "Wyjdź"
 debug_panel.pause:
   en: "Pause"
-  pl: "Pauza"
+  pl: "Wstrzymaj"
 debug_panel.stop:
   en: "Stop"
   pl: "Zatrzymaj"
 debug_panel.status.building:
-  en: "Building the program…"
-  pl: "Buduje program…"
+  en: "Building"
+  pl: "Buduje"
 debug_panel.status.starting:
-  en: "Starting the adapter…"
-  pl: "Uruchamia adapter…"
+  en: "Starting"
+  pl: "Uruchamia"
 debug_panel.status.running:
-  en: "Program running"
-  pl: "Program działa"
+  en: "Running"
+  pl: "Działa"
 debug_panel.status.stopped:
-  en: "Stopped (%{reason})"
-  pl: "Zatrzymany (%{reason})"
+  en: "Stopped"
+  pl: "Zatrzymany"
 debug_panel.call_stack:
-  en: "CALL STACK"
-  pl: "STOS WYWOŁAŃ"
+  en: "Call stack"
+  pl: "Stos wywołań"
 debug_panel.variables:
-  en: "VARIABLES"
-  pl: "ZMIENNE"
+  en: "Variables"
+  pl: "Zmienne"
 debug_panel.output:
-  en: "OUTPUT · %{program}"
-  pl: "WYJŚCIE · %{program}"
+  en: "Output"
+  pl: "Wyjście"
 debugger.error.no_command:
   en: "No adapter command"
   pl: "Brak polecenia adaptera"
@@ -947,3 +941,51 @@ run_panel.run_name:
 run_panel.row:
   en: "%{action} in the list: %{name}"
   pl: "%{action} na liście: %{name}"
+debug_panel.nothing:
+  en: "Nothing is debugged"
+  pl: "Nic się nie debuguje"
+debug_panel.start:
+  en: "Debug %{name}"
+  pl: "Debuguj %{name}"
+debug_panel.project:
+  en: "the project"
+  pl: "projekt"
+debug_panel.again:
+  en: "Debug again"
+  pl: "Debuguj ponownie"
+debug_panel.status.ended:
+  en: "Ended"
+  pl: "Zakończony"
+debug_panel.breakpoints:
+  en: "Breakpoints"
+  pl: "Punkty przerwania"
+debug_panel.clear:
+  en: "Remove the breakpoint %{place}"
+  pl: "Usuń punkt przerwania %{place}"
+debug_panel.outside.one:
+  en: "%{n} frame outside the project"
+  pl: "%{n} ramka spoza projektu"
+debug_panel.outside.few:
+  en: "%{n} frames outside the project"
+  pl: "%{n} ramki spoza projektu"
+debug_panel.outside.many:
+  en: "%{n} frames outside the project"
+  pl: "%{n} ramek spoza projektu"
+debug_panel.changed:
+  en: "changed"
+  pl: "zmieniona"
+debug_panel.changed.about:
+  en: "It changed since the program stopped before."
+  pl: "Zmieniła się od poprzedniego zatrzymania."
+debug_panel.copy_value:
+  en: "Copy the value"
+  pl: "Kopiuj wartość"
+debug_panel.copy_name:
+  en: "Copy the name"
+  pl: "Kopiuj nazwę"
+debug_panel.running.about:
+  en: "The call stack and the variables are here once the program stops at a breakpoint or after Pause."
+  pl: "Stos i zmienne pokażą się, gdy program stanie na punkcie przerwania albo po wciśnięciu Wstrzymaj."
+debugger.stopped:
+  en: "Stopped by you"
+  pl: "Zatrzymany przez Ciebie"

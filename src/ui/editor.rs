@@ -34,7 +34,7 @@ use crate::{
     carets::{Caret, Carets},
     chrome, language, name, pal, preferences, search, suggest, tools,
 };
-use neruvik_editor::gutter::{self, ColorRole, Icon, Mark};
+use neruvik_editor::gutter::{self, ColorRole, Decoration, Extent, Fill, Icon, Mark};
 
 /// The space between the top of the scrolled area and the first line.
 const SPACE_ABOVE: f32 = 12.0;
@@ -285,6 +285,13 @@ impl App {
             let shown = DisplayLines(self.tabs[index].view.folds.projection());
             shown.display(*lines.start())..=shown.display(*lines.end())
         });
+        let stopped = self.stopped_line(&self.tabs[index]).map(|line| {
+            let shown = DisplayLines(self.tabs[index].view.folds.projection());
+            Decoration {
+                extent: Extent::Line(shown.display(line)),
+                fill: Fill::Tint(ColorRole::Warning),
+            }
+        });
         let look = Look {
             font: FontId::monospace(self.preferences.font_size),
             row_height: self.preferences.row_height(),
@@ -296,7 +303,7 @@ impl App {
             // Only where typing goes.
             current_line: self.preferences.highlight_current_line && pane == self.panes.focused(),
             wrap: self.preferences.wrap,
-            decorations: &[],
+            decorations: stopped.as_slice(),
             blanks: false,
             block,
         };
@@ -412,6 +419,15 @@ impl App {
                 Place::Tab(_) => self.gutter_marks(tab),
                 Place::Compare => Vec::new(),
             },
+            notes: match place {
+                Place::Tab(_) => {
+                    let lines = DisplayLines(tab.view.folds.projection());
+                    let notes = self.debug_notes(tab).into_iter();
+                    let shown = |(line, note)| Some((lines.visible(line)?, note));
+                    notes.filter_map(shown).collect()
+                }
+                Place::Compare => Vec::new(),
+            },
             diagnostics: self.editor_diagnostics(tab),
             jump_bracket: Self::bracket_jump_requested(ctx, id),
             menu: Menu {
@@ -448,6 +464,7 @@ impl App {
         let view = EditorView {
             diagnostics: &ready.diagnostics,
             marks: &ready.marks,
+            notes: &ready.notes,
             blame,
             blocks: &blocks,
             id: ready.id,
@@ -492,6 +509,7 @@ impl App {
             menu: Menu::default(),
             ghost: None,
             marks: Vec::new(),
+            notes: Vec::new(),
             diagnostics: Vec::new(),
             previous_cursor,
         }
@@ -511,6 +529,7 @@ impl App {
         let view = EditorView {
             diagnostics: &ready.diagnostics,
             marks: &ready.marks,
+            notes: &ready.notes,
             blame: None,
             blocks: &[],
             id: ready.id,
@@ -541,6 +560,7 @@ impl App {
         let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
         let view = EditorView {
             diagnostics: &[],
+            notes: &[],
             marks,
             blame: None,
             blocks: &[],
@@ -855,23 +875,26 @@ impl App {
             tooltip: None,
             action: None,
         };
-        let breakpoints = self
-            .debugger
-            .lines(&tab.relative)
-            .into_iter()
-            .map(|line| beside_number(line, Icon::Dot, ColorRole::Error));
-        let stopped = self
-            .workspace
-            .as_ref()
-            .and_then(|workspace| self.debugger.stopped_at(workspace.root(), &tab.relative))
-            .map(|line| beside_number(line, Icon::Glyph("➜"), ColorRole::Warning));
+        let stopped = self.stopped_line(tab);
+        let lines_with = self.debugger.lines(&tab.relative);
+        let arrow = stopped
+            .filter(|line| !lines_with.contains(line))
+            .map(|line| beside_number(line, Icon::Arrow, ColorRole::Warning));
+        let breakpoints = lines_with.into_iter().map(|line| {
+            let icon = if stopped == Some(line) {
+                Icon::DotArrow
+            } else {
+                Icon::Dot
+            };
+            beside_number(line, icon, ColorRole::Error)
+        });
         let provided = crate::gutter::marks(self, tab)
             .into_iter()
             .filter_map(|mark| {
                 let line = lines.visible(mark.line)?;
                 Some(Mark { line, ..mark })
             });
-        breakpoints.chain(stopped).chain(provided).collect()
+        breakpoints.chain(arrow).chain(provided).collect()
     }
 
     /// Selects the place jumped to; true when there was a jump.
@@ -1583,6 +1606,7 @@ pub(crate) struct Ready {
     menu: Menu,
     ghost: Option<String>,
     marks: Vec<Mark>,
+    notes: Vec<(usize, String)>,
     diagnostics: Vec<DiagnosticMark>,
     previous_cursor: usize,
 }

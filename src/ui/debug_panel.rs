@@ -1,277 +1,511 @@
-//! The Debugowanie tab of the dock: the controls, the call stack, the variables and the
-//! program's output.
+//! The panel Debug: what the program does and how it goes on are in its header, and below are the
+//! call stack, the variables and the output. Without a program it lists the breakpoints.
 
-use crate::list_row::ListRow;
+mod columns;
+mod notes;
+
+use crate::button::{ActionButton, IconButton, paint_spinner};
+use crate::chrome::bottom_border;
+use crate::debugger::{Session, State, Target};
+use crate::empty_state::EmptyState;
+use crate::link::Link;
 use crate::message::Message;
-use crate::theme::row;
-use crate::theme::text;
-use crate::toolbar::{Action, Toolbar};
-use crate::ui::menu_icons::MenuIcon;
-use crate::{
-    App, Context, RichText, Ui,
-    debugger::{Session, StackFrame, State, Variable},
-    name, pal,
+use crate::panel_header::PanelHeader;
+use crate::section::SectionHeader;
+use crate::theme::{badge, control, text};
+use crate::tool_windows::{Edge, Panel};
+use crate::ui::menu_icons::{self, MenuIcon};
+use crate::{App, Context, Dock, Ui, name, pal};
+use columns::{output, stack, title, variables};
+use egui::{
+    Align, FontId, Frame, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Rect, RichText,
+    Sense, Stroke, UiBuilder, pos2, vec2,
 };
-use egui::{Key, KeyboardShortcut, Modifiers};
+use std::path::PathBuf;
+use std::time::Duration;
 
-#[derive(Clone, Copy)]
+/// In less width the steps are below the title, and the parts below each other.
+const WIDE: f32 = 620.0;
+/// The bar with the steps, when they have one.
+const BAR: f32 = 40.0;
+/// The call stack and the output at first.
+const SIDE: f32 = 236.0;
+/// What a part keeps when the others are made wider.
+const LEAST: f32 = 130.0;
+
+/// What a person asked for.
 enum Click {
     Start,
     Command(&'static str),
     Stop,
     Frame(usize),
+    /// Shows the file of the chosen frame again.
+    Show,
+    /// Shows or hides the frames that are not of the project.
+    Outside,
     Toggle(usize),
+    /// Goes to a breakpoint, or takes it away.
+    Open(PathBuf, usize),
+    Clear(PathBuf, usize),
 }
 
-/// The room that the actions leave for what the debugger does.
-const STATUS: f32 = 160.0;
+/// What the header says about the program.
+#[derive(Clone, Copy, PartialEq)]
+enum Mood {
+    Waits,
+    Runs,
+    Stopped,
+    Ended,
+}
 
 impl App {
-    pub(super) fn debug_view(&mut self, ui: &mut Ui, ctx: &Context) {
-        let mut click = self.debug_toolbar(ui);
+    /// The header and the content of the panel.
+    pub(super) fn debug_panel(&mut self, ui: &mut Ui, ctx: &Context) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let wide = ui.available_width() >= WIDE;
+        let mut click = self.debug_header(ui, wide);
         if let Some(error) = &self.debugger.error {
-            Message::error(error).code().show(ui);
+            Frame::new()
+                .inner_margin(Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    Message::error(error).code().highest(160.0).show(ui)
+                });
         }
-        if let Some(session) = &self.debugger.session {
-            ui.columns(3, |columns| {
-                if let Some(clicked) = stack_column(&mut columns[0], session) {
-                    click = Some(clicked);
-                }
-                if let Some(clicked) = variables_column(&mut columns[1], session) {
-                    click = Some(clicked);
-                }
-                output_column(&mut columns[2], session);
-            });
-        } else if !self.debugger.building && self.debugger.error.is_none() {
-            ui.label(RichText::new(t!("debug_panel.hint")).color(pal().muted));
-        }
-        let session = self.debugger.session.as_mut();
-        match (click, session) {
-            (Some(Click::Start), _) => self.start_debugging(ctx),
-            (Some(Click::Command(command)), Some(session)) => session.command(command),
-            (Some(Click::Stop), Some(session)) => session.stop(),
-            (Some(Click::Frame(index)), Some(session)) => {
-                session.select_frame(index);
-                self.show_frame();
-            }
-            (Some(Click::Toggle(index)), Some(session)) => session.toggle(index),
-            _ => {}
+        click = self.debug_body(ui, wide).or(click);
+        if let Some(click) = click {
+            self.debug_click(click, ctx);
         }
     }
 
-    fn debug_toolbar(&self, ui: &mut Ui) -> Option<Click> {
-        let mut click = None;
-        let state = self.debugger.session.as_ref().map(|session| &session.state);
-        let stopped = matches!(state, Some(State::Stopped { .. }));
-        let live = self.debugger.active();
-        ui.horizontal(|ui| {
-            let start = if stopped {
-                t!("debug_panel.continue")
-            } else {
-                t!("debug_panel.debug")
-            };
-            let start = Action::new(Click::Start, start, "").outlined();
-            let start = start.shortcut(KeyboardShortcut::new(Modifiers::NONE, Key::F5));
-            let mut bar = Toolbar::new(t!("debug_panel.actions"));
-            bar = bar.action(start.enabled(!live || stopped));
-            let shift = Modifiers::SHIFT;
-            for (command, label, modifiers, key) in [
-                (
-                    "next",
-                    t!("debug_panel.step_over"),
-                    Modifiers::NONE,
-                    Key::F10,
-                ),
-                (
-                    "stepIn",
-                    t!("debug_panel.step_into"),
-                    Modifiers::NONE,
-                    Key::F11,
-                ),
-                ("stepOut", t!("debug_panel.step_out"), shift, Key::F11),
-            ] {
-                let step = Action::new(Click::Command(command), label, "");
-                let step = step.shortcut(KeyboardShortcut::new(modifiers, key));
-                bar = bar.action(step.enabled(stopped));
+    fn debug_click(&mut self, click: Click, ctx: &Context) {
+        match click {
+            Click::Start => self.start_debugging(ctx),
+            Click::Show => self.show_frame(),
+            Click::Outside => self.debugger.outside ^= true,
+            Click::Open(path, line) => {
+                let position = crate::language::Position { line, character: 0 };
+                self.open_at(&path, position);
             }
-            let pause = Action::new(Click::Command("pause"), t!("debug_panel.pause"), "");
-            let stop = Action::new(Click::Stop, t!("debug_panel.stop"), "").icon(MenuIcon::Stop);
-            let stop = stop.shortcut(KeyboardShortcut::new(shift, Key::F5));
-            let bar = bar
-                .action(pause.enabled(matches!(state, Some(State::Running))))
-                .action(stop.enabled(live && !self.debugger.building));
-            let room = ui.available_width() - STATUS;
-            click = bar.show(ui, room);
-            let status = match (self.debugger.building, state) {
-                (true, _) => t!("debug_panel.status.building").into_owned(),
-                (_, Some(State::Starting)) => t!("debug_panel.status.starting").into_owned(),
-                (_, Some(State::Running)) => t!("debug_panel.status.running").into_owned(),
-                (_, Some(State::Stopped { reason, .. })) => {
-                    t!("debug_panel.status.stopped", reason = reason).into_owned()
+            Click::Clear(path, line) => self.toggle_breakpoint(&path, line),
+            Click::Command(_) | Click::Stop | Click::Frame(_) | Click::Toggle(_) => {
+                let Some(session) = self.debugger.session.as_mut() else {
+                    return;
+                };
+                match click {
+                    Click::Command(command) => session.command(command),
+                    Click::Stop => session.stop(),
+                    Click::Toggle(index) => session.press(index),
+                    Click::Frame(index) => {
+                        session.select_frame(index);
+                        self.show_frame();
+                    }
+                    _ => {}
                 }
-                (_, Some(State::Ended(why))) => why.clone(),
-                (_, None) => String::new(),
-            };
-            if self.debugger.building || matches!(state, Some(State::Starting | State::Running)) {
-                ui.spinner();
             }
-            ui.label(RichText::new(status).color(pal().muted));
+        }
+    }
+
+    fn mood(&self) -> Option<Mood> {
+        if self.debugger.building {
+            return Some(Mood::Waits);
+        }
+        let session = self.debugger.session.as_ref()?;
+        Some(match session.state {
+            State::Starting => Mood::Waits,
+            State::Running => Mood::Runs,
+            State::Stopped { .. } => Mood::Stopped,
+            State::Ended(_) => Mood::Ended,
+        })
+    }
+
+    /// The title, what the program does, the steps, and the buttons that every panel has.
+    fn debug_header(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
+        let mood = self.mood();
+        let panel = Panel::Dock(Dock::Debug);
+        let mut click = None;
+        let name = t!("dock.tab.debug");
+        let ((), beside) = PanelHeader::new(&name).show(ui, |ui| {
+            self.panel_buttons(ui, panel, &t!("dock.hide_tooltip"));
+            if self.panels.setup(panel).slot.edge() == Edge::Bottom {
+                self.maximize_button(ui);
+            }
+            if let Some(mood) = mood.filter(|_| wide) {
+                ui.add_space(8.0);
+                let middle = ui.cursor().center().y;
+                let right = ui.cursor().right();
+                let line = egui::Rangef::new(middle - 7.0, middle + 7.0);
+                ui.painter()
+                    .vline(right, line, Stroke::new(1.0_f32, pal().line));
+                ui.add_space(8.0);
+                click = steps(ui, mood, true);
+            }
         });
-        ui.add_space(4.0);
+        if let Some(mood) = mood {
+            let place = UiBuilder::new()
+                .id_salt("debug-state")
+                .max_rect(beside)
+                .layout(Layout::left_to_right(Align::Center));
+            let mut ui = ui.new_child(place);
+            ui.set_clip_rect(beside.intersect(ui.clip_rect()));
+            ui.spacing_mut().item_spacing.x = 10.0;
+            click = self.state(&mut ui, mood).or(click);
+        }
+        if let Some(mood) = mood.filter(|_| !wide) {
+            let size = vec2(ui.available_width(), BAR);
+            let (bar, _) = ui.allocate_exact_size(size, Sense::hover());
+            bottom_border(ui, bar, pal().line);
+            let place = UiBuilder::new()
+                .id_salt("debug-steps")
+                .max_rect(bar.shrink2(vec2(8.0, 0.0)))
+                .layout(Layout::left_to_right(Align::Center));
+            click = steps(&mut ui.new_child(place), mood, false).or(click);
+        }
         click
     }
-}
 
-/// A frame in the call stack: its function, then the file name and line when known.
-fn frame_text(frame: &StackFrame) -> String {
-    match &frame.path {
-        Some(path) => format!("{} · {}:{}", frame.name, name(path), frame.line),
-        None => frame.name.clone(),
+    /// The state on a pill, and the place where the program is.
+    fn state(&self, ui: &mut Ui, mood: Mood) -> Option<Click> {
+        let small = |text: String| {
+            let text = RichText::new(text).size(text::SMALL).color(pal().muted);
+            Label::new(text).truncate()
+        };
+        let Some(session) = self
+            .debugger
+            .session
+            .as_ref()
+            .filter(|_| !self.debugger.building)
+        else {
+            pill(ui, mood, &t!("debug_panel.status.building"));
+            return None;
+        };
+        match &session.state {
+            State::Starting => pill(ui, mood, &t!("debug_panel.status.starting")),
+            State::Running => {
+                pill(ui, mood, &t!("debug_panel.status.running"));
+                let seconds = session.since.elapsed().as_secs();
+                ui.add(small(format!("{} \u{b7} {seconds} s", session.program)));
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+            }
+            State::Stopped { reason, .. } => {
+                pill(ui, mood, &t!("debug_panel.status.stopped"));
+                let frame = session.frames.get(session.frame);
+                let place = frame.and_then(columns::place_of);
+                let clicked = place.is_some_and(|place| ui.add(Link::new(place).code()).clicked());
+                if !matches!(reason.as_str(), "breakpoint" | "step" | "pause") {
+                    ui.add(small(reason.clone()));
+                }
+                return clicked.then_some(Click::Show);
+            }
+            State::Ended(why) => {
+                pill(ui, mood, &t!("debug_panel.status.ended"));
+                ui.add(small(why.clone()));
+            }
+        }
+        None
     }
-}
 
-/// A row of the variables tree: an arrow for one with children, then the name, and the
-/// value unless the row is a scope.
-fn variable_text(variable: &Variable) -> String {
-    let arrow = match (variable.reference != 0, variable.expanded) {
-        (false, _) => "  ",
-        (true, true) => "▾ ",
-        (true, false) => "▸ ",
-    };
-    if variable.kind == "scope" {
-        format!("{arrow}{}", variable.name)
-    } else {
-        format!("{arrow}{} = {}", variable.name, variable.value)
-    }
-}
-
-fn stack_column(ui: &mut Ui, session: &Session) -> Option<Click> {
-    let mut click = None;
-    ui.label(
-        RichText::new(t!("debug_panel.call_stack"))
-            .size(text::CAPTION)
-            .strong()
-            .color(pal().muted),
-    );
-    egui::ScrollArea::vertical()
-        .id_salt("debug-stack")
-        .show(ui, |ui| {
-            for (index, frame) in session.frames.iter().enumerate() {
-                let selected = index == session.frame;
-                let text = frame_text(frame);
-                let font = egui::FontId::monospace(text::SMALL);
-                // A frame outside of the project has no place to go to.
-                let row = ListRow::new()
-                    .selected(selected)
-                    .quiet(frame.path.is_none());
-                if row.line(ui, &text, font, row::PADDING).clicked() {
-                    click = Some(Click::Frame(index));
+    fn debug_body(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
+        match self.mood() {
+            None if self.debugger.error.is_some() && self.debugger.breakpoints.is_empty() => None,
+            None => self.breakpoints(ui, wide),
+            Some(Mood::Stopped) => {
+                let outside = self.debugger.outside;
+                let session = self.debugger.session.as_ref()?;
+                if wide {
+                    beside(ui, session, outside)
+                } else {
+                    below(ui, session, outside)
                 }
             }
-        });
-    click
-}
-
-fn variables_column(ui: &mut Ui, session: &Session) -> Option<Click> {
-    let mut click = None;
-    ui.label(
-        RichText::new(t!("debug_panel.variables"))
-            .size(text::CAPTION)
-            .strong()
-            .color(pal().muted),
-    );
-    egui::ScrollArea::vertical()
-        .id_salt("debug-variables")
-        .show(ui, |ui| {
-            for (index, variable) in session.variables.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.add_space(variable.depth as f32 * 14.0);
-                    let text = if variable.kind == "scope" {
-                        RichText::new(variable_text(variable))
-                            .strong()
-                            .size(text::SMALL)
-                    } else {
-                        RichText::new(variable_text(variable))
-                            .monospace()
-                            .size(text::SMALL)
-                    };
-                    let response = ui.add(
-                        egui::Label::new(text)
-                            .truncate()
-                            .sense(egui::Sense::click()),
-                    );
-                    let response = if variable.kind.is_empty() || variable.kind == "scope" {
-                        response
-                    } else {
-                        response.on_hover_text(&variable.kind)
-                    };
-                    if response.clicked() {
-                        click = Some(Click::Toggle(index));
-                    }
-                });
+            Some(mood) => {
+                let session = self
+                    .debugger
+                    .session
+                    .as_ref()
+                    .filter(|_| !self.debugger.building);
+                if let Some(session) = session {
+                    running(ui, session, mood);
+                }
+                None
             }
+        }
+    }
+
+    /// The breakpoints, and the button that starts.
+    fn breakpoints(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
+        let list = self.breakpoint_lines();
+        let mut click = None;
+        if !list.is_empty() {
+            let mut contents = |ui: &mut Ui| {
+                title(ui, &t!("debug_panel.breakpoints"), Some(list.len()), "");
+                egui::ScrollArea::vertical()
+                    .id_salt("debug-breakpoints")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| click = columns::breakpoint_rows(ui, &list));
+            };
+            let size = ui.available_size();
+            if wide {
+                column(ui, "debug-breakpoint-list", false, size.x, contents);
+            } else {
+                let room = vec2(size.x, size.y / 2.0);
+                let rect = Rect::from_min_size(ui.cursor().min, room);
+                ui.allocate_rect(rect, Sense::hover());
+                contents(&mut ui.new_child(UiBuilder::new().max_rect(rect)));
+            }
+        }
+        let target = self.debug_target();
+        let empty = EmptyState::new(MenuIcon::Bug, t!("debug_panel.nothing"));
+        let empty = match &target {
+            Ok(target) => {
+                let what = match target {
+                    Target::Python(path) => name(path),
+                    Target::Native => t!("debug_panel.project").into_owned(),
+                };
+                let start = ActionButton::primary(t!("debug_panel.start", name = what));
+                let keys = KeyboardShortcut::new(Modifiers::NONE, Key::F5);
+                let keys = ui.ctx().format_shortcut(&keys);
+                empty
+                    .about(t!("debug_panel.hint", keys = keys))
+                    .action(start.icon(MenuIcon::Play))
+            }
+            Err(error) => empty.about(error),
+        };
+        if empty.show(ui) {
+            click = Some(Click::Start);
+        }
+        click
+    }
+
+    /// Each breakpoint with its file, its line and the code there.
+    fn breakpoint_lines(&mut self) -> Vec<(PathBuf, usize, String)> {
+        let root = self.workspace.as_ref().map(crate::Workspace::root);
+        let mut found = Vec::new();
+        for (path, lines) in &self.debugger.breakpoints {
+            if lines.is_empty() {
+                continue;
+            }
+            let tab = self.tabs.iter().find(|tab| tab.relative == *path);
+            let texts = &mut self.debugger.texts;
+            if tab.is_none() && !texts.contains_key(path) {
+                let text = root.and_then(|root| std::fs::read_to_string(root.join(path)).ok());
+                let text = text.unwrap_or_default();
+                let text = text.lines().map(str::to_owned).collect();
+                texts.insert(path.clone(), text);
+            }
+            for line in lines {
+                let code = match tab {
+                    Some(tab) => tab.text.lines().nth(*line),
+                    None => texts[path].get(*line).map(String::as_str),
+                };
+                let code = code.unwrap_or_default().trim().to_owned();
+                found.push((path.clone(), *line, code));
+            }
+        }
+        found
+    }
+}
+
+/// The buttons for what the program does next. They never change their places.
+fn steps(ui: &mut Ui, mood: Mood, from_right: bool) -> Option<Click> {
+    let (stopped, runs) = (mood == Mood::Stopped, mood == Mood::Runs);
+    let plain = |key| KeyboardShortcut::new(Modifiers::NONE, key);
+    let shift = |key| KeyboardShortcut::new(Modifiers::SHIFT, key);
+    let go = if mood == Mood::Ended {
+        t!("debug_panel.again")
+    } else {
+        t!("debug_panel.continue")
+    };
+    let go = IconButton::new(MenuIcon::Play, go).shortcut(plain(Key::F5));
+    let step = |icon, name, key| IconButton::new(icon, name).shortcut(key).enabled(stopped);
+    let stop = IconButton::new(MenuIcon::Stop, t!("debug_panel.stop"));
+    let stop = stop.shortcut(shift(Key::F5));
+    let live = mood != Mood::Ended;
+    let mut buttons = [
+        (
+            Click::Start,
+            if stopped {
+                go.primary()
+            } else {
+                go.enabled(mood == Mood::Ended)
+            },
+        ),
+        (
+            Click::Command("next"),
+            step(
+                MenuIcon::StepOver,
+                t!("debug_panel.step_over"),
+                plain(Key::F10),
+            ),
+        ),
+        (
+            Click::Command("stepIn"),
+            step(
+                MenuIcon::StepInto,
+                t!("debug_panel.step_into"),
+                plain(Key::F11),
+            ),
+        ),
+        (
+            Click::Command("stepOut"),
+            step(
+                MenuIcon::StepOut,
+                t!("debug_panel.step_out"),
+                shift(Key::F11),
+            ),
+        ),
+        (
+            Click::Command("pause"),
+            IconButton::new(MenuIcon::Pause, t!("debug_panel.pause")).enabled(runs),
+        ),
+        (
+            Click::Stop,
+            if live { stop.tint(pal().error) } else { stop }.enabled(live),
+        ),
+    ];
+    if from_right {
+        buttons.reverse();
+    }
+    ui.spacing_mut().item_spacing.x = 2.0;
+    let mut click = None;
+    for (what, button) in buttons {
+        if ui.add(button).clicked() {
+            click = Some(what);
+        }
+    }
+    click
+}
+
+/// A word about the program, with an icon, so that the color is not alone.
+fn pill(ui: &mut Ui, mood: Mood, word: &str) {
+    let (ink, fill) = match mood {
+        Mood::Stopped => (pal().amber, pal().amber.gamma_multiply(0.16)),
+        Mood::Runs | Mood::Waits => (pal().active_ink, pal().active),
+        Mood::Ended => (pal().muted, pal().soft_line),
+    };
+    let format = text::weighted(text::CAPTION, text::SEMIBOLD, ink);
+    let word = super::parts::text(ui, word, format, f32::INFINITY);
+    let icon = if mood == Mood::Ended { 0.0 } else { 18.0 };
+    let size = vec2(
+        word.size().x + icon + 2.0 * badge::PADDING,
+        badge::HEIGHT + 2.0,
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, word.text()));
+    ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
+    let left = rect.left() + badge::PADDING;
+    let center = pos2(left + 5.0, rect.center().y);
+    match mood {
+        Mood::Stopped => {
+            let place = Rect::from_center_size(center, vec2(12.0, 12.0));
+            menu_icons::paint(ui, place, MenuIcon::Pause, ink);
+        }
+        Mood::Runs | Mood::Waits => paint_spinner(ui, center, ink),
+        Mood::Ended => {}
+    }
+    super::parts::paint_text(ui, &word, left + icon, rect.center().y);
+}
+
+/// A column whose inner border can be dragged, as high as the panel.
+fn column(ui: &mut Ui, id: &str, right: bool, room: f32, contents: impl FnOnce(&mut Ui)) {
+    let id = ui.scope_id().with(id);
+    let panel = if right {
+        egui::Panel::right(id)
+    } else {
+        egui::Panel::left(id)
+    };
+    let most = (room / 2.0 - LEAST / 2.0).max(LEAST + 1.0);
+    let shown = panel
+        .frame(Frame::new().fill(pal().side))
+        .show_separator_line(false)
+        .resizable(true)
+        .default_size(SIDE.min(room / 3.0))
+        .size_range(LEAST..=most)
+        .show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            contents(ui);
+        });
+    let rect = shown.response.rect;
+    let edge = if right { rect.left() } else { rect.right() };
+    let line = Stroke::new(1.0_f32, pal().line);
+    ui.painter().vline(edge, rect.y_range(), line);
+}
+
+/// The call stack, the variables and the output beside each other.
+fn beside(ui: &mut Ui, session: &Session, outside: bool) -> Option<Click> {
+    let (mut frame, mut variable) = (None, None);
+    let room = ui.available_width();
+    column(ui, "debug-stack", false, room, |ui| {
+        let own = session.frames.iter().filter(|frame| session.is_own(frame));
+        title(ui, &t!("debug_panel.call_stack"), Some(own.count()), "");
+        egui::ScrollArea::vertical()
+            .id_salt("debug-stack")
+            .auto_shrink([false, false])
+            .show(ui, |ui| frame = stack(ui, session, outside));
+    });
+    column(ui, "debug-output", true, room, |ui| {
+        title(ui, &t!("debug_panel.output"), None, &session.program);
+        output(ui, session, true);
+    });
+    egui::CentralPanel::default()
+        .frame(Frame::new().fill(pal().base))
+        .show(ui, |ui| {
+            let function = session.frames.get(session.frame);
+            let function = function.map_or("", |frame| frame.name.as_str());
+            title(ui, &t!("debug_panel.variables"), None, function);
+            egui::ScrollArea::vertical()
+                .id_salt("debug-variables")
+                .auto_shrink([false, false])
+                .show(ui, |ui| variable = variables(ui, session));
+        });
+    frame.or(variable)
+}
+
+/// The same below each other, in sections that fold.
+fn below(ui: &mut Ui, session: &Session, outside: bool) -> Option<Click> {
+    let mut click = None;
+    egui::ScrollArea::vertical()
+        .id_salt("debug-sections")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let own = session.frames.iter().filter(|frame| session.is_own(frame));
+            let header = SectionHeader::new(t!("debug_panel.call_stack")).count(own.count());
+            let frame = header.fold(ui, "debug-stack", true, |ui| stack(ui, session, outside));
+            let header = SectionHeader::new(t!("debug_panel.variables"));
+            let variable = header.fold(ui, "debug-variables", true, |ui| variables(ui, session));
+            click = frame.flatten().or(variable.flatten());
+            let header = SectionHeader::new(t!("debug_panel.output")).note(&session.program);
+            header.fold(ui, "debug-output", true, |ui| output(ui, session, false));
         });
     click
 }
 
-fn output_column(ui: &mut Ui, session: &Session) {
-    ui.label(
-        RichText::new(t!("debug_panel.output", program = session.program))
-            .size(text::CAPTION)
-            .strong()
-            .color(pal().muted),
-    );
-    egui::ScrollArea::vertical()
-        .id_salt("debug-output")
-        .stick_to_bottom(true)
-        .show(ui, |ui| {
-            ui.add(
-                egui::Label::new(RichText::new(&session.output).monospace().size(text::SMALL))
-                    .selectable(true)
-                    .wrap(),
-            );
-        });
+/// There is nothing to inspect, so the output has the whole width.
+fn running(ui: &mut Ui, session: &Session, mood: Mood) {
+    title(ui, &t!("debug_panel.output"), None, "");
+    let whole = ui.available_rect_before_wrap();
+    let foot = if mood == Mood::Ended { 0.0 } else { 34.0 };
+    let (text, foot) = whole.split_top_bottom_at_y(whole.bottom() - foot);
+    let place = UiBuilder::new().max_rect(text).id_salt("debug-output");
+    output(&mut ui.new_child(place), session, true);
+    if mood != Mood::Ended {
+        let line = Stroke::new(1.0_f32, pal().line);
+        ui.painter().hline(foot.x_range(), foot.top(), line);
+        let icon = pos2(foot.left() + 20.0, foot.center().y);
+        let icon = Rect::from_center_size(icon, vec2(control::ICON, control::ICON) * 0.9);
+        menu_icons::paint(ui, icon, MenuIcon::CircleInfo, pal().muted);
+        let place = UiBuilder::new()
+            .max_rect(
+                foot.with_min_x(foot.left() + 36.0)
+                    .with_max_x(foot.right() - 12.0),
+            )
+            .layout(Layout::left_to_right(Align::Center));
+        let note = RichText::new(t!("debug_panel.running.about"))
+            .font(FontId::proportional(text::SMALL))
+            .color(pal().muted);
+        ui.new_child(place).add(Label::new(note).truncate());
+    }
+    ui.allocate_rect(whole, Sense::hover());
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    fn variable(kind: &str, reference: i64, expanded: bool) -> Variable {
-        Variable {
-            name: "count".into(),
-            value: "3".into(),
-            kind: kind.into(),
-            reference,
-            depth: 0,
-            expanded,
-        }
-    }
-
-    #[test]
-    fn frames_show_the_file_name_and_line_when_known() {
-        let mut frame = StackFrame {
-            id: 1,
-            name: "app::main".into(),
-            path: Some(PathBuf::from("/work/project/src/main.rs")),
-            line: 42,
-        };
-        assert_eq!(frame_text(&frame), "app::main · main.rs:42");
-        frame.path = None;
-        assert_eq!(frame_text(&frame), "app::main");
-    }
-
-    #[test]
-    fn variables_show_an_arrow_only_when_they_have_children() {
-        assert_eq!(variable_text(&variable("i32", 0, false)), "  count = 3");
-        assert_eq!(variable_text(&variable("i32", 0, true)), "  count = 3");
-        assert_eq!(variable_text(&variable("Vec", 7, false)), "▸ count = 3");
-        assert_eq!(variable_text(&variable("Vec", 7, true)), "▾ count = 3");
-    }
-
-    #[test]
-    fn scopes_show_no_value() {
-        assert_eq!(variable_text(&variable("scope", 5, true)), "▾ count");
-    }
-}
+mod tests;

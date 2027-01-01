@@ -7,15 +7,17 @@
 use crate::{App, Context, Path, PathBuf, name, workspace};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io::{self, BufReader, Write as _},
     process::{Child, Stdio},
     sync::mpsc::{self, Receiver, TryRecvError},
+    time::Instant,
 };
 
 /// One adapter process and the messages it sends.
 struct Client {
-    child: Child,
+    /// Tests have none.
+    child: Option<Child>,
     input: mpsc::SyncSender<String>,
     messages: Receiver<Value>,
     seq: i64,
@@ -66,7 +68,7 @@ impl Client {
             }
         });
         Ok(Self {
-            child,
+            child: Some(child),
             input,
             messages,
             seq: 0,
@@ -92,8 +94,10 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -123,6 +127,31 @@ pub struct Variable {
     pub reference: i64,
     pub depth: usize,
     pub expanded: bool,
+    /// The names on the way to it. No two rows have the same.
+    pub place: String,
+    /// It had another value when the program stopped before.
+    pub changed: bool,
+}
+
+impl Variable {
+    /// A group such as the locals, which has no value.
+    pub fn is_scope(&self) -> bool {
+        self.depth == 0
+    }
+}
+
+/// The function that a value was seen in, and the place of the variable.
+type Seen = (String, String);
+
+/// What is kept of the variables while the program goes on.
+#[derive(Default)]
+struct Memory {
+    /// The values of this stop, and those of the one before.
+    now: HashMap<Seen, String>,
+    before: HashMap<Seen, String>,
+    /// What the person opened and folded.
+    opened: HashSet<String>,
+    folded: HashSet<String>,
 }
 
 enum Pending {
@@ -130,8 +159,8 @@ enum Pending {
     Launch,
     StackTrace,
     Scopes,
-    /// The row whose children these are; `None` for a scope's variables at the top.
-    Variables(Option<usize>),
+    /// The place of the row whose children these are.
+    Variables(String),
     Other,
 }
 
@@ -139,6 +168,10 @@ pub struct Session {
     client: Client,
     pending: HashMap<i64, Pending>,
     launch: Value,
+    root: PathBuf,
+    memory: Memory,
+    /// When it started or went on.
+    pub since: Instant,
     pub state: State,
     pub frames: Vec<StackFrame>,
     pub frame: usize,
@@ -157,6 +190,10 @@ pub struct Debugger {
     build: Option<Receiver<Result<PathBuf, String>>>,
     pub building: bool,
     pub error: Option<String>,
+    /// The frames from outside of the project are shown.
+    pub outside: bool,
+    /// The lines with breakpoints of files that are not open, as the panel shows them.
+    pub texts: HashMap<PathBuf, Vec<String>>,
 }
 
 impl Debugger {
@@ -264,20 +301,27 @@ impl Session {
                    "locale": "pl"}),
         );
         pending.insert(id, Pending::Initialize);
+        Ok(Self::new(root, client, pending, launch))
+    }
+
+    fn new(root: &Path, client: Client, pending: HashMap<i64, Pending>, launch: Value) -> Self {
         let program = launch["program"]
             .as_str()
             .map_or_else(String::new, |path| name(Path::new(path)));
-        Ok(Self {
+        Self {
             client,
             pending,
             launch,
+            root: root.to_path_buf(),
+            memory: Memory::default(),
+            since: Instant::now(),
             state: State::Starting,
             frames: Vec::new(),
             frame: 0,
             variables: Vec::new(),
             output: String::new(),
             program,
-        })
+        }
     }
 
     fn send(&mut self, command: &str, arguments: &Value, pending: Pending) {
@@ -308,10 +352,33 @@ impl Session {
         };
         self.send(command, &json!({"threadId": thread}), Pending::Other);
         if command != "pause" {
-            self.state = State::Running;
-            self.frames.clear();
-            self.forget_variables();
+            self.go_on();
         }
+    }
+
+    /// The program runs again. Its values are kept, to compare them with those of the next stop.
+    fn go_on(&mut self) {
+        if matches!(self.state, State::Stopped { .. }) {
+            self.memory.before = std::mem::take(&mut self.memory.now);
+        }
+        self.state = State::Running;
+        self.since = Instant::now();
+        self.frames.clear();
+        self.forget_variables();
+    }
+
+    /// Whether a frame is in a file of the project, and not in a library.
+    pub fn is_own(&self, frame: &StackFrame) -> bool {
+        frame.path.as_ref().is_some_and(|path| {
+            path.starts_with(&self.root)
+                || dunce::canonicalize(&self.root).is_ok_and(|root| path.starts_with(root))
+        })
+    }
+
+    /// The function of the chosen frame.
+    fn function(&self) -> String {
+        let frame = self.frames.get(self.frame);
+        frame.map_or_else(String::new, |frame| frame.name.clone())
     }
 
     /// Clear the variables, and drop the answers still on the way for rows that are gone.
@@ -327,7 +394,7 @@ impl Session {
             &json!({"terminateDebuggee": true}),
             Pending::Other,
         );
-        self.state = State::Ended("Zatrzymano".into());
+        self.state = State::Ended(t!("debugger.stopped").into_owned());
     }
 
     /// The scopes of the chosen frame.
@@ -340,8 +407,24 @@ impl Session {
         self.send("scopes", &json!({"frameId": id}), Pending::Scopes);
     }
 
+    /// Show or hide a variable's children, also at the next stop.
+    pub fn press(&mut self, index: usize) {
+        let Some(row) = self.variables.get(index).filter(|row| row.reference != 0) else {
+            return;
+        };
+        let (place, memory) = (row.place.clone(), &mut self.memory);
+        let (from, to) = if row.expanded {
+            (&mut memory.opened, &mut memory.folded)
+        } else {
+            (&mut memory.folded, &mut memory.opened)
+        };
+        from.remove(&place);
+        to.insert(place);
+        self.toggle(index);
+    }
+
     /// Show or hide a variable's children.
-    pub fn toggle(&mut self, index: usize) {
+    fn toggle(&mut self, index: usize) {
         let Some(row) = self.variables.get_mut(index) else {
             return;
         };
@@ -358,11 +441,11 @@ impl Session {
             self.variables.drain(index + 1..end);
         } else {
             row.expanded = true;
-            let reference = row.reference;
+            let (reference, place) = (row.reference, row.place.clone());
             self.send(
                 "variables",
                 &json!({"variablesReference": reference}),
-                Pending::Variables(Some(index)),
+                Pending::Variables(place),
             );
         }
     }
@@ -422,58 +505,100 @@ fn response(session: &mut Session, pending: &Pending, body: &Value, handled: &mu
                 })
                 .collect();
             // The first frame with a source file of the program, not a library's.
-            session.frame = session
-                .frames
-                .iter()
-                .position(|frame| frame.path.is_some())
-                .unwrap_or(0);
+            let frames = session.frames.iter();
+            let own = frames.clone().position(|frame| session.is_own(frame));
+            let known = || frames.clone().position(|frame| frame.path.is_some());
+            session.frame = own.or_else(known).unwrap_or(0);
             session.select_frame(session.frame);
             handled.stopped = true;
         }
         Pending::Scopes => {
             let scopes: Vec<&Value> = body["scopes"].as_array().into_iter().flatten().collect();
             for (index, scope) in scopes.iter().enumerate() {
+                let name = scope["name"].as_str().unwrap_or("?").to_owned();
+                let place = format!("{index} {name}");
+                let memory = &session.memory;
+                // The first cheap scope, usually Locals, opens by itself.
+                let first = index == 0 && scope["expensive"] != true;
+                let open =
+                    memory.opened.contains(&place) || first && !memory.folded.contains(&place);
                 session.variables.push(Variable {
-                    name: scope["name"].as_str().unwrap_or("?").to_owned(),
+                    name,
                     value: String::new(),
                     kind: "scope".into(),
                     reference: scope["variablesReference"].as_i64().unwrap_or(0),
                     depth: 0,
                     expanded: false,
+                    place,
+                    changed: false,
                 });
-                // The first cheap scope, usually Locals, opens by itself.
-                if index == 0 && scope["expensive"] != true {
+                if open {
                     let last = session.variables.len() - 1;
                     session.toggle(last);
                 }
             }
         }
-        &Pending::Variables(parent) => {
-            // The parent row may be gone, if it was folded meanwhile.
-            let depth = match parent {
-                None => 0,
-                Some(index) => match session.variables.get(index) {
-                    Some(row) if row.expanded => row.depth + 1,
-                    _ => return,
-                },
-            };
-            let rows = body["variables"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|variable| Variable {
-                    name: variable["name"].as_str().unwrap_or("?").to_owned(),
-                    value: variable["value"].as_str().unwrap_or_default().to_owned(),
-                    kind: variable["type"].as_str().unwrap_or_default().to_owned(),
-                    reference: variable["variablesReference"].as_i64().unwrap_or(0),
-                    depth,
-                    expanded: false,
-                });
-            let at = parent.map_or(session.variables.len(), |index| index + 1);
-            let rows: Vec<Variable> = rows.collect();
-            session.variables.splice(at..at, rows);
+        Pending::Variables(place) => {
+            let rows = body["variables"].as_array().into_iter().flatten();
+            add_variables(session, place, rows);
         }
         Pending::Launch | Pending::Other => {}
+    }
+}
+
+/// Puts the children below the row at `parent`, and opens those that were open before.
+fn add_variables<'a>(
+    session: &mut Session,
+    parent: &str,
+    children: impl Iterator<Item = &'a Value>,
+) {
+    // The parent row may be gone, if it was folded meanwhile.
+    let mut rows = session.variables.iter();
+    let Some(index) = rows.position(|row| row.place == parent && row.expanded) else {
+        return;
+    };
+    let depth = session.variables[index].depth + 1;
+    let after = session.variables.get(index + 1);
+    if after.is_some_and(|row| row.depth == depth) {
+        // It was opened twice, and the first answer is there.
+        return;
+    }
+    let function = session.function();
+    let mut names: HashMap<&str, usize> = HashMap::new();
+    let mut rows = Vec::new();
+    for child in children {
+        let name = child["name"].as_str().unwrap_or("?");
+        let same = names.entry(name).or_default();
+        *same += 1;
+        // A name can be there twice, when a later variable hides another one.
+        let place = format!("{parent}\n{name}#{same}");
+        let value = child["value"].as_str().unwrap_or_default().to_owned();
+        let seen = (function.clone(), place);
+        let before = session.memory.before.get(&seen);
+        let changed = before.is_some_and(|before| *before != value);
+        session.memory.now.insert(seen.clone(), value.clone());
+        rows.push(Variable {
+            name: name.to_owned(),
+            value,
+            kind: child["type"].as_str().unwrap_or_default().to_owned(),
+            reference: child["variablesReference"].as_i64().unwrap_or(0),
+            depth,
+            expanded: false,
+            place: seen.1,
+            changed,
+        });
+    }
+    let opened: Vec<String> = rows
+        .iter()
+        .filter(|row| row.reference != 0 && session.memory.opened.contains(&row.place))
+        .map(|row| row.place.clone())
+        .collect();
+    session.variables.splice(index + 1..=index, rows);
+    for place in opened {
+        let row = session.variables.iter().position(|row| row.place == place);
+        if let Some(row) = row {
+            session.toggle(row);
+        }
     }
 }
 
@@ -493,11 +618,7 @@ fn event(session: &mut Session, message: &Value, handled: &mut Handled) {
                 Pending::StackTrace,
             );
         }
-        Some("continued") => {
-            session.state = State::Running;
-            session.frames.clear();
-            session.forget_variables();
-        }
+        Some("continued") => session.go_on(),
         Some("output") if body["category"] != "telemetry" => {
             session
                 .output
@@ -535,6 +656,7 @@ impl App {
         if !lines.remove(&line) {
             lines.insert(line);
         }
+        self.debugger.texts.remove(path);
         let lines: Vec<usize> = lines.iter().copied().collect();
         if let (Some(session), Some(root)) = (
             self.debugger.session.as_mut(),
@@ -562,16 +684,10 @@ impl App {
         };
         self.panels.show(crate::Dock::Debug);
         self.debugger.error = None;
-        let active = self.active.map(|index| self.tabs[index].relative.clone());
-        let target = match active {
-            Some(path) if path.extension().is_some_and(|ext| ext == "py") => Target::Python(path),
-            _ if root.join("Cargo.toml").is_file() => Target::Native,
-            Some(path) if path.extension().is_some_and(|ext| ext == "go") => {
-                self.debugger.error = Some(t!("debugger.error.go").into_owned());
-                return;
-            }
-            _ => {
-                self.debugger.error = Some(t!("debugger.error.unsupported_file").into_owned());
+        let target = match self.debug_target() {
+            Ok(target) => target,
+            Err(error) => {
+                self.debugger.error = Some(error);
                 return;
             }
         };
@@ -605,6 +721,22 @@ impl App {
                 self.debugger.build = Some(receiver);
                 self.debugger.building = true;
             }
+        }
+    }
+
+    /// What F5 would start, or why nothing.
+    pub(super) fn debug_target(&self) -> Result<Target, String> {
+        let active = self.active.map(|index| self.tabs[index].relative.clone());
+        let root = self.workspace.as_ref().map(crate::Workspace::root);
+        let is = |ending: &str| {
+            let ext = active.as_ref().and_then(|path| path.extension());
+            ext.is_some_and(|ext| ext == ending)
+        };
+        match &active {
+            Some(path) if is("py") => Ok(Target::Python(path.clone())),
+            _ if root.is_some_and(|root| root.join("Cargo.toml").is_file()) => Ok(Target::Native),
+            Some(_) if is("go") => Err(t!("debugger.error.go").into_owned()),
+            _ => Err(t!("debugger.error.unsupported_file").into_owned()),
         }
     }
 
@@ -741,8 +873,117 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A session without an adapter: [`stop`] says what it would answer.
+    pub(crate) fn session(root: &Path) -> Session {
+        // Nobody reads what is sent, and nothing comes.
+        let (input, _) = mpsc::sync_channel(64);
+        let (_, messages) = mpsc::channel();
+        let client = Client {
+            child: None,
+            input,
+            messages,
+            seq: 0,
+        };
+        let launch = json!({"program": root.join("app.py")});
+        Session::new(root, client, HashMap::new(), launch)
+    }
+
+    fn answer(session: &mut Session, which: impl Fn(&Pending) -> bool, body: &Value) {
+        let mut waiting = session.pending.iter();
+        let id = waiting
+            .find(|(_, pending)| which(pending))
+            .map(|(id, _)| *id);
+        let id = id.expect("a request that waits");
+        let message = json!({"type": "response", "request_seq": id, "body": body});
+        handle(session, &message);
+    }
+
+    /// The program stops in `total`, with these locals.
+    pub(crate) fn stop(session: &mut Session, locals: &Value) {
+        let event = json!({"type": "event", "event": "stopped",
+            "body": {"reason": "breakpoint", "threadId": 1}});
+        handle(session, &event);
+        let file = session.root.join("app.py");
+        let library = Path::new("/usr/lib/python3/runpy.py");
+        let frames = json!({"stackFrames": [
+            {"id": 1, "name": "sum", "line": 3, "source": {"path": library}},
+            {"id": 2, "name": "total", "line": 9, "source": {"path": file}},
+            {"id": 3, "name": "<module>", "line": 15, "source": {"path": file}},
+            {"id": 4, "name": "_run_code", "line": 88},
+        ]});
+        answer(session, |it| matches!(it, Pending::StackTrace), &frames);
+        let scopes = json!({"scopes": [
+            {"name": "Locals", "variablesReference": 1, "expensive": false},
+            {"name": "Globals", "variablesReference": 2, "expensive": true},
+        ]});
+        answer(session, |it| matches!(it, Pending::Scopes), &scopes);
+        let locals = json!({"variables": locals});
+        answer(session, |it| matches!(it, Pending::Variables(_)), &locals);
+    }
+
+    #[test]
+    fn values_that_changed_and_open_branches_are_remembered() {
+        let root = std::env::temp_dir();
+        let mut session = session(&root);
+        let locals = |total: &str| {
+            json!([
+                {"name": "cart", "value": "Cart", "type": "Cart", "variablesReference": 5},
+                {"name": "total", "value": total, "type": "float"},
+                {"name": "total", "value": "0", "type": "int"},
+            ])
+        };
+        stop(&mut session, &locals("1.5"));
+        assert_eq!(session.frame, 1, "the library is not of the project");
+        let names = |session: &Session| -> Vec<String> {
+            let rows = session.variables.iter();
+            rows.map(|row| row.name.clone()).collect()
+        };
+        assert_eq!(
+            names(&session),
+            ["Locals", "cart", "total", "total", "Globals"]
+        );
+        assert!(session.variables.iter().all(|row| !row.changed));
+        session.press(1);
+        let items = json!({"variables": [{"name": "items", "value": "[1]"}]});
+        answer(
+            &mut session,
+            |it| matches!(it, Pending::Variables(_)),
+            &items,
+        );
+        assert_eq!(session.variables[2].depth, 2);
+
+        session.command("next");
+        assert!(session.variables.is_empty() && session.state == State::Running);
+        stop(&mut session, &locals("2.5"));
+        let changed: Vec<bool> = session.variables.iter().map(|row| row.changed).collect();
+        assert_eq!(changed, [false, false, true, false, false]);
+        assert!(session.variables[1].expanded, "it was open before");
+        answer(
+            &mut session,
+            |it| matches!(it, Pending::Variables(_)),
+            &items,
+        );
+        assert!(!session.variables[2].changed);
+
+        // The locals stay folded too.
+        session.press(0);
+        assert_eq!(names(&session), ["Locals", "Globals"]);
+        session.command("next");
+        let event = json!({"type": "event", "event": "stopped", "body": {"threadId": 1}});
+        handle(&mut session, &event);
+        let frames = json!({"stackFrames": [{"id": 2, "name": "total", "line": 9}]});
+        answer(
+            &mut session,
+            |it| matches!(it, Pending::StackTrace),
+            &frames,
+        );
+        let scopes = json!({"scopes": [{"name": "Locals", "variablesReference": 1}]});
+        answer(&mut session, |it| matches!(it, Pending::Scopes), &scopes);
+        assert!(!session.variables[0].expanded);
+    }
 
     #[test]
     fn cargo_reports_the_binary_to_debug() {
@@ -905,7 +1146,7 @@ while True:
             .session
             .as_mut()
             .ok_or("no session")?
-            .toggle(point);
+            .press(point);
         let opened = wait(&mut app, &ctx, |app| {
             app.debugger.session.as_ref().is_some_and(|session| {
                 session

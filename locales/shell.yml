@@ -535,7 +535,7 @@ dock.tab.tests:
   pl: "Testy"
 dock.tab.debug:
   en: "Debug"
-  pl: "Debugowanie"
+  pl: "Debuger"
 dock.tab.usages:
   en: "Usages"
   pl: "Użycia"

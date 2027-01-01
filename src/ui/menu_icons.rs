@@ -101,6 +101,12 @@ pub(crate) enum MenuIcon {
     Link,
     /// Nothing can be changed.
     Lock,
+    /// The debugger, and how it goes on.
+    Bug,
+    Pause,
+    StepOver,
+    StepInto,
+    StepOut,
 }
 
 /// The icons are drawn on a 16 by 16 grid and scaled to the rectangle.
@@ -581,6 +587,54 @@ fn paint_change(canvas: &Canvas<'_>, icon: MenuIcon) {
             canvas.rect((2.5, 2.5), (13.5, 13.5), 2.0);
             canvas.line(&[(6.2, 10.6), (9.8, 5.4)]);
         }
+        _ => paint_debug(canvas, icon),
+    }
+}
+
+/// The icons of the debugger.
+fn paint_debug(canvas: &Canvas<'_>, icon: MenuIcon) {
+    match icon {
+        MenuIcon::Bug => {
+            canvas.closed(&[
+                (8.0, 5.0),
+                (10.6, 5.8),
+                (11.6, 8.2),
+                (11.4, 11.0),
+                (9.8, 13.2),
+                (8.0, 13.8),
+                (6.2, 13.2),
+                (4.6, 11.0),
+                (4.4, 8.2),
+                (5.4, 5.8),
+            ]);
+            canvas.line(&[(5.8, 5.4), (6.2, 3.8), (8.0, 3.0), (9.8, 3.8), (10.2, 5.4)]);
+            canvas.line(&[(8.0, 5.0), (8.0, 13.8)]);
+            canvas.line(&[(1.6, 9.4), (4.4, 9.4)]);
+            canvas.line(&[(11.6, 9.4), (14.4, 9.4)]);
+            canvas.line(&[(2.2, 5.0), (4.8, 7.0)]);
+            canvas.line(&[(13.8, 5.0), (11.2, 7.0)]);
+            canvas.line(&[(2.2, 13.8), (4.9, 11.8)]);
+            canvas.line(&[(13.8, 13.8), (11.1, 11.8)]);
+        }
+        MenuIcon::Pause => {
+            canvas.rect((4.0, 3.0), (6.6, 13.0), 0.8);
+            canvas.rect((9.4, 3.0), (12.0, 13.0), 0.8);
+        }
+        MenuIcon::StepOver => {
+            canvas.arc((8.0, 9.6), 5.6, 190.0, 335.0);
+            canvas.line(&[(13.9, 3.6), (13.4, 7.4), (9.8, 6.8)]);
+            canvas.circle((8.0, 11.6), 1.2);
+        }
+        MenuIcon::StepInto => {
+            canvas.line(&[(8.0, 2.0), (8.0, 9.6)]);
+            canvas.line(&[(4.8, 6.6), (8.0, 9.8), (11.2, 6.6)]);
+            canvas.circle((8.0, 13.0), 1.2);
+        }
+        MenuIcon::StepOut => {
+            canvas.line(&[(8.0, 9.8), (8.0, 2.2)]);
+            canvas.line(&[(4.8, 5.2), (8.0, 2.0), (11.2, 5.2)]);
+            canvas.circle((8.0, 13.0), 1.2);
+        }
         _ => paint_data(canvas, icon),
     }
 }
@@ -890,6 +944,11 @@ mod tests {
             MenuIcon::Key,
             MenuIcon::Link,
             MenuIcon::Lock,
+            MenuIcon::Bug,
+            MenuIcon::Pause,
+            MenuIcon::StepOver,
+            MenuIcon::StepInto,
+            MenuIcon::StepOut,
         ];
         let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(16.0, 16.0));
         for icon in icons {
