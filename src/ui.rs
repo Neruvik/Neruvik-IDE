@@ -316,6 +316,8 @@ impl App {
                     self.execute_elastic_tab(ctx);
                     self.execute_http_tab(ctx);
                     self.execute_sql_tab(ctx);
+                } else {
+                    self.elastic_workspace.run_by_keys(ctx);
                 }
             }
             Key::F if modifiers.alt => self.request(Operation::Format, ctx, false),

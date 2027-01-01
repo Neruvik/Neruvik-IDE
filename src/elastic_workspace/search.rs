@@ -80,10 +80,24 @@ impl App {
         }
     }
 
+    /// Finds one document by its ID on the page of documents, and opens it there.
+    pub(super) fn open_elastic_document(&mut self, ctx: &Context, index: String, id: &str) {
+        self.select_elastic_page(super::Page::Documents, ctx);
+        let panel = &mut self.elastic_workspace;
+        panel.index = index;
+        panel.search_json = true;
+        panel.filter = json!({"ids": {"values": [id]}}).to_string();
+        panel.field_filter.clear();
+        panel.field_value.clear();
+        self.run_elastic_search(ctx, 0);
+        self.elastic_workspace.wanted_document = Some(id.to_owned());
+    }
+
     pub(super) fn run_elastic_search(&mut self, ctx: &Context, page: usize) {
         let panel = &mut self.elastic_workspace;
         match panel.search_call(page) {
             Ok((method, path, body, mode)) => {
+                panel.wanted_document = None;
                 panel.close_document();
                 panel.requested_search_page = page;
                 panel.requested_search_size = panel.search_size;

@@ -185,22 +185,34 @@ impl SourceJson {
                     .auto_shrink([false, true])
                     .max_height(340.0)
                     .show(ui, |ui| {
-                        ui.horizontal_top(|ui| {
-                            ui.add(
-                                Label::new(
-                                    RichText::new(&self.line_numbers)
-                                        .font(highlighting.font.clone())
-                                        .color(pal().muted),
-                                )
-                                .selectable(false)
-                                .extend(),
-                            );
-                            ui.separator();
-                            let galley = self.highlight.galley(ui, &self.text, highlighting);
-                            ui.add(Label::new(WidgetText::Galley(galley)).selectable(true));
-                        });
+                        self.lines(ui, highlighting, true);
                     });
             });
+    }
+
+    /// The same in all the room there is, without a frame.
+    pub(super) fn fill(&mut self, ui: &mut Ui, highlighting: &Source<'_>, numbers: bool) {
+        ScrollArea::both()
+            .id_salt("elastic-json-fill")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let inside = Frame::new().inner_margin(Margin::symmetric(12, 8));
+                inside.show(ui, |ui| self.lines(ui, highlighting, numbers));
+            });
+    }
+
+    fn lines(&mut self, ui: &mut Ui, highlighting: &Source<'_>, numbers: bool) {
+        ui.horizontal_top(|ui| {
+            if numbers {
+                let numbers = RichText::new(&self.line_numbers)
+                    .font(highlighting.font.clone())
+                    .color(pal().muted);
+                ui.add(Label::new(numbers).selectable(false).extend());
+                ui.separator();
+            }
+            let galley = self.highlight.galley(ui, &self.text, highlighting);
+            ui.add(Label::new(WidgetText::Galley(galley)).selectable(true));
+        });
     }
 }
 

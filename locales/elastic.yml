@@ -674,9 +674,6 @@ es.queries.new:
 es.queries.add:
   en: "Open a new query"
   pl: "Otwórz nowe zapytanie"
-es.queries.tabs:
-  en: "Open queries"
-  pl: "Otwarte zapytania"
 es.queries.templates:
   en: "Templates"
   pl: "Szablony"
@@ -834,11 +831,11 @@ es_dashboard.all_indices:
   en: "All indices"
   pl: "Wszystkie indeksy"
 es.queries.returned_order:
-  en: "Response order"
-  pl: "Kolejność odpowiedzi"
+  en: "Order of the server"
+  pl: "Kolejność z serwera"
 es.queries.shown:
-  en: "Showing %{count} of %{total} returned hits"
-  pl: "Wyświetlono %{count} z %{total} zwróconych trafień"
+  en: "%{count} of %{total}"
+  pl: "%{count} z %{total}"
 es.analysis.operation_details:
   en: "Operation details"
   pl: "Szczegóły operacji"
@@ -846,8 +843,8 @@ es.analysis.no_query_clause:
   en: "This search does not have a Query DSL clause for the Explain API."
   pl: "W tym wyszukiwaniu brakuje klauzuli Query DSL dla API Explain."
 es.queries.close_tab:
-  en: "Close a query tab to open another one."
-  pl: "Zamknij kartę zapytania, aby otworzyć następną."
+  en: "Close a query to open another one."
+  pl: "Zamknij jakieś zapytanie, żeby otworzyć następne."
 es_dashboard.cluster:
   en: "Elasticsearch cluster"
   pl: "Klaster Elasticsearch"
@@ -869,9 +866,6 @@ es_dashboard.node_details:
 es_dashboard.total:
   en: "Total"
   pl: "Razem"
-es.queries.quick_templates:
-  en: "Quick templates"
-  pl: "Szybkie szablony"
 es.queries.complete:
   en: "Completed"
   pl: "Wykonano"
@@ -966,9 +960,6 @@ es.queries.method:
 es.queries.order:
   en: "Order of results"
   pl: "Kolejność wyników"
-es.queries.limit:
-  en: "Results shown"
-  pl: "Liczba pokazanych wyników"
 es.analysis.shard_choice:
   en: "Shard"
   pl: "Shard"
@@ -990,3 +981,42 @@ es.indices.none:
 es.indices.clear_filter:
   en: "Clear filter"
   pl: "Wyczyść filtr"
+es.queries.open:
+  en: "Open"
+  pl: "Otwarte"
+es.queries.find:
+  en: "Search…"
+  pl: "Szukaj…"
+es.queries.more:
+  en: "More for this query"
+  pl: "Więcej dla zapytania"
+es.queries.result_more:
+  en: "More for this result"
+  pl: "Więcej dla wyniku"
+es.queries.aggregations:
+  en: "Aggregations"
+  pl: "Agregacje"
+es.queries.copy_curl:
+  en: "Copy as cURL"
+  pl: "Kopiuj jako cURL"
+es.queries.shards:
+  en: "shards %{done} of %{all}"
+  pl: "shardy %{done} z %{all}"
+es.queries.load_more:
+  en: "Load more"
+  pl: "Wczytaj więcej"
+es.queries.double_click:
+  en: "Double-click opens the document"
+  pl: "Dwuklik otwiera dokument"
+es.queries.open_document:
+  en: "Open the document"
+  pl: "Otwórz dokument"
+es.queries.close_document:
+  en: "Close the document"
+  pl: "Zamknij dokument"
+es.queries.not_run:
+  en: "Run the query to see its results"
+  pl: "Uruchom zapytanie, żeby zobaczyć wyniki"
+es.queries.changed_on_disk:
+  en: "The file changed on disk. Save the query under another name."
+  pl: "Plik zmienił się na dysku. Zapisz zapytanie pod inną nazwą."

@@ -40,6 +40,15 @@ use widgets::{
     show_data,
 };
 
+/// How wide the drop-down with the environments is.
+const ENVIRONMENT: f32 = 110.0;
+
+/// The least room for the name of the cluster beside it.
+const CLUSTER: f32 = 70.0;
+
+/// The selected tab, and the room beside the tabs.
+type Strip = (egui::Id, egui::Rect);
+
 type RequestResult = Result<(elasticsearch::HttpResponse, u128, indices::Supplement), String>;
 
 fn elastic_panel(id: &str) -> plugin_view::PluginView {
@@ -90,6 +99,8 @@ pub struct Panel {
     document_id: String,
     document_routing: String,
     document_edit: Option<DocumentEdit>,
+    /// The ID of a document that the search is for, which opens when it is found.
+    wanted_document: Option<String>,
     selected_index: String,
     seq: Option<(i64, i64)>,
     selected_source_complete: bool,
@@ -145,6 +156,7 @@ impl Default for Panel {
             document_id: String::new(),
             document_routing: String::new(),
             document_edit: None,
+            wanted_document: None,
             selected_index: String::new(),
             seq: None,
             selected_source_complete: false,
@@ -162,6 +174,13 @@ impl Default for Panel {
 impl Panel {
     pub(super) fn is_open(&self) -> bool {
         !self.environment.is_empty()
+    }
+
+    /// The keys that run what the caret is in were pressed.
+    pub(super) fn run_by_keys(&mut self, ctx: &Context) {
+        if self.page == Page::Queries {
+            self.queries.run_by_keys(ctx);
+        }
     }
 
     fn apply_response(
@@ -226,27 +245,47 @@ impl Panel {
                 {
                     self.columns = fields.keys().take(4).cloned().collect();
                 }
+                let found = self.wanted_document.take().and_then(|id| {
+                    let mut hits = queries::hits(&value).iter();
+                    hits.find(|hit| hit["_id"] == id)
+                });
+                if let Some(hit) = found {
+                    self.select_document(hit);
+                }
                 self.data = value;
             }
             _ => self.data = value,
         }
     }
 
-    fn header(&self, ui: &mut Ui, environments: &[String]) -> Option<String> {
+    /// The environment, at the right of `place`. Its tooltip has the cluster behind it.
+    fn environments(&self, ui: &mut Ui, place: egui::Rect, names: &[String]) -> Option<String> {
         let mut selected = self.environment.clone();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(t!("es.environment")).color(pal().muted));
+        let place = egui::UiBuilder::new()
+            .id_salt("es-environment")
+            .max_rect(place.shrink2(egui::vec2(8.0, 0.0)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center));
+        ui.scope_builder(place, |ui| {
             ui.add_enabled_ui(self.job.is_none(), |ui| {
-                let names = environments.iter().map(|name| (name.clone(), name));
-                DropDown::new(t!("es.environment"), names)
+                let names = names.iter().map(|name| (name.clone(), name));
+                let list = DropDown::new(t!("es.environment"), names)
                     .toolbar()
-                    .show(ui, &mut selected);
+                    .width(ENVIRONMENT)
+                    .draw(ui, &selected);
+                if let Some(picked) = list.picked {
+                    selected = picked;
+                }
             });
-            if let Some(version) = &self.dashboard.version {
+            // The cluster behind it, when it answers and there is room for its name.
+            if let Some(version) = &self.dashboard.version
+                && ui.available_width() >= CLUSTER
+            {
+                ui.add_space(4.0);
+                let name = RichText::new(self.dashboard.name()).color(pal().muted);
+                ui.add(egui::Label::new(name).truncate())
+                    .on_hover_text(format!("Elasticsearch {version}"));
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                 ui.painter().circle_filled(dot.center(), 3.0, pal().green);
-                ui.label(RichText::new(format!("Elasticsearch {version}")).color(pal().muted));
-                ui.add(egui::Label::new(self.dashboard.name()).truncate());
             }
         });
         (selected != self.environment).then_some(selected)
@@ -403,14 +442,15 @@ impl App {
                         .or_else(|| error["reason"].as_str())
                         .or_else(|| error.as_str())
                         .unwrap_or(&w.status);
-                    w.queries
-                        .fail(t!("es.queries.error", reason = reason).into_owned());
+                    let message = t!("es.queries.error", reason = reason).into_owned();
+                    w.queries.fail(message, w.response.clone());
                 } else if w.mode == "index-detail" {
                     w.queries.remember_mapping(&w.index, &Value::Null);
                     w.indices.set_detail(&Value::Null, supplement);
                 }
             }
             Err(error) if w.mode == "rest" => w.rest.status = error,
+            Err(error) if w.mode == "query" => w.queries.fail(error, String::new()),
             Err(error) => w.status = error,
         }
     }
@@ -421,31 +461,40 @@ impl App {
         };
         let environments = workspace.settings.environment_names();
         layout::compact(ui);
-        let environment = Frame::new()
-            .fill(pal().panel)
-            .inner_margin(egui::Margin::symmetric(12, 4))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                self.elastic_workspace.header(ui, &environments)
-            })
-            .inner;
-        if let Some(environment) = environment {
-            self.select_elastic_environment(environment, ctx);
+        if self.elastic_workspace.page == Page::Queries {
+            // Its parts go up to the line of the tabs.
+            ui.spacing_mut().item_spacing.y = 0.0;
         }
-
-        let (page, tab) = self.elastic_navigation(ui);
+        let (page, strip) = self.elastic_navigation(ui);
+        // Without the plugin there are no tabs to put it beside.
+        let place = strip.as_ref().map_or_else(
+            || {
+                let size = egui::vec2(ui.available_width(), crate::theme::tab::HEIGHT);
+                ui.allocate_exact_size(size, egui::Sense::hover()).0
+            },
+            |strip| strip.1,
+        );
+        let panel = &self.elastic_workspace;
+        if let Some(environment) = panel.environments(ui, place, &environments) {
+            self.select_elastic_environment(environment, ctx);
+            return;
+        }
         if let Some(page) = page {
             self.select_elastic_page(page, ctx);
         }
-        // Without the plugin there are no tabs.
-        match tab {
-            Some(tab) => tabs::panel(ui, tab, |ui| self.elastic_page(ui, ctx)),
+        match strip {
+            Some((tab, _)) => tabs::panel(ui, tab, |ui| self.elastic_page(ui, ctx)),
             None => self.elastic_page(ui, ctx),
         }
     }
 
     /// The page that the tabs chose.
     fn elastic_page(&mut self, ui: &mut Ui, ctx: &Context) {
+        // It uses the whole height and scrolls its parts.
+        if self.elastic_workspace.page == Page::Queries {
+            self.elastic_queries_ui(ui, ctx);
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt((
                 "elastic-content",
@@ -468,7 +517,7 @@ impl App {
                             Page::Diagnostics => t!("es.page.diagnostics"),
                             Page::Settings => t!("es.page.settings"),
                         };
-                        if !matches!(panel.page, Page::Overview | Page::Queries | Page::Indices) {
+                        if !matches!(panel.page, Page::Overview | Page::Indices) {
                             ui.label(RichText::new(title).strong().size(text::TITLE));
                         }
                         if panel.page != Page::Rest
@@ -494,7 +543,7 @@ impl App {
                             Page::Overview => self.elastic_overview_ui(ui, ctx),
                             Page::Indices => self.elastic_indices_ui(ui, ctx),
                             Page::Documents => self.elastic_documents_ui(ui, ctx),
-                            Page::Queries => self.elastic_queries_ui(ui, ctx),
+                            Page::Queries => {}
                             Page::Analysis => self.elastic_analysis_ui(ui, ctx),
                             Page::Rest => self.elastic_rest_ui(ui, ctx),
                             Page::Diagnostics => self.elastic_diagnostics_ui(ui, ctx),
@@ -503,8 +552,8 @@ impl App {
             });
     }
 
-    /// The tabs of the pages: what was chosen anew, and the ID of the selected one.
-    fn elastic_navigation(&mut self, ui: &mut Ui) -> (Option<Page>, Option<egui::Id>) {
+    /// The tabs of the pages: what was chosen anew, and the strip.
+    fn elastic_navigation(&mut self, ui: &mut Ui) -> (Option<Page>, Option<Strip>) {
         let mut tab = None;
         let client = self.elastic_host.client();
         let status = self.elastic_host.status();
@@ -782,7 +831,7 @@ fn navigation_event(
     page: Page,
     (running, ready): (bool, bool),
     picked: &mut Option<String>,
-) -> (Option<Event>, Option<egui::Id>) {
+) -> (Option<Event>, Option<Strip>) {
     let active = if page == Page::Diagnostics {
         Page::Overview
     } else {
@@ -794,7 +843,9 @@ fn navigation_event(
         _ => None,
     });
     let mut chosen = active.id();
-    let strip = TabStrip::new("Elasticsearch", tabs).inset(8.0);
+    let strip = TabStrip::new("Elasticsearch", tabs)
+        .inset(8.0)
+        .room(ENVIRONMENT + 16.0);
     let shown = ui
         .add_enabled_ui(running, |ui| strip.show(ui, &mut chosen))
         .inner;
@@ -809,7 +860,7 @@ fn navigation_event(
         action,
         fields: std::collections::BTreeMap::new(),
     });
-    (event, Some(shown.selected))
+    (event, Some((shown.selected, shown.rest)))
 }
 
 fn diagnostic_title(diagnostic: Diagnostic) -> Cow<'static, str> {
