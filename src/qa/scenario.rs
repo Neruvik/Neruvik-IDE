@@ -285,6 +285,19 @@ fn default_timeout() -> u64 {
     DEFAULT_TIMEOUT_MS
 }
 
+impl Step {
+    /// Whether it needs the labels of widgets, which only a headless run knows.
+    fn is_headless(&self) -> bool {
+        match self {
+            Self::Click(_) | Self::ScrollTo(_) | Self::MiddleClick(_) | Self::RightClick(_) => true,
+            Self::Expect(expect) => {
+                expect.visible.is_some() || expect.hidden.is_some() || !expect.values.is_empty()
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Scenario {
     /// Read and check a scenario file.
     ///
@@ -301,6 +314,12 @@ impl Scenario {
             return Err(format!("{path}: `computer` works only in headless runs"));
         }
         for (index, step) in scenario.steps.iter().enumerate() {
+            if step.is_headless() && scenario.modes.contains(&Mode::Live) {
+                let (path, step) = (path.display(), index + 1);
+                return Err(format!(
+                    "{path}: step {step} works only headless, so it needs \"modes\": [\"headless\"]"
+                ));
+            }
             for os in [OperatingSystem::Mac, OperatingSystem::Nix] {
                 match step {
                     Step::Keys(keys) => chords(keys, os).map(drop),

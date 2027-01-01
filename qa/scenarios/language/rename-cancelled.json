@@ -2,6 +2,7 @@
   "name": "Cancel renaming a symbol",
   "feature": "navigation.definition",
   "fixture": "rust-basic",
+  "modes": ["headless"],
   "language_servers": {
     "rust-analyzer": {
       "initialize": {
