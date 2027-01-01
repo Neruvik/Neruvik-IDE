@@ -9,6 +9,7 @@
 //! assert!(view.is_valid());
 //! ```
 
+pub mod debuggers;
 pub mod fields;
 pub mod runtime;
 pub mod targets;

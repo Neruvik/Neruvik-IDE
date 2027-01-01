@@ -1,11 +1,12 @@
 //! An adapter process and the messages it sends, by its standard input and output or by a port.
 
-use super::adapters::PORT;
 use crate::{Context, workspace};
+use neruvik_plugin_api::debuggers::PORT;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -18,6 +19,31 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// What it writes meanwhile, to say why it did not.
 const MOST: usize = 4_000;
 
+/// The program of an adapter.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Tool {
+    /// Its name and its arguments.
+    pub command: Vec<String>,
+    pub variables: BTreeMap<String, String>,
+    /// Without one it starts in the project.
+    pub directory: Option<PathBuf>,
+}
+
+impl From<Vec<String>> for Tool {
+    fn from(command: Vec<String>) -> Self {
+        Self {
+            command,
+            ..Self::default()
+        }
+    }
+}
+
+impl Tool {
+    fn directory<'a>(&'a self, root: &'a Path) -> &'a Path {
+        self.directory.as_deref().unwrap_or(root)
+    }
+}
+
 /// One adapter and the messages it sends.
 pub(super) struct Client {
     /// Tests have none, nor has an adapter that is a part of the editor.
@@ -28,16 +54,18 @@ pub(super) struct Client {
 }
 
 impl Client {
-    pub(super) fn start(root: &Path, command: &[String], ctx: &Context) -> io::Result<Self> {
-        let (program, args) = command
+    pub(super) fn start(root: &Path, tool: &Tool, ctx: &Context) -> io::Result<Self> {
+        let (program, args) = tool
+            .command
             .split_first()
             .ok_or_else(|| io::Error::other(t!("debugger.error.no_command")))?;
-        if command.iter().any(|argument| argument.contains(PORT)) {
-            return Self::connect(root, command, ctx);
+        if tool.command.iter().any(|argument| argument.contains(PORT)) {
+            return Self::connect(root, tool, ctx);
         }
         let mut child = workspace::tool(program)
             .args(args)
-            .current_dir(root)
+            .envs(&tool.variables)
+            .current_dir(tool.directory(root))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -60,22 +88,24 @@ impl Client {
     }
 
     /// Starts an adapter that listens on a port. What is sent waits until it does.
-    fn connect(root: &Path, command: &[String], ctx: &Context) -> io::Result<Self> {
+    fn connect(root: &Path, tool: &Tool, ctx: &Context) -> io::Result<Self> {
         let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = free.local_addr()?.port();
         drop(free);
-        let command = command.iter();
+        let command = tool.command.iter();
         let mut command = command.map(|argument| argument.replace(PORT, &port.to_string()));
         let (output, writer) = io::pipe()?;
-        let mut tool = workspace::tool(&command.next().unwrap_or_default());
-        tool.args(command)
-            .current_dir(root)
+        let mut process = workspace::tool(&command.next().unwrap_or_default());
+        process
+            .args(command)
+            .envs(&tool.variables)
+            .current_dir(tool.directory(root))
             .stdin(Stdio::null())
             .stdout(writer.try_clone()?)
             .stderr(writer);
-        let child = tool.spawn()?;
+        let child = process.spawn()?;
         // Its ends of the pipe would keep the output open.
-        drop(tool);
+        drop(process);
         let (sender, messages) = mpsc::channel();
         let (input, writes) = mpsc::sync_channel(64);
         let ctx = ctx.clone();
@@ -213,9 +243,9 @@ mod tests {
 
     #[test]
     fn an_adapter_that_ends_at_once_says_why() {
-        let command = ["cargo".to_owned(), format!("no-command-{PORT}")];
+        let tool = Tool::from(vec!["cargo".to_owned(), format!("no-command-{PORT}")]);
         let root = std::env::temp_dir();
-        let client = Client::start(&root, &command, &Context::default()).expect("cargo starts");
+        let client = Client::start(&root, &tool, &Context::default()).expect("cargo starts");
         let answer = client.messages.recv_timeout(Duration::from_secs(20));
         let answer = answer.expect("an answer");
         assert_eq!(answer["success"], false);

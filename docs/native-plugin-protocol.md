@@ -34,8 +34,8 @@ signature-verified catalog. A native release binds its publisher and ID to the
 source, version, OS, architecture, protocol, declarations and executable hash.
 The `neruvik.` namespace stays reserved for IDE integrations. Third-party
 releases support the current wire protocol, the `neruvik.ui.v1`,
-`neruvik.ui.fields.v1` (only together with the former) and
-`neruvik.run-targets.v1` declarations and custom method declarations prefixed by `publisher/` (for example,
+`neruvik.ui.fields.v1` (only together with the former), `neruvik.run-targets.v1`
+and `neruvik.debuggers.v1` declarations and custom method declarations prefixed by `publisher/` (for example,
 `example/echo`). Each method name uses letters, digits, dots, underscores or
 hyphens. The generic slot currently grants no IDE permissions and has no
 registered dependency peers.
@@ -675,6 +675,61 @@ command has `WSL_UTF8=1`, which newer versions of `wsl.exe` follow, and
 
 `crates/wsl/src/distributions.rs` and `paths.rs` know nothing of run targets and
 are meant for other work in a distribution too.
+
+## Debuggers v1
+
+A plugin with the capability `neruvik.debuggers.v1` says which files it debugs
+and how. The wire types are in `crates/plugin-api/src/debuggers.rs`, and
+`neruvik_plugin_sdk::debuggers` has the trait `Provider` and `serve`.
+
+As with [run targets](#run-targets-v1) a plugin never starts a program, and every
+call is stateless and has ten seconds. It answers with the command of an adapter
+that speaks the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/).
+Neruvik runs it, talks to it, and ends it. The panel, the breakpoints and the
+variables are the same for all languages.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `debuggers/list` | `locale`, `os` | `debuggers`: `id`, `name`, `files` (the endings of the files, in small letters and without a dot) and optional `hits` |
+| `debuggers/start` | `debugger` (the ID), `file` and `root` (absolute paths of the file and the project), `os`, `scratch`, `results`, `locale` | `status`: `probes`, `launch` with `adapter` and `arguments`, or `failed` with `message` |
+
+`hits` has the ways besides `>= 3` in which the adapter reads the `hitCondition`
+of a breakpoint: `exactly` for `== 3` and `every` for `% 3`. When a breakpoint has a
+condition too, only the hits at which it is true may count.
+
+`adapter` is a command, as in run targets, and without secrets. It starts in the
+project unless it has a `directory`. It speaks by its standard input and output.
+With `${port}` in an argument it listens on that port of `127.0.0.1` instead, and
+Neruvik picks a free one. `arguments` are those of the request `launch`, or of
+`attach` when they have `"request": "attach"`.
+
+`scratch` is an empty directory for what the adapter builds. Neruvik removes it
+after the session, so nothing is left in the project.
+
+**Probes** work as in run targets: `id`, `command`, `timeout_ms` and `effect`.
+Neruvik runs them side by side and calls again with the `results`, up to eight
+times. Starting a debugger is always asked for by the person, so a probe with
+`effect` can build the program. It has ten minutes, the others have 30 seconds.
+
+```json
+{"debugger":"delve","file":"/home/ada/shop/main.go","root":"/home/ada/shop","os":"linux","scratch":"/tmp/neruvik-debug-x1","results":[{"id":"dlv","outcome":{"status":"exited","code":0,"stdout":"Delve Debugger","stderr":""}}],"locale":"en"}
+```
+
+```json
+{"status":"launch","adapter":{"program":"dlv","args":["dap","--listen=127.0.0.1:${port}"]},"arguments":{"request":"launch","mode":"debug","program":"/home/ada/shop","output":"/tmp/neruvik-debug-x1/program"}}
+```
+
+The plugins are asked for their list when a person opens the debugger, and not
+before. For a file the adapter of the project's `debuggers` setting comes first,
+then the first plugin that has its ending, and then what is built in. Bundled
+plugins are listed in `DEBUGGERS` in `src/native_plugins.rs`.
+
+### Go
+
+`neruvik-debug-go` (`crates/debug-go`, ID `neruvik.debug-go`) starts Delve. It asks
+for `dlv version`, and when that is not in the path, for `go env GOBIN GOPATH` and
+`dlv` in the directories there. It debugs the package of the file, or its tests
+for a `_test.go` file.
 
 ## Rust SDK
 

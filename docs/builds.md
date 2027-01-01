@@ -16,6 +16,7 @@ Use the repository root. The default IDE enables WGPU, accessibility, all three 
 | Build the Docker and Docker Compose run targets | `cargo build --locked -p neruvik-docker`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
 | Build the SSH run targets | `cargo build --locked -p neruvik-ssh`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
 | Build the WSL run targets | `cargo build --locked -p neruvik-wsl`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
+| Build the debugger of Go | `cargo build --locked -p neruvik-debug-go`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
 | Build the IDE and bundled plugins | `cargo all` |
 | Run all default tests | `cargo test --locked --workspace` |
 

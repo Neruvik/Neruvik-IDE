@@ -257,6 +257,7 @@ impl App {
         self.http_host.close_project();
         self.framework_host.close_project();
         self.target_plugins.close_project();
+        self.debug_plugins.close_project();
         self.run_targets.clear();
         self.watch_host.close_project();
         self.watch = watch::Watch::default();
@@ -349,6 +350,7 @@ impl App {
     pub(crate) fn configure_plugins(&mut self) {
         let disabled = &self.preferences.disabled_plugins;
         self.target_plugins.configure(disabled);
+        self.debug_plugins.configure(disabled);
         let http = neruvik_http::transport::PLUGIN_ID;
         let on = !disabled.iter().any(|id| id == http);
         if on == (self.http_host.status() == neruvik_plugin_host::Status::Disabled) {

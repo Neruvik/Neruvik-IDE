@@ -1,6 +1,7 @@
-//! Adapters that listen on a port: Delve for Go, and one from the settings for Ruby.
+//! Adapters that listen on a port: Delve, which a plugin starts for Go, and one from the
+//! settings for Ruby.
 
-use super::live::{press, session, value, wait};
+use super::live::{press, session, start, value, wait};
 use super::*;
 use std::fs;
 
@@ -50,7 +51,7 @@ fn ruby_runs_under_an_adapter_from_the_settings() {
     let file = Path::new("shop.rb");
     app.open_tab(file);
     app.toggle_breakpoint(file, 2);
-    app.start_debugging(&ctx);
+    start(&mut app, &ctx);
     let stopped = wait(&mut app, &ctx, |app| {
         app.debugger.error.is_some()
             || value(app, "total") == Some("1") && session(app).frames[0].line == 3
@@ -72,7 +73,7 @@ fn ruby_runs_under_an_adapter_from_the_settings() {
 }
 
 #[test]
-#[ignore = "needs Go with Delve"]
+#[ignore = "needs Go with Delve, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
 fn go_stops_at_conditions_and_panics_under_delve() {
     let temp = tempfile::tempdir().expect("a directory");
     let root = temp.path().join("shop");
@@ -92,7 +93,7 @@ fn go_stops_at_conditions_and_panics_under_delve() {
     };
     app.change_breakpoint(file, 11, Some(breakpoint));
     app.debugger.watches = vec!["sum * 10".into()];
-    app.start_debugging(&ctx);
+    start(&mut app, &ctx);
     assert!(app.debugger.error.is_none(), "{:?}", app.debugger.error);
     let stopped = wait(&mut app, &ctx, |app| {
         value(app, "item").is_some() && value(app, "sum * 10") == Some("30")

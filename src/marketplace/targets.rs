@@ -5,8 +5,9 @@ use super::store::{Package, Permit};
 use super::worker::Task;
 use super::{Activity, Marketplace};
 use crate::App;
-use crate::run_targets::plugins::{Absence, Plugins};
+use crate::run_targets::plugins::{Absence, Plugins, SharedHost};
 use crate::runs::PluginOffer;
+use neruvik_plugin_api::{debuggers, targets};
 use std::collections::BTreeMap;
 
 impl Marketplace {
@@ -41,13 +42,24 @@ impl Marketplace {
 }
 
 impl App {
-    /// Tells the registry of run targets which Marketplace plugins there are.
+    /// Tells the registries which Marketplace plugins there are.
     pub(super) fn sync_target_plugins(&mut self) {
+        let targets = self.market_plugins(targets::CAPABILITY);
+        self.target_plugins.set_third_party(targets.into_iter());
+        let debuggers = self.market_plugins(debuggers::CAPABILITY);
+        self.debug_plugins.set_third_party(debuggers.into_iter());
+    }
+
+    /// The installed plugins with a capability.
+    fn market_plugins(
+        &self,
+        capability: &str,
+    ) -> Vec<(String, String, Result<SharedHost, Absence>)> {
         let market = &self.marketplace;
         let root = self.workspace.as_ref().map(crate::Workspace::root);
         let installed = market.snapshot.installed.iter().filter(|entry| {
             let release = &entry.package.release;
-            root.is_some() && release.has_run_targets()
+            root.is_some() && release.provides(capability)
         });
         let plugins = installed.map(|entry| {
             let release = &entry.package.release;
@@ -62,7 +74,7 @@ impl App {
             };
             (release.id.clone(), release.name.clone(), host)
         });
-        self.target_plugins.set_third_party(plugins);
+        plugins.collect()
     }
 
     /// Turns an installed plugin on or starts it again. A version that the person did not allow

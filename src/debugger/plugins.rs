@@ -1,0 +1,294 @@
+//! The debuggers of plugins: which ones there are, and how one of them starts a program.
+
+use super::client::Tool;
+use crate::run_targets::plugins::{Error, Plugins};
+use crate::run_targets::process::{self, Program, Runnable, Stops};
+use crate::run_targets::{Cancel, this_system};
+use crate::{Context, workspace};
+use neruvik_plugin_api::debuggers::{
+    Debugger, Debuggers, LIST, ListRequest, START, Start, StartRequest,
+};
+use neruvik_plugin_api::targets::{Command, Outcome, Probe, ProbeResult, Value as Variable};
+use serde_json::Value;
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+use tempfile::TempDir;
+
+/// How often a plugin may ask for more before it answers.
+const MAX_ROUNDS: usize = 8;
+/// The longest time for a probe, and for one that builds something.
+const LONGEST: Duration = Duration::from_secs(30);
+const LONGEST_EFFECT: Duration = Duration::from_mins(10);
+
+/// A debugger and the plugin that has it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Found {
+    pub plugin: String,
+    /// The name of the plugin, for messages.
+    pub name: String,
+    pub debugger: Debugger,
+}
+
+type Answer = Result<Vec<Found>, String>;
+
+/// What the plugins said. They are only asked when somebody wants to debug.
+#[derive(Default)]
+pub(crate) struct Known {
+    plugins: Option<(Plugins, String)>,
+    asking: Option<Receiver<Vec<Answer>>>,
+    found: Vec<Found>,
+    /// Why some of them did not answer.
+    problems: Vec<String>,
+}
+
+impl Known {
+    /// Asks the plugins, unless these have been asked.
+    pub(crate) fn ask(&mut self, plugins: &Plugins, ctx: &Context) {
+        let locale = rust_i18n::locale();
+        let same =
+            |(asked, language): &(Plugins, String)| asked.same(plugins) && *language == *locale;
+        if self.plugins.as_ref().is_some_and(same) {
+            return;
+        }
+        let (sender, answers) = mpsc::channel();
+        *self = Self {
+            plugins: Some((plugins.clone(), locale.to_string())),
+            asking: Some(answers),
+            ..Self::default()
+        };
+        let (plugins, ctx) = (plugins.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let able = plugins.iter().filter(|plugin| plugin.absence().is_none());
+            let answers = able.map(|plugin| {
+                let list = list(&plugins, &plugin.id);
+                let found = |debugger| Found {
+                    plugin: plugin.id.clone(),
+                    name: plugin.name.clone(),
+                    debugger,
+                };
+                list.map(|list| list.into_iter().map(found).collect())
+                    .map_err(|error| error.message(&plugin.name))
+            });
+            let _ = sender.send(answers.collect());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Takes the answers. True while they are awaited.
+    pub(crate) fn poll(&mut self) -> bool {
+        let Some(asking) = &self.asking else {
+            return false;
+        };
+        match asking.try_recv() {
+            Ok(answers) => {
+                for answer in answers {
+                    match answer {
+                        Ok(found) => self.found.extend(found),
+                        Err(problem) => self.problems.push(problem),
+                    }
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => return true,
+            Err(mpsc::TryRecvError::Disconnected) => {}
+        }
+        self.asking = None;
+        false
+    }
+
+    /// The first debugger for a file.
+    pub(crate) fn find(&self, file: &Path) -> Option<&Found> {
+        let ending = file.extension()?.to_str()?.to_lowercase();
+        let mut found = self.found.iter();
+        found.find(|found| found.debugger.files.contains(&ending))
+    }
+
+    pub(crate) fn is_asking(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    pub(crate) fn problem(&self) -> Option<&str> {
+        self.problems.first().map(String::as_str)
+    }
+
+    /// The plugins that were asked.
+    pub(super) fn plugins(&self) -> Plugins {
+        let asked = self.plugins.as_ref();
+        asked.map_or_else(Plugins::default, |(plugins, _)| plugins.clone())
+    }
+}
+
+fn list(plugins: &Plugins, id: &str) -> Result<Vec<Debugger>, Error> {
+    let request = ListRequest {
+        locale: rust_i18n::locale().to_string(),
+        os: Some(this_system().0),
+    };
+    let list: Debuggers = plugins.call(id, LIST, &request, &Cancel::default())?;
+    if list.is_valid() {
+        Ok(list.debuggers)
+    } else {
+        Err(Error::Crashed)
+    }
+}
+
+/// An adapter that a plugin named, with a directory for what it builds.
+pub(super) struct Prepared {
+    pub tool: Tool,
+    pub arguments: Value,
+    pub scratch: TempDir,
+}
+
+/// Asks a plugin how to debug a file, and runs what it needs to know for that. The reason is for
+/// the person.
+pub(super) fn prepare(
+    plugins: &Plugins,
+    found: &Found,
+    (file, root): (&Path, &Path),
+    cancel: &Cancel,
+) -> Result<Prepared, String> {
+    let scratch = tempfile::Builder::new().prefix("neruvik-debug-").tempdir();
+    let scratch = scratch.map_err(|error| error.to_string())?;
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let mut request = StartRequest {
+        debugger: found.debugger.id.clone(),
+        file: text(file),
+        root: text(root),
+        os: Some(this_system().0),
+        scratch: text(scratch.path()),
+        results: Vec::new(),
+        locale: rust_i18n::locale().to_string(),
+    };
+    let crashed = || Error::Crashed.message(&found.name);
+    for _ in 0..MAX_ROUNDS {
+        let start: Result<Start, Error> = plugins.call(&found.plugin, START, &request, cancel);
+        let start = start.map_err(|error| error.message(&found.name))?;
+        if !start.is_valid() {
+            return Err(crashed());
+        }
+        match start {
+            Start::Failed { message } => return Err(message),
+            Start::Launch { adapter, arguments } => {
+                return Ok(Prepared {
+                    tool: tool(adapter),
+                    arguments: Value::Object(arguments),
+                    scratch,
+                });
+            }
+            Start::Probes { probes } => {
+                for (id, outcome) in run(&probes, root, cancel) {
+                    request.results.retain(|result| result.id != id);
+                    request.results.push(ProbeResult { id, outcome });
+                }
+            }
+        }
+        if cancel.is_set() {
+            return Err(Error::Cancelled.message(&found.name));
+        }
+    }
+    Err(crashed())
+}
+
+fn tool(command: Command) -> Tool {
+    let variables = command.variables.into_iter().filter_map(|(name, value)| {
+        let Variable::Text(text) = value else {
+            return None;
+        };
+        Some((name, text))
+    });
+    Tool {
+        command: std::iter::once(command.program)
+            .chain(command.args)
+            .collect(),
+        variables: variables.collect(),
+        directory: command.directory.map(Into::into),
+    }
+}
+
+/// Runs probes side by side.
+fn run(probes: &[Probe], root: &Path, cancel: &Cancel) -> Vec<(String, Outcome)> {
+    let one = |probe: &Probe| {
+        let tool = tool(probe.command.clone());
+        let (program, arguments) = tool.command.split_first().expect("a program is first");
+        let mut command = workspace::tool(program);
+        command
+            .args(arguments)
+            .envs(&tool.variables)
+            .current_dir(tool.directory.as_deref().unwrap_or(root));
+        let program = Program {
+            command,
+            input: probe.command.input.clone(),
+            utf16: probe.command.utf16,
+        };
+        let longest = if probe.effect {
+            LONGEST_EFFECT
+        } else {
+            LONGEST
+        };
+        let timeout = Duration::from_millis(probe.timeout_ms).min(longest);
+        let runnable = Runnable {
+            program,
+            stops: Stops::default(),
+        };
+        (
+            probe.id.clone(),
+            process::capture(runnable, timeout, cancel),
+        )
+    };
+    let tools = workspace::tools_dir();
+    std::thread::scope(|scope| {
+        let running: Vec<_> = probes
+            .iter()
+            .map(|probe| {
+                let tools = tools.clone();
+                scope.spawn(move || {
+                    workspace::set_tools_dir(tools);
+                    one(probe)
+                })
+            })
+            .collect();
+        running
+            .into_iter()
+            .filter_map(|thread| thread.join().ok())
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probes_run_side_by_side_in_the_project() {
+        let root = std::env::temp_dir();
+        let probes = [
+            Probe::new("there", Command::new("cargo").arg("--version")),
+            Probe::new("gone", Command::new("neruvik-no-such-program")),
+        ];
+        let results = run(&probes, &root, &Cancel::default());
+        let output = results[0].1.output().unwrap_or_default();
+        assert!(output.starts_with("cargo "), "{results:?}");
+        assert_eq!(results[1], ("gone".to_owned(), Outcome::NotFound));
+    }
+
+    #[test]
+    fn a_file_gets_the_first_debugger_with_its_ending() {
+        let found = |plugin: &str, files: &[&str]| Found {
+            plugin: plugin.into(),
+            name: plugin.into(),
+            debugger: Debugger {
+                id: "one".into(),
+                name: "One".into(),
+                files: files.iter().map(|file| (*file).to_owned()).collect(),
+                hits: Vec::new(),
+            },
+        };
+        let known = Known {
+            found: vec![found("a", &["rb"]), found("b", &["go", "rb"])],
+            ..Known::default()
+        };
+        let plugin = |file: &str| known.find(Path::new(file)).map(|found| &*found.plugin);
+        assert_eq!(plugin("x/a.RB"), Some("a"));
+        assert_eq!(plugin("main.go"), Some("b"));
+        assert_eq!(plugin("rb"), None);
+    }
+}

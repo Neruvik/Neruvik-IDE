@@ -48,8 +48,8 @@ pub(super) fn watch_registration() -> BundledPlugin {
         .with_permissions(&[Permission::WorkspaceRead])
 }
 
-/// A plugin of this distribution that provides run targets.
-pub(super) struct TargetPlugin {
+/// A plugin of this distribution that provides run targets or debuggers.
+pub(super) struct Shipped {
     pub id: String,
     /// The name in the list of plugins, and in messages when the plugin cannot say its own.
     pub name: &'static str,
@@ -76,30 +76,49 @@ const EXAMPLE_TARGET: (&str, &str, &str) = (
     "Example targets",
 );
 
-/// The registered run target plugins with their hosts.
-pub(super) fn targets() -> Vec<TargetPlugin> {
+/// The plugins with debuggers that Neruvik ships: basename, ID and name.
+const DEBUGGERS: &[(&str, &str, &str)] = &[("neruvik-debug-go", "neruvik.debug-go", "Go debugger")];
+
+/// Where QA has the workers.
+fn qa_directory() -> Option<std::path::PathBuf> {
     // Release builds, which people use, do not look at the variable.
-    let directory = if cfg!(any(test, debug_assertions)) {
+    if cfg!(any(test, debug_assertions)) {
         std::env::var_os("NERUVIK_QA_TARGETS_PLUGIN_DIR").map(std::path::PathBuf::from)
     } else {
         None
-    };
-    let example = directory.is_some().then_some(&EXAMPLE_TARGET);
-    TARGETS
-        .iter()
-        .chain(example)
+    }
+}
+
+/// The registered run target plugins with their hosts.
+pub(super) fn targets() -> Vec<Shipped> {
+    let example = qa_directory().is_some().then_some(&EXAMPLE_TARGET);
+    let plugins = TARGETS.iter().chain(example);
+    shipped(plugins, neruvik_plugin_api::targets::CAPABILITY)
+}
+
+/// The registered plugins with debuggers and their hosts.
+pub(super) fn debuggers() -> Vec<Shipped> {
+    shipped(DEBUGGERS.iter(), neruvik_plugin_api::debuggers::CAPABILITY)
+}
+
+fn shipped<'a>(
+    plugins: impl Iterator<Item = &'a (&'static str, &'static str, &'static str)>,
+    capability: &str,
+) -> Vec<Shipped> {
+    let directory = qa_directory();
+    plugins
         .map(|&(basename, id, name)| {
             let identity = Identity {
                 id: id.into(),
                 protocol_version: neruvik_plugin_api::VERSION,
-                capabilities: vec![neruvik_plugin_api::targets::CAPABILITY.into()],
+                capabilities: vec![capability.into()],
             };
             let registration = BundledPlugin::new(basename, identity);
             let host = match &directory {
                 Some(directory) => Host::installed_bundled_at(registration, directory.clone()),
                 None => bundled(registration, true),
             };
-            TargetPlugin {
+            Shipped {
                 id: id.into(),
                 name,
                 host,
