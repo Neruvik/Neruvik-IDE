@@ -30,6 +30,7 @@
     {"expect": {"hidden": "Stop", "values": {"Enable SDK Echo Fixture": "false"}, "timeout_ms": 20000}},
     {"click": "Enabled"},
     {"expect": {"visible": "Stop", "hidden": "Allow this plugin to run?", "timeout_ms": 20000}},
+    {"click": "Hide panel"},
     {"click": "Remove SDK Echo Fixture"},
     {"expect": {"hidden": "SDK Echo Fixture", "timeout_ms": 20000}}
   ]

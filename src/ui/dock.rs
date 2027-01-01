@@ -2,8 +2,6 @@ use crate::button::{ActionButton, IconButton};
 use crate::empty_state::EmptyState;
 use crate::menu;
 use crate::panel_header::PanelHeader;
-use crate::segmented::{Choice, Segmented};
-use crate::toolbar::{Action, Toolbar};
 use crate::ui::menu_icons::MenuIcon;
 use std::borrow::Cow;
 
@@ -24,14 +22,6 @@ fn maximize_button(maximized: bool) -> IconButton {
     } else {
         IconButton::new(MenuIcon::Maximize, t!("chrome.panel.maximize"))
     }
-}
-
-/// What the bar of the shell does.
-#[derive(Clone, Copy)]
-enum Shell {
-    Copy,
-    Fix,
-    New,
 }
 
 impl App {
@@ -85,10 +75,11 @@ impl App {
     }
 
     /// The title of a result panel, then its menu, maximize and hide on the right. Panels that share
-    /// a place have their tabs instead of the title; this gives the selected one.
+    /// a place, and the terminal, have tabs instead of the title; this gives the selected one.
     fn dock_header(&mut self, ui: &mut Ui, dock: Dock) -> Option<egui::Id> {
         let panel = Panel::Dock(dock);
-        if tabs_of(panel).is_empty() {
+        let terminal = dock == Dock::Terminal;
+        if tabs_of(panel).is_empty() && !terminal {
             PanelHeader::new(&dock_title(dock)).show(ui, |ui| self.dock_buttons(ui, panel));
             return None;
         }
@@ -101,8 +92,13 @@ impl App {
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.add_space(5.0);
-                    self.dock_buttons(ui, panel);
-                    selected = Some(self.dock_tabs(ui, dock));
+                    selected = Some(if terminal {
+                        self.terminal_buttons(ui);
+                        self.terminal_tabs(ui)
+                    } else {
+                        self.dock_buttons(ui, panel);
+                        self.dock_tabs(ui, dock)
+                    });
                 },
             );
         });
@@ -113,11 +109,16 @@ impl App {
     /// From the right: hide, the menu, and at the bottom maximize.
     fn dock_buttons(&mut self, ui: &mut Ui, panel: Panel) {
         self.panel_buttons(ui, panel, &t!("dock.hide_tooltip"));
-        if self.panels.setup(panel).slot.edge() == Edge::Bottom {
-            self.maximize_button(ui);
-        }
+        self.maximize_at_bottom(ui, panel);
         if panel == Dock::Search.into() {
             self.unpin_button(ui);
+        }
+    }
+
+    /// Only a panel at the bottom can cover the window.
+    pub(super) fn maximize_at_bottom(&mut self, ui: &mut Ui, panel: Panel) {
+        if self.panels.setup(panel).slot.edge() == Edge::Bottom {
+            self.maximize_button(ui);
         }
     }
 
@@ -139,7 +140,6 @@ impl App {
     fn dock_body(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) -> Option<DockClick> {
         match dock {
             Dock::Terminal => {
-                self.terminal_modes(ui);
                 if self.shell.interactive {
                     self.shell_view(ui, ctx);
                     return None;
@@ -197,7 +197,8 @@ impl App {
             Dock::Terminal => self.execution.terminal.log(),
             _ => &self.elastic.result,
         };
-        if (!text.is_empty() || dock == Dock::Elasticsearch)
+        // The menu of the terminal has it.
+        if dock == Dock::Elasticsearch
             && ui
                 .add(ActionButton::secondary(t!("common.copy")).toolbar())
                 .clicked()
@@ -245,59 +246,6 @@ impl App {
             }
         }
         shown.inner
-    }
-
-    /// Interactive shell or single commands, with the shell's copy and restart buttons.
-    fn terminal_modes(&mut self, ui: &mut Ui) {
-        let mut fix = None;
-        ui.horizontal(|ui| {
-            let options = [
-                Choice::new(true, t!("dock.terminal.shell"))
-                    .hint(t!("dock.terminal.shell_tooltip")),
-                Choice::new(false, t!("dock.terminal.commands"))
-                    .hint(t!("dock.terminal.commands_tooltip")),
-            ];
-            let modes = Segmented::new(t!("dock.terminal.mode"), options);
-            if modes.show(ui, &mut self.shell.interactive) {
-                self.shell.focus = self.shell.interactive;
-            }
-            if !self.shell.interactive {
-                return;
-            }
-            let Some(shell) = &self.shell.terminal else {
-                return;
-            };
-            let copy = Action::new(
-                Shell::Copy,
-                t!("dock.terminal.copy_screen"),
-                t!("dock.terminal.copy_screen_tooltip"),
-            );
-            let ask = Action::new(
-                Shell::Fix,
-                t!("dock.fix_with_agent"),
-                t!("dock.terminal.fix_tooltip"),
-            );
-            let new = Action::new(Shell::New, t!("dock.terminal.new_shell"), "");
-            let bar = Toolbar::new(t!("dock.terminal.actions"))
-                .action(copy.icon(MenuIcon::Copy))
-                .action(ask.icon(MenuIcon::Agent).enabled(self.agent_job.is_none()))
-                .action(new.icon(MenuIcon::Plus));
-            let room = ui.available_width();
-            match bar.show(ui, room) {
-                Some(Shell::Copy) => ui.ctx().copy_text(shell.contents()),
-                Some(Shell::Fix) => fix = Some(shell.contents()),
-                Some(Shell::New) => {
-                    self.shell.terminal = None;
-                    self.shell.error = None;
-                    self.shell.focus = true;
-                }
-                None => {}
-            }
-        });
-        if let Some(screen) = fix {
-            let ctx = ui.ctx().clone();
-            self.fix_error(&fixes::Source::Shell, &screen, &ctx);
-        }
     }
 
     fn dock_content(&mut self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
@@ -414,7 +362,9 @@ impl App {
             .show_separator_line(false)
             .frame(Frame::new())
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                let size = egui::vec2(ui.available_width(), theme::control::TOOLBAR);
+                let row = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(size, row, |ui| {
                     ui.label(RichText::new("›").monospace().color(pal().accent));
                     let busy = self.execution.terminal.is_active();
                     let id = egui::Id::unique("terminal-input");
@@ -453,6 +403,7 @@ impl App {
                         .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(3, 0)))
                         .font(egui::TextStyle::Monospace)
                         .hint_text(t!("dock.terminal.input_hint"))
+                        .align(egui::Align2::LEFT_CENTER)
                         .desired_width((ui.available_width() - 90.0).max(24.0));
                     let input = ui.add_enabled(!busy, edit);
                     let enter =
@@ -485,12 +436,6 @@ impl App {
                                 &line,
                             );
                             input.request_focus();
-                        } else if clean
-                            && ui
-                                .add(ActionButton::secondary(t!("dock.terminal.clear")).row())
-                                .clicked()
-                        {
-                            self.execution.terminal.clear();
                         }
                     }
                 });

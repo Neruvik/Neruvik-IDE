@@ -9,6 +9,8 @@ Code: `src/panel_header.rs`. The top of every panel is 40 high, with the title a
 - Use `sidebar_header` for a panel at the side and `panel_buttons` for the last two buttons: the menu of the panel, and the one that hides it. That one is always the last.
 - `show` gives back the room between the title and the buttons, for a choice such as which agent answers.
 - Below it come tabs, only where views replace each other, then a toolbar, then the content. The main action is at the bottom.
+- Where the panel has only two views, they are its tabs in place of the title, as in the terminal (`src/ui/terminal_panel.rs`). Its button in the bar has the name already, and a second bar below the header would only hold a switch.
+- What a panel does rarely is at the top of its menu, with `panel_buttons_with`. One action that people look for can stay in the header; in a narrow panel it is an icon.
 - `count` puts the number of things in the panel beside the title.
 
 ## `Toolbar`

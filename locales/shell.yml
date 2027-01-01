@@ -491,15 +491,12 @@ dock.terminal.commands_tooltip:
 dock.terminal.copy_screen:
   en: "Copy screen"
   pl: "Kopiuj ekran"
-dock.terminal.copy_screen_tooltip:
-  en: "Ctrl+C in the shell interrupts the command"
-  pl: "Ctrl+C w powłoce przerywa polecenie"
+dock.terminal.copy_output:
+  en: "Copy output"
+  pl: "Kopiuj wynik"
 dock.terminal.fix_tooltip:
   en: "The agent gets the terminal screen, finds the cause of the error in the code and fixes it"
   pl: "Agent dostaje ekran terminala, szuka przyczyny błędu w kodzie i ją poprawia"
-dock.terminal.actions:
-  en: "Shell"
-  pl: "Powłoka"
 dock.terminal.new_shell:
   en: "New shell"
   pl: "Nowa powłoka"
