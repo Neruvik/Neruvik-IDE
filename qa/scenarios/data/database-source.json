@@ -2,11 +2,12 @@
   "name": "A source is added in a dialog, its tables are browsed, and rows are ordered, filtered and copied",
   "feature": "data.database",
   "fixture": "rust-basic",
+  "modes": ["headless"],
   "files": {
     "setup.sql": "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT, total NUMERIC);\nINSERT INTO orders VALUES (1, 'Ada', 9.5), (2, 'Grace', 100), (3, 'Alan', 20);\nCREATE VIEW sales AS SELECT sum(total) AS sold FROM orders;\n",
-    "orders.sql": "SELECT customer FROM orders WHERE id = 2;\n\nDROP TABLE orders;\n"
+    "orders.sql": "SELECT customer FROM orders WHERE id = 2;\n\nDROP TABLE orders;\n",
+    "all.sql": "SELECT * FROM orders;\n"
   },
-  "modes": ["headless"],
   "steps": [
     {"open": "orders.sql"},
     {"click": "Data"},
@@ -31,8 +32,10 @@
     {"right_click": "orders"},
     {"click": "Show or hide the columns"},
     {"expect": {"visible": "id, INTEGER, primary key"}},
-    {"click": "orders"},
-    {"expect": {"visible": "Shop · orders"}},
+    {"open": "all.sql"},
+    {"caret": [1, 1]},
+    {"keys": "Mod+Enter"},
+    {"expect": {"visible": "Shop · SELECT * FROM orders;"}},
     {"click": "total"},
     {"click": "100"},
     {"expect": {"visible": "Row 1"}},

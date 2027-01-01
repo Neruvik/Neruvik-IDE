@@ -269,12 +269,19 @@ impl App {
         self.prune_tools();
     }
 
-    /// Whether files or run configurations have unsaved changes, which leaving the project would
+    /// Whether files, run configurations or tables have unsaved changes, which leaving the project would
     /// lose. Then the status bar says so.
     fn keeps_unsaved(&mut self, message: &str) -> bool {
         let runs = self.runs_dirty();
-        if !runs && !self.tabs.iter().any(Document::dirty) {
+        let table =
+            self.tools.iter().copied().find(
+                |tool| matches!(tool, crate::tools::Tool::Table(id) if self.table_dirty(*id)),
+            );
+        if !runs && table.is_none() && !self.tabs.iter().any(Document::dirty) {
             return false;
+        }
+        if let Some(table) = table {
+            self.show_tool(table);
         }
         if runs {
             self.show_tool(crate::tools::Tool::Runs);

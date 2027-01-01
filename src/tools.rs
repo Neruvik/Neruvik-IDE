@@ -16,7 +16,6 @@ pub enum Tool {
     Hunks,
     Conflicts,
     Elasticsearch,
-    Mysql,
     HttpHistory,
     HttpCompare,
     Map,
@@ -24,11 +23,13 @@ pub enum Tool {
     Task(u64),
     /// A plan, by its place among those that were opened.
     Plan(usize),
+    /// A table of a database, by the id of its page.
+    Table(u64),
 }
 
 impl Tool {
-    /// Identifier for egui state that does not depend on the displayed title. Tasks and plans have
-    /// a tab each, so the tool itself tells their tabs apart.
+    /// Identifier for egui state that does not depend on the displayed title. Tasks, plans and
+    /// tables have a tab each, so the tool itself tells their tabs apart.
     pub fn id(self) -> &'static str {
         match self {
             Self::Agent => "agent",
@@ -43,12 +44,12 @@ impl Tool {
             Self::Hunks => "hunks",
             Self::Conflicts => "conflicts",
             Self::Elasticsearch => "elasticsearch",
-            Self::Mysql => "mysql",
             Self::HttpHistory => "http-history",
             Self::HttpCompare => "http-compare",
             Self::Map => "map",
             Self::Task(_) => "task",
             Self::Plan(_) => "plan",
+            Self::Table(_) => "table",
         }
     }
 
@@ -71,12 +72,12 @@ impl Tool {
             Self::Hunks => t!("tools.hunks"),
             Self::Conflicts => t!("tools.conflicts"),
             Self::Elasticsearch => Cow::Borrowed("Elasticsearch"),
-            Self::Mysql => Cow::Borrowed("MySQL"),
             Self::HttpHistory => t!("http.history.title"),
             Self::HttpCompare => t!("http.compare.tab"),
             Self::Map => t!("map.title"),
             Self::Task(_) => t!("tasks_panel.task"),
             Self::Plan(_) => t!("specs.plan"),
+            Self::Table(_) => t!("database.table.title"),
         }
     }
 }
@@ -112,12 +113,12 @@ impl App {
                 .is_some_and(|work| !work.hunks.is_empty()),
             Tool::Conflicts => self.conflict.is_some(),
             Tool::Elasticsearch => self.elastic_workspace.is_open(),
-            Tool::Mysql => self.mysql_workspace_open(),
             Tool::HttpHistory => self.http.history.is_some(),
             Tool::HttpCompare => self.http.compare.is_some(),
             Tool::Map => self.views.map_open && self.workspace.is_some(),
             Tool::Task(id) => self.tasks.find(id).is_some(),
             Tool::Plan(at) => self.specs.opened(at).is_some(),
+            Tool::Table(id) => self.table_open(id),
         }
     }
 
@@ -156,7 +157,7 @@ impl App {
             Tool::Compare => self.compare = None,
             Tool::Hunks => {}
             Tool::Conflicts => self.conflict = None,
-            Tool::Mysql => self.close_mysql_workspace(),
+            Tool::Table(id) => self.close_table(id),
             Tool::Elasticsearch => {
                 self.close_elastic_views();
                 self.elastic_workspace = elastic_workspace::Panel::default();
@@ -190,6 +191,11 @@ impl App {
             Tool::Plan(at) => {
                 if let Some(plan) = self.specs.opened(at) {
                     return self.specs.title_of(plan);
+                }
+            }
+            Tool::Table(id) => {
+                if let Some(title) = self.table_title(id) {
+                    return title;
                 }
             }
             _ => {}

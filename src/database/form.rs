@@ -362,9 +362,8 @@ impl App {
         let key = format!("{}/{}", self.environment, source.name);
         self.db.branch(&key, &source).open = true;
         self.db.selected = Some(source.name.clone());
-        if source.kind == Kind::Mysql && self.db.mysql.shows(form.original.as_deref()) {
-            self.open_mysql_workspace(&source, ctx);
-        }
+        let before = form.original.as_deref().unwrap_or(&source.name);
+        self.source_changed(before, &source, ctx);
     }
 
     /// Connects with what the form has, and says to what.
@@ -479,7 +478,10 @@ impl App {
             self.db.removing = None;
             if answer == Answer::Confirm {
                 self.status = match self.remove_source(&name) {
-                    Ok(()) => t!("database.message.removed").into_owned(),
+                    Ok(()) => {
+                        self.source_gone(&name);
+                        t!("database.message.removed").into_owned()
+                    }
                     Err(error) => error,
                 };
             }

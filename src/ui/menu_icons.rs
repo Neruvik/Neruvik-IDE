@@ -97,6 +97,10 @@ pub(crate) enum MenuIcon {
     Table,
     Columns,
     Key,
+    /// A relation between two tables.
+    Link,
+    /// Nothing can be changed.
+    Lock,
 }
 
 /// The icons are drawn on a 16 by 16 grid and scaled to the rectangle.
@@ -577,6 +581,13 @@ fn paint_change(canvas: &Canvas<'_>, icon: MenuIcon) {
             canvas.rect((2.5, 2.5), (13.5, 13.5), 2.0);
             canvas.line(&[(6.2, 10.6), (9.8, 5.4)]);
         }
+        _ => paint_data(canvas, icon),
+    }
+}
+
+/// The icons of databases, and of the parts of a window.
+fn paint_data(canvas: &Canvas<'_>, icon: MenuIcon) {
+    match icon {
         MenuIcon::Database => {
             canvas.arc((8.0, 5.6), 5.2, 196.0, 344.0);
             canvas.arc((8.0, 2.8), 5.2, 16.0, 164.0);
@@ -599,6 +610,42 @@ fn paint_change(canvas: &Canvas<'_>, icon: MenuIcon) {
             canvas.circle((5.2, 10.8), 3.0);
             canvas.line(&[(7.4, 8.6), (13.6, 2.4)]);
             canvas.line(&[(10.8, 5.2), (12.9, 7.3)]);
+        }
+        MenuIcon::Link => {
+            canvas.line(&[
+                (7.0, 4.4),
+                (8.8, 2.6),
+                (11.0, 2.0),
+                (13.2, 3.0),
+                (14.0, 5.2),
+                (13.2, 7.4),
+                (11.0, 9.4),
+                (8.6, 9.6),
+                (6.8, 8.6),
+            ]);
+            canvas.line(&[
+                (9.0, 11.6),
+                (7.2, 13.4),
+                (5.0, 14.0),
+                (2.8, 13.0),
+                (2.0, 10.8),
+                (2.8, 8.6),
+                (5.0, 6.6),
+                (7.4, 6.4),
+                (9.2, 7.4),
+            ]);
+        }
+        MenuIcon::Lock => {
+            canvas.rect((3.0, 7.0), (13.0, 14.0), 1.5);
+            canvas.line(&[
+                (5.2, 7.0),
+                (5.2, 4.6),
+                (6.2, 2.9),
+                (8.0, 2.2),
+                (9.8, 2.9),
+                (10.8, 4.6),
+                (10.8, 7.0),
+            ]);
         }
         MenuIcon::Eye => {
             canvas.closed(&[
@@ -841,6 +888,8 @@ mod tests {
             MenuIcon::Table,
             MenuIcon::Columns,
             MenuIcon::Key,
+            MenuIcon::Link,
+            MenuIcon::Lock,
         ];
         let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(16.0, 16.0));
         for icon in icons {

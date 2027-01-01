@@ -83,7 +83,7 @@ impl App {
     pub(super) fn tool_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         self.tool_rect = None;
         match self.tool {
-            Some(tools::Tool::Mysql) => self.mysql_workspace_ui(ui, ctx),
+            Some(tools::Tool::Table(id)) => self.table_page(ui, id, ctx),
             Some(tools::Tool::Elasticsearch) => self.elastic_workspace_ui(ui, ctx),
             Some(tools::Tool::Agent) => {
                 Frame::new().fill(pal().agent).show(ui, |ui| {
@@ -1047,7 +1047,11 @@ impl App {
             .iter()
             .map(|&index| file_tab(&self.tabs[index], index));
         let tabs = tabs.chain(tools.iter().map(|&tool| {
-            let dirty = tool == tools::Tool::Runs && self.runs_dirty();
+            let dirty = match tool {
+                tools::Tool::Runs => self.runs_dirty(),
+                tools::Tool::Table(id) => self.table_dirty(id),
+                _ => false,
+            };
             tool_tab(tool, &self.tool_title(tool), dirty)
         }));
         let buttons = if focused && self.panes_shown() {
@@ -1564,7 +1568,7 @@ pub(crate) struct TabActions {
 }
 
 /// The colors of code, which the app's palette then adapts.
-const CODE_THEME: &str = "base16-ocean.dark";
+pub(crate) const CODE_THEME: &str = "base16-ocean.dark";
 
 /// A view of a document before it is drawn: what the frame's input did, and what to show.
 pub(crate) struct Ready {
@@ -1942,6 +1946,11 @@ fn tool_tab(tool: tools::Tool, title: &str, dirty: bool) -> Tab<Option<PaneTab>>
             let color = if selected { pal().accent } else { pal().muted };
             let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
             menu_icons::paint(ui, place, MenuIcon::List, color);
+        }),
+        tools::Tool::Table(_) => tab.icon(|ui, center, selected| {
+            let color = if selected { pal().accent } else { pal().muted };
+            let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+            menu_icons::paint(ui, place, MenuIcon::Table, color);
         }),
         tools::Tool::Map => tab.icon(|ui, center, selected| {
             let color = if selected { pal().accent } else { pal().muted };

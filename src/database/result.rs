@@ -136,7 +136,7 @@ impl App {
                     let builder = UiBuilder::new().max_rect(rows);
                     let mut inner = ui.new_child(builder);
                     let fields = fields.as_deref();
-                    grid::show(&mut inner, &output.table, fields, &mut output.view);
+                    grid::show(&mut inner, &output.table, fields, &mut output.view, None);
                     foot_line(ui, foot, output);
                     ui.allocate_rect(whole, Sense::hover());
                 }
