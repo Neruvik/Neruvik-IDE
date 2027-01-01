@@ -1,9 +1,9 @@
-//! The plugins that provide kinds of run targets, and calls to them.
+//! The plugins that provide kinds of run targets or debuggers, and calls to them.
 
 use super::engine::Host as EngineHost;
 use super::process::{self, Runnable};
 use super::{Cancel, Launcher, Saved, Secrets, Typed};
-use crate::native_plugins::{self, TargetPlugin};
+use crate::native_plugins::{self, Shipped};
 use neruvik_plugin_api::targets::{
     CHECK, COMMAND, Check, CheckRequest, CommandReply, CommandRequest, FORM, Form, FormRequest,
     KINDS, Kind, Kinds, KindsRequest, Outcome, PLACE, PlaceReply, PlaceRequest,
@@ -109,7 +109,7 @@ fn lock(host: &SharedHost) -> MutexGuard<'_, Host> {
     host.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A plugin that provides run targets.
+/// A plugin that can be asked.
 #[derive(Clone)]
 pub(crate) struct Plugin {
     pub id: String,
@@ -165,7 +165,7 @@ impl Plugins {
         Some(self.absence(&saved.plugin)?.message(name))
     }
 
-    fn call<T: DeserializeOwned + Send + 'static>(
+    pub(crate) fn call<T: DeserializeOwned + Send + 'static>(
         &self,
         id: &str,
         method: &'static str,
@@ -307,20 +307,29 @@ struct Bundled {
 
 impl Default for Registry {
     fn default() -> Self {
-        let bundled = |plugin: TargetPlugin| Bundled {
+        Self::of(native_plugins::targets())
+    }
+}
+
+impl Registry {
+    fn of(shipped: Vec<Shipped>) -> Self {
+        let bundled = |plugin: Shipped| Bundled {
             id: plugin.id,
             name: plugin.name,
             host: Arc::new(Mutex::new(plugin.host)),
             enabled: true,
         };
         Self {
-            bundled: native_plugins::targets().into_iter().map(bundled).collect(),
+            bundled: shipped.into_iter().map(bundled).collect(),
             third_party: Vec::new(),
         }
     }
-}
 
-impl Registry {
+    /// The plugins with debuggers.
+    pub(crate) fn debuggers() -> Self {
+        Self::of(native_plugins::debuggers())
+    }
+
     pub(crate) fn plugins(&self) -> Plugins {
         let bundled = self.bundled.iter().map(|plugin| Plugin {
             id: plugin.id.clone(),

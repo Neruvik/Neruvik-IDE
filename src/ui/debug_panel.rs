@@ -89,6 +89,7 @@ impl App {
     /// The header and the content of the panel.
     pub(super) fn debug_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         ui.spacing_mut().item_spacing.y = 0.0;
+        self.ask_debug_plugins(ctx);
         let wide = ui.available_width() >= WIDE;
         let mut click = self.debug_header(ui, wide);
         if let Some(error) = &self.debugger.error {
@@ -134,6 +135,7 @@ impl App {
                 self.watches_changed();
             }
             Click::Stop => {
+                self.debugger.stop_preparing();
                 if let Some(session) = &mut self.debugger.session {
                     session.stop();
                     // Nothing has ended that could start again.
@@ -196,7 +198,7 @@ impl App {
     }
 
     fn mood(&self) -> Option<Mood> {
-        if self.debugger.building {
+        if self.debugger.building || self.debugger.is_preparing() {
             return Some(Mood::Waits);
         }
         let session = self.debugger.session.as_ref()?;
@@ -264,9 +266,14 @@ impl App {
             .debugger
             .session
             .as_ref()
-            .filter(|_| !self.debugger.building)
+            .filter(|_| !self.debugger.building && !self.debugger.is_preparing())
         else {
-            pill(ui, mood, &t!("debug_panel.status.building"));
+            let word = if self.debugger.building {
+                t!("debug_panel.status.building")
+            } else {
+                t!("debug_panel.status.starting")
+            };
+            pill(ui, mood, &word);
             return None;
         };
         match &session.state {
@@ -322,7 +329,7 @@ impl App {
                     .debugger
                     .session
                     .as_ref()
-                    .filter(|_| !self.debugger.building);
+                    .filter(|_| !self.debugger.building && !self.debugger.is_preparing());
                 if let Some(session) = session {
                     running(ui, session, mood);
                 }
@@ -371,7 +378,10 @@ impl App {
         let empty = match &target {
             Ok(target) => {
                 let what = match target {
-                    Target::Python(path) | Target::Php(path) | Target::Other(path, _) => name(path),
+                    Target::Python(path)
+                    | Target::Php(path)
+                    | Target::Other(path, _)
+                    | Target::Plugin(path, _) => name(path),
                     Target::Native => t!("debug_panel.project").into_owned(),
                 };
                 let start = ActionButton::primary(t!("debug_panel.start", name = what));

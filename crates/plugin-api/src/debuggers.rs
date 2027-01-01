@@ -1,0 +1,198 @@
+//! Debuggers: what a plugin knows about debugging the programs of a language.
+//!
+//! As with [`targets`](crate::targets), a plugin with this capability never starts anything. It
+//! says which files it is for, and answers with the command of an adapter that speaks the Debug
+//! Adapter Protocol; Neruvik runs it and talks to it. Every call is stateless and carries the
+//! results of the probes so far.
+
+use crate::targets::{Command, MAX_PROBES, Os, Outcome, Probe, ProbeResult, Value as Variable};
+use crate::ui::valid_id;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeSet;
+
+/// Capability advertised by plugins that provide debuggers.
+pub const CAPABILITY: &str = "neruvik.debuggers.v1";
+/// Lists the debuggers.
+pub const LIST: &str = "debuggers/list";
+/// Tells how to start the program of a file under a debugger.
+pub const START: &str = "debuggers/start";
+
+/// Stands in the arguments of an adapter for a free port of this computer, where the adapter
+/// listens in place of its standard input.
+pub const PORT: &str = "${port}";
+
+const MAX_DEBUGGERS: usize = 32;
+const MAX_ENDINGS: usize = 64;
+const MAX_TEXT: usize = 4096;
+const MAX_NAME: usize = 256;
+const MAX_LAUNCH_BYTES: usize = 256 * 1024;
+
+/// A debugger of a plugin.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Debugger {
+    /// Stable identifier, unique within the plugin.
+    pub id: String,
+    pub name: String,
+    /// The endings of the files that it starts, in small letters and without a dot.
+    pub files: Vec<String>,
+    /// Which hits of a breakpoint can stop the program, besides those from a number on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hits: Vec<Hits>,
+}
+
+/// A way to count the hits of a breakpoint. A condition of the breakpoint is counted only when it
+/// is true.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Hits {
+    /// Only the one with this number: `== 3`.
+    Exactly,
+    /// Each of so many: `% 3`.
+    Every,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ListRequest {
+    pub locale: String,
+    /// The system of this computer. Absent when Neruvik does not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<Os>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct Debuggers {
+    pub debuggers: Vec<Debugger>,
+}
+
+impl Debuggers {
+    /// Checks the identifiers, the texts and how many there are.
+    pub fn is_valid(&self) -> bool {
+        let mut ids = BTreeSet::new();
+        let ending = |ending: &String| {
+            let plain = |byte: u8| !byte.is_ascii_uppercase() && !b"./\\\0".contains(&byte);
+            !ending.is_empty() && ending.len() <= MAX_NAME && ending.bytes().all(plain)
+        };
+        self.debuggers.len() <= MAX_DEBUGGERS
+            && self.debuggers.iter().all(|debugger| {
+                valid_id(&debugger.id)
+                    && ids.insert(&debugger.id)
+                    && !debugger.name.trim().is_empty()
+                    && debugger.name.len() <= MAX_NAME
+                    && !debugger.files.is_empty()
+                    && debugger.files.len() <= MAX_ENDINGS
+                    && debugger.files.iter().all(ending)
+            })
+    }
+}
+
+/// A file to debug.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct StartRequest {
+    /// The ID of the debugger.
+    pub debugger: String,
+    /// The absolute path of the file, and that of the project.
+    pub file: String,
+    pub root: String,
+    /// The system of this computer. Absent when Neruvik does not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<Os>,
+    /// An empty directory for what is built. Neruvik removes it after the session.
+    pub scratch: String,
+    #[serde(default)]
+    pub results: Vec<ProbeResult>,
+    pub locale: String,
+}
+
+impl StartRequest {
+    /// The outcome of a probe, once Neruvik has run it.
+    pub fn result(&self, probe: &str) -> Option<&Outcome> {
+        let result = self.results.iter().find(|result| result.id == probe);
+        result.map(|result| &result.outcome)
+    }
+}
+
+/// How to start a program under a debugger.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Start {
+    /// The plugin needs the results of these commands first.
+    Probes { probes: Vec<Probe> },
+    Launch {
+        /// The adapter. It speaks by its standard input and output, or listens on a port when
+        /// [`PORT`] is in its arguments.
+        adapter: Command,
+        /// What the adapter gets to start the program. With `"request": "attach"` it connects to
+        /// one that runs.
+        arguments: Map<String, Value>,
+    },
+    /// Why it cannot start, for the person: such as what to install.
+    Failed { message: String },
+}
+
+impl Start {
+    /// Checks the sizes. An adapter gets no secrets, since a debugger has no fields for them.
+    pub fn is_valid(&self) -> bool {
+        let plain = |command: &Command| {
+            let mut values = command.variables.values();
+            command.is_valid() && values.all(|value| matches!(value, Variable::Text(_)))
+        };
+        match self {
+            Self::Probes { probes } => {
+                let mut ids = BTreeSet::new();
+                (1..=MAX_PROBES).contains(&probes.len())
+                    && probes.iter().all(|probe| {
+                        valid_id(&probe.id) && ids.insert(&probe.id) && plain(&probe.command)
+                    })
+            }
+            Self::Launch { adapter, arguments } => {
+                let size = serde_json::to_string(arguments).map_or(usize::MAX, |text| text.len());
+                plain(adapter) && size <= MAX_LAUNCH_BYTES
+            }
+            Self::Failed { message } => !message.trim().is_empty() && message.len() <= MAX_TEXT,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn list(files: &[&str]) -> Debuggers {
+        let files = files.iter().map(|file| (*file).to_owned()).collect();
+        let debugger = Debugger {
+            id: "go".into(),
+            name: "Go".into(),
+            files,
+            hits: vec![Hits::Every],
+        };
+        Debuggers {
+            debuggers: vec![debugger],
+        }
+    }
+
+    #[test]
+    fn a_debugger_names_its_files_by_their_endings() {
+        assert!(list(&["go", "blade-php"]).is_valid());
+        for wrong in [&[][..], &[""], &[".go"], &["Go"], &["a/b"]] {
+            assert!(!list(wrong).is_valid(), "{wrong:?}");
+        }
+        let mut twice = list(&["go"]);
+        twice.debuggers.extend(list(&["mod"]).debuggers);
+        assert!(!twice.is_valid(), "the same ID");
+    }
+
+    #[test]
+    fn a_reply_is_within_its_bounds() {
+        let start = |value: Value| serde_json::from_value::<Start>(value).expect("a reply");
+        let launch = json!({"status": "launch", "adapter": {"program": "dlv", "args": ["dap"]},
+            "arguments": {"mode": "debug"}});
+        assert!(start(launch.clone()).is_valid());
+        let mut secret = launch;
+        secret["adapter"]["variables"] = json!({"TOKEN": {"secret": "token"}});
+        assert!(!start(secret).is_valid());
+        assert!(!start(json!({"status": "probes", "probes": []})).is_valid());
+        assert!(!start(json!({"status": "failed", "message": " "})).is_valid());
+    }
+}

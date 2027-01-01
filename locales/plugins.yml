@@ -311,3 +311,9 @@ plugins.count.few:
 plugins.count.many:
   en: "%{n} plugins"
   pl: "%{n} wtyczek"
+plugins.adds.debuggers:
+  en: "Debugger"
+  pl: "Debuger"
+plugins.about.debugger:
+  en: "Starts programs of a language under its debugger."
+  pl: "Uruchamia programy w danym języku pod jego debugerem."

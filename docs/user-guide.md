@@ -173,7 +173,7 @@ The **Problems** panel lists findings from the active extension and language ser
 | Program | Adapter | It needs |
 | --- | --- | --- |
 | An open `.py` file | `debugpy` | the package `debugpy` in `python3` |
-| An open `.go` file: its package, or the tests of it from a `_test.go` file | Delve | `dlv`, in the path or where `go install` puts it |
+| An open `.go` file: its package, or the tests of it from a `_test.go` file | Delve, by the plugin **Go debugger** | `dlv`, in the path or where `go install` puts it |
 | The Rust project, with any other file | `lldb-dap`, or `gdb` without it | one of them, `gdb` from version 14 |
 | An open `.php` file | a part of the editor | Xdebug 3, which does not have to be turned on or set up |
 
@@ -200,7 +200,9 @@ Xdebug cannot pause a running program, and a breakpoint that is set while it run
 
 ### Adapters for other languages
 
-`debuggers` in `.neruvik/config.json` has adapters for more languages, or other ones for the languages above. The first one that has the ending of the open file starts.
+A plugin can bring the debugger of a language. Settings, **Plugins** lists those that come with Neruvik, each with a switch, and the Marketplace can have more. Their [protocol](native-plugin-protocol.md#debuggers-v1) is open.
+
+Without a plugin, `debuggers` in `.neruvik/config.json` has adapters for more languages, or other ones for the languages above. The first one that has the ending of the open file starts, before those of plugins.
 
 ```json
 {

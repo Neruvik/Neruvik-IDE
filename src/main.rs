@@ -500,6 +500,7 @@ struct App {
     old_secrets: Vec<Receiver<Result<(), String>>>,
     /// The plugins that provide run targets.
     target_plugins: run_targets::plugins::Registry,
+    debug_plugins: run_targets::plugins::Registry,
     target_storage: run_targets::Storage,
     /// The run targets of the project, with the values of this computer.
     run_targets: Vec<run_targets::Target>,
@@ -683,6 +684,7 @@ impl App {
             detection: runs::follow::Detection::default(),
             old_secrets: Vec::new(),
             target_plugins: run_targets::plugins::Registry::default(),
+            debug_plugins: run_targets::plugins::Registry::debuggers(),
             target_storage,
             run_targets: Vec::new(),
             shift_tap: None,
@@ -1022,6 +1024,7 @@ impl App {
         self.leave_programs();
         self.leaving.wait();
         self.target_plugins.stop();
+        self.debug_plugins.stop();
         self.elastic_host.stop();
         self.watch_host.stop();
         self.extensions.stop();

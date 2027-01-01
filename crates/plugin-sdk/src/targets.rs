@@ -107,17 +107,17 @@ pub fn answer(provider: &impl Provider, request: &Request) -> io::Result<bool> {
     Ok(true)
 }
 
-fn reply<P: DeserializeOwned, R: Serialize>(
+pub(crate) fn reply<P: DeserializeOwned, R: Serialize>(
     request: &Request,
     valid: impl FnOnce(&R) -> bool,
     handle: impl FnOnce(&P) -> Result<R, String>,
 ) -> io::Result<()> {
     let Ok(params) = request.params::<P>() else {
-        return runtime::error(request.id, -32602, "Invalid run target request");
+        return runtime::error(request.id, -32602, "Invalid parameters");
     };
     match handle(&params) {
         Ok(reply) if valid(&reply) => runtime::result(request.id, &reply),
-        Ok(_) => runtime::error(request.id, -32603, "Invalid run target reply"),
+        Ok(_) => runtime::error(request.id, -32603, "Invalid reply of the plugin"),
         Err(message) => runtime::error(request.id, EXECUTION, &message),
     }
 }

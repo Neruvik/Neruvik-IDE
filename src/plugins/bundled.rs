@@ -21,6 +21,7 @@ enum Kind {
     Language,
     Framework(neruvik_framework::Kind),
     Target,
+    Debugger,
     Watch,
     Discovery,
     Engine(neruvik_database::Kind),
@@ -41,6 +42,7 @@ impl Kind {
             Self::Language => t!("plugins.about.language"),
             Self::Framework(_) => t!("plugins.about.framework"),
             Self::Target => t!("plugins.about.target"),
+            Self::Debugger => t!("plugins.about.debugger"),
             Self::Watch => t!("plugins.about.watch"),
             Self::Discovery => t!("plugins.about.discovery"),
             Self::Engine(_) => t!("plugins.about.engine"),
@@ -54,6 +56,7 @@ impl Kind {
             Self::Language => t!("plugins.adds.language"),
             Self::Framework(_) => t!("plugins.adds.framework"),
             Self::Target => t!("plugins.adds.targets"),
+            Self::Debugger => t!("plugins.adds.debuggers"),
             Self::Watch => t!("plugins.adds.watch"),
             Self::Discovery => t!("plugins.adds.discovery"),
             Self::Engine(_) => t!("plugins.adds.engine"),
@@ -68,7 +71,7 @@ impl Kind {
             Self::Watch => native_plugins::watch_registration().permissions(),
             Self::Discovery => native_plugins::framework_registration().permissions(),
             Self::Engine(kind) => crate::database::plugin::registration(kind).permissions(),
-            Self::Language | Self::Framework(_) | Self::Target => &[],
+            Self::Language | Self::Framework(_) | Self::Target | Self::Debugger => &[],
         }
     }
 }
@@ -144,6 +147,11 @@ impl App {
                 .bundled()
                 .map(|(id, name)| plugin(id, name.into(), Kind::Target)),
         );
+        plugins.extend(
+            self.debug_plugins
+                .bundled()
+                .map(|(id, name)| plugin(id, name.into(), Kind::Debugger)),
+        );
         plugins.push(plugin(
             &neruvik_watch::identity().id,
             t!("watch.name").into_owned(),
@@ -201,6 +209,7 @@ impl App {
             Kind::Engine(kind) => self.db.engine_host(kind),
             Kind::Target if unavailable(&plugin.id) => return None,
             Kind::Target => return self.target_plugins.status(&plugin.id),
+            Kind::Debugger => return self.debug_plugins.status(&plugin.id),
             Kind::Language | Kind::Framework(_) | Kind::Watch => return None,
         };
         host.inspect();
@@ -400,6 +409,7 @@ impl App {
             Some(Kind::Discovery) => self.framework_host.restart(),
             Some(Kind::Engine(kind)) => self.db.restart_engine(kind),
             Some(Kind::Target) => self.target_plugins.restart(id),
+            Some(Kind::Debugger) => self.debug_plugins.restart(id),
             Some(Kind::Watch) => self.start_watch_again(ctx),
             Some(Kind::Language | Kind::Framework(_)) | None => {}
         }

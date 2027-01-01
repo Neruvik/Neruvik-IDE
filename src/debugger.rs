@@ -10,6 +10,7 @@ mod breakpoints;
 mod by_port;
 mod client;
 mod dbgp;
+pub(crate) mod plugins;
 mod xdebug;
 #[cfg(test)]
 mod xdebug_from_outside;
@@ -18,7 +19,7 @@ pub use adapters::Adapter;
 pub use breakpoints::{Breakpoint, Exceptions, Hits, Look};
 
 use crate::{App, Context, Path, PathBuf, name, workspace};
-use client::Client;
+use client::{Client, Tool};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -164,6 +165,8 @@ pub struct Session {
     /// What the adapter said that it can do.
     capabilities: Value,
     dialect: breakpoints::Dialect,
+    /// What the adapter built is here. It goes after the adapter.
+    _scratch: Option<tempfile::TempDir>,
     /// The variable whose value is being changed.
     pub edit: Option<ValueEdit>,
 }
@@ -227,6 +230,26 @@ impl Question {
     }
 }
 
+/// What F5 waits for.
+enum Preparing {
+    /// Which debuggers the plugins have.
+    List,
+    File(Asked),
+}
+
+/// A plugin says how to start a file.
+struct Asked {
+    file: PathBuf,
+    answer: Receiver<Result<plugins::Prepared, String>>,
+    cancel: crate::run_targets::Cancel,
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        self.cancel.set();
+    }
+}
+
 /// Breakpoints, the session, and the build that comes before a native one.
 #[derive(Default)]
 pub struct Debugger {
@@ -248,6 +271,9 @@ pub struct Debugger {
     pub lists_breakpoints: bool,
     build: Option<Receiver<Result<PathBuf, String>>>,
     pub building: bool,
+    /// The debuggers of plugins.
+    pub(crate) known: plugins::Known,
+    preparing: Option<Preparing>,
     pub error: Option<String>,
     /// The frames from outside of the project are shown.
     pub outside: bool,
@@ -258,10 +284,20 @@ pub struct Debugger {
 impl Debugger {
     pub fn active(&self) -> bool {
         self.building
+            || self.is_preparing()
             || self
                 .session
                 .as_ref()
                 .is_some_and(|session| !matches!(session.state, State::Ended(_)))
+    }
+
+    /// Plugins are asked before the program starts.
+    pub fn is_preparing(&self) -> bool {
+        self.preparing.is_some()
+    }
+
+    pub fn stop_preparing(&mut self) {
+        self.preparing = None;
     }
 
     /// The breakpoint lines of a file.
@@ -299,14 +335,16 @@ pub enum Target {
     Native,
     /// A PHP file, run by PHP with Xdebug.
     Php(PathBuf),
-    /// A file of another language, with the adapter for it.
+    /// A file of another language, with the adapter for it in the settings.
     Other(PathBuf, Box<Adapter>),
+    /// A file with the debugger of a plugin.
+    Plugin(PathBuf, plugins::Found),
 }
 
 /// The adapter command for a target, from the project's setting or what is installed.
 pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String> {
     if let Target::Other(_, adapter) = target {
-        return adapter.command();
+        return Ok(adapter.command.clone());
     }
     if !custom.is_empty() && !matches!(target, Target::Php(_)) {
         return Ok(custom.to_vec());
@@ -328,7 +366,7 @@ pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String
             Err(t!("debugger.error.no_adapter").into_owned())
         }
         // A part of the editor.
-        Target::Php(_) | Target::Other(..) => Ok(Vec::new()),
+        Target::Php(_) | Target::Other(..) | Target::Plugin(..) => Ok(Vec::new()),
     }
 }
 
@@ -341,7 +379,7 @@ pub fn launch_arguments(target: &Target, program: &Path, root: &Path) -> Value {
             "justMyCode": true, "stopOnEntry": false,
         }),
         Target::Other(_, adapter) => adapter.launch(program, root),
-        Target::Native | Target::Php(_) => json!({
+        Target::Native | Target::Php(_) | Target::Plugin(..) => json!({
             "name": "Neruvik", "program": program, "cwd": root, "args": [], "stopOnEntry": false,
         }),
     }
@@ -365,15 +403,15 @@ pub fn cargo_binary(output: &str) -> Option<PathBuf> {
 impl Session {
     fn start(
         root: &Path,
-        command: &[String],
+        tool: &Tool,
         launch: Value,
         remote: xdebug::Remote,
         ctx: &Context,
     ) -> io::Result<Self> {
-        let mut client = if command.is_empty() {
+        let mut client = if tool.command.is_empty() {
             xdebug::client(root, ctx, remote)
         } else {
-            Client::start(root, command, ctx)?
+            Client::start(root, tool, ctx)?
         };
         let mut pending = HashMap::new();
         let id = client.request(
@@ -410,6 +448,7 @@ impl Session {
             program,
             capabilities: Value::Null,
             dialect: breakpoints::Dialect::default(),
+            _scratch: None,
             edit: None,
         }
     }
@@ -1010,6 +1049,11 @@ impl App {
         };
         self.panels.show(crate::Dock::Debug);
         self.debugger.error = None;
+        self.ask_debug_plugins(ctx);
+        if self.debugger.known.poll() {
+            self.debugger.preparing = Some(Preparing::List);
+            return;
+        }
         let target = match self.debug_target() {
             Ok(target) => target,
             Err(error) => {
@@ -1018,6 +1062,7 @@ impl App {
             }
         };
         match target {
+            Target::Plugin(path, found) => self.prepare_plugin(path, found, root, ctx),
             Target::Python(ref path) | Target::Php(ref path) | Target::Other(ref path, _) => {
                 self.launch_debugger(&target, &root.join(path), ctx);
             }
@@ -1074,7 +1119,13 @@ impl App {
             let _ = sender.send(launcher.targets.iter().map(ask).collect());
         });
         let launch = json!({"name": "Neruvik", "port": port});
-        match Session::start(&root, &[], launch, xdebug::Remote::new(maps), ctx) {
+        match Session::start(
+            &root,
+            &Tool::default(),
+            launch,
+            xdebug::Remote::new(maps),
+            ctx,
+        ) {
             Ok(mut session) => {
                 session.watches.clone_from(&self.debugger.watches);
                 self.debugger.session = Some(session);
@@ -1115,10 +1166,17 @@ impl App {
             Some(path) if let Some(adapter) = adapter => {
                 Ok(Target::Other(path.clone(), Box::new(adapter)))
             }
+            Some(path) if let Some(found) = self.debugger.known.find(path) => {
+                Ok(Target::Plugin(path.clone(), found.clone()))
+            }
             Some(path) if is("py") => Ok(Target::Python(path.clone())),
             Some(path) if is("php") => Ok(Target::Php(path.clone())),
             _ if root.is_some_and(|root| root.join("Cargo.toml").is_file()) => Ok(Target::Native),
-            _ => Err(t!("debugger.error.unsupported_file").into_owned()),
+            _ if self.debugger.known.is_asking() => Err(t!("debugger.asks_plugins").into_owned()),
+            _ => Err(match self.debugger.known.problem() {
+                Some(problem) => problem.to_owned(),
+                None => t!("debugger.error.unsupported_file").into_owned(),
+            }),
         }
     }
 
@@ -1128,7 +1186,7 @@ impl App {
         };
         let root = workspace.root().to_path_buf();
         let command = match adapter(target, &workspace.settings.debug_adapter) {
-            Ok(command) => adapters::filled(&command, program, &root),
+            Ok(command) => Tool::from(adapters::filled(&command, program, &root)),
             Err(error) => {
                 self.debugger.error = Some(error);
                 return;
@@ -1141,7 +1199,9 @@ impl App {
                 session.dialect = match target {
                     Target::Python(_) => breakpoints::Dialect::Python,
                     Target::Native => breakpoints::Dialect::Native,
-                    Target::Php(_) | Target::Other(..) => breakpoints::Dialect::Both,
+                    Target::Php(_) | Target::Other(..) | Target::Plugin(..) => {
+                        breakpoints::Dialect::Both
+                    }
                 };
                 // Some arguments name a directory in place of it.
                 if let Target::Other(path, _) = target {
@@ -1150,7 +1210,7 @@ impl App {
                 self.debugger.session = Some(session);
             }
             Err(error) => {
-                let command = command.join(" ");
+                let command = command.command.join(" ");
                 let message = if matches!(target, Target::Python(_)) {
                     t!(
                         "debugger.error.adapter_python",
@@ -1165,8 +1225,95 @@ impl App {
         }
     }
 
+    /// The plugins are only asked once somebody wants to debug.
+    pub(super) fn ask_debug_plugins(&mut self, ctx: &Context) {
+        if self.workspace.is_some() {
+            let plugins = self.debug_plugins.plugins();
+            self.debugger.known.ask(&plugins, ctx);
+        }
+    }
+
+    /// Asks a plugin how to start a file, on a thread.
+    fn prepare_plugin(
+        &mut self,
+        file: PathBuf,
+        found: plugins::Found,
+        root: PathBuf,
+        ctx: &Context,
+    ) {
+        let plugins = self.debugger.known.plugins();
+        let cancel = crate::run_targets::Cancel::default();
+        let (sender, answer) = mpsc::channel();
+        let (path, cancelled) = (root.join(&file), cancel.clone());
+        let (tools, ctx) = (workspace::tools_dir(), ctx.clone());
+        std::thread::spawn(move || {
+            workspace::set_tools_dir(tools);
+            let prepared = plugins::prepare(&plugins, &found, (&path, &root), &cancelled);
+            let _ = sender.send(prepared);
+            ctx.request_repaint();
+        });
+        self.debugger.session = None;
+        self.debugger.preparing = Some(Preparing::File(Asked {
+            file,
+            answer,
+            cancel,
+        }));
+    }
+
+    /// Starts what waited for plugins.
+    fn poll_debug_plugins(&mut self, ctx: &Context) {
+        let asking = self.debugger.known.poll();
+        let asked = match &self.debugger.preparing {
+            Some(Preparing::File(asked)) => asked,
+            Some(Preparing::List) if !asking => {
+                self.debugger.preparing = None;
+                self.start_debugging(ctx);
+                return;
+            }
+            _ => return,
+        };
+        let answer = match asked.answer.try_recv() {
+            Ok(answer) => answer,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.debugger.preparing = None;
+                return;
+            }
+        };
+        let program = name(&asked.file);
+        self.debugger.preparing = None;
+        let Some(root) = self.workspace.as_ref().map(crate::Workspace::root) else {
+            return;
+        };
+        let started = answer.and_then(|prepared| {
+            let plugins::Prepared {
+                tool,
+                arguments,
+                scratch,
+            } = prepared;
+            let remote = xdebug::Remote::default();
+            let session = Session::start(root, &tool, arguments, remote, ctx);
+            let session = session.map_err(|error| {
+                let command = tool.command.join(" ");
+                t!("debugger.error.adapter", command = command, error = error).into_owned()
+            });
+            session.map(|session| Session {
+                program,
+                dialect: breakpoints::Dialect::Both,
+                watches: self.debugger.watches.clone(),
+                _scratch: Some(scratch),
+                ..session
+            })
+        });
+        match started {
+            Ok(session) => self.debugger.session = Some(session),
+            Err(error) => self.debugger.error = Some(error),
+        }
+    }
+
     /// Follow the build and the adapter: configure, show where the program stopped.
     pub(super) fn poll_debugger(&mut self, ctx: &Context) {
+        self.poll_debug_plugins(ctx);
         if let Some(build) = &self.debugger.build {
             match build.try_recv() {
                 Ok(Ok(program)) => {
@@ -1488,6 +1635,12 @@ while True:
         sys.exit(0)
 "#;
 
+    /// F5, until the plugins have said what they know.
+    pub(super) fn start(app: &mut App, ctx: &Context) {
+        app.start_debugging(ctx);
+        assert!(wait(app, ctx, |app| !app.debugger.is_preparing()));
+    }
+
     pub(super) fn wait(app: &mut App, ctx: &Context, done: impl Fn(&App) -> bool) -> bool {
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
@@ -1519,7 +1672,7 @@ while True:
         }
         app.open_tab(Path::new("app.py"));
         app.toggle_breakpoint(Path::new("app.py"), 1);
-        app.start_debugging(&ctx);
+        start(&mut app, &ctx);
         assert!(app.debugger.error.is_none(), "{:?}", app.debugger.error);
         let stopped = wait(&mut app, &ctx, |app| {
             app.debugger
@@ -1559,7 +1712,7 @@ while True:
             "{:?}",
             app.debugger.session.as_ref().map(|s| &s.variables)
         );
-        app.start_debugging(&ctx);
+        start(&mut app, &ctx);
         let ended = wait(&mut app, &ctx, |app| !app.debugger.active());
         let session = app.debugger.session.as_ref().ok_or("no session")?;
         assert!(ended, "{:?}", session.state);
@@ -1622,7 +1775,7 @@ exit(3);
         let file = Path::new("cart.php");
         app.open_tab(file);
         app.toggle_breakpoint(file, 8);
-        app.start_debugging(&ctx);
+        start(&mut app, &ctx);
         let at = |app: &App, line: usize, name: &str| {
             let frame = session(app).frames.first();
             frame.is_some_and(|frame| frame.line == line) && value(app, name).is_some()
@@ -1758,7 +1911,7 @@ throw new LogicException('end');
             .exceptions
             .classes
             .insert("\\Lost".into(), true);
-        app.start_debugging(&ctx);
+        start(&mut app, &ctx);
         let at = |app: &App, line: usize, name: &str| {
             let frame = session(app).frames.first();
             frame.is_some_and(|frame| frame.line == line) && value(app, name).is_some()

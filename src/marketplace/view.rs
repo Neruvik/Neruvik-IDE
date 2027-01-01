@@ -17,7 +17,7 @@ use crate::text_field::TextField;
 use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use egui::Ui;
-use neruvik_plugin_api::{targets, ui as plugin_ui};
+use neruvik_plugin_api::{debuggers, targets, ui as plugin_ui};
 use neruvik_plugin_host::Status;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -635,6 +635,7 @@ fn meta(release: &Release) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Adds {
     Targets,
+    Debuggers,
     Diagnostics,
     Panel,
     Engine,
@@ -642,8 +643,9 @@ enum Adds {
 }
 
 impl Adds {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Targets,
+        Self::Debuggers,
         Self::Diagnostics,
         Self::Panel,
         Self::Engine,
@@ -662,6 +664,8 @@ impl Adds {
             Self::Engine
         } else if declares(targets::CAPABILITY) {
             Self::Targets
+        } else if declares(debuggers::CAPABILITY) {
+            Self::Debuggers
         } else if declares(plugin_ui::CAPABILITY) {
             Self::Panel
         } else {
@@ -672,6 +676,7 @@ impl Adds {
     fn text(self) -> std::borrow::Cow<'static, str> {
         match self {
             Self::Targets => t!("plugins.adds.targets"),
+            Self::Debuggers => t!("plugins.adds.debuggers"),
             Self::Diagnostics => t!("plugins.adds.diagnostics"),
             Self::Panel => t!("plugins.adds.panel"),
             Self::Engine => t!("plugins.adds.engine"),

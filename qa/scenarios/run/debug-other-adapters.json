@@ -28,7 +28,8 @@
     },
     {
       "expect": {
-        "visible": "Debug main.go"
+        "visible": "Debug main.go",
+        "timeout_ms": 20000
       }
     },
     {

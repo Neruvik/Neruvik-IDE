@@ -13,6 +13,7 @@ use egui::{
     Align, Area, Frame, Id, Key, Label, Layout, Margin, Modifiers, Order, Popup, Pos2, RichText,
     Sense, Stroke, vec2,
 };
+use neruvik_plugin_api::debuggers;
 use std::path::{Path, PathBuf};
 
 const WIDTH: f32 = 404.0;
@@ -30,6 +31,8 @@ pub struct Settings {
     exists: bool,
     /// The keyboard goes to the condition at first.
     fresh: bool,
+    /// What the debugger can count, besides the hits from a number on.
+    hits: Vec<Kind>,
 }
 
 enum Answer {
@@ -58,13 +61,35 @@ impl App {
             draft: there.cloned().unwrap_or_default(),
             exists: there.is_some(),
             fresh: true,
+            hits: Vec::new(),
         });
     }
 
+    /// The hits that the debugger for a file can count.
+    fn hits_of(&self, path: &Path) -> Vec<Kind> {
+        let ending = path.extension().and_then(|ending| ending.to_str());
+        if matches!(ending, Some("php" | "py")) {
+            return vec![Kind::Exactly, Kind::Every];
+        }
+        let found = self.debugger.known.find(path);
+        let hits = found.map_or(&[][..], |found| &found.debugger.hits);
+        let kind = |hits: &debuggers::Hits| match hits {
+            debuggers::Hits::Exactly => Kind::Exactly,
+            debuggers::Hits::Every => Kind::Every,
+        };
+        hits.iter().map(kind).collect()
+    }
+
     pub(crate) fn show_breakpoint_settings(&mut self, ctx: &Context) {
+        let Some(path) = self.debugger.settings.as_ref().map(|it| it.path.clone()) else {
+            return;
+        };
+        self.ask_debug_plugins(ctx);
+        let hits = self.hits_of(&path);
         let Some(settings) = &mut self.debugger.settings else {
             return;
         };
+        settings.hits = hits;
         let Some(answer) = settings.show(ctx) else {
             return;
         };
@@ -166,11 +191,13 @@ impl Settings {
         let label = t!("breakpoint.hits");
         let each = (Kind::Each, t!("breakpoint.hits.each"));
         let mut kinds = vec![each, (Kind::From, t!("breakpoint.hits.from"))];
-        // Debuggers of native code only know from which hit on they stop.
-        let ending = self.path.extension().and_then(|ending| ending.to_str());
-        if matches!(ending, Some("php" | "py" | "go")) {
-            kinds.push((Kind::Exactly, t!("breakpoint.hits.exactly")));
-            kinds.push((Kind::Every, t!("breakpoint.hits.every")));
+        for (kind, text) in [
+            (Kind::Exactly, t!("breakpoint.hits.exactly")),
+            (Kind::Every, t!("breakpoint.hits.every")),
+        ] {
+            if self.hits.contains(&kind) {
+                kinds.push((kind, text));
+            }
         }
         let kinds = kinds
             .into_iter()

@@ -1,6 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use neruvik_database::Kind;
-use neruvik_plugin_api::{Dependency, Identity, Permission, VERSION, targets, ui};
+use neruvik_plugin_api::{Dependency, Identity, Permission, VERSION, debuggers, targets, ui};
 use neruvik_plugin_host::BundledPlugin;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use semver::Version;
@@ -195,12 +195,17 @@ impl Release {
 
     /// Whether the plugin provides kinds of run targets.
     pub(super) fn has_run_targets(&self) -> bool {
+        self.provides(targets::CAPABILITY)
+    }
+
+    /// Whether the plugin is one of the SDK with this capability.
+    pub(super) fn provides(&self, wanted: &str) -> bool {
         self.format == Format::Native
             && matches!(self.native_kind(), Some(NativeKind::Sdk))
             && self
                 .capabilities
                 .iter()
-                .any(|capability| capability == targets::CAPABILITY)
+                .any(|capability| capability == wanted)
     }
 
     fn native_compatible(&self, kind: NativeKind) -> bool {
@@ -212,7 +217,9 @@ impl Release {
             return self.protocol_version == Some(VERSION)
                 && self.capabilities.iter().all(|capability| {
                     seen.insert(capability.as_str())
-                        && (if capability == targets::CAPABILITY {
+                        && (if capability == targets::CAPABILITY
+                            || capability == debuggers::CAPABILITY
+                        {
                             true
                         } else if capability == ui::CAPABILITY {
                             self.id.len() <= ui::MAX_ID_BYTES
