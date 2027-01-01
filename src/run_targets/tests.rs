@@ -494,6 +494,7 @@ fn a_lost_connection_is_told_from_a_program_with_the_same_exit_code() {
                     command,
                     input: "from the input\n".into(),
                     utf16: false,
+                    tail: false,
                 },
                 stops: process::Stops::default(),
                 exits: vec![

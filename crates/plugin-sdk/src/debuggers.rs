@@ -5,7 +5,7 @@
 //! them.
 //!
 //! ```
-//! use neruvik_plugin_sdk::debuggers::{PORT, Start, StartRequest};
+//! use neruvik_plugin_sdk::debuggers::{Dialect, PORT, Start, StartRequest};
 //! use neruvik_plugin_sdk::targets::{Command, Outcome, Probe};
 //! use serde_json::json;
 //!
@@ -22,6 +22,7 @@
 //!     Start::Launch {
 //!         adapter: Command::new("rdbg").args(["--open", &port, &request.file]),
 //!         arguments: arguments.as_object().cloned().unwrap_or_default(),
+//!         dialect: Dialect::default(),
 //!     }
 //! }
 //! ```
@@ -39,7 +40,7 @@ pub trait Provider {
     /// when Neruvik does not know the system.
     fn debuggers(&self, locale: &str, os: Option<Os>) -> Vec<Debugger>;
 
-    /// How to start the program of a file.
+    /// How to start the program of a file or a project.
     fn start(&self, request: &StartRequest) -> Start;
 }
 

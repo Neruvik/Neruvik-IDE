@@ -24,6 +24,8 @@ pub struct Program {
     pub input: String,
     /// It can write UTF-16LE.
     pub utf16: bool,
+    /// The end of a long output counts, and not its beginning.
+    pub tail: bool,
 }
 
 impl From<Command> for Program {
@@ -32,6 +34,7 @@ impl From<Command> for Program {
             command,
             input: String::new(),
             utf16: false,
+            tail: false,
         }
     }
 }
@@ -122,23 +125,37 @@ fn ends(client: &mut Child) -> bool {
     false
 }
 
-/// Collects a stream up to the limit and reads the rest away.
-fn collect(mut stream: impl Read + Send + 'static, ended: mpsc::Sender<()>) -> Arc<Mutex<Vec<u8>>> {
+/// Collects a stream up to the limit, and drops the rest or what came first.
+fn collect(
+    mut stream: impl Read + Send + 'static,
+    tail: bool,
+    ended: mpsc::Sender<()>,
+) -> Arc<Mutex<Vec<u8>>> {
     let kept = Arc::new(Mutex::new(Vec::new()));
     let collected = Arc::clone(&kept);
     std::thread::spawn(move || {
         let mut buffer = [0; 8192];
         while let Ok(count @ 1..) = stream.read(&mut buffer) {
             let mut kept = collected.lock().unwrap_or_else(PoisonError::into_inner);
-            let room = MAX_OUTPUT.saturating_sub(kept.len());
-            kept.extend_from_slice(&buffer[..count.min(room)]);
+            if tail {
+                kept.extend_from_slice(&buffer[..count]);
+                // Not for each piece, since the rest has to move.
+                if kept.len() > 2 * MAX_OUTPUT {
+                    // An even number, for UTF-16.
+                    let cut = (kept.len() - MAX_OUTPUT) & !1;
+                    kept.drain(..cut);
+                }
+            } else {
+                let room = MAX_OUTPUT.saturating_sub(kept.len());
+                kept.extend_from_slice(&buffer[..count.min(room)]);
+            }
         }
         let _ = ended.send(());
     });
     kept
 }
 
-fn text(bytes: &Mutex<Vec<u8>>, utf16: bool) -> String {
+fn text(bytes: &Mutex<Vec<u8>>, utf16: bool, tail: bool) -> String {
     let bytes = bytes.lock().unwrap_or_else(PoisonError::into_inner);
     let mut text = if utf16 && is_wide(&bytes) {
         wide(&bytes)
@@ -146,7 +163,12 @@ fn text(bytes: &Mutex<Vec<u8>>, utf16: bool) -> String {
         String::from_utf8_lossy(&bytes).into_owned()
     };
     // Replacement characters take more room than the bytes they stand for.
-    text.truncate(text.floor_char_boundary(MAX_OUTPUT));
+    if tail {
+        let cut = text.len().saturating_sub(MAX_OUTPUT);
+        text.drain(..text.ceil_char_boundary(cut));
+    } else {
+        text.truncate(text.floor_char_boundary(MAX_OUTPUT));
+    }
     text
 }
 
@@ -177,6 +199,7 @@ pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) ->
         mut command,
         input,
         utf16,
+        tail,
     } = program;
     if let Some(directory) = command.get_current_dir()
         && !directory.is_dir()
@@ -207,8 +230,11 @@ pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) ->
     };
     feed(&mut child, input);
     let (ended, ends) = mpsc::channel();
-    let stdout = child.stdout.take().map(|out| collect(out, ended.clone()));
-    let stderr = child.stderr.take().map(|out| collect(out, ended));
+    let stdout = child
+        .stdout
+        .take()
+        .map(|out| collect(out, tail, ended.clone()));
+    let stderr = child.stderr.take().map(|out| collect(out, tail, ended));
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -232,8 +258,9 @@ pub(crate) fn capture(runnable: Runnable, timeout: Duration, cancel: &Cancel) ->
     for _ in 0..2 {
         let _ = ends.recv_timeout(rest.saturating_duration_since(Instant::now()));
     }
-    let output =
-        |bytes: Option<Arc<Mutex<Vec<u8>>>>| bytes.map_or_default(|bytes| text(&bytes, utf16));
+    let output = |bytes: Option<Arc<Mutex<Vec<u8>>>>| {
+        bytes.map_or_default(|bytes| text(&bytes, utf16, tail))
+    };
     Outcome::Exited {
         code: status.code(),
         stdout: output(stdout),
@@ -280,6 +307,12 @@ mod tests {
         let script = "head -c 400000 /dev/zero | tr '\\0' x";
         let outcome = capture(sh(script), LONG, &Cancel::default());
         assert_eq!(outcome.output().map(str::len), Some(MAX_OUTPUT));
+        let mut end = sh(&format!("{script}; echo end"));
+        end.program.tail = true;
+        let outcome = capture(end, LONG, &Cancel::default());
+        let output = outcome.output().unwrap_or_default();
+        assert_eq!(output.len(), MAX_OUTPUT);
+        assert!(output.ends_with("xend\n"));
     }
 
     #[test]
@@ -288,14 +321,14 @@ mod tests {
         let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let marked = [&[0xff, 0xfe][..], &bytes].concat();
         for bytes in [bytes.clone(), marked] {
-            assert_eq!(super::text(&Mutex::new(bytes), true), text);
+            assert_eq!(super::text(&Mutex::new(bytes), true, false), text);
         }
         // Without a zero byte it is UTF-8, as newer programs write.
         let plain = Mutex::new(text.as_bytes().to_vec());
-        assert_eq!(super::text(&plain, true), text);
-        assert_ne!(super::text(&Mutex::new(bytes), false), text);
+        assert_eq!(super::text(&plain, true, false), text);
+        assert_ne!(super::text(&Mutex::new(bytes), false, false), text);
         let separated = Mutex::new(b"a\0bc\0\n".to_vec());
-        assert_eq!(super::text(&separated, true), "a\0bc\0\n");
+        assert_eq!(super::text(&separated, true, false), "a\0bc\0\n");
     }
 
     #[test]

@@ -35,7 +35,12 @@ pub struct Debugger {
     pub id: String,
     pub name: String,
     /// The endings of the files that it starts, in small letters and without a dot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// The names of files that are at the top of the projects that it starts, such as
+    /// `Cargo.toml`. It is for a project when no debugger is for the open file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
     /// Which hits of a breakpoint can stop the program, besides those from a number on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hits: Vec<Hits>,
@@ -90,15 +95,21 @@ impl Debuggers {
             let plain = |byte: u8| !byte.is_ascii_uppercase() && !b"./\\\0".contains(&byte);
             !ending.is_empty() && ending.len() <= MAX_NAME && ending.bytes().all(plain)
         };
+        // In the directory itself, and not somewhere else.
+        let name = |name: &String| {
+            let plain = |byte: u8| !b"/\\:\0".contains(&byte);
+            !matches!(&**name, "" | "." | "..") && name.len() <= MAX_NAME && name.bytes().all(plain)
+        };
         self.debuggers.len() <= MAX_DEBUGGERS
             && self.debuggers.iter().all(|debugger| {
                 valid_id(&debugger.id)
                     && ids.insert(&debugger.id)
                     && !debugger.name.trim().is_empty()
                     && debugger.name.len() <= MAX_NAME
-                    && !debugger.files.is_empty()
-                    && debugger.files.len() <= MAX_ENDINGS
+                    && !(debugger.files.is_empty() && debugger.projects.is_empty())
+                    && debugger.files.len().max(debugger.projects.len()) <= MAX_ENDINGS
                     && debugger.files.iter().all(ending)
+                    && debugger.projects.iter().all(name)
                     && debugger.counted.as_ref().is_none_or(|counted| {
                         counted.len() <= MAX_TEXT && counted.contains("${condition}")
                     })
@@ -110,13 +121,16 @@ impl Debuggers {
     }
 }
 
-/// A file to debug.
+/// A file or a project to debug.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct StartRequest {
     /// The ID of the debugger.
     pub debugger: String,
-    /// The absolute path of the file, and that of the project.
+    /// The absolute path of the open file. Empty when none is open, which only a debugger with
+    /// `projects` can get.
+    #[serde(default)]
     pub file: String,
+    /// The absolute path of the project.
     pub root: String,
     /// The system of this computer. Absent when Neruvik does not know it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,6 +154,30 @@ impl StartRequest {
     }
 }
 
+/// How an adapter reads what the protocol leaves open.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Dialect {
+    pub count: Count,
+    /// What is evaluated in the context `repl` is a command of the adapter.
+    pub commands: bool,
+    /// It starts the program as soon as it is told to. So that comes after the breakpoints.
+    pub starts_at_once: bool,
+}
+
+/// How an adapter reads the `hitCondition` of a breakpoint.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Count {
+    /// With a sign: `>= 3`.
+    #[default]
+    Signed,
+    /// `3` stops at the third hit, and at those after it.
+    From,
+    /// `3` passes three hits, and stops at the fourth and at those after it.
+    Passed,
+}
+
 /// How to start a program under a debugger.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -153,6 +191,9 @@ pub enum Start {
         /// What the adapter gets to start the program. With `"request": "attach"` it connects to
         /// one that runs.
         arguments: Map<String, Value>,
+        /// Where the adapter is not like most of them.
+        #[serde(default)]
+        dialect: Dialect,
     },
     /// Why it cannot start, for the person: such as what to install.
     Failed { message: String },
@@ -173,7 +214,9 @@ impl Start {
                         valid_id(&probe.id) && ids.insert(&probe.id) && plain(&probe.command)
                     })
             }
-            Self::Launch { adapter, arguments } => {
+            Self::Launch {
+                adapter, arguments, ..
+            } => {
                 let size = serde_json::to_string(arguments).map_or(usize::MAX, |text| text.len());
                 plain(adapter) && size <= MAX_LAUNCH_BYTES
             }
@@ -207,6 +250,11 @@ mod tests {
         for wrong in [&[][..], &[""], &[".go"], &["Go"], &["a/b"]] {
             assert!(!list(wrong).is_valid(), "{wrong:?}");
         }
+        let mut project = list(&[]);
+        for (name, valid) in [("Cargo.toml", true), ("..", false), ("a/b", false)] {
+            project.debuggers[0].projects = vec![name.into()];
+            assert_eq!(project.is_valid(), valid, "{name}");
+        }
         let mut twice = list(&["go"]);
         twice.debuggers.extend(list(&["mod"]).debuggers);
         assert!(!twice.is_valid(), "the same ID");
@@ -223,6 +271,10 @@ mod tests {
         let launch = json!({"status": "launch", "adapter": {"program": "dlv", "args": ["dap"]},
             "arguments": {"mode": "debug"}});
         assert!(start(launch.clone()).is_valid());
+        let Start::Launch { dialect, .. } = start(launch.clone()) else {
+            panic!("it starts")
+        };
+        assert_eq!(dialect, Dialect::default());
         let mut secret = launch;
         secret["adapter"]["variables"] = json!({"TOKEN": {"secret": "token"}});
         assert!(!start(secret).is_valid());

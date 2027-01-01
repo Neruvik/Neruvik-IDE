@@ -42,6 +42,7 @@ for name, plugin_id, capability in (
     ("neruvik-wsl", "neruvik.wsl", "neruvik.run-targets.v1"),
     ("neruvik-debug-go", "neruvik.debug-go", "neruvik.debuggers.v1"),
     ("neruvik-debug-python", "neruvik.debug-python", "neruvik.debuggers.v1"),
+    ("neruvik-debug-rust", "neruvik.debug-rust", "neruvik.debuggers.v1"),
     ("neruvik-sqlite", "neruvik.database.sqlite", "neruvik.database.v1"),
     ("neruvik-postgres", "neruvik.database.postgres", "neruvik.database.v1"),
     ("neruvik-mysql", "neruvik.database.mysql", "neruvik.database.v1"),

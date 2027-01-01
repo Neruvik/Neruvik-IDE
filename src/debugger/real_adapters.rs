@@ -1,5 +1,5 @@
-//! Real adapters: those that the plugins for Go and Python start, and one from the settings for
-//! Ruby.
+//! Real adapters: those that the plugins for Go, Python and Rust start, and one from the
+//! settings for Ruby.
 
 use super::live::{press, session, start, value, wait};
 use super::*;
@@ -180,4 +180,80 @@ fn python_runs_in_the_environment_of_the_project() {
     assert!(now.output.contains(".venv"), "{}", now.output);
     app.debug_step("continue");
     assert!(wait(&mut app, &ctx, |app| !app.debugger.active()));
+}
+
+const SHOP: &str = "fn main() {
+    let mut total = 0;
+    for item in 1..=6 {
+        total += item * 10;
+        println!(\"{total}\");
+    }
+}
+";
+
+/// Stops from the third time on that a condition is true, calculates, and sees the program end.
+fn debug_rust(adapter: &[&str]) {
+    let temp = tempfile::tempdir().expect("a directory");
+    let root = temp.path();
+    fs::create_dir_all(root.join("src/bin")).expect("directories");
+    let manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    fs::write(root.join("Cargo.toml"), manifest).expect("a file");
+    fs::write(root.join("src/main.rs"), SHOP).expect("a file");
+    fs::write(root.join("src/bin/zero.rs"), "fn main() {}\n").expect("a file");
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, None);
+    app.recent_path = None;
+    app.open_project(root, &ctx);
+    if let Some(workspace) = &mut app.workspace {
+        let adapter = adapter.iter().map(|part| (*part).to_owned());
+        workspace.settings.debug_adapter = adapter.collect();
+    }
+    let file = Path::new("src/main.rs");
+    app.open_tab(file);
+    let breakpoint = Breakpoint {
+        condition: "item > 1".into(),
+        hits: Some(Hits::From(3)),
+        ..Breakpoint::default()
+    };
+    app.change_breakpoint(file, 3, Some(breakpoint));
+    start(&mut app, &ctx);
+    assert!(app.debugger.error.is_none(), "{:?}", app.debugger.error);
+    for item in ["4", "5"] {
+        let stopped = wait(&mut app, &ctx, |app| value(app, "item") == Some(item));
+        let now = session(&app);
+        assert!(stopped, "{item} {:?} {}", now.state, now.output);
+        assert_eq!(now.program.trim_end_matches(".exe"), "shop");
+        if item == "4" {
+            app.debugger.session.as_mut().expect("one").ask("total + 1");
+            let answered = wait(&mut app, &ctx, |app| session(app).output.contains("61"));
+            assert!(answered, "{}", session(&app).output);
+        }
+        app.debug_step("continue");
+    }
+    app.change_breakpoint(file, 3, None);
+    let ended = wait(&mut app, &ctx, |app| {
+        if let Some(Session {
+            state: State::Stopped { .. },
+            ..
+        }) = &app.debugger.session
+        {
+            return true;
+        }
+        !app.debugger.active()
+    });
+    assert!(ended, "{:?}", session(&app).state);
+    app.debug_step("continue");
+    assert!(wait(&mut app, &ctx, |app| !app.debugger.active()));
+}
+
+#[test]
+#[ignore = "needs Cargo, lldb-dap, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
+fn a_rust_project_is_built_and_runs_under_lldb() {
+    debug_rust(&[]);
+}
+
+#[test]
+#[ignore = "needs Cargo, gdb, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
+fn a_rust_project_is_built_and_runs_under_gdb() {
+    debug_rust(&["gdb", "-i", "dap"]);
 }

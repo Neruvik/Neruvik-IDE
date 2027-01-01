@@ -1,5 +1,6 @@
 //! What a breakpoint does besides stopping at its line, and the exceptions that stop a program.
 
+use neruvik_plugin_api::debuggers::{self, Count};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -22,26 +23,23 @@ impl Hits {
 
     /// As the adapter reads it.
     fn written(self, dialect: &Dialect) -> String {
-        let sign = match self {
-            _ if *dialect == Dialect::Native => "",
-            Self::From(_) => ">=",
-            Self::Exactly(_) => "==",
-            Self::Every(_) => "%",
-        };
-        format!("{sign}{}", self.count())
+        let count = self.count();
+        match (dialect.of_adapter.count, self) {
+            (Count::From, _) => count.to_string(),
+            (Count::Passed, _) => count.saturating_sub(1).to_string(),
+            (Count::Signed, Self::From(_)) => format!(">={count}"),
+            (Count::Signed, Self::Exactly(_)) => format!("=={count}"),
+            (Count::Signed, Self::Every(_)) => format!("%{count}"),
+        }
     }
 }
 
-/// What adapters make of a condition and a number of hits.
+/// What is not the same for all adapters. The plugin of the language says it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(super) enum Dialect {
-    /// Only the hits with a condition that is true count.
-    #[default]
-    Both,
-    /// Debuggers of native code only know a number, from which on they stop.
-    Native,
-    /// The adapter stops for either of them, so they become one condition after this pattern.
-    Either(String),
+pub(super) struct Dialect {
+    pub of_adapter: debuggers::Dialect,
+    /// See [`debuggers::Debugger::counted`].
+    pub counted: Option<String>,
 }
 
 /// One condition for both, as the plugin of the language writes it.
@@ -124,8 +122,8 @@ pub(super) fn request(lines: &Lines, file: &str, dialect: &Dialect) -> Vec<Value
     on.map(|(line, breakpoint)| {
         let mut row = json!({"line": line + 1});
         let condition = &breakpoint.condition;
-        match (breakpoint.hits, dialect) {
-            (Some(hits), Dialect::Either(pattern)) if !condition.is_empty() => {
+        match (breakpoint.hits, &dialect.counted) {
+            (Some(hits), Some(pattern)) if !condition.is_empty() => {
                 row["condition"] = json!(counted(pattern, condition, hits, (file, *line)));
             }
             (hits, _) => {
@@ -219,10 +217,20 @@ mod tests {
             {"line": 2},
             {"line": 5, "condition": "total > 2", "hitCondition": ">=3", "logMessage": "total {total}"},
         ]);
-        assert_eq!(json!(request(&lines, "a.py", &Dialect::Both)), expected);
-        let native = request(&lines, "a.rs", &Dialect::Native);
-        assert_eq!(native[1]["hitCondition"], "3");
-        let either = Dialect::Either("(${condition}) and count(${place}) ${test}".into());
+        assert_eq!(
+            json!(request(&lines, "a.py", &Dialect::default())),
+            expected
+        );
+        for (count, written) in [(Count::From, "3"), (Count::Passed, "2")] {
+            let mut dialect = Dialect::default();
+            dialect.of_adapter.count = count;
+            let rows = request(&lines, "a.rs", &dialect);
+            assert_eq!(rows[1]["hitCondition"], written);
+        }
+        let either = Dialect {
+            counted: Some("(${condition}) and count(${place}) ${test}".into()),
+            ..Dialect::default()
+        };
         let either = request(&lines, "a.py", &either);
         assert_eq!(either[1].get("hitCondition"), None);
         let condition = r#"(total > 2) and count("a.py:4") >= 3"#;

@@ -690,8 +690,12 @@ variables are the same for all languages.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `debuggers/list` | `locale`, `os` | `debuggers`: `id`, `name`, `files` (the endings of the files, in small letters and without a dot), and optional `hits`, `counted` and `exceptions` |
-| `debuggers/start` | `debugger` (the ID), `file` and `root` (absolute paths of the file and the project), `os`, `scratch`, optional `adapter`, `results`, `locale` | `status`: `probes`, `launch` with `adapter` and `arguments`, or `failed` with `message` |
+| `debuggers/list` | `locale`, `os` | `debuggers`: `id`, `name`, `files` (the endings of the files, in small letters and without a dot) or `projects`, and optional `hits`, `counted` and `exceptions` |
+| `debuggers/start` | `debugger` (the ID), `file` and `root` (absolute paths of the open file and the project), `os`, `scratch`, optional `adapter`, `results`, `locale` | `status`: `probes`, `launch` with `adapter`, `arguments` and optional `dialect`, or `failed` with `message` |
+
+`projects` has names of files, such as `Cargo.toml`, for a debugger that starts a
+whole project: one that has such a file at its top. It is asked when no debugger is
+for the open file. `file` is then only a hint, and is empty when none is open.
 
 `hits` has the ways besides `>= 3` in which the adapter reads the `hitCondition`
 of a breakpoint: `exactly` for `== 3` and `every` for `% 3`. When a breakpoint has a
@@ -713,6 +717,15 @@ With `${port}` in an argument it listens on that port of `127.0.0.1` instead, an
 Neruvik picks a free one. `arguments` are those of the request `launch`, or of
 `attach` when they have `"request": "attach"`.
 
+`dialect` says where an adapter is not like most of them, since the protocol leaves
+some things open:
+
+| Field | Meaning |
+| --- | --- |
+| `count` | How it reads `hitCondition`: `signed`, the default, for `>= 3`. `from` for only `3`, when it stops at the third hit and after it. `passed` for only a number when it passes so many hits, so that Neruvik sends `2` for the third. |
+| `commands` | It takes what is evaluated in the context `repl` for a command of its own. Expressions of the person then have the context `watch`. |
+| `starts_at_once` | It starts the program as soon as it gets `launch`, and not after `configurationDone`. Neruvik then sends `launch` last. |
+
 `scratch` is an empty directory for what the adapter builds. Neruvik removes it
 after the session, so nothing is left in the project. `adapter` is the command that
 `debug_adapter` of the project names, for a plugin that lets a person replace its own.
@@ -720,7 +733,9 @@ after the session, so nothing is left in the project. `adapter` is the command t
 **Probes** work as in run targets: `id`, `command`, `timeout_ms` and `effect`.
 Neruvik runs them side by side and calls again with the `results`, up to eight
 times. Starting a debugger is always asked for by the person, so a probe with
-`effect` can build the program. It has ten minutes, the others have 30 seconds.
+`effect` can build the program. It has an hour, the others have 30 seconds.
+The output of a command is cut at 256 KiB. With `tail` its end is kept, and not its
+beginning.
 
 ```json
 {"debugger":"delve","file":"/home/ada/shop/main.go","root":"/home/ada/shop","os":"linux","scratch":"/tmp/neruvik-debug-x1","results":[{"id":"dlv","outcome":{"status":"exited","code":0,"stdout":"Delve Debugger","stderr":""}}],"locale":"en"}
@@ -732,7 +747,8 @@ times. Starting a debugger is always asked for by the person, so a probe with
 
 The plugins are asked for their list when a person opens the debugger, and not
 before. For a file the adapter of the project's `debuggers` setting comes first,
-then the first plugin that has its ending, and then what is built in. Bundled
+then the first plugin that has its ending, then what is built in, and then the first
+plugin for the project. Bundled
 plugins are listed in `DEBUGGERS` in `src/native_plugins.rs`.
 
 ### Go
@@ -748,6 +764,13 @@ for a `_test.go` file.
 debugpy. It asks the interpreters of `.venv` and `venv` in the project, `python3`
 and `python` whether they have it. The first one that is there runs the program.
 debugpy can be in another one, so it does not have to be in every environment.
+
+### Rust
+
+`neruvik-debug-rust` (`crates/debug-rust`, ID `neruvik.debug-rust`) starts projects
+with a `Cargo.toml`. It looks for `lldb-dap`, `lldb-vscode` and `gdb` from version 14
+on, runs `cargo build`, and debugs the program whose main file is open, or else the
+last one of the build.
 
 ## Rust SDK
 

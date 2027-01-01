@@ -5,6 +5,7 @@ use super::*;
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::process::Stdio;
 
 const PAGE: &str = r#"<?php
 require __DIR__ . '/../src/Cart.php';

@@ -199,7 +199,7 @@ impl App {
     }
 
     fn mood(&self) -> Option<Mood> {
-        if self.debugger.building || self.debugger.is_preparing() {
+        if self.debugger.is_preparing() {
             return Some(Mood::Waits);
         }
         let session = self.debugger.session.as_ref()?;
@@ -267,9 +267,9 @@ impl App {
             .debugger
             .session
             .as_ref()
-            .filter(|_| !self.debugger.building && !self.debugger.is_preparing())
+            .filter(|_| !self.debugger.is_preparing())
         else {
-            let word = if self.debugger.building {
+            let word = if self.debugger.is_building() {
                 t!("debug_panel.status.building")
             } else {
                 t!("debug_panel.status.starting")
@@ -330,7 +330,7 @@ impl App {
                     .debugger
                     .session
                     .as_ref()
-                    .filter(|_| !self.debugger.building && !self.debugger.is_preparing());
+                    .filter(|_| !self.debugger.is_preparing());
                 if let Some(session) = session {
                     running(ui, session, mood);
                 }
@@ -382,7 +382,7 @@ impl App {
                     Target::Php(path) | Target::Other(path, _) | Target::Plugin(path, _) => {
                         name(path)
                     }
-                    Target::Native => t!("debug_panel.project").into_owned(),
+                    Target::Project(_) => t!("debug_panel.project").into_owned(),
                 };
                 let start = ActionButton::primary(t!("debug_panel.start", name = what));
                 let keys = KeyboardShortcut::new(Modifiers::NONE, Key::F5);

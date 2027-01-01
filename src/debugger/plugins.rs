@@ -1,5 +1,6 @@
 //! The debuggers of plugins: which ones there are, and how one of them starts a program.
 
+use super::breakpoints::Dialect;
 use super::client::Tool;
 use crate::run_targets::plugins::{Error, Plugins};
 use crate::run_targets::process::{self, Program, Runnable, Stops};
@@ -11,6 +12,8 @@ use neruvik_plugin_api::debuggers::{
 use neruvik_plugin_api::targets::{Command, Outcome, Probe, ProbeResult, Value as Variable};
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 use tempfile::TempDir;
@@ -19,7 +22,7 @@ use tempfile::TempDir;
 const MAX_ROUNDS: usize = 8;
 /// The longest time for a probe, and for one that builds something.
 const LONGEST: Duration = Duration::from_secs(30);
-const LONGEST_EFFECT: Duration = Duration::from_mins(10);
+const LONGEST_EFFECT: Duration = Duration::from_hours(1);
 
 /// A debugger and the plugin that has it.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,6 +106,13 @@ impl Known {
         found.find(|found| found.debugger.files.contains(&ending))
     }
 
+    /// The first debugger for a project.
+    pub(crate) fn find_project(&self, root: &Path) -> Option<&Found> {
+        let has = |name: &String| root.join(name).is_file();
+        let mut found = self.found.iter();
+        found.find(|found| found.debugger.projects.iter().any(has))
+    }
+
     pub(crate) fn is_asking(&self) -> bool {
         self.asking.is_some()
     }
@@ -131,28 +141,38 @@ fn list(plugins: &Plugins, id: &str) -> Result<Vec<Debugger>, Error> {
     }
 }
 
+/// What the editor and the thread that asks a plugin tell each other.
+#[derive(Clone, Default)]
+pub(super) struct Progress {
+    pub cancel: Cancel,
+    /// The program is being built.
+    pub building: Arc<AtomicBool>,
+}
+
 /// An adapter that a plugin named, with a directory for what it builds.
 pub(super) struct Prepared {
     pub tool: Tool,
     pub arguments: Value,
+    pub dialect: Dialect,
     pub scratch: TempDir,
 }
 
-/// Asks a plugin how to debug a file, and runs what it needs to know for that. The reason is for
+/// Asks a plugin how to debug a file, or the project when none is open, and runs what it needs to know for that. The reason is for
 /// the person.
 pub(super) fn prepare(
     plugins: &Plugins,
     found: &Found,
     adapter: Vec<String>,
-    (file, root): (&Path, &Path),
-    cancel: &Cancel,
+    (file, root): (Option<&Path>, &Path),
+    progress: &Progress,
 ) -> Result<Prepared, String> {
+    let cancel = &progress.cancel;
     let scratch = tempfile::Builder::new().prefix("neruvik-debug-").tempdir();
     let scratch = scratch.map_err(|error| error.to_string())?;
     let text = |path: &Path| path.to_string_lossy().into_owned();
     let mut request = StartRequest {
         debugger: found.debugger.id.clone(),
-        file: text(file),
+        file: file.map_or_else(String::new, text),
         root: text(root),
         os: Some(this_system().0),
         scratch: text(scratch.path()),
@@ -169,14 +189,24 @@ pub(super) fn prepare(
         }
         match start {
             Start::Failed { message } => return Err(message),
-            Start::Launch { adapter, arguments } => {
+            Start::Launch {
+                adapter,
+                arguments,
+                dialect,
+            } => {
                 return Ok(Prepared {
                     tool: tool(adapter),
                     arguments: Value::Object(arguments),
+                    dialect: Dialect {
+                        of_adapter: dialect,
+                        counted: found.debugger.counted.clone(),
+                    },
                     scratch,
                 });
             }
             Start::Probes { probes } => {
+                let builds = probes.iter().any(|probe| probe.effect);
+                progress.building.store(builds, Ordering::Relaxed);
                 for (id, outcome) in run(&probes, root, cancel) {
                     request.results.retain(|result| result.id != id);
                     request.results.push(ProbeResult { id, outcome });
@@ -220,6 +250,7 @@ fn run(probes: &[Probe], root: &Path, cancel: &Cancel) -> Vec<(String, Outcome)>
             command,
             input: probe.command.input.clone(),
             utf16: probe.command.utf16,
+            tail: probe.tail,
         };
         let longest = if probe.effect {
             LONGEST_EFFECT
@@ -292,5 +323,17 @@ mod tests {
         assert_eq!(plugin("x/a.RB"), Some("a"));
         assert_eq!(plugin("main.go"), Some("b"));
         assert_eq!(plugin("rb"), None);
+
+        let project = tempfile::tempdir().expect("a directory");
+        let mut rust = found("c", &[]);
+        rust.debugger.projects = vec!["Cargo.toml".into()];
+        let known = Known {
+            found: vec![rust],
+            ..Known::default()
+        };
+        assert_eq!(known.find_project(project.path()), None);
+        std::fs::write(project.path().join("Cargo.toml"), "").expect("a file");
+        let found = known.find_project(project.path());
+        assert_eq!(found.map(|found| &*found.plugin), Some("c"));
     }
 }

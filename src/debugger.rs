@@ -1,8 +1,7 @@
 //! The debugger: a Debug Adapter Protocol client. Breakpoints are set in the gutter,
 //! F5 starts the program under the adapter, and when it stops Neruvik shows the call stack
-//! and the variables, steps, and goes on. Rust, C and C++ run
-//! under lldb-dap or gdb (`gdb -i dap`); `debug_adapter` in `.neruvik/config.json` names
-//! any other adapter for them. PHP runs under Xdebug, for which [`xdebug`] is the adapter.
+//! and the variables, steps, and goes on. [`plugins`] bring
+//! the adapters of languages, and [`adapters`] those of the settings. PHP runs under Xdebug, for which [`xdebug`] is the adapter.
 
 mod adapters;
 mod breakpoints;
@@ -25,7 +24,6 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     io,
     ops::Range,
-    process::Stdio,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::Instant,
 };
@@ -237,22 +235,21 @@ enum Preparing {
     File(Asked),
 }
 
-/// A plugin says how to start a file.
+/// A plugin says how to start a file or the project.
 struct Asked {
-    file: PathBuf,
-    /// See [`neruvik_plugin_api::debuggers::Debugger::counted`].
-    counted: Option<String>,
+    /// The name of the file. That of a project is known once it is built.
+    program: Option<String>,
     answer: Receiver<Result<plugins::Prepared, String>>,
-    cancel: crate::run_targets::Cancel,
+    progress: plugins::Progress,
 }
 
 impl Drop for Asked {
     fn drop(&mut self) {
-        self.cancel.set();
+        self.progress.cancel.set();
     }
 }
 
-/// Breakpoints, the session, and the build that comes before a native one.
+/// Breakpoints, the session, and what comes before it.
 #[derive(Default)]
 pub struct Debugger {
     pub session: Option<Session>,
@@ -271,8 +268,6 @@ pub struct Debugger {
     pub question: Question,
     /// The breakpoints are shown in place of the call stack.
     pub lists_breakpoints: bool,
-    build: Option<Receiver<Result<PathBuf, String>>>,
-    pub building: bool,
     /// The debuggers of plugins.
     pub(crate) known: plugins::Known,
     preparing: Option<Preparing>,
@@ -285,8 +280,7 @@ pub struct Debugger {
 
 impl Debugger {
     pub fn active(&self) -> bool {
-        self.building
-            || self.is_preparing()
+        self.is_preparing()
             || self
                 .session
                 .as_ref()
@@ -296,6 +290,12 @@ impl Debugger {
     /// Plugins are asked before the program starts.
     pub fn is_preparing(&self) -> bool {
         self.preparing.is_some()
+    }
+
+    /// A plugin has the program built.
+    pub fn is_building(&self) -> bool {
+        matches!(&self.preparing, Some(Preparing::File(asked))
+            if asked.progress.building.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     pub fn stop_preparing(&mut self) {
@@ -331,64 +331,14 @@ impl Debugger {
 /// What kind of program the debugger starts.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// The project's binary, built first.
-    Native,
     /// A PHP file, run by PHP with Xdebug.
     Php(PathBuf),
     /// A file of another language, with the adapter for it in the settings.
     Other(PathBuf, Box<Adapter>),
     /// A file with the debugger of a plugin.
     Plugin(PathBuf, plugins::Found),
-}
-
-/// The adapter command for a target, from the project's setting or what is installed.
-pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String> {
-    if let Target::Other(_, adapter) = target {
-        return Ok(adapter.command.clone());
-    }
-    if !custom.is_empty() && !matches!(target, Target::Php(_)) {
-        return Ok(custom.to_vec());
-    }
-    match target {
-        Target::Native => {
-            for program in ["lldb-dap", "lldb-vscode"] {
-                if workspace::locate(program).is_some() {
-                    return Ok(vec![program.into()]);
-                }
-            }
-            if workspace::locate("gdb").is_some() {
-                return Ok(vec!["gdb".into(), "-i".into(), "dap".into()]);
-            }
-            Err(t!("debugger.error.no_adapter").into_owned())
-        }
-        // A part of the editor.
-        Target::Php(_) | Target::Other(..) | Target::Plugin(..) => Ok(Vec::new()),
-    }
-}
-
-/// The launch arguments for a target.
-pub fn launch_arguments(target: &Target, program: &Path, root: &Path) -> Value {
-    match target {
-        Target::Other(_, adapter) => adapter.launch(program, root),
-        Target::Native | Target::Php(_) | Target::Plugin(..) => json!({
-            "name": "Neruvik", "program": program, "cwd": root, "args": [], "stopOnEntry": false,
-        }),
-    }
-}
-
-/// The executable a `cargo build --message-format=json` produced, the package's binary.
-pub fn cargo_binary(output: &str) -> Option<PathBuf> {
-    output
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|message| message["reason"] == "compiler-artifact")
-        .filter(|message| {
-            message["target"]["kind"]
-                .as_array()
-                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
-        })
-        .filter_map(|message| message["executable"].as_str().map(PathBuf::from))
-        .next_back()
+    /// The project, with the debugger of a plugin.
+    Project(plugins::Found),
 }
 
 impl Session {
@@ -442,6 +392,16 @@ impl Session {
             _scratch: None,
             edit: None,
         }
+    }
+
+    fn start_program(&mut self) {
+        let launch = self.launch.clone();
+        let how = if self.listens.is_some() || launch["request"] == "attach" {
+            "attach"
+        } else {
+            "launch"
+        };
+        self.send(how, &launch, Pending::Launch);
     }
 
     fn send(&mut self, command: &str, arguments: &Value, pending: Pending) {
@@ -524,8 +484,8 @@ impl Session {
         let Some(frame) = self.frames.get(self.frame).map(|frame| frame.id) else {
             return;
         };
-        // For gdb all else are its own commands.
-        let once = matches!(pending, Pending::Ask) && self.dialect != breakpoints::Dialect::Native;
+        // Some adapters have commands of their own there.
+        let once = matches!(pending, Pending::Ask) && !self.dialect.of_adapter.commands;
         let context = if once { "repl" } else { "watch" };
         let arguments = json!({"expression": expression, "frameId": frame, "context": context});
         self.send("evaluate", &arguments, pending);
@@ -797,13 +757,9 @@ fn response(session: &mut Session, pending: &Pending, body: &Value, handled: &mu
     match pending {
         Pending::Initialize => {
             session.capabilities = body.clone();
-            let launch = session.launch.clone();
-            let how = if session.listens.is_some() || launch["request"] == "attach" {
-                "attach"
-            } else {
-                "launch"
-            };
-            session.send(how, &launch, Pending::Launch);
+            if !session.dialect.of_adapter.starts_at_once {
+                session.start_program();
+            }
         }
         Pending::StackTrace => {
             session.frames = body["stackFrames"]
@@ -1053,37 +1009,17 @@ impl App {
             }
         };
         match target {
-            Target::Plugin(path, found) => self.prepare_plugin(path, found, root, ctx),
-            Target::Php(ref path) | Target::Other(ref path, _) => {
-                self.launch_debugger(&target, &root.join(path), ctx);
+            Target::Plugin(path, found) => {
+                let program = Some(name(&path));
+                self.prepare_plugin(Some(path), program, found, root, ctx);
             }
-            Target::Native => {
-                let (sender, receiver) = mpsc::channel();
-                let repaint = ctx.clone();
-                std::thread::spawn(move || {
-                    let output = workspace::tool("cargo")
-                        .args(["build", "--message-format=json-render-diagnostics"])
-                        .current_dir(&root)
-                        .stdin(Stdio::null())
-                        .stderr(Stdio::piped())
-                        .output();
-                    let result = match output {
-                        Ok(output) if output.status.success() => {
-                            cargo_binary(&String::from_utf8_lossy(&output.stdout))
-                                .ok_or_else(|| t!("debugger.error.no_binary").into_owned())
-                        }
-                        Ok(output) => Err(t!(
-                            "debugger.error.build_failed",
-                            output = String::from_utf8_lossy(&output.stderr)
-                        )
-                        .into_owned()),
-                        Err(error) => Err(t!("debugger.error.cargo", error = error).into_owned()),
-                    };
-                    let _ = sender.send(result);
-                    repaint.request_repaint();
-                });
-                self.debugger.build = Some(receiver);
-                self.debugger.building = true;
+            Target::Project(found) => {
+                let open = self.active.map(|index| self.tabs[index].relative.clone());
+                self.prepare_plugin(open, None, found, root, ctx);
+            }
+            Target::Php(path) => self.launch_debugger(&path, None, &root, ctx),
+            Target::Other(path, adapter) => {
+                self.launch_debugger(&path, Some(&*adapter), &root, ctx);
             }
         }
     }
@@ -1161,7 +1097,9 @@ impl App {
                 Ok(Target::Plugin(path.clone(), found.clone()))
             }
             Some(path) if is("php") => Ok(Target::Php(path.clone())),
-            _ if root.is_some_and(|root| root.join("Cargo.toml").is_file()) => Ok(Target::Native),
+            _ if let Some(found) = root.and_then(|root| self.debugger.known.find_project(root)) => {
+                Ok(Target::Project(found.clone()))
+            }
             _ if self.debugger.known.is_asking() => Err(t!("debugger.asks_plugins").into_owned()),
             _ => Err(match self.debugger.known.problem() {
                 Some(problem) => problem.to_owned(),
@@ -1170,36 +1108,33 @@ impl App {
         }
     }
 
-    fn launch_debugger(&mut self, target: &Target, program: &Path, ctx: &Context) {
-        let Some(workspace) = &self.workspace else {
-            return;
+    /// Starts a file with Xdebug, or with an adapter of the settings.
+    fn launch_debugger(
+        &mut self,
+        file: &Path,
+        adapter: Option<&Adapter>,
+        root: &Path,
+        ctx: &Context,
+    ) {
+        let program = root.join(file);
+        // Xdebug is a part of the editor.
+        let command = adapter.map_or_else(Vec::new, |adapter| adapter.command.clone());
+        let tool = Tool::from(adapters::filled(&command, &program, root));
+        let launch = match adapter {
+            Some(adapter) => adapter.launch(&program, root),
+            None => json!({"name": "Neruvik", "program": program, "cwd": root, "args": []}),
         };
-        let root = workspace.root().to_path_buf();
-        let command = match adapter(target, &workspace.settings.debug_adapter) {
-            Ok(command) => Tool::from(adapters::filled(&command, program, &root)),
-            Err(error) => {
-                self.debugger.error = Some(error);
-                return;
-            }
-        };
-        let launch = launch_arguments(target, program, &root);
-        match Session::start(&root, &command, launch, xdebug::Remote::default(), ctx) {
-            Ok(mut session) => {
-                session.watches.clone_from(&self.debugger.watches);
-                session.dialect = match target {
-                    Target::Native => breakpoints::Dialect::Native,
-                    Target::Php(_) | Target::Other(..) | Target::Plugin(..) => {
-                        breakpoints::Dialect::Both
-                    }
-                };
-                // Some arguments name a directory in place of it.
-                if let Target::Other(path, _) = target {
-                    session.program = name(path);
-                }
-                self.debugger.session = Some(session);
+        match Session::start(root, &tool, launch, xdebug::Remote::default(), ctx) {
+            Ok(session) => {
+                self.debugger.session = Some(Session {
+                    watches: self.debugger.watches.clone(),
+                    // Some arguments name a directory in place of it.
+                    program: name(file),
+                    ..session
+                });
             }
             Err(error) => {
-                let command = command.command.join(" ");
+                let command = tool.command.join(" ");
                 let message = t!("debugger.error.adapter", command = command, error = error);
                 self.debugger.error = Some(message.into_owned());
             }
@@ -1214,34 +1149,35 @@ impl App {
         }
     }
 
-    /// Asks a plugin how to start a file, on a thread.
+    /// Asks a plugin how to start a file or the project, on a thread. A project has
+    /// no name for its program yet.
     fn prepare_plugin(
         &mut self,
-        file: PathBuf,
+        open: Option<PathBuf>,
+        program: Option<String>,
         found: plugins::Found,
         root: PathBuf,
         ctx: &Context,
     ) {
         let plugins = self.debugger.known.plugins();
-        let counted = found.debugger.counted.clone();
         let settings = self.workspace.as_ref().map(|it| &it.settings);
         let adapter = settings.map_or_else(Vec::new, |it| it.debug_adapter.clone());
-        let cancel = crate::run_targets::Cancel::default();
+        let progress = plugins::Progress::default();
         let (sender, answer) = mpsc::channel();
-        let (path, cancelled) = (root.join(&file), cancel.clone());
+        let (path, seen) = (open.map(|open| root.join(open)), progress.clone());
         let (tools, ctx) = (workspace::tools_dir(), ctx.clone());
         std::thread::spawn(move || {
             workspace::set_tools_dir(tools);
-            let prepared = plugins::prepare(&plugins, &found, adapter, (&path, &root), &cancelled);
+            let paths = (path.as_deref(), &*root);
+            let prepared = plugins::prepare(&plugins, &found, adapter, paths, &seen);
             let _ = sender.send(prepared);
             ctx.request_repaint();
         });
         self.debugger.session = None;
         self.debugger.preparing = Some(Preparing::File(Asked {
-            file,
-            counted,
+            program,
             answer,
-            cancel,
+            progress,
         }));
     }
 
@@ -1265,9 +1201,7 @@ impl App {
                 return;
             }
         };
-        let program = name(&asked.file);
-        let counted = asked.counted.clone();
-        let dialect = counted.map_or_else(Default::default, breakpoints::Dialect::Either);
+        let program = asked.program.clone();
         self.debugger.preparing = None;
         let Some(root) = self.workspace.as_ref().map(crate::Workspace::root) else {
             return;
@@ -1276,6 +1210,7 @@ impl App {
             let plugins::Prepared {
                 tool,
                 arguments,
+                dialect,
                 scratch,
             } = prepared;
             let remote = xdebug::Remote::default();
@@ -1285,7 +1220,8 @@ impl App {
                 t!("debugger.error.adapter", command = command, error = error).into_owned()
             });
             session.map(|session| Session {
-                program,
+                // That of a project is in the arguments.
+                program: program.unwrap_or_else(|| session.program.clone()),
                 dialect,
                 watches: self.debugger.watches.clone(),
                 _scratch: Some(scratch),
@@ -1301,25 +1237,6 @@ impl App {
     /// Follow the build and the adapter: configure, show where the program stopped.
     pub(super) fn poll_debugger(&mut self, ctx: &Context) {
         self.poll_debug_plugins(ctx);
-        if let Some(build) = &self.debugger.build {
-            match build.try_recv() {
-                Ok(Ok(program)) => {
-                    self.debugger.build = None;
-                    self.debugger.building = false;
-                    self.launch_debugger(&Target::Native, &program, ctx);
-                }
-                Ok(Err(error)) => {
-                    self.debugger.build = None;
-                    self.debugger.building = false;
-                    self.debugger.error = Some(error);
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    self.debugger.build = None;
-                    self.debugger.building = false;
-                }
-            }
-        }
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
@@ -1337,6 +1254,9 @@ impl App {
                         }
                         session.set_exceptions(&self.debugger.exceptions);
                         session.send("configurationDone", &json!({}), Pending::Other);
+                        if session.dialect.of_adapter.starts_at_once {
+                            session.start_program();
+                        }
                         session.state = State::Running;
                     }
                     stopped |= handled.stopped;
@@ -1516,29 +1436,6 @@ pub(crate) mod tests {
         let scopes = json!({"scopes": [{"name": "Locals", "variablesReference": 1}]});
         answer(&mut session, |it| matches!(it, Pending::Scopes), &scopes);
         assert!(!session.variables[1].expanded);
-    }
-
-    #[test]
-    fn cargo_reports_the_binary_to_debug() {
-        let output = concat!(
-            r#"{"reason":"compiler-artifact","target":{"kind":["lib"]},"executable":null}"#,
-            "\n",
-            r#"{"reason":"compiler-artifact","target":{"kind":["bin"]},"executable":"/p/target/debug/app"}"#,
-            "\n",
-            r#"{"reason":"build-finished","success":true}"#,
-            "\n",
-        );
-        assert_eq!(
-            cargo_binary(output),
-            Some(PathBuf::from("/p/target/debug/app"))
-        );
-        assert_eq!(cargo_binary(""), None);
-    }
-
-    #[test]
-    fn adapters_follow_the_target_and_the_setting() {
-        let custom = vec!["my-dap".to_owned(), "--stdio".to_owned()];
-        assert_eq!(adapter(&Target::Native, &custom), Ok(custom.clone()));
     }
 
     #[test]
