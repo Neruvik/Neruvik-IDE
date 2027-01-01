@@ -84,6 +84,7 @@ const DEBUGGERS: &[(&str, &str, &str)] = &[
         "neruvik.debug-python",
         "Python debugger",
     ),
+    ("neruvik-debug-rust", "neruvik.debug-rust", "Rust debugger"),
 ];
 
 /// Where QA has the workers.

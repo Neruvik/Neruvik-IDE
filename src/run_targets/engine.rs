@@ -481,7 +481,10 @@ impl<'a> Engine<'a> {
         Ok(Prepared {
             probe,
             runnable: Runnable {
-                program: ready.program,
+                program: Program {
+                    tail: probe.tail,
+                    ..ready.program
+                },
                 stops: ready.stops,
             },
             timeout,
@@ -633,6 +636,7 @@ impl<'a> Engine<'a> {
                 command: local,
                 input: command.input.clone(),
                 utf16: command.utf16,
+                tail: false,
             },
             display: Vec::new(),
             stops: Stops::default(),

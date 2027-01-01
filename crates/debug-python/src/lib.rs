@@ -4,7 +4,7 @@
 
 use neruvik_locales::_rust_i18n_try_translate;
 use neruvik_plugin_sdk::debuggers::{
-    Debugger, Exceptions, Hits, Probe, Provider, Start, StartRequest,
+    Debugger, Dialect, Exceptions, Hits, Probe, Provider, Start, StartRequest,
 };
 use neruvik_plugin_sdk::targets::{Command, Os};
 use rust_i18n::_tr as _rust_i18n_t;
@@ -37,6 +37,7 @@ impl Provider for Python {
             exceptions: Some(Exceptions {
                 example: "ValueError".into(),
             }),
+            ..Debugger::default()
         }]
     }
 
@@ -123,6 +124,7 @@ fn launch(request: &StartRequest, adapter: Command, interpreter: Option<&str>) -
     Start::Launch {
         adapter,
         arguments: arguments.as_object().cloned().unwrap_or_default(),
+        dialect: Dialect::default(),
     }
 }
 
@@ -185,7 +187,10 @@ mod tests {
             assert!(start.is_valid());
             start
         };
-        let Start::Launch { adapter, arguments } = start([&no, &gone, &yes, &yes]) else {
+        let Start::Launch {
+            adapter, arguments, ..
+        } = start([&no, &gone, &yes, &yes])
+        else {
             panic!("it starts")
         };
         assert_eq!(adapter.program, "python3");
@@ -203,7 +208,10 @@ mod tests {
     fn a_chosen_adapter_is_taken_as_it_is() {
         let mut request = request(Os::Linux, &[]);
         request.adapter = vec!["/opt/python".into(), "-m".into(), "debugpy.adapter".into()];
-        let Start::Launch { adapter, arguments } = Python.start(&request) else {
+        let Start::Launch {
+            adapter, arguments, ..
+        } = Python.start(&request)
+        else {
             panic!("it starts")
         };
         assert_eq!(adapter.program, "/opt/python");

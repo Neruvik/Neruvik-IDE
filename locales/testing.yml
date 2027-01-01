@@ -441,8 +441,14 @@ debugger.unsupported:
   en: "Neruvik does not support this"
   pl: "Neruvik tego nie obsługuje"
 debugger.error.no_adapter:
-  en: "To debug Rust/C/C++, install lldb-dap (from LLVM) or gdb 14+ (gdb -i dap), or set the adapter in .neruvik/config.json as \"debug_adapter\"."
-  pl: "Do debugowania Rust/C/C++ zainstaluj lldb-dap (z LLVM) albo gdb 14+ (gdb -i dap), albo wskaż adapter w .neruvik/config.json jako \"debug_adapter\"."
+  en: "To debug Rust, install lldb-dap (from LLVM) or gdb 14 or later, or name another adapter in .neruvik/config.json as \"debug_adapter\"."
+  pl: "Do debugowania Rusta zainstaluj lldb-dap (z LLVM) albo gdb 14 lub nowsze, albo wskaż inny adapter w .neruvik/config.json jako \"debug_adapter\"."
+debugger.error.no_cargo:
+  en: "cargo was not found. Install Rust from https://rustup.rs."
+  pl: "Nie znaleziono cargo. Zainstaluj Rust z https://rustup.rs."
+debugger.error.build_slow:
+  en: "The build took longer than an hour and was stopped. Run cargo build in the terminal first."
+  pl: "Budowanie trwało ponad godzinę i zostało zatrzymane. Uruchom najpierw cargo build w terminalu."
 debugger.error.no_description:
   en: "no description"
   pl: "bez opisu"
@@ -465,8 +471,8 @@ debugger.error.no_connection:
   en: "The adapter does not answer on port %{port}. %{output}"
   pl: "Adapter nie odpowiada na porcie %{port}. %{output}"
 debugger.error.unsupported_file:
-  en: "Open a file with a debugger, such as Python or PHP, or a Rust project (Cargo.toml). For other languages turn on a plugin with a debugger, or name an adapter in .neruvik/config.json as \"debuggers\"."
-  pl: "Otwórz plik, który ma debuger, na przykład Pythona albo PHP, albo projekt Rust (Cargo.toml). Dla innych języków włącz plugin z debugerem albo wskaż adapter w .neruvik/config.json jako \"debuggers\"."
+  en: "No debugger is for this file or project. Turn on a plugin with one in the settings, or name an adapter in .neruvik/config.json as \"debuggers\"."
+  pl: "Ten plik ani projekt nie ma debugera. Włącz w ustawieniach plugin, który go ma, albo wskaż adapter w .neruvik/config.json jako \"debuggers\"."
 debugger.error.no_php:
   en: "PHP is not installed, or it is not in PATH."
   pl: "PHP nie jest zainstalowane albo nie ma go w PATH."

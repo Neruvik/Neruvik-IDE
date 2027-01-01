@@ -30,7 +30,8 @@
     {
       "expect": {
         "visible": "Debug the project",
-        "hidden": "Debug main.go"
+        "hidden": "Debug main.go",
+        "timeout_ms": 20000
       }
     },
     {

@@ -257,6 +257,9 @@ pub struct Probe {
     /// explicit action of the person or in a run.
     #[serde(default)]
     pub effect: bool,
+    /// Keep the end of an output that is longer than [`MAX_OUTPUT`], and not its beginning.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tail: bool,
 }
 
 impl Probe {
@@ -267,6 +270,7 @@ impl Probe {
             command,
             timeout_ms: 10_000,
             effect: false,
+            tail: false,
         }
     }
 }

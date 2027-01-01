@@ -3,7 +3,7 @@
 //! Nothing here starts a program: the plugin answers with commands, which Neruvik runs.
 
 use neruvik_locales::_rust_i18n_try_translate;
-use neruvik_plugin_sdk::debuggers::{Debugger, Hits, PORT, Provider, Start, StartRequest};
+use neruvik_plugin_sdk::debuggers::{Debugger, Dialect, Hits, PORT, Provider, Start, StartRequest};
 use neruvik_plugin_sdk::targets::{Command, Os, Outcome, Probe};
 use rust_i18n::_tr as _rust_i18n_t;
 use rust_i18n::t;
@@ -122,6 +122,7 @@ fn launch(request: &StartRequest, program: String) -> Start {
         // It only listens on a port.
         adapter: Command::new(program).args(["dap", &format!("--listen=127.0.0.1:{PORT}")]),
         arguments: arguments.as_object().cloned().unwrap_or_default(),
+        dialect: Dialect::default(),
     }
 }
 
@@ -177,7 +178,10 @@ mod tests {
             ("dlv-0", Outcome::NotFound),
             ("dlv-1", said("Delve Debugger")),
         ];
-        let Start::Launch { adapter, arguments } = start(&found) else {
+        let Start::Launch {
+            adapter, arguments, ..
+        } = start(&found)
+        else {
             panic!("it starts")
         };
         assert_eq!(adapter.program, here[1]);

@@ -3288,6 +3288,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "neruvik-debug-rust"
+version = "0.1.0"
+dependencies = [
+ "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
+ "neruvik-plugin-sdk",
+ "rust-i18n",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "neruvik-docker"
 version = "0.1.0"
 dependencies = [

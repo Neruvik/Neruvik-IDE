@@ -325,7 +325,9 @@ impl App {
                 Panel::Dock(Dock::Usages) => !self.usages.is_empty(),
                 Panel::Dock(Dock::Debug) => {
                     let debugger = &self.debugger;
-                    debugger.session.is_some() || debugger.building || debugger.error.is_some()
+                    debugger.session.is_some()
+                        || debugger.is_preparing()
+                        || debugger.error.is_some()
                 }
                 Panel::Dock(Dock::Run) => self.workspace.is_some(),
                 _ => true,
