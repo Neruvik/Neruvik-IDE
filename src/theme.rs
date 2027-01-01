@@ -224,6 +224,8 @@ pub mod empty {
     pub const AROUND: f32 = 16.0;
     /// The widest lines, and the least room beside them.
     pub const WIDTH: f32 = 320.0;
+    /// The same in a low and wide panel.
+    pub(crate) const WIDE: f32 = 480.0;
     pub const SIDE: f32 = 12.0;
     /// How long something is read before it says so, in seconds.
     pub const DELAY: f64 = 0.5;

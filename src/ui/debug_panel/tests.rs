@@ -37,6 +37,9 @@ fn page(wide: bool) -> Harness<'static, Page> {
         } else {
             below(ui, &page.session, page.outside, &page.points)
         };
+        if matches!(click, Some(Click::Watch(..))) {
+            page.points.new_watch = None;
+        }
         page.click = click.or(page.click.take());
     };
     let size = vec2(if wide { 900.0 } else { 340.0 }, 320.0);
@@ -74,7 +77,45 @@ fn the_arrow_keys_open_a_variable() {
     harness.run_steps(2);
     harness.key_press(Key::ArrowRight);
     harness.run_steps(3);
-    assert!(matches!(harness.state().click, Some(Click::Toggle(1))));
+    assert!(matches!(harness.state().click, Some(Click::Toggle(2))));
+}
+
+#[test]
+fn an_expression_is_watched_and_another_one_is_asked() {
+    for wide in [true, false] {
+        let mut harness = page(wide);
+        harness.get_by_label("Watch an expression").click();
+        harness.run_steps(3);
+        let Some(Click::NewWatch(Some(new))) = harness.state_mut().click.take() else {
+            panic!("a field opens");
+        };
+        harness.state_mut().points.new_watch = Some(new);
+        harness.run_steps(1);
+        harness.state_mut().points.new_watch = Some(NewWatch {
+            text: "total * 2".into(),
+            ..NewWatch::default()
+        });
+        harness.run_steps(2);
+        harness.key_press(Key::Enter);
+        harness.run_steps(2);
+        let click = harness.state_mut().click.take();
+        assert!(matches!(click, Some(Click::Watch(None, text)) if text == "total * 2"));
+
+        harness
+            .get_by_label("Evaluate an expression\u{2026}")
+            .focus();
+        harness.run_steps(2);
+        harness.event(egui::Event::Text("1".into()));
+        harness.run_steps(1);
+        let click = harness.state_mut().click.take();
+        let Some(Click::Question(question)) = click else {
+            panic!("the text is kept");
+        };
+        assert_eq!(question.text, "1");
+        harness.key_press(Key::Enter);
+        harness.run_steps(1);
+        assert!(matches!(harness.state().click, Some(Click::Ask)));
+    }
 }
 
 #[test]

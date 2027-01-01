@@ -25,8 +25,11 @@ pub(crate) struct EmptyState {
     title: String,
     about: String,
     action: Option<ActionButton>,
+    other: Option<ActionButton>,
+    note: String,
     /// Takes only the height it needs.
     inline: bool,
+    wide: bool,
 }
 
 impl EmptyState {
@@ -36,7 +39,10 @@ impl EmptyState {
             title: title.into(),
             about: String::new(),
             action: None,
+            other: None,
+            note: String::new(),
             inline: false,
+            wide: false,
         }
     }
 
@@ -67,6 +73,24 @@ impl EmptyState {
         self
     }
 
+    /// Another way to the same, beside the first one. See [`Self::show_both`].
+    pub(crate) fn other(mut self, button: ActionButton) -> Self {
+        self.other = Some(button.toolbar());
+        self
+    }
+
+    /// A word below the buttons, such as the keys of the first one.
+    pub(crate) fn note(mut self, note: impl Into<String>) -> Self {
+        self.note = note.into();
+        self
+    }
+
+    /// In a low and wide panel, where a line more costs much.
+    pub(crate) fn wide(mut self) -> Self {
+        self.wide = true;
+        self
+    }
+
     /// Under other things, or in something as high as its content: with some room above and
     /// below, not in the middle of the height that is left.
     pub(crate) fn inline(mut self) -> Self {
@@ -76,12 +100,18 @@ impl EmptyState {
 
     /// Draws it in the middle of the room that is left. True when its action was pressed.
     pub(crate) fn show(self, ui: &mut Ui) -> bool {
+        self.show_both(ui) == Some(false)
+    }
+
+    /// The same with two actions. True when the other one was pressed.
+    pub(crate) fn show_both(self, ui: &mut Ui) -> Option<bool> {
         let id = ui.scope_id().with(("empty-state", &self.title));
         if self.state == State::Loading && !waited(ui, id) {
-            return false;
+            return None;
         }
         let place = ui.available_rect_before_wrap();
-        let width = (place.width() - 2.0 * empty::SIDE).clamp(1.0, empty::WIDTH);
+        let most = if self.wide { empty::WIDE } else { empty::WIDTH };
+        let width = (place.width() - 2.0 * empty::SIDE).clamp(1.0, most);
         let galley = |content: &str, format: egui::TextFormat| {
             let mut job = egui::text::LayoutJob::single_section(content.to_owned(), format);
             job.halign = egui::Align::Center;
@@ -91,19 +121,39 @@ impl EmptyState {
         let strong = text::weighted(text::BODY, text::SEMIBOLD, pal().ink);
         let title = galley(&self.title, strong);
         let quiet = egui::TextFormat::simple(FontId::proportional(text::SMALL), pal().muted);
-        let about = (!self.about.is_empty()).then(|| galley(&self.about, quiet));
-        let button = self.action.map(|button| {
+        let about = (!self.about.is_empty()).then(|| galley(&self.about, quiet.clone()));
+        let note = (!self.note.is_empty()).then(|| galley(&self.note, quiet));
+        let buttons = [(self.action, false), (self.other, true)];
+        let buttons = buttons.into_iter().filter_map(|(button, other)| {
+            let button = button?;
             let width = button.width(ui).ceil().min(width);
-            (button, vec2(width, crate::theme::control::TOOLBAR))
+            Some((button, other, width))
         });
+        let buttons: Vec<_> = buttons.collect();
+        let tall = crate::theme::control::TOOLBAR;
+        let across = buttons
+            .iter()
+            .map(|(_, _, width)| width + empty::GAP)
+            .sum::<f32>()
+            - empty::GAP;
+        // Two that do not fit beside each other are below each other.
+        let beside = across <= place.width() - 2.0 * empty::SIDE;
 
         let mut height = title.size().y;
         height += about
             .as_ref()
             .map_or(0.0, |about| empty::GAP + about.size().y);
-        height += button
+        // What the buttons take below the texts.
+        let rows = buttons.len().min(if beside { 1 } else { 2 });
+        let below = if rows == 0 {
+            0.0
+        } else {
+            empty::ABOVE_BUTTON + rows as f32 * (tall + empty::GAP) - empty::GAP
+        };
+        height += below;
+        height += note
             .as_ref()
-            .map_or(0.0, |(_, size)| empty::ABOVE_BUTTON + size.y);
+            .map_or(0.0, |note| empty::ABOVE_BUTTON + note.size().y);
         // In a low panel the words are worth more than the icon.
         let with_icon = height + empty::CIRCLE + empty::BELOW_ICON;
         let inline = self.inline || !place.height().is_finite();
@@ -140,16 +190,34 @@ impl EmptyState {
                 .accesskit_node_builder(label.id, |node| node.set_live(Live::Polite));
             ui.painter().galley(at, galley, Color32::PLACEHOLDER);
             top = place.bottom();
+            top
         };
-        line(ui, "title", title, 0.0);
+        let mut end = line(ui, "title", title, 0.0);
         if let Some(about) = about {
-            line(ui, "about", about, empty::GAP);
+            end = line(ui, "about", about, empty::GAP);
         }
-        button.is_some_and(|(button, size)| {
-            let corner = pos2(center - size.x / 2.0, top + empty::ABOVE_BUTTON);
-            let place = Rect::from_min_size(corner, size);
-            button.show_at(ui, id.with("action"), place).clicked()
-        })
+        let first = end + empty::ABOVE_BUTTON;
+        if let Some(note) = note {
+            line(ui, "note", note, below + empty::ABOVE_BUTTON);
+        }
+        let mut pressed = None;
+        let mut corner = pos2(center - across / 2.0, first);
+        for (button, other, width) in buttons {
+            if !beside {
+                corner.x = center - width / 2.0;
+            }
+            let place = Rect::from_min_size(corner, vec2(width, tall));
+            let name = if other { "other" } else { "action" };
+            if button.show_at(ui, id.with(name), place).clicked() {
+                pressed = Some(other);
+            }
+            if beside {
+                corner.x += width + empty::GAP;
+            } else {
+                corner.y += tall + empty::GAP;
+            }
+        }
+        pressed
     }
 }
 
