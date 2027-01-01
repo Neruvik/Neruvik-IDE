@@ -29,6 +29,7 @@ mod tasks_panel;
 mod tests_panel;
 pub(crate) use results::{ResultsView, agent_button, error_mark};
 pub(crate) use run_panel::RunPanel;
+mod terminal_panel;
 mod titlebar;
 pub(crate) mod tool_windows;
 pub(crate) mod tree_menu;
