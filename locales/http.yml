@@ -386,6 +386,15 @@ http.script.stopped.killed:
 http.tab.response:
   en: "Response"
   pl: "Odpowiedź"
+http.tab.headers:
+  en: "Headers"
+  pl: "Nagłówki"
+http.tab.headers.access:
+  en: "Response tab: Headers, %{count}"
+  pl: "Karta odpowiedzi: Nagłówki, %{count}"
+http.response.in_history:
+  en: "Show in history"
+  pl: "Pokaż w historii"
 http.tab.request:
   en: "Request"
   pl: "Żądanie"
@@ -642,8 +651,8 @@ http.auth.no_token_here:
   en: "The request under the cursor uses no {{$auth.token(\"name\")}}"
   pl: "Żądanie pod kursorem nie używa {{$auth.token(\"nazwa\")}}"
 http.tokens.title:
-  en: "TOKENS"
-  pl: "TOKENY"
+  en: "Tokens"
+  pl: "Tokeny"
 http.tokens.none:
   en: "none"
   pl: "brak"
@@ -668,9 +677,15 @@ http.response.open_editor:
 http.response.show_file:
   en: "Show file"
   pl: "Pokaż plik"
-http.panel.requests:
-  en: "REQUESTS"
-  pl: "ŻĄDANIA"
+http.panel.search:
+  en: "Search requests…"
+  pl: "Szukaj żądań…"
+http.panel.add:
+  en: "Add requests"
+  pl: "Dodaj żądania"
+http.secret.new:
+  en: "New secret"
+  pl: "Nowy sekret"
 http.script.disabled:
   en: "This build does not include HTTP scripting. Enable the http-scripts feature."
   pl: "Ta kompilacja nie obsługuje skryptów HTTP. Włącz funkcję http-scripts."
@@ -696,17 +711,11 @@ http.trust.button:
   en: "Trust project scripts"
   pl: "Zaufaj skryptom projektu"
 http.panel.files:
-  en: "FILES"
-  pl: "PLIKI"
+  en: "Other files"
+  pl: "Inne pliki"
 http.panel.variables:
-  en: "VARIABLES"
-  pl: "ZMIENNE"
-http.panel.secrets:
-  en: "SECRETS"
-  pl: "SEKRETY"
-http.secret.save_keychain:
-  en: "Save to keychain"
-  pl: "Zapisz w pęku kluczy"
+  en: "Variables"
+  pl: "Zmienne"
 http.secret.help:
   en: "The value goes to the system's credential store, never to a file. At least 4 characters."
   pl: "Wartość trafia do pęku kluczy systemu, nigdy do pliku. Minimum 4 znaki."

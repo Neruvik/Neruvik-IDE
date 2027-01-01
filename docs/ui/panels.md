@@ -11,6 +11,7 @@ Code: `src/panel_header.rs`. The top of every panel is 40 high, with the title a
 - Below it come tabs, only where views replace each other, then a toolbar, then the content. The main action is at the bottom.
 - Where the panel has only two views, they are its tabs in place of the title, as in the terminal (`src/ui/terminal_panel.rs`). Its button in the bar has the name already, and a second bar below the header would only hold a switch.
 - What a panel does rarely is at the top of its menu, with `panel_buttons_with`. One action that people look for can stay in the header; in a narrow panel it is an icon.
+- A result has at most two rows above it: its state in the header of the panel, beside the title, and one row with its pages and actions (`src/http/head.rs`). What is done rarely is in the menu. In a narrow panel the state gets a row of its own.
 - `count` puts the number of things in the panel beside the title.
 
 ## `Toolbar`

@@ -1,25 +1,23 @@
-//! What the dock says about the request behind a response: the line above the status with its
-//! name and address, the tab with everything that was sent, and the tab with the earlier
+//! What the dock says about the request behind a response: its address beside the tabs, the tab with everything that was sent, and the tab with the earlier
 //! exchanges of the same request.
 
 use super::{
     history::{self, Summary},
     history_view::{clock_text, date_text, duration_text, history_dir, method_color, size_text},
     sent::Sent,
-    view::{LOW_DOCK, header_line, json_line_indented, mono, status_color},
+    view::{header_line, json_line_indented, mono, status_color},
 };
 use crate::button::ActionButton;
 use crate::empty_state::EmptyState;
 use crate::list_row::ListRow;
-use crate::theme::control;
 use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
 use crate::{
-    App, Color32, Frame, PathBuf, RichText, Ui,
+    App, Frame, PathBuf, RichText, Ui,
     chrome::{cut_text, text_cell},
     pal,
 };
-use egui::{FontId, Rect, Sense, Stroke, vec2};
+use egui::{FontId, Rect, Sense, Stroke};
 
 const ROW: f32 = crate::theme::row::DENSE;
 
@@ -66,41 +64,11 @@ enum Click {
 const ROOM: f32 = 160.0;
 
 impl App {
-    /// Whether the request has no line of its own: a low dock shows it beside the tabs, which
-    /// leaves the room to the response.
-    fn request_beside_tabs(&self) -> bool {
-        let live = self
-            .http
-            .stream
-            .as_ref()
-            .is_some_and(super::live::View::is_open)
-            || self
-                .http
-                .socket
-                .as_ref()
-                .is_some_and(super::websocket::View::is_live);
-        self.http.low && !live
-    }
-
-    /// `Users  GET  http://a.test/users` above the status of the response.
-    pub(super) fn request_line(&mut self, ui: &mut Ui) {
-        self.http.low = ui.available_height() < LOW_DOCK;
-        let Some(sent) = self.http.sent.clone() else {
-            return;
-        };
-        if self.request_beside_tabs() {
-            return;
-        }
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 31.0), Sense::hover());
-        request_cells(ui, rect.shrink2(vec2(SIDE, 0.0)), &sent);
-        crate::chrome::bottom_border(ui, rect, pal().soft_line);
-    }
-
-    /// The request in what the tabs leave of their strip, in a low dock.
-    pub(super) fn request_on_strip(&self, ui: &mut Ui, room: Rect) {
-        // Between a method and a status there has to be something of the address.
-        let fits = self.http.low && room.width() >= ROOM;
-        if let Some(sent) = self.http.sent.as_ref().filter(|_| fits) {
+    /// The method and the address of the request in what the tabs and the buttons leave between
+    /// them.
+    pub(super) fn request_between(&self, ui: &Ui, room: Rect) {
+        // Between a method and a button there has to be something of the address.
+        if let Some(sent) = self.http.sent.as_ref().filter(|_| room.width() >= ROOM) {
             request_cells(ui, room, sent);
         }
     }
@@ -146,52 +114,25 @@ impl App {
     }
 }
 
-/// The name, the method and the address in `rect`, and the button that copies the address.
-fn request_cells(ui: &mut Ui, rect: Rect, sent: &Sent) {
+/// The method and the address in `rect`.
+fn request_cells(ui: &Ui, rect: Rect, sent: &Sent) {
     const GAP: f32 = 10.0;
-    let label = t!("http.request.copy_url");
-    let copy = ActionButton::secondary(label).row();
-    let width = copy.width(ui).ceil();
-    let button = Rect::from_center_size(
-        egui::pos2(rect.right() - width / 2.0, rect.center().y),
-        vec2(width, control::ROW),
-    );
-    let right = button.left() - GAP;
-    // Without a name, the request is called by its address, which is there anyway.
-    let mut left = rect.left();
-    if button.left() < left {
-        return;
-    }
-    let mut put = |text: &str, most: f32, font: FontId, color: Color32| {
-        let room = (right - left).clamp(0.0, most);
-        let galley = cut_text(ui, text, room, font, color);
-        let size = galley.size();
-        ui.painter().galley(
-            egui::pos2(left, rect.center().y - size.y / 2.0),
-            galley,
-            color,
-        );
-        left += size.x + GAP;
-    };
-    if sent.origin.template.is_empty() {
-        let half = (right - rect.left()) * 0.45;
-        put(
-            &sent.origin.name,
-            half,
-            FontId::proportional(text::BODY),
-            pal().ink,
-        );
-    }
-    let label_color = method_color(sent.label());
-    put(
+    let method = cut_text(
+        ui,
         sent.label(),
         90.0,
         FontId::monospace(text::CAPTION),
-        label_color,
+        method_color(sent.label()),
     );
-    put(&sent.url, f32::MAX, mono(text::SMALL), pal().muted);
+    let middle = rect.center().y;
+    let left = rect.left() + method.size().x + GAP;
+    let at = egui::pos2(rect.left(), middle - method.size().y / 2.0);
+    ui.painter().galley(at, method, pal().muted);
+    let address = (left, rect.right() - left);
+    let font = mono(text::SMALL);
+    text_cell(ui, rect, address, (&sent.url, font, pal().muted));
     let about = ui.interact(
-        Rect::from_min_max(rect.min, egui::pos2(right, rect.bottom())),
+        rect,
         ui.scope_id().with("http-request-line"),
         Sense::hover(),
     );
@@ -199,9 +140,6 @@ fn request_cells(ui: &mut Ui, rect: Rect, sent: &Sent) {
     let access = t!("http.request.access", name = sent.origin.title());
     about.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, access.as_ref()));
     about.on_hover_text(format!("{}\n{text}", sent.origin.title()));
-    if ui.put(button, copy).clicked() {
-        ui.ctx().copy_text(sent.url.clone());
-    }
 }
 
 /// The request line, the headers and the body.
@@ -341,6 +279,7 @@ mod tests {
             tabs::Tab,
         },
     };
+    use egui::vec2;
     use std::{fs, io};
 
     /// The texts the dock paints in a room of this size.
@@ -382,10 +321,9 @@ mod tests {
         fs::write(dir.path().join("api.http"), text)?;
         let (mut app, ctx) = app_in(dir.path(), "api.http");
         send(&mut app, &ctx, text, 2);
-        // The line has room of its own in a high dock, and is beside the tabs in a low one.
         for size in [WIDE, vec2(1200.0, 180.0)] {
             let texts = painted(&mut app, &ctx, size);
-            for wanted in ["Make", "POST", "http://127.0.0.1:1/items?x=1", "Copy URL"] {
+            for wanted in ["POST", "http://127.0.0.1:1/items?x=1"] {
                 assert!(
                     texts.iter().any(|text| text == wanted),
                     "{wanted}: {texts:?}"
@@ -427,7 +365,7 @@ mod tests {
                 .into_iter()
                 .filter(|text| text.starts_with("http://"))
                 .collect();
-            // The one above the status is the request itself.
+            // The one beside the tabs is the request itself.
             urls.remove(0);
             urls.sort();
             urls

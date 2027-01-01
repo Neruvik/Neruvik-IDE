@@ -55,6 +55,13 @@ impl<T> Tab<T> {
         }
     }
 
+    pub(crate) fn value(&self) -> T
+    where
+        T: Clone,
+    {
+        self.value.clone()
+    }
+
     /// How many things the panel has. Nothing is shown for none.
     pub(crate) fn count(self, count: usize) -> Self {
         if count == 0 {
