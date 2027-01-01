@@ -308,7 +308,7 @@ impl<'a> Engine<'a> {
         Ok(Place {
             root: root.or_else(|| Some(self.root.to_string_lossy().into_owned())),
             os: Some(os),
-            home: std::env::home_dir().map(|home| home.to_string_lossy().into_owned()),
+            home: super::this_home().map(|home| home.to_string_lossy().into_owned()),
             ..Place::default()
         })
     }

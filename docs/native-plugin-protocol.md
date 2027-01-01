@@ -599,6 +599,9 @@ uses a shared connection (`ControlMaster`) or leaves one open.
   shell is refused, and `--` is before the host. An empty port or user is left out.
   `ssh -V` and `ssh -G` tell the version and what the settings make of the host,
   without a connection.
+- **Hosts to choose from** come from `Host` lines without a pattern in
+  `~/.ssh/config` and its `Include` files. The plugin reads only the names there, and
+  an address for the list. What a chosen host stands for is the answer of `ssh -G`.
 - **Remote command.** `ssh` joins arguments into one text for the login shell.
   `crates/ssh/src/quote.rs` is the only place that quotes, for POSIX shells, zsh and
   fish. The login shell only starts `env NERUVIK_RUN_<run>=1 sh -c <script>`. This

@@ -4,11 +4,12 @@
 //!
 //! Each host is a Linux system that the `ssh` of this computer logs in to without a question, with
 //! the settings of the person who runs the tests. Users with different login shells are worth
-//! testing. `NERUVIK_TEST_SSH_PASSWORD="host password"` adds a login with a password.
+//! testing. A name from `~/.ssh/config` also has to lead where the form says.
+//! `NERUVIK_TEST_SSH_PASSWORD="host password"` adds a login with a password.
 
 use neruvik_plugin_sdk::targets::{
-    Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, Launch, Outcome, Probe,
-    ProbeResult, Provider, Target, Value,
+    Check, CheckRequest, Command, CommandReply, CommandRequest, Directory, FormRequest, Launch,
+    Outcome, Probe, ProbeResult, Provider, Target, Value,
 };
 use neruvik_ssh::client::{HOST, LOGIN, PASSWORD};
 use neruvik_ssh::target::{KIND, Ssh};
@@ -141,6 +142,48 @@ fn count(host: &str, wanted: &str) -> usize {
     let launch = launch(host, "c0", &["sh", "-c", script], &[]);
     let output = text(&output(&launch.command, "").stdout);
     output.lines().filter(|line| line.trim() == wanted).count()
+}
+
+#[test]
+#[ignore = "needs hosts"]
+fn a_host_from_the_settings_is_reached_where_the_form_says() {
+    let home = std::env::home_dir().expect("a home directory");
+    let listed = neruvik_ssh::hosts::read(&home);
+    for host in hosts() {
+        if !listed.iter().any(|entry| entry.name == host) {
+            continue;
+        }
+        let mut target = target(&host);
+        target.place.home = Some(home.to_string_lossy().into_owned());
+        let request = |target: &Target| FormRequest {
+            target: target.clone(),
+            changed: None,
+            action: None,
+        };
+        let form = settle(&mut target, "", |target| {
+            let form = plugin().form(&request(target)).expect("a form");
+            if form.probes.is_empty() {
+                Ok(form)
+            } else {
+                Err(form.probes)
+            }
+        });
+        let view = form.view.expect("a view");
+        let control = view.controls().find(|control| control.id == HOST);
+        let note = &control.and_then(|one| one.field()).expect(HOST).description;
+
+        // The server says which address the connection came to, and for whom.
+        let script = "echo $SSH_CONNECTION; id -un";
+        let run = launch(&host, "4a", &["sh", "-c", script], &[]);
+        let printed = text(&output(&run.command, "").stdout);
+        let mut words = printed.split_whitespace().skip(2);
+        let (address, port, user) = (words.next(), words.next(), words.next());
+        let asked = Local::new("ssh").args(["-G", &host]).output().expect("ssh");
+        let asked = neruvik_ssh::client::Host::read(&text(&asked.stdout));
+        assert!(note.contains(&asked.name), "{note}");
+        assert_eq!(port, Some(&*asked.port), "{address:?}");
+        assert_eq!(user, Some(&*asked.user));
+    }
 }
 
 #[test]

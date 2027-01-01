@@ -445,3 +445,60 @@ fn a_target_through_the_host_gets_the_directory_of_a_run_without_a_connection() 
     let refused = place(&[(DIRECTORY, "app")], "/old");
     assert!(matches!(refused, PlaceReply::Failed { .. }), "{refused:?}");
 }
+
+/// A home directory with settings of SSH, and a target of the computer that has it.
+fn at_home(config: &str, settings: &[(&str, &str)]) -> (tempfile::TempDir, Target) {
+    let home = tempfile::tempdir().expect("a home directory");
+    std::fs::create_dir(home.path().join(".ssh")).expect("its directory");
+    std::fs::write(home.path().join(".ssh/config"), config).expect("its settings");
+    let mut target = target(settings);
+    target.place.home = Some(home.path().to_string_lossy().into_owned());
+    (home, target)
+}
+
+#[test]
+fn a_host_is_chosen_from_the_settings_of_ssh() {
+    let config = "Host build\n  HostName build.example.com\nHost plain\nHost *.corp\n";
+    let (_home, other) = at_home(config, &[(HOST, "elsewhere")]);
+    let host = field(&form(other, None), HOST);
+    let ui::Input::Select {
+        options, editable, ..
+    } = &host.input
+    else {
+        panic!("{host:?}");
+    };
+    assert!(editable, "an address can still be typed");
+    let options: Vec<_> = options
+        .iter()
+        .map(|one| (&*one.value, &*one.label))
+        .collect();
+    let expected = [("build", "build · build.example.com"), ("plain", "")];
+    assert_eq!(options, expected);
+    assert!(host.description.starts_with("A name from ~/.ssh/config"));
+}
+
+#[test]
+fn a_chosen_host_shows_what_the_settings_say() {
+    let config = "Host build\n  HostName build.example.com\n";
+    let (_home, chosen) = at_home(config, &[]);
+    let early = field(&form(chosen.clone(), None), HOST);
+    assert_eq!(early.description, "build.example.com, from ~/.ssh/config");
+
+    let known = "user deploy\nhostname 10.0.0.7\nport 2222\nproxyjump bastion\n\
+                 identityfile ~/.ssh/id_build\n";
+    let shown = form(with(chosen, &[("host", exited(0, known, ""))]), None);
+    let note = field(&shown, HOST).description;
+    assert_eq!(note, "10.0.0.7 through bastion, from ~/.ssh/config");
+    let hint = |id: &str| match field(&shown, id).input {
+        ui::Input::Text { hint, .. } => hint,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((&*hint(PORT), &*hint(USER)), ("2222", "deploy"));
+    let note = field(&shown, LOGIN).description;
+    assert_eq!(note, "Key from ~/.ssh/config: ~/.ssh/id_build");
+
+    // The keys of the file are not those of the other ways to log in.
+    let (_home, own) = at_home(config, &[(LOGIN, KEY), (KEY, "~/.ssh/other")]);
+    let shown = form(with(own, &[("host", exited(0, known, ""))]), None);
+    assert_eq!(field(&shown, LOGIN).description, "");
+}
