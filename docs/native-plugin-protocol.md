@@ -690,12 +690,22 @@ variables are the same for all languages.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `debuggers/list` | `locale`, `os` | `debuggers`: `id`, `name`, `files` (the endings of the files, in small letters and without a dot) and optional `hits` |
-| `debuggers/start` | `debugger` (the ID), `file` and `root` (absolute paths of the file and the project), `os`, `scratch`, `results`, `locale` | `status`: `probes`, `launch` with `adapter` and `arguments`, or `failed` with `message` |
+| `debuggers/list` | `locale`, `os` | `debuggers`: `id`, `name`, `files` (the endings of the files, in small letters and without a dot), and optional `hits`, `counted` and `exceptions` |
+| `debuggers/start` | `debugger` (the ID), `file` and `root` (absolute paths of the file and the project), `os`, `scratch`, optional `adapter`, `results`, `locale` | `status`: `probes`, `launch` with `adapter` and `arguments`, or `failed` with `message` |
 
 `hits` has the ways besides `>= 3` in which the adapter reads the `hitCondition`
 of a breakpoint: `exactly` for `== 3` and `every` for `% 3`. When a breakpoint has a
 condition too, only the hits at which it is true may count.
+
+An adapter that would stop for either of the two has `counted`, a pattern for one
+condition in the language. `${condition}` stands for that of the person, `${test}`
+for what has to be true of the number of hits (`== 3`, `>= 3` or `% 3 == 0`), and
+`${place}` for a text in double quotes that only this breakpoint has.
+
+`exceptions` lets a person choose where the program stops: at all exceptions, at
+those that nobody catches, or at those of a class. Its `example` is the name of a
+class, such as `ValueError`. Neruvik turns on the filters `all`, `raised` and
+`uncaught` of the adapter for it, and names classes in `filterOptions`.
 
 `adapter` is a command, as in run targets, and without secrets. It starts in the
 project unless it has a `directory`. It speaks by its standard input and output.
@@ -704,7 +714,8 @@ Neruvik picks a free one. `arguments` are those of the request `launch`, or of
 `attach` when they have `"request": "attach"`.
 
 `scratch` is an empty directory for what the adapter builds. Neruvik removes it
-after the session, so nothing is left in the project.
+after the session, so nothing is left in the project. `adapter` is the command that
+`debug_adapter` of the project names, for a plugin that lets a person replace its own.
 
 **Probes** work as in run targets: `id`, `command`, `timeout_ms` and `effect`.
 Neruvik runs them side by side and calls again with the `results`, up to eight
@@ -730,6 +741,13 @@ plugins are listed in `DEBUGGERS` in `src/native_plugins.rs`.
 for `dlv version`, and when that is not in the path, for `go env GOBIN GOPATH` and
 `dlv` in the directories there. It debugs the package of the file, or its tests
 for a `_test.go` file.
+
+### Python
+
+`neruvik-debug-python` (`crates/debug-python`, ID `neruvik.debug-python`) starts
+debugpy. It asks the interpreters of `.venv` and `venv` in the project, `python3`
+and `python` whether they have it. The first one that is there runs the program.
+debugpy can be in another one, so it does not have to be in every environment.
 
 ## Rust SDK
 

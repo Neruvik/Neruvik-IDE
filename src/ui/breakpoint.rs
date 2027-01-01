@@ -68,7 +68,7 @@ impl App {
     /// The hits that the debugger for a file can count.
     fn hits_of(&self, path: &Path) -> Vec<Kind> {
         let ending = path.extension().and_then(|ending| ending.to_str());
-        if matches!(ending, Some("php" | "py")) {
+        if ending == Some("php") {
             return vec![Kind::Exactly, Kind::Every];
         }
         let found = self.debugger.known.find(path);

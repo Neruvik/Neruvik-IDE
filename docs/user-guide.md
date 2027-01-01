@@ -172,7 +172,7 @@ The **Problems** panel lists findings from the active extension and language ser
 
 | Program | Adapter | It needs |
 | --- | --- | --- |
-| An open `.py` file | `debugpy` | the package `debugpy` in `python3` |
+| An open `.py` file | `debugpy`, by the plugin **Python debugger** | the package `debugpy`, in `.venv` or `venv` of the project or in `python3` |
 | An open `.go` file: its package, or the tests of it from a `_test.go` file | Delve, by the plugin **Go debugger** | `dlv`, in the path or where `go install` puts it |
 | The Rust project, with any other file | `lldb-dap`, or `gdb` without it | one of them, `gdb` from version 14 |
 | An open `.php` file | a part of the editor | Xdebug 3, which does not have to be turned on or set up |

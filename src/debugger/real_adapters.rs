@@ -1,5 +1,5 @@
-//! Adapters that listen on a port: Delve, which a plugin starts for Go, and one from the
-//! settings for Ruby.
+//! Real adapters: those that the plugins for Go and Python start, and one from the settings for
+//! Ruby.
 
 use super::live::{press, session, start, value, wait};
 use super::*;
@@ -137,4 +137,47 @@ fn go_stops_at_conditions_and_panics_under_delve() {
         ["go.mod", "main.go"],
         "nothing is left in the project"
     );
+}
+
+#[test]
+#[ignore = "needs Python with debugpy, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
+fn python_runs_in_the_environment_of_the_project() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let root = temp.path();
+    // It has no debugpy.
+    let made = std::process::Command::new("python3")
+        .args(["-m", "venv", "--without-pip", ".venv"])
+        .current_dir(root)
+        .status();
+    assert!(made.is_ok_and(|status| status.success()));
+    let text = "import sys\nprint(sys.prefix)\nfor item in range(1, 9):\n    total = item * 10\n\
+                raise ValueError('lost')\n";
+    fs::write(root.join("app.py"), text).expect("a file");
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, None);
+    app.recent_path = None;
+    app.open_project(root, &ctx);
+    let file = Path::new("app.py");
+    app.open_tab(file);
+    let breakpoint = Breakpoint {
+        condition: "item > 2".into(),
+        hits: Some(Hits::Every(3)),
+        ..Breakpoint::default()
+    };
+    app.change_breakpoint(file, 3, Some(breakpoint));
+    start(&mut app, &ctx);
+    // Each third one of those above 2, and nothing else.
+    for item in ["5", "8"] {
+        let stopped = wait(&mut app, &ctx, |app| value(app, "item") == Some(item));
+        let now = session(&app);
+        assert!(stopped, "{item} {:?} {}", now.state, now.output);
+        app.debug_step("continue");
+    }
+    let lost = |app: &App| matches!(&session(app).state, State::Stopped { about, .. } if about.contains("lost"));
+    let stopped = wait(&mut app, &ctx, lost);
+    let now = session(&app);
+    assert!(stopped, "{:?} {}", now.state, now.output);
+    assert!(now.output.contains(".venv"), "{}", now.output);
+    app.debug_step("continue");
+    assert!(wait(&mut app, &ctx, |app| !app.debugger.active()));
 }

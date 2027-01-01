@@ -24,6 +24,7 @@
     {"click": "Edit configurations…"},
     {"click": "php-cli (Docker)"},
     {"expect": {"values": {"Container": "neruvik-php-cli-1"}, "timeout_ms": 20000}},
+    {"expect": {"visible": "php-cli: ready", "timeout_ms": 20000}},
     {"click": "New from an image"},
     {"expect": {"values": {"Remove when it ends": "true", "Directory": "/app", "Network": "Default"}, "hidden": "Container", "timeout_ms": 20000, "visible": "php-cli (Docker · new container)"}},
     {"expect": {"visible": "mounted by Neruvik", "timeout_ms": 20000}},

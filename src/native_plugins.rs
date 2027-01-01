@@ -77,7 +77,14 @@ const EXAMPLE_TARGET: (&str, &str, &str) = (
 );
 
 /// The plugins with debuggers that Neruvik ships: basename, ID and name.
-const DEBUGGERS: &[(&str, &str, &str)] = &[("neruvik-debug-go", "neruvik.debug-go", "Go debugger")];
+const DEBUGGERS: &[(&str, &str, &str)] = &[
+    ("neruvik-debug-go", "neruvik.debug-go", "Go debugger"),
+    (
+        "neruvik-debug-python",
+        "neruvik.debug-python",
+        "Python debugger",
+    ),
+];
 
 /// Where QA has the workers.
 fn qa_directory() -> Option<std::path::PathBuf> {

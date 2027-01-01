@@ -1,11 +1,12 @@
 {
-  "name": "Go has a debugger, and the settings of the project can add one for another language",
+  "name": "Plugins and the settings of the project bring debuggers",
   "feature": "run.debugger",
   "fixture": "rust-basic",
   "files": {
     "main.go": "package main\n\nfunc main() {}\n",
     "shop.rb": "puts 1\n",
-    ".neruvik/config.json": "{\"debuggers\": [{\"files\": [\"rb\"], \"command\": [\"rdbg\", \"--open\", \"--port=${port}\", \"${file}\"]}]}\n"
+    ".neruvik/config.json": "{\"debuggers\": [{\"files\": [\"rb\"], \"command\": [\"rdbg\", \"--open\", \"--port=${port}\", \"${file}\"]}]}\n",
+    "app.py": "print(1)\n"
   },
   "modes": [
     "headless"
@@ -30,6 +31,19 @@
       "expect": {
         "visible": "Debug main.go",
         "timeout_ms": 20000
+      }
+    },
+    {
+      "open": "app.py"
+    },
+    {
+      "expect": {
+        "visible": "Debug app.py"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Uncaught exceptions"
       }
     },
     {

@@ -50,3 +50,4 @@ stage neruvik-docker-compose docker neruvik.docker-compose "Docker Compose" neru
 stage neruvik-ssh ssh neruvik.ssh SSH neruvik.run-targets.v1
 stage neruvik-wsl wsl neruvik.wsl WSL neruvik.run-targets.v1
 stage neruvik-debug-go debug-go neruvik.debug-go "Go debugger" neruvik.debuggers.v1
+stage neruvik-debug-python debug-python neruvik.debug-python "Python debugger" neruvik.debuggers.v1

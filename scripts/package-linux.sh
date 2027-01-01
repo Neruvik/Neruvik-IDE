@@ -63,11 +63,11 @@ fi
 install -m 644 "$runtime_notices" "$appdir/usr/share/doc/neruvik/"
 
 cargo build --release --locked -p neruvik
-cargo build --release --locked -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+cargo build --release --locked -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
 
 install -m 755 target/release/neruvik "$appdir/usr/bin/neruvik"
 install -m 755 target/release/neruvik-http-script "$appdir/usr/bin/neruvik-http-script"
-for worker in neruvik-framework neruvik-watch neruvik-docker neruvik-docker-compose neruvik-ssh neruvik-wsl neruvik-debug-go neruvik-http-client neruvik-sqlite neruvik-postgres neruvik-mysql; do
+for worker in neruvik-framework neruvik-watch neruvik-docker neruvik-docker-compose neruvik-ssh neruvik-wsl neruvik-debug-go neruvik-debug-python neruvik-http-client neruvik-sqlite neruvik-postgres neruvik-mysql; do
     install -m 755 "target/release/$worker" "$appdir/usr/bin/$worker"
 done
 sh scripts/stage-optional-plugins.sh "$appdir/usr/bin"
