@@ -2,6 +2,18 @@ use super::*;
 use crate::debugger::{Pending, Session, State, handle};
 use std::io::BufRead as _;
 
+/// The project, and how Xdebug writes it. A whole path has a drive on Windows.
+const SHOP: &str = if cfg!(windows) { "C:/shop" } else { "/shop" };
+const SHOP_URI: &str = if cfg!(windows) {
+    "file:///C:/shop"
+} else {
+    "file:///shop"
+};
+
+fn in_shop(file: &str) -> PathBuf {
+    Path::new(SHOP).join(file)
+}
+
 /// An answer that is the end of the connection.
 const CLOSE: &str = "close";
 
@@ -52,7 +64,7 @@ fn until(session: &mut Session, done: impl Fn(&Session) -> bool) {
             .messages
             .recv_timeout(Duration::from_secs(20));
         if handle(session, &message.expect("a message")).configure {
-            session.set_breakpoints(Path::new("/shop/src/Cart.php"), &[8, 11]);
+            session.set_breakpoints(&in_shop("src/Cart.php"), &[8, 11]);
             session.send("configurationDone", &json!({}), Pending::Other);
             session.state = State::Running;
         }
@@ -61,23 +73,20 @@ fn until(session: &mut Session, done: impl Fn(&Session) -> bool) {
 
 fn start(answer: impl Fn(&str) -> String + Send + 'static) -> (Session, Receiver<String>) {
     let (socket, commands) = xdebug(answer);
-    let root = Path::new("/shop");
+    let root = Path::new(SHOP);
     let client = connect(root, &Context::default(), Some(socket));
-    let launch = json!({"program": "/shop/index.php"});
+    let launch = json!({"program": in_shop("index.php")});
     (Session::new(root, client, HashMap::new(), launch), commands)
 }
-
-const STOPPED: &str =
-    r#"status="break"><message filename="file:///shop/src/Cart.php" lineno="9"/>"#;
 
 fn cart(command: &str) -> String {
     let name = command.split(' ').next().unwrap_or_default();
     match name {
         "breakpoint_set" => format!("id=\"{}\">", command.len()),
-        "run" | "step_over" => STOPPED.into(),
-        "stack_get" => r#"><stack where="Cart-&gt;total" level="0" lineno="9" filename="file:///shop/src/Cart.php"/>
-            <stack where="{main}" level="1" lineno="16" filename="file:///shop/my%20index.php"/>
-            <stack where="eval" level="2" lineno="1" filename="dbgp://1"/>"#.into(),
+        "run" | "step_over" => r#"status="break"><message lineno="9"/>"#.into(),
+        "stack_get" => r#"><stack where="Cart-&gt;total" level="0" lineno="9" filename="SHOP/src/Cart.php"/>
+            <stack where="{main}" level="1" lineno="16" filename="SHOP/my%20index.php"/>
+            <stack where="eval" level="2" lineno="1" filename="dbgp://1"/>"#.replace("SHOP", SHOP_URI),
         "context_names" => r#"><context name="Locals" id="0"/><context name="Superglobals" id="1"/>"#.into(),
         "context_get" => r#"><property name="$name" fullname="$name" type="string" size="2" encoding="base64">w6k=</property>
             <property name="$on" fullname="$on" type="bool">1</property>
@@ -101,16 +110,17 @@ fn a_stop_shows_the_frames_and_the_variables() {
     until(&mut session, |session| session.variables.len() > 2);
     let sent: Vec<String> = commands.try_iter().collect();
     let set =
-        |line| format!(r#"breakpoint_set -t "line" -f "file:///shop/src/Cart.php" -n "{line}""#);
+        |line| format!(r#"breakpoint_set -t "line" -f "{SHOP_URI}/src/Cart.php" -n "{line}""#);
     assert_eq!(sent[..3], [set(9), set(12), "run".into()]);
     let frames: Vec<_> = session
         .frames
         .iter()
         .map(|frame| (&*frame.name, frame.path.as_deref(), frame.line))
         .collect();
+    let (class, index) = (in_shop("src/Cart.php"), in_shop("my index.php"));
     let expected = [
-        ("Cart->total", Some(Path::new("/shop/src/Cart.php")), 9),
-        ("{main}", Some(Path::new("/shop/my index.php")), 16),
+        ("Cart->total", Some(&*class), 9),
+        ("{main}", Some(&*index), 16),
         ("eval", None, 1),
     ];
     assert_eq!(frames, expected);
@@ -149,7 +159,7 @@ fn a_breakpoint_waits_until_xdebug_listens() {
     session.command("next");
     let sent = commands.recv_timeout(Duration::from_millis(300));
     assert!(sent.is_err(), "the answer is still awaited: {sent:?}");
-    session.set_breakpoints(Path::new("/shop/src/Cart.php"), &[2]);
+    session.set_breakpoints(&in_shop("src/Cart.php"), &[2]);
     thread::sleep(Duration::from_millis(100));
     release.send(()).expect("Xdebug waits");
     until(&mut session, |session| session.variables.len() > 2);
