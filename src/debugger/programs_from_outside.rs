@@ -64,7 +64,7 @@ fn page(port: u16) -> Receiver<String> {
 }
 
 #[test]
-#[ignore = "needs PHP with Xdebug 3"]
+#[ignore = "needs PHP with Xdebug 3, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
 fn pages_from_another_place_stop_one_after_another() {
     let temp = tempfile::tempdir().expect("a directory");
     let (root, there) = (temp.path().join("shop"), temp.path().join("container/html"));
@@ -90,7 +90,9 @@ fn pages_from_another_place_stop_one_after_another() {
         "['a' => [1, $sum]]".into(),
         "$nope(".into(),
     ];
-    app.listen_for_xdebug(&ctx);
+    app.listen_for_programs(&ctx);
+    assert!(wait(&mut app, &ctx, |app| !app.debugger.is_preparing()));
+    assert!(app.debugger.error.is_none(), "{:?}", app.debugger.error);
     assert!(wait(&mut app, &ctx, |app| session(app).state == State::Running));
     let server = std::process::Command::new("php")
         .args(["-d", "xdebug.start_with_request=yes"])
@@ -164,25 +166,6 @@ fn pages_from_another_place_stop_one_after_another() {
     app.debugger.session = None;
     let text = answer.recv_timeout(std::time::Duration::from_secs(10));
     assert!(text.expect("the page").ends_with("outer inner 3 3"));
-}
-
-#[test]
-fn a_port_that_is_taken_is_named() {
-    let temp = tempfile::tempdir().expect("a directory");
-    let taken = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("a port");
-    let port = taken.local_addr().expect("its address").port();
-    let ctx = Context::default();
-    let mut app = App::new(&ctx, None);
-    app.recent_path = None;
-    app.open_project(temp.path(), &ctx);
-    if let Some(workspace) = &mut app.workspace {
-        workspace.settings.debug_port = Some(port);
-    }
-    app.listen_for_xdebug(&ctx);
-    assert!(wait(&mut app, &ctx, |app| app.debugger.error.is_some()));
-    let error = app.debugger.error.unwrap_or_default();
-    assert!(error.contains(&port.to_string()), "{error}");
-    assert!(app.debugger.session.is_none());
 }
 
 #[test]

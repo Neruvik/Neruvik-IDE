@@ -147,6 +147,7 @@ class Cart:
             place: name.into(),
             changed: false,
             expression: None,
+            code: None,
             failed: false,
         }
     }

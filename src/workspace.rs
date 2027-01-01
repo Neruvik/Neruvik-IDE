@@ -42,7 +42,7 @@ pub struct Settings {
     /// Adapters of more languages, or other ones for those that Neruvik knows.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub debuggers: Vec<crate::debugger::Adapter>,
-    /// Where the debugger waits for Xdebug; without it, at the port that Xdebug uses by itself.
+    /// Where the debugger waits for programs of others; without it, where its plugin says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debug_port: Option<u16>,
     /// Files and directories, relative to the project, that the tree shows but that are neither

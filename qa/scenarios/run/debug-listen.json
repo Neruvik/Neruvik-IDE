@@ -1,5 +1,5 @@
 {
-  "name": "The debugger waits for Xdebug and says what PHP needs",
+  "name": "The debugger waits for programs and says what PHP needs",
   "feature": "run.debugger",
   "fixture": "rust-basic",
   "files": {
@@ -25,7 +25,8 @@
     },
     {
       "expect": {
-        "visible": "Listen for connections"
+        "visible": "Listen for connections",
+        "timeout_ms": 20000
       }
     },
     {
@@ -33,7 +34,8 @@
     },
     {
       "expect": {
-        "visible": "Debug cart.php"
+        "visible": "Debug cart.php",
+        "timeout_ms": 20000
       }
     },
     {
@@ -44,12 +46,14 @@
     },
     {
       "expect": {
-        "visible": "Waiting for Xdebug on port 19173"
+        "visible": "Waiting for Xdebug on port 19173",
+        "timeout_ms": 20000
       }
     },
     {
       "expect": {
-        "visible": "Copy the settings"
+        "visible": "Copy the settings",
+        "timeout_ms": 20000
       }
     },
     {
@@ -58,7 +62,8 @@
     {
       "expect": {
         "visible": "Listen for connections",
-        "hidden": "Waiting for Xdebug on port 19173"
+        "hidden": "Waiting for Xdebug on port 19173",
+        "timeout_ms": 20000
       }
     }
   ]

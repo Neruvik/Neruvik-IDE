@@ -79,6 +79,7 @@ const EXAMPLE_TARGET: (&str, &str, &str) = (
 /// The plugins with debuggers that Neruvik ships: basename, ID and name.
 const DEBUGGERS: &[(&str, &str, &str)] = &[
     ("neruvik-debug-go", "neruvik.debug-go", "Go debugger"),
+    ("neruvik-debug-php", "neruvik.debug-php", "PHP debugger"),
     (
         "neruvik-debug-python",
         "neruvik.debug-python",

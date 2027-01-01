@@ -148,7 +148,8 @@ pub(super) fn request(lines: &Lines, file: &str, dialect: &Dialect) -> Vec<Value
 pub struct Exceptions {
     pub all: bool,
     pub uncaught: bool,
-    /// Warnings and errors of PHP, which are no exceptions.
+    /// Warnings and others that are no exceptions, see
+    /// [`neruvik_plugin_api::debuggers::Exceptions::errors`].
     pub errors: bool,
     /// Classes, and whether they are on.
     pub classes: BTreeMap<String, bool>,

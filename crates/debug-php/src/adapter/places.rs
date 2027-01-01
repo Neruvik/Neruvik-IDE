@@ -1,21 +1,16 @@
 //! Where the files of a program are, which can run in a container or on another computer.
 
-use crate::run_targets::paths::PathMap;
-use neruvik_plugin_api::targets::PathPair;
+use neruvik_plugin_sdk::paths::PathMap;
+use neruvik_plugin_sdk::targets::PathPair;
+use serde_json::Value;
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::mpsc::Receiver;
-use std::time::Duration;
 
-/// The plugins of run targets ask programs such as Docker.
-const PATIENCE: Duration = Duration::from_secs(10);
-
-/// The run targets of the project, which know where its files are in them. Their plugins are
-/// asked on another thread, and only the first program from another place waits for them.
+/// The run targets of the project, which know where its files are in them. The editor says it
+/// once it knows, and only the first program from another place waits for that.
 #[derive(Default)]
-pub(crate) struct Remote {
-    asked: Option<Receiver<Vec<PathMap>>>,
-    maps: Vec<PathMap>,
+pub(super) struct Remote {
+    maps: Option<Vec<PathMap>>,
 }
 
 /// What the first file of a program is. The files have their paths in the project.
@@ -26,28 +21,25 @@ pub(super) enum Place {
 }
 
 impl Remote {
-    pub(crate) fn new(asked: Receiver<Vec<PathMap>>) -> Self {
-        Self {
-            asked: Some(asked),
-            maps: Vec::new(),
-        }
+    pub(super) fn is_known(&self) -> bool {
+        self.maps.is_some()
+    }
+
+    /// Takes the pairs of paths of each run target.
+    pub(super) fn learn(&mut self, root: &Path, targets: &Value) {
+        let targets: Vec<Vec<PathPair>> =
+            serde_json::from_value(targets.clone()).unwrap_or_default();
+        let maps = targets.iter().map(|pairs| PathMap::new(root, pairs));
+        self.maps = Some(maps.collect());
     }
 
     /// Finds the file of a program. Without a run target that has it, a path with the same end
     /// tells where the project is.
-    pub(super) fn find(&mut self, root: &Path, path: &str) -> Place {
-        let real = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let inside = Path::new(path);
-        let inside = inside
-            .strip_prefix(root)
-            .or_else(|_| inside.strip_prefix(real));
-        if let Ok(inside) = inside {
-            return Place::Here(inside.to_string_lossy().replace('\\', "/"));
+    pub(super) fn find(&self, root: &Path, path: &str) -> Place {
+        if let Some(inside) = here(root, path) {
+            return Place::Here(inside);
         }
-        if let Some(asked) = self.asked.take() {
-            self.maps = asked.recv_timeout(PATIENCE).unwrap_or_default();
-        }
-        for map in &self.maps {
+        for map in self.maps.iter().flatten() {
             let file = map.to_project(path);
             if let Some(file) = file.filter(|file| root.join(file).is_file()) {
                 return Place::There(map.clone(), file);
@@ -55,6 +47,18 @@ impl Remote {
         }
         guess(root, path).unwrap_or(Place::Unknown)
     }
+}
+
+/// Whether the program is where the project is.
+pub(super) fn is_here(root: &Path, path: &str) -> bool {
+    here(root, path).is_some()
+}
+
+fn here(root: &Path, path: &str) -> Option<String> {
+    let real = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let path = Path::new(path);
+    let inside = path.strip_prefix(root).or_else(|_| path.strip_prefix(real));
+    Some(inside.ok()?.to_string_lossy().replace('\\', "/"))
 }
 
 /// The longest end of the path that is a file of the project, or of a directory in it.
@@ -208,7 +212,7 @@ mod tests {
         same(r"C:\web\public\index.php", r". C:\web public/index.php");
         assert_eq!(found("/usr/share/other.php"), None);
 
-        let mut remote = Remote::default();
+        let remote = Remote::default();
         let here = root.join("index.php");
         let place = remote.find(root, here.to_str().expect("a path"));
         assert!(matches!(place, Place::Here(file) if file == "index.php"));

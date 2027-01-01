@@ -10,7 +10,7 @@ No scenario calls a language model. The QA agent, which lives in the private `Ne
 ## Running
 
 ```sh
-cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-http -p neruvik-database -p neruvik-framework -p neruvik-watch -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust \
+cargo build --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-http -p neruvik-database -p neruvik-framework -p neruvik-watch -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust -p neruvik-debug-php \
   --features neruvik-http/worker,neruvik-database/workers,neruvik-framework/worker,neruvik-watch/worker
 cargo build --locked -p neruvik-plugin-sdk --example counter --example run-target
 sh scripts/stage-elastic-plugin.sh target/debug

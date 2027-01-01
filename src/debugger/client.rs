@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 /// An adapter that listens on a port does so soon.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// How long one may take to end.
+const GRACE: Duration = Duration::from_millis(500);
 /// What it writes meanwhile, to say why it did not.
 const MOST: usize = 4_000;
 
@@ -46,11 +48,13 @@ impl Tool {
 
 /// One adapter and the messages it sends.
 pub(super) struct Client {
-    /// Tests have none, nor has an adapter that is a part of the editor.
+    /// Tests have none.
     pub(super) child: Option<Child>,
     pub(super) input: mpsc::SyncSender<String>,
     pub(super) messages: Receiver<Value>,
     pub(super) seq: i64,
+    /// It reads its standard input, and notices when that is closed.
+    pub(super) reads: bool,
 }
 
 impl Client {
@@ -84,6 +88,7 @@ impl Client {
             input,
             messages,
             seq: 0,
+            reads: true,
         })
     }
 
@@ -128,6 +133,7 @@ impl Client {
             input,
             messages,
             seq: 0,
+            reads: false,
         })
     }
 
@@ -150,10 +156,20 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.child {
-            let _ = child.kill();
-            let _ = child.wait();
+        let Some(child) = &mut self.child else {
+            return;
+        };
+        // Without an input the adapter ends, and ends the program before that.
+        self.input = mpsc::sync_channel(0).0;
+        let end = Instant::now() + GRACE;
+        while self.reads && Instant::now() < end {
+            if !matches!(child.try_wait(), Ok(None)) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
         }
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 

@@ -1,0 +1,26 @@
+[package]
+name = "neruvik-debug-php"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.23"
+dunce = "1"
+neruvik-locales = { path = "../locales" }
+neruvik-plugin-sdk = { path = "../plugin-sdk" }
+percent-encoding = "2"
+quick-xml = "0.42"
+rust-i18n = "4"
+serde_json = "1"
+url = "2"
+
+[dev-dependencies]
+neruvik-plugin-host = { path = "../plugin-host" }
+neruvik-plugin-api = { path = "../plugin-api" }
+tempfile = "3"

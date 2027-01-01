@@ -690,8 +690,8 @@ variables are the same for all languages.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `debuggers/list` | `locale`, `os` | `debuggers`: `id`, `name`, `files` (the endings of the files, in small letters and without a dot) or `projects`, and optional `hits`, `counted` and `exceptions` |
-| `debuggers/start` | `debugger` (the ID), `file` and `root` (absolute paths of the open file and the project), `os`, `scratch`, optional `adapter`, `results`, `locale` | `status`: `probes`, `launch` with `adapter`, `arguments` and optional `dialect`, or `failed` with `message` |
+| `debuggers/list` | `locale`, `os` | `debuggers`: `id`, `name`, `files` (the endings of the files, in small letters and without a dot) or `projects`, and optional `hits`, `counted`, `exceptions`, `variable`, `evaluate` and `listens` |
+| `debuggers/start` | `debugger` (the ID), `file` and `root` (absolute paths of the open file and the project), `os`, optional `listen`, `scratch`, optional `adapter`, `results`, `locale` | `status`: `probes`, `launch` with `adapter`, `arguments` and optional `dialect`, or `failed` with `message` |
 
 `projects` has names of files, such as `Cargo.toml`, for a debugger that starts a
 whole project: one that has such a file at its top. It is asked when no debugger is
@@ -709,7 +709,25 @@ for what has to be true of the number of hits (`== 3`, `>= 3` or `% 3 == 0`), an
 `exceptions` lets a person choose where the program stops: at all exceptions, at
 those that nobody catches, or at those of a class. Its `example` is the name of a
 class, such as `ValueError`. Neruvik turns on the filters `all`, `raised` and
-`uncaught` of the adapter for it, and names classes in `filterOptions`.
+`uncaught` of the adapter for it, and names classes in `filterOptions`. With a label
+in `errors` the person can also turn on its filter `errors`, such as for warnings.
+
+`variable` is one as the language writes it, such as `$total`, for examples.
+`evaluate` is what the field for an expression says while it is empty.
+
+`listens` is for programs that somebody else starts, such as those of a web server:
+
+| Field | Meaning |
+| --- | --- |
+| `projects` | Names of files at the top of the projects that can have such programs, besides those where a file of the debugger is open |
+| `port` | Where the debugger waits. `debug_port` of the project replaces it. |
+| `waiting`, `about` | What the panel says while nobody has connected |
+| `settings` | Lines with a `name` and a `value` that a program needs to connect, which the person can copy |
+| `note` | Where these lines belong |
+
+`${port}` in these texts stands for the port. `debuggers/start` then has the port in
+`listen`. The adapter sends `process` with the `name` of each program that connects,
+and `continued` when a stopped one has gone.
 
 `adapter` is a command, as in run targets, and without secrets. It starts in the
 project unless it has a `directory`. It speaks by its standard input and output.
@@ -725,6 +743,24 @@ some things open:
 | `count` | How it reads `hitCondition`: `signed`, the default, for `>= 3`. `from` for only `3`, when it stops at the third hit and after it. `passed` for only a number when it passes so many hits, so that Neruvik sends `2` for the third. |
 | `commands` | It takes what is evaluated in the context `repl` for a command of its own. Expressions of the person then have the context `watch`. |
 | `starts_at_once` | It starts the program as soon as it gets `launch`, and not after `configurationDone`. Neruvik then sends `launch` last. |
+
+**An adapter of its own.** The program of a plugin can be the adapter too: `launch`
+names it with an argument, and Neruvik starts it a second time, where it speaks the
+Debug Adapter Protocol by its standard input and output.
+`neruvik_plugin_sdk::debuggers::adapter` reads and writes the messages. When its input
+ends, it ends the program and itself. It has half a second for that. Neruvik knows
+some things that the protocol does not have:
+
+- `supportsPauseRequest: false` in the capabilities: the button to pause is off.
+- `supportsPathsRequest: true`: when it listens, it gets the request `paths` once, after
+  `attach`, with `targets`: for each run target of the project its pairs `project` and
+  `target`, as in [run targets](#run-targets-v1). It can come late, since other plugins
+  are asked for them.
+- `code` of a variable: its value as the language writes it, for the field where a
+  person changes it. An empty text says that there is no short way to write it.
+- `"body": {"whole": true}` of a refused `launch`: the `message` is for the person as
+  it is.
+- `locale` of `initialize` is the language of the editor.
 
 `scratch` is an empty directory for what the adapter builds. Neruvik removes it
 after the session, so nothing is left in the project. `adapter` is the command that
@@ -747,8 +783,7 @@ beginning.
 
 The plugins are asked for their list when a person opens the debugger, and not
 before. For a file the adapter of the project's `debuggers` setting comes first,
-then the first plugin that has its ending, then what is built in, and then the first
-plugin for the project. Bundled
+then the first plugin that has its ending, and then the first one for the project. Bundled
 plugins are listed in `DEBUGGERS` in `src/native_plugins.rs`.
 
 ### Go
@@ -757,6 +792,14 @@ plugins are listed in `DEBUGGERS` in `src/native_plugins.rs`.
 for `dlv version`, and when that is not in the path, for `go env GOBIN GOPATH` and
 `dlv` in the directories there. It debugs the package of the file, or its tests
 for a `_test.go` file.
+
+### PHP
+
+`neruvik-debug-php` (`crates/debug-php`, ID `neruvik.debug-php`) asks PHP for the
+version of Xdebug, and loads Xdebug when it is only installed. Xdebug speaks DBGp, so
+the program of the plugin is the adapter as well: with the argument `adapter` it starts
+PHP or listens, and translates. `src/adapter/places.rs` finds the files of a program
+in a container by the paths of the run targets, or by the end of its path.
 
 ### Python
 

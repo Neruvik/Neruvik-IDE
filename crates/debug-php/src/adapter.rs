@@ -1,22 +1,22 @@
 //! PHP under Xdebug 3, which connects to the editor by itself and speaks `DBGp`.
 //!
-//! The rest of the debugger knows only the Debug Adapter Protocol, so a thread stands between
-//! them as the adapter: it starts PHP, waits for Xdebug and translates.
+//! Neruvik knows only the Debug Adapter Protocol, so this stands between them as the adapter: it
+//! starts PHP, waits for Xdebug and translates.
 //!
 //! Xdebug reads nothing while the program runs. What is asked meanwhile, such as a new
 //! breakpoint, waits until the program stops.
 
+mod dbgp;
 mod places;
 
-use super::client::Client;
-use super::dbgp::{self, Command, Element};
-use crate::i18n::plural;
-use crate::run_targets::paths::PathMap;
-use crate::{Context, workspace};
-use places::{Place, is_near, is_path, last_name, remote_path, remote_uri};
+use dbgp::{Command, Element};
+use neruvik_plugin_sdk::debuggers::adapter;
+use neruvik_plugin_sdk::paths::PathMap;
+use places::{Place, Remote, is_near, is_path, last_name, remote_path, remote_uri};
+use rust_i18n::t;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufReader, Read, Write as _};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -36,10 +36,16 @@ const PAGE: usize = 100;
 /// The bytes of a text that are read.
 const TEXT: usize = 4096;
 
+/// The plugins of run targets ask programs such as Docker.
+const PATHS: Duration = Duration::from_secs(10);
+
+/// Where Xdebug connects by itself.
+pub const PORT: u16 = 9003;
+/// Xdebug can be installed, and not turned on.
+pub const LOAD: [&str; 2] = ["-d", "zend_extension=xdebug"];
+
 /// How deep the values of an expression can be opened.
 const DEEP: usize = 4;
-
-pub(super) use places::Remote;
 
 enum Event {
     /// From the editor.
@@ -171,7 +177,6 @@ struct Bridge {
     /// What came while an answer was awaited.
     later: VecDeque<Event>,
     messages: Sender<Value>,
-    ctx: Context,
     child: Option<Child>,
     /// The output of the program has not ended.
     writes: bool,
@@ -192,63 +197,64 @@ struct Bridge {
     names: Vec<String>,
 }
 
-/// The adapter for the PHP programs of a project.
-pub(super) fn client(root: &Path, ctx: &Context, remote: Remote) -> Client {
-    connect(root, ctx, None, remote)
-}
-
-/// The same, with a connection that is there already.
-fn connect(root: &Path, ctx: &Context, socket: Option<TcpStream>, remote: Remote) -> Client {
-    let (input, requests) = mpsc::sync_channel::<String>(64);
+/// Speaks to the editor until it goes away, or until the program has ended.
+///
+/// # Errors
+/// Returns an error if a message cannot be written.
+pub fn run(
+    input: impl Read + Send + 'static,
+    output: impl Write + Send + 'static,
+) -> io::Result<()> {
     let (sender, events) = mpsc::channel();
     let (messages, answers) = mpsc::channel();
     let editor = sender.clone();
     thread::spawn(move || {
-        while let Ok(request) = requests.recv() {
-            let request = serde_json::from_str(&request).unwrap_or_default();
+        let mut input = BufReader::new(input);
+        while let Ok(Some(request)) = adapter::read(&mut input) {
             if editor.send(Event::Request(request)).is_err() {
                 return;
             }
         }
         let _ = editor.send(Event::Gone);
     });
-    let mut bridge = Bridge {
-        root: root.to_path_buf(),
-        events,
-        sender,
-        later: VecDeque::new(),
-        messages,
-        ctx: ctx.clone(),
-        child: None,
-        writes: false,
-        alive: Arc::new(()),
-        ended: false,
-        listens: false,
-        remote,
-        link: Link::new(0, None),
-        parked: Vec::new(),
-        links: 0,
-        files: HashMap::new(),
-        names: Vec::new(),
-    };
-    if let Some(socket) = socket {
-        bridge.connected(socket);
+    let writer = thread::spawn(move || tell(output, &answers));
+    let mut bridge = Bridge::new(events, sender, messages);
+    bridge.work();
+    bridge.close();
+    // The last messages are written once nobody can send more.
+    drop(bridge);
+    writer.join().unwrap_or(Ok(()))
+}
+
+fn tell(mut output: impl Write, answers: &Receiver<Value>) -> io::Result<()> {
+    while let Ok(message) = answers.recv() {
+        adapter::write(&mut output, &message)?;
     }
-    let tools = workspace::tools_dir();
-    thread::spawn(move || {
-        workspace::set_tools_dir(tools);
-        bridge.work();
-        bridge.close();
-    });
-    Client {
-        child: None,
-        input,
-        messages: answers,
-        seq: 0,
-    }
+    Ok(())
 }
 
 impl Bridge {
+    fn new(events: Receiver<Event>, sender: Sender<Event>, messages: Sender<Value>) -> Self {
+        Self {
+            root: PathBuf::new(),
+            events,
+            sender,
+            later: VecDeque::new(),
+            messages,
+            child: None,
+            writes: false,
+            alive: Arc::new(()),
+            ended: false,
+            listens: false,
+            remote: Remote::default(),
+            link: Link::new(0, None),
+            parked: Vec::new(),
+            links: 0,
+            files: HashMap::new(),
+            names: Vec::new(),
+        }
+    }
+
     fn work(&mut self) {
         while !self.ended {
             let event = match self.later.pop_front() {
@@ -334,7 +340,6 @@ impl Bridge {
 
     fn say(&self, message: Value) {
         let _ = self.messages.send(message);
-        self.ctx.request_repaint();
     }
 
     fn event(&self, event: &str, body: &Value) {
@@ -358,14 +363,15 @@ impl Bridge {
         let arguments = &request["arguments"];
         match request["command"].as_str().unwrap_or_default() {
             "initialize" => {
+                rust_i18n::set_locale(arguments["locale"].as_str().unwrap_or("en"));
                 let filters = ["all", "uncaught", "errors"].map(|it| json!({"filter": it}));
                 let body = json!({
                     "supportsSetVariable": true,
                     "supportsExceptionFilterOptions": true,
                     "exceptionBreakpointFilters": filters,
-                    // Not a part of the protocol, which has no words for them.
+                    // Neruvik knows these two, and the protocol does not.
                     "supportsPauseRequest": false,
-                    "language": "php",
+                    "supportsPathsRequest": true,
                 });
                 self.answer(request, &body);
             }
@@ -387,6 +393,10 @@ impl Bridge {
                     self.ended = true;
                 }
             },
+            "paths" => {
+                self.remote.learn(&self.root, &arguments["targets"]);
+                self.answer(request, &json!({}));
+            }
             "setBreakpoints" => {
                 let file = PathBuf::from(arguments["source"]["path"].as_str().unwrap_or_default());
                 let lines = arguments["breakpoints"].as_array().cloned();
@@ -454,14 +464,18 @@ impl Bridge {
 
     /// Starts PHP with Xdebug, which connects to a port that only this session has.
     fn launch(&mut self, arguments: &Value) -> Result<(), String> {
-        let extension = find_xdebug(&self.root)?;
+        self.root = directory(arguments);
         let failed = |error| t!("debugger.error.php", error = error).into_owned();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failed)?;
         let port = listener.local_addr().map_err(failed)?.port();
         // One pipe keeps the order of errors and the rest.
         let (output, writer) = std::io::pipe().map_err(failed)?;
         let both = writer.try_clone().map_err(failed)?;
-        let mut command = php(&self.root, extension);
+        let mut command = std::process::Command::new("php");
+        command.current_dir(&self.root);
+        if arguments["loadXdebug"] == true {
+            command.args(LOAD);
+        }
         command
             .args(["-d", "xdebug.start_with_request=yes"])
             .args(["-d", "xdebug.discover_client_host=0"])
@@ -492,15 +506,16 @@ impl Bridge {
         let port = arguments["port"]
             .as_u64()
             .and_then(|port| port.try_into().ok());
-        let port = port.unwrap_or(super::XDEBUG_PORT);
+        let port = port.unwrap_or(PORT);
+        self.root = directory(arguments);
         // A container reaches this computer by another address than its own programs do.
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port));
         let listener = listener.and_then(|it| it.set_nonblocking(true).map(|()| it));
         let listener = listener.map_err(|error| {
             if error.kind() == std::io::ErrorKind::AddrInUse {
-                t!("debugger.error.port", port = port).into_owned()
+                t!("debugger.php.port", port = port).into_owned()
             } else {
-                t!("debugger.error.listen", port = port, error = error).into_owned()
+                t!("debugger.php.listen", port = port, error = error).into_owned()
             }
         })?;
         self.listens = true;
@@ -960,7 +975,7 @@ impl Bridge {
             };
             let (value, kind) = shown(property);
             let mut row = json!({"name": property.part("name"), "value": value, "type": kind,
-                "variablesReference": reference});
+                "variablesReference": reference, "code": code(property)});
             let name = property.part("fullname");
             if name.starts_with('$') {
                 row["evaluateName"] = json!(name);
@@ -1117,6 +1132,9 @@ impl Bridge {
     /// A program has connected by itself: it gets the breakpoints and goes on.
     fn welcome(&mut self, uri: &str) -> Result<(), Lost> {
         let path = remote_path(uri).unwrap_or_else(|| uri.to_owned());
+        if !self.remote.is_known() && !places::is_here(&self.root, &path) {
+            self.await_paths()?;
+        }
         let place = self.remote.find(&self.root, &path);
         let file = match &place {
             Place::Here(file) => file.clone(),
@@ -1124,7 +1142,7 @@ impl Bridge {
                 self.link.map = Some(map.clone());
                 file.clone()
             }
-            Place::Unknown => path.clone(),
+            Place::Unknown => path,
         };
         let text = if matches!(place, Place::Unknown) {
             t!("debugger.php.connected.unknown", file = file)
@@ -1140,6 +1158,26 @@ impl Bridge {
         self.link.wanted = Some(self.names.clone());
         self.set_breakpoints()?;
         self.go_on("run")
+    }
+
+    /// The editor asks the run targets where their files are, which takes a moment.
+    fn await_paths(&mut self) -> Result<(), Lost> {
+        let end = Instant::now() + PATHS;
+        while !self.remote.is_known() {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.events.recv_timeout(left) {
+                Ok(Event::Request(request)) if request["command"] == "paths" => {
+                    self.request(&request)?;
+                }
+                Ok(Event::Gone) => {
+                    self.ended = true;
+                    return Err(Lost);
+                }
+                Ok(other) => self.later.push_back(other),
+                Err(_) => return Ok(()),
+            }
+        }
+        Ok(())
     }
 
     /// What Xdebug calls a file of the project.
@@ -1252,6 +1290,28 @@ fn shown(property: &Element) -> (String, String) {
     (value, kind.to_owned())
 }
 
+/// The value of a property as PHP writes it. Empty for one that is not simple or not whole.
+fn code(property: &Element) -> String {
+    let kind = property.attribute("type");
+    if kind != "string" {
+        let simple = matches!(kind, "int" | "float" | "bool" | "null");
+        return if simple {
+            shown(property).0
+        } else {
+            String::new()
+        };
+    }
+    if property.number("size") > TEXT {
+        return String::new();
+    }
+    let text = property
+        .child("value")
+        .map_or_else(|| property.text(), Element::text);
+    // Nothing in single quotes stands for something else.
+    let text = text.replace('\\', "\\\\").replace('\'', "\\'");
+    format!("'{text}'")
+}
+
 /// How many of the bytes are whole letters. Wrong bytes count too.
 fn whole_letters(bytes: &[u8]) -> usize {
     match std::str::from_utf8(bytes) {
@@ -1260,43 +1320,13 @@ fn whole_letters(bytes: &[u8]) -> usize {
     }
 }
 
-fn php(root: &Path, extension: bool) -> std::process::Command {
-    let mut command = workspace::tool("php");
-    command.current_dir(root);
-    if extension {
-        command.args(["-d", "zend_extension=xdebug"]);
-    }
-    command
+/// Where the project is.
+fn directory(arguments: &Value) -> PathBuf {
+    arguments["cwd"].as_str().unwrap_or_default().into()
 }
 
-/// Whether PHP has to be told to load Xdebug, which can be installed and not turned on.
-fn find_xdebug(root: &Path) -> Result<bool, String> {
-    for extension in [false, true] {
-        let output = php(root, extension)
-            .args(["-r", "echo 'xdebug=', phpversion('xdebug');"])
-            .env("XDEBUG_MODE", "off")
-            .stdin(Stdio::null())
-            .output();
-        let output = output.map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                t!("debugger.error.no_php").into_owned()
-            } else {
-                t!("debugger.error.php", error = error).into_owned()
-            }
-        })?;
-        let output = String::from_utf8_lossy(&output.stdout).into_owned();
-        let version = output.rsplit_once("xdebug=").map_or("", |(_, rest)| rest);
-        let major = version.split('.').next().unwrap_or_default();
-        match major.trim().parse::<u32>() {
-            Ok(3..) => return Ok(extension),
-            Ok(_) => {
-                let version = version.trim();
-                return Err(t!("debugger.error.old_xdebug", version = version).into_owned());
-            }
-            Err(_) => {}
-        }
-    }
-    Err(t!("debugger.error.no_xdebug").into_owned())
+fn plural(key: &str, count: usize) -> String {
+    neruvik_locales::plural_in(&rust_i18n::locale(), key, count)
 }
 
 #[cfg(test)]

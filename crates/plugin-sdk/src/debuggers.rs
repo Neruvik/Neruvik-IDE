@@ -34,6 +34,33 @@ use std::io;
 pub use crate::targets::Probe;
 pub use neruvik_plugin_api::debuggers::*;
 
+/// Messages of the Debug Adapter Protocol, for a plugin whose program is the adapter too.
+/// [`Start::Launch`] then names that program with an argument, and it does not call [`serve`].
+pub mod adapter {
+    use neruvik_plugin_api::frame;
+    use serde_json::Value;
+    use std::io::{self, BufRead, Write};
+
+    /// The next message. `None` when the editor has gone.
+    ///
+    /// # Errors
+    /// Returns an error if it cannot be read, or is not JSON.
+    pub fn read(input: &mut impl BufRead) -> io::Result<Option<Value>> {
+        let Some(body) = frame::read(input)? else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::from_slice(&body)?))
+    }
+
+    /// Writes a message.
+    ///
+    /// # Errors
+    /// Returns an error if it cannot be written.
+    pub fn write(output: &mut impl Write, message: &Value) -> io::Result<()> {
+        frame::write(output, message)
+    }
+}
+
 /// What a plugin with debuggers answers. The methods must not block.
 pub trait Provider {
     /// The debuggers, with their texts in this locale, for a computer with this system. `None`

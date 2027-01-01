@@ -544,7 +544,7 @@ impl App {
             SearchItem::Shelves => self.open_shelves(),
             SearchItem::Tests => self.show_panel(crate::Dock::Tests.into()),
             SearchItem::Debugger => self.show_panel(crate::Dock::Debug.into()),
-            SearchItem::Listen => self.listen_for_xdebug(ctx),
+            SearchItem::Listen => self.listen_for_programs(ctx),
             SearchItem::Settings => self.open_preferences(preferences::Page::Editor),
             SearchItem::SearchMeaning(query) => self.search_meaning(query, ctx),
             SearchItem::SearchCode(query) => self.open_project_search(ctx, Some(query)),
@@ -636,7 +636,7 @@ pub(super) enum SearchItem {
     Shelves,
     Tests,
     Debugger,
-    /// Waits for Xdebug.
+    /// Waits for programs that somebody else starts.
     Listen,
     Settings,
     SearchCode(String),
@@ -660,7 +660,7 @@ impl SearchItem {
             Self::Shelves => t!("sidebar.action.shelves"),
             Self::Tests => t!("sidebar.action.tests"),
             Self::Debugger => t!("sidebar.action.debugger"),
-            Self::Listen => t!("debug_panel.listen.xdebug"),
+            Self::Listen => t!("debug_panel.listen.command"),
             Self::Settings => t!("rail.settings"),
             Self::SearchMeaning(_) => t!("sidebar.action.search_meaning"),
             Self::SearchCode(_) => t!("sidebar.action.search_code"),
@@ -733,7 +733,11 @@ impl SearchItem {
             | Self::SearchMeaning(_)
             | Self::SearchCode(_) => app.workspace.is_some(),
             Self::Save => app.active.is_some(),
-            Self::Listen => app.has_php() && !app.debugger.active(),
+            Self::Listen => {
+                // Without an answer yet a plugin could have one.
+                let known = &app.debugger.known;
+                (known.is_new() || app.listener().is_some()) && !app.debugger.active()
+            }
         }
     }
 }

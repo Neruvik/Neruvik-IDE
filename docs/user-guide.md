@@ -175,7 +175,7 @@ The **Problems** panel lists findings from the active extension and language ser
 | An open `.py` file | `debugpy`, by the plugin **Python debugger** | the package `debugpy`, in `.venv` or `venv` of the project or in `python3` |
 | An open `.go` file: its package, or the tests of it from a `_test.go` file | Delve, by the plugin **Go debugger** | `dlv`, in the path or where `go install` puts it |
 | The Rust project, with any other file: the program whose main file is open, or else the last one that Cargo builds | `lldb-dap`, or `gdb` without it, by the plugin **Rust debugger** | one of them, `gdb` from version 14, and `cargo` |
-| An open `.php` file | a part of the editor | Xdebug 3, which does not have to be turned on or set up |
+| An open `.php` file | a part of the plugin **PHP debugger** | Xdebug 3, which does not have to be turned on or set up |
 
 For Python and Rust another program that speaks the Debug Adapter Protocol can take the place of the adapter: `"debug_adapter": ["/opt/llvm/bin/lldb-dap"]` in `.neruvik/config.json`, with its arguments after it.
 
@@ -189,7 +189,7 @@ For Python and Rust another program that speaks the Debug Adapter Protocol can t
 
 ### PHP from a browser, tests or a container
 
-**Listen for connections** in the panel, or **Listen for Xdebug** in the search (`Cmd/Ctrl+K`), waits for programs that the editor did not start. The panel shows what `php.ini` needs; in a container `xdebug.client_host` is `host.docker.internal`. Each request then gets your breakpoints, and the output says which file connected. When a page asks another page of the same site, both can stop.
+**Listen for connections** in the panel, or **Listen for debugger connections** in the search (`Cmd/Ctrl+K`), waits for programs that the editor did not start. The panel shows what `php.ini` needs; in a container `xdebug.client_host` is `host.docker.internal`. Each request then gets your breakpoints, and the output says which file connected. When a page asks another page of the same site, both can stop.
 
 - The files can be in another place than the project, such as `/var/www/html`. The paths of the [run targets](#detected-configurations) of the project decide, and without one that fits the end of the path does. When the output says that the file is not in the project, add the container as a run target with its paths.
 - The port is 9003, as Xdebug has it. `"debug_port": 9010` in `.neruvik/config.json` changes it.

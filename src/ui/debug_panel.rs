@@ -8,7 +8,6 @@ mod points;
 
 use crate::button::{ActionButton, IconButton, paint_spinner};
 use crate::chrome::bottom_border;
-use crate::debugger::plugins::Found;
 use crate::debugger::{Breakpoint, Exceptions, NewWatch, Question, Session, State, Target};
 use crate::empty_state::EmptyState;
 use crate::link::Link;
@@ -25,7 +24,7 @@ use egui::{
     RichText, Sense, Stroke, UiBuilder, pos2, vec2,
 };
 use points::{Point, Points};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// In less width the steps are below the title, and the parts below each other.
@@ -40,7 +39,7 @@ const LEAST: f32 = 130.0;
 /// What a person asked for.
 enum Click {
     Start,
-    /// Waits for Xdebug.
+    /// Waits for programs of others.
     Listen,
     Command(&'static str),
     Stop,
@@ -109,7 +108,7 @@ impl App {
     fn debug_click(&mut self, click: Click, ctx: &Context) {
         match click {
             Click::Start => self.start_debugging(ctx),
-            Click::Listen => self.listen_for_xdebug(ctx),
+            Click::Listen => self.listen_for_programs(ctx),
             Click::NewWatch(watch) => self.debugger.new_watch = watch,
             Click::Question(question) => self.debugger.question = question,
             Click::Ask => {
@@ -372,23 +371,21 @@ impl App {
     /// The breakpoints, and the buttons that start.
     fn breakpoints(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
         let click = self.breakpoint_list(ui, wide);
-        let php = self.has_php();
+        let listens = self.listener().is_some();
         let target = self.debug_target();
         let empty = EmptyState::new(MenuIcon::Bug, t!("debug_panel.nothing")).wide();
         let listen = || ActionButton::secondary(t!("debug_panel.listen"));
         let empty = match &target {
             Ok(target) => {
                 let what = match target {
-                    Target::Php(path) | Target::Other(path, _) | Target::Plugin(path, _) => {
-                        name(path)
-                    }
+                    Target::Other(path, _) | Target::Plugin(path, _) => name(path),
                     Target::Project(_) => t!("debug_panel.project").into_owned(),
                 };
                 let start = ActionButton::primary(t!("debug_panel.start", name = what));
                 let keys = KeyboardShortcut::new(Modifiers::NONE, Key::F5);
                 let keys = ui.ctx().format_shortcut(&keys);
                 let empty = empty.action(start.icon(MenuIcon::Play));
-                if php {
+                if listens {
                     empty
                         .about(t!("debug_panel.listen.hint"))
                         .other(listen())
@@ -397,7 +394,7 @@ impl App {
                     empty.about(t!("debug_panel.hint", keys = keys))
                 }
             }
-            Err(_) if php => empty.about(t!("debug_panel.listen.hint")).other(listen()),
+            Err(_) if listens => empty.about(t!("debug_panel.listen.hint")).other(listen()),
             Err(error) => empty.about(error),
         };
         let pressed = empty.show_both(ui);
@@ -409,25 +406,20 @@ impl App {
     fn points(&mut self) -> Points {
         let session = self.debugger.session.as_ref();
         let session = session.filter(|_| self.debugger.active());
-        let of = |found: &Found| found.debugger.exceptions.clone().map(|it| it.example);
-        let (php, example) = match (session, self.debug_target()) {
-            (Some(session), _) => {
-                let found = self.debugger.known.find(Path::new(&session.program));
-                (session.is_php(), found.and_then(of))
-            }
-            (None, Ok(Target::Plugin(_, found))) => (false, of(&found)),
-            (None, target) => (matches!(target, Ok(Target::Php(_))), None),
+        let target = self.debug_target();
+        let about = match (session, &target) {
+            (Some(session), _) => Some(&session.about),
+            (None, Ok(Target::Plugin(_, found) | Target::Project(found))) => Some(&found.debugger),
+            (None, _) => None,
         };
-        let example = if php {
-            Some("App\\CartError".to_owned())
-        } else {
-            example
-        };
+        let about = about.cloned().unwrap_or_default();
         Points {
             rows: self.breakpoint_lines(),
-            exceptions: example.is_some().then(|| self.debugger.exceptions.clone()),
-            example: example.unwrap_or_default(),
-            php,
+            exceptions: about
+                .exceptions
+                .is_some()
+                .then(|| self.debugger.exceptions.clone()),
+            about,
             new_class: self.debugger.new_class.clone(),
             new_watch: self.debugger.new_watch.clone(),
             question: self.debugger.question.clone(),
@@ -695,7 +687,7 @@ fn running(ui: &mut Ui, session: &Session, mood: Mood) {
             )
             .layout(Layout::left_to_right(Align::Center));
         let about = if let Some(port) = session.listens {
-            t!("debug_panel.listening", port = port)
+            listening::waits(session, port).into()
         } else if session.pauses() {
             t!("debug_panel.running.about")
         } else {

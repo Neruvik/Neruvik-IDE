@@ -470,6 +470,9 @@ debugger.error.no_delve:
 debugger.error.no_connection:
   en: "The adapter does not answer on port %{port}. %{output}"
   pl: "Adapter nie odpowiada na porcie %{port}. %{output}"
+debugger.error.nobody_listens:
+  en: "No debugger that waits for programs is for this project. Turn on a plugin with one in the settings."
+  pl: "Ten projekt nie ma debugera, który czeka na programy. Włącz w ustawieniach plugin, który go ma."
 debugger.error.unsupported_file:
   en: "No debugger is for this file or project. Turn on a plugin with one in the settings, or name an adapter in .neruvik/config.json as \"debuggers\"."
   pl: "Ten plik ani projekt nie ma debugera. Włącz w ustawieniach plugin, który go ma, albo wskaż adapter w .neruvik/config.json jako \"debuggers\"."
@@ -479,6 +482,9 @@ debugger.error.no_php:
 debugger.error.php:
   en: "PHP cannot be started: %{error}"
   pl: "Nie można uruchomić PHP: %{error}"
+debugger.error.php_silent:
+  en: "PHP does not answer."
+  pl: "PHP nie odpowiada."
 debugger.error.no_xdebug:
   en: "PHP has no Xdebug. Install it (pecl install xdebug, or the package php-xdebug)."
   pl: "PHP nie ma Xdebug. Zainstaluj go (pecl install xdebug albo pakiet php-xdebug)."
@@ -1055,7 +1061,7 @@ debug_panel.exceptions.all:
 debug_panel.exceptions.uncaught:
   en: "Uncaught exceptions"
   pl: "Nieobsłużone wyjątki"
-debug_panel.exceptions.errors:
+debugger.php.errors:
   en: "PHP warnings and errors"
   pl: "Ostrzeżenia i błędy PHP"
 debug_panel.exceptions.add:
@@ -1161,18 +1167,18 @@ debug_panel.running.about:
   en: "The call stack and the variables are here once the program stops at a breakpoint or after Pause."
   pl: "Stos i zmienne pokażą się, gdy program stanie na punkcie przerwania albo po wciśnięciu Wstrzymaj."
 debug_panel.running.never_pauses:
-  en: "The call stack and the variables are here once the program stops at a breakpoint."
-  pl: "Stos i zmienne pokażą się, gdy program stanie na punkcie przerwania."
+  en: "This debugger cannot pause a running program"
+  pl: "Ten debuger nie potrafi wstrzymać działającego programu"
 debug_panel.pause.never:
   en: "Xdebug cannot pause a running program"
   pl: "Xdebug nie potrafi wstrzymać działającego programu"
 debugger.stopped:
   en: "Stopped by you"
   pl: "Zatrzymany przez Ciebie"
-debugger.error.port:
+debugger.php.port:
   en: "Port %{port} is taken by another program. Close it, or set `debug_port` in `.neruvik/config.json` and `xdebug.client_port` in `php.ini` to another number."
   pl: "Port %{port} zajmuje inny program. Zamknij go albo ustaw inny numer jako `debug_port` w `.neruvik/config.json` i `xdebug.client_port` w `php.ini`."
-debugger.error.listen:
+debugger.php.listen:
   en: "Nothing can listen on port %{port}: %{error}"
   pl: "Nie można nasłuchiwać na porcie %{port}: %{error}"
 debugger.php.connected:
@@ -1202,7 +1208,7 @@ debug_panel.watch.remove:
 debug_panel.evaluate:
   en: "Evaluate an expression…"
   pl: "Wylicz wyrażenie…"
-debug_panel.evaluate.php:
+debugger.php.evaluate:
   en: "Evaluate a PHP expression…"
   pl: "Wylicz wyrażenie PHP…"
 debug_panel.listen:
@@ -1220,21 +1226,21 @@ debug_panel.status.listening:
 debug_panel.listening.port:
   en: "port %{port}"
   pl: "port %{port}"
-debug_panel.listening:
+debugger.php.waiting:
   en: "Waiting for Xdebug on port %{port}"
   pl: "Czekam na Xdebug na porcie %{port}"
-debug_panel.listening.about:
+debugger.php.waiting.about:
   en: "Open a page with Xdebug turned on. It stops at your breakpoints."
   pl: "Otwórz stronę z włączonym Xdebug. Zatrzyma się na Twoich punktach."
-debug_panel.listening.where:
+debugger.php.waiting.where:
   en: "Settings for php.ini. In a container client_host is host.docker.internal."
   pl: "Ustawienia dla php.ini. W kontenerze client_host to host.docker.internal."
 debug_panel.listening.copy:
   en: "Copy the settings"
   pl: "Kopiuj ustawienia"
-debug_panel.listen.xdebug:
-  en: "Listen for Xdebug"
-  pl: "Nasłuchuj Xdebug"
+debug_panel.listen.command:
+  en: "Listen for debugger connections"
+  pl: "Nasłuchuj połączeń debugera"
 debugger.asks_plugins:
   en: "Looking for debuggers…"
   pl: "Szukam debuggerów…"
