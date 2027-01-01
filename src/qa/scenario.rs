@@ -60,6 +60,10 @@ pub struct Scenario {
     /// the same on every system.
     #[serde(default)]
     pub system: Option<System>,
+    /// Files in the home directory that plugins with run targets are told, such as `.ssh/config`.
+    /// It is never the real one.
+    #[serde(default)]
+    pub home: BTreeMap<PathBuf, String>,
     /// What this computer knows already about run targets of the project: the values of fields, by
     /// the ID of the target. Headless only.
     #[serde(default)]

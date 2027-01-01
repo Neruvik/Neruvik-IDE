@@ -61,6 +61,19 @@ pub(crate) fn this_system() -> (Os, Option<String>) {
     (system, root.filter(|root| !root.is_empty()))
 }
 
+/// The home directory of the person, or that of a scenario, which never reads the real one.
+pub(crate) fn this_home() -> Option<PathBuf> {
+    if cfg!(any(test, debug_assertions))
+        && let Some(dir) = workspace::tools_dir()
+    {
+        return Some(dir.join(HOME));
+    }
+    std::env::home_dir()
+}
+
+/// The directory among the stand-ins of a scenario that is its home directory.
+pub(crate) const HOME: &str = "home";
+
 /// The file among the stand-ins of a scenario that names the system to pretend and, on its second
 /// line, the directory of the project there.
 pub(crate) const SYSTEM: &str = "system";

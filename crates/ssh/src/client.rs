@@ -17,6 +17,17 @@ pub const AGENT: &str = "agent";
 /// The first version that asks a helper even when there is a terminal.
 const ASKS_HELPER: (u32, u32) = (8, 4);
 
+/// The keys that `ssh` tries when the settings name none.
+const DEFAULT_KEYS: [&str; 7] = [
+    "~/.ssh/id_rsa",
+    "~/.ssh/id_ecdsa",
+    "~/.ssh/id_ecdsa_sk",
+    "~/.ssh/id_ed25519",
+    "~/.ssh/id_ed25519_sk",
+    "~/.ssh/id_xmss",
+    "~/.ssh/id_dsa",
+];
+
 /// How a target logs in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Login {
@@ -275,6 +286,10 @@ pub struct Host {
     pub name: String,
     pub port: String,
     pub user: String,
+    /// The hosts on the way, as the settings name them. Empty without any.
+    pub jump: String,
+    /// The keys that the settings name. Empty when they leave it to `ssh`.
+    pub keys: Vec<String>,
     /// The name that the key of the host is kept with.
     alias: String,
     /// The first file with known keys.
@@ -296,6 +311,8 @@ impl Host {
                 "hostname" => host.name = value.into(),
                 "port" => host.port = value.into(),
                 "user" => host.user = value.into(),
+                "proxyjump" if value != "none" => host.jump = value.into(),
+                "identityfile" if value != "none" => host.keys.push(value.into()),
                 "hostkeyalias" if value != "none" => host.alias = value.into(),
                 "userknownhostsfile" => {
                     let file = value.split(' ').next().unwrap_or_default();
@@ -304,6 +321,11 @@ impl Host {
                 "sendenv" => host.sent.extend(value.split(' ').map(str::to_owned)),
                 _ => {}
             }
+        }
+        // Without any in the settings `ssh` lists all that it tries.
+        let own = |key: &String| !DEFAULT_KEYS.contains(&key.as_str());
+        if host.keys.len() > 1 && !host.keys.iter().any(own) {
+            host.keys.clear();
         }
         host
     }
@@ -342,8 +364,8 @@ impl Host {
     }
 }
 
-/// Whether a pattern of `SendEnv` has the name.
-fn matches(pattern: &[u8], name: &[u8]) -> bool {
+/// Whether a pattern with `*` and `?` has the name, such as one of `SendEnv`.
+pub(crate) fn matches(pattern: &[u8], name: &[u8]) -> bool {
     match (pattern.split_first(), name.split_first()) {
         (None, None) => true,
         (Some((b'*', rest)), _) => {

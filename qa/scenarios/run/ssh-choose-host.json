@@ -1,0 +1,32 @@
+{
+  "name": "A host is chosen from the person's own SSH settings, which the connection uses",
+  "feature": "run.ssh",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit\", \"target\": \"server\"}], \"run_targets\": [{\"id\": \"server\", \"name\": \"server\", \"plugin\": \"neruvik.ssh\", \"kind\": \"ssh\", \"kind_name\": \"SSH\", \"settings\": {\"directory\": \"/srv/neruvik\"}}]}"},
+  "home": {".ssh/config": "Include conf.d/*\nHost staging\n  HostName 10.0.4.12\nHost *\n  ServerAliveInterval 30\n", ".ssh/conf.d/work": "Host build\n  HostName build.example.com\n  Port 2222\n  User deploy\n  ProxyJump bastion\n  IdentityFile ~/.ssh/id_build\n"},
+  "modes": ["headless"],
+  "notes": "The stand-in has no reply for a connection to any other host.",
+  "commands": {
+    "ssh": [
+      {"args": ["-V"], "stderr": "OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026\n"},
+      {"args": ["-G", "build"], "stdout": "user deploy\nhostname build.example.com\nport 2222\nproxyjump bastion\nidentityfile ~/.ssh/id_build\nuserknownhostsfile /qa/known_hosts\n"},
+      {"args": ["LogLevel=DEBUG1", "build", "*neruvik-ready*"], "stdout": "neruvik-ready\n", "stderr": "debug1: Server host key: ssh-ed25519 SHA256:WtJyx4CwSFaGLUw+12fqs0ncvOLu+05IAEvyjune/uc\r\n"}
+    ],
+    "ssh-keygen": [
+      {"args": ["-F"], "code": 1}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit configurations…"},
+    {"click": "server (SSH)"},
+    {"expect": {"visible": "A name from ~/.ssh/config or an address. Kept on this computer.", "timeout_ms": 20000}},
+    {"click": "Open the list: Host"},
+    {"expect": {"visible": "staging · 10.0.4.12"}},
+    {"click": "build · build.example.com"},
+    {"expect": {"visible": "build.example.com through bastion, from ~/.ssh/config", "values": {"Host": "build", "Port": "", "User": ""}, "timeout_ms": 20000}},
+    {"expect": {"visible": "Key from ~/.ssh/config: ~/.ssh/id_build", "timeout_ms": 20000}},
+    {"click": "Check connection"},
+    {"expect": {"visible": "server: ready", "timeout_ms": 20000}}
+  ]
+}

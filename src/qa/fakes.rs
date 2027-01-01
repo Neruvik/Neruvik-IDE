@@ -6,7 +6,7 @@ use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -221,6 +221,21 @@ pub fn start(file: &Path, scenario: &Scenario, root: &Path) -> Result<(Fakes, St
     if let Some(system) = &scenario.system {
         let text = format!("{}\n{}\n", system.os, system.root);
         fs::write(programs.path().join(crate::run_targets::SYSTEM), text).map_err(error)?;
+    }
+    let home = programs.path().join(crate::run_targets::HOME);
+    for (path, text) in &scenario.home {
+        if path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return Err(format!(
+                "{}: not a path in the home directory",
+                path.display()
+            ));
+        }
+        let path = home.join(path);
+        fs::create_dir_all(path.parent().unwrap_or(&home)).map_err(error)?;
+        fs::write(path, text).map_err(error)?;
     }
     let http = if scenario.http.is_empty() {
         None

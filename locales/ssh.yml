@@ -15,6 +15,15 @@ ssh.host:
 ssh.host.note:
   en: "Kept on this computer, not in the project."
   pl: "Zapisany na tym komputerze, nie w projekcie."
+ssh.host.choose:
+  en: "A name from %{file} or an address. Kept on this computer."
+  pl: "Nazwa z %{file} albo adres. Zostaje na tym komputerze."
+ssh.host.from:
+  en: "%{address}, from %{file}"
+  pl: "%{address}, z %{file}"
+ssh.host.from_through:
+  en: "%{address} through %{jump}, from %{file}"
+  pl: "%{address} przez %{jump}, z %{file}"
 ssh.access:
   en: "Port and user"
   pl: "Port i użytkownik"
@@ -36,6 +45,9 @@ ssh.login.key:
 ssh.login.password:
   en: "Password"
   pl: "Hasło"
+ssh.login.from:
+  en: "Key from %{file}: %{keys}"
+  pl: "Klucz z %{file}: %{keys}"
 ssh.key:
   en: "Private key"
   pl: "Klucz prywatny"

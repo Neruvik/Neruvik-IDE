@@ -4,6 +4,7 @@ use crate::client::{
     self, AGENT, HOST, Host, KEY, KeyFault, LOGIN, Login, PASSWORD, PORT, Purpose, USER, Wrong,
 };
 use crate::errors::{self, Trouble};
+use crate::hosts::{self, Entry};
 use crate::{hostkey, remote};
 use neruvik_plugin_sdk::fields::{self, Field};
 use neruvik_plugin_sdk::targets::{
@@ -14,6 +15,7 @@ use neruvik_plugin_sdk::targets::{
 use neruvik_plugin_sdk::{Panel, ui};
 use neruvik_posix_target::{paths, process};
 use rust_i18n::t;
+use std::path::Path;
 
 /// The ID of the plugin.
 pub const ID: &str = "neruvik.ssh";
@@ -614,11 +616,79 @@ impl Provider for Ssh {
     }
 }
 
+/// The host, to choose from those in the person's own settings of SSH or to type. One from there
+/// says where it leads.
+fn host_field(listed: &[Entry], chosen: Option<&Entry>, known: &Host, target: &Target) -> Field {
+    let label = text("ssh.host", target);
+    if listed.is_empty() {
+        return fields::text(HOST, label)
+            .description(text("ssh.host.note", target))
+            .hint("build.example.com");
+    }
+    let note = match chosen {
+        None => t!(
+            "ssh.host.choose",
+            locale = &target.locale,
+            file = hosts::FILE
+        ),
+        Some(entry) => {
+            // Until `ssh` has said it, the file has to do.
+            let address = [&known.name, &entry.address, &entry.name]
+                .into_iter()
+                .find(|address| !address.is_empty());
+            let key = if known.jump.is_empty() {
+                "ssh.host.from"
+            } else {
+                "ssh.host.from_through"
+            };
+            t!(
+                key,
+                locale = &target.locale,
+                file = hosts::FILE,
+                address = address.map_or("", String::as_str),
+                jump = known.jump
+            )
+        }
+    };
+    let options = listed.iter().map(|entry| {
+        let label = if entry.address.is_empty() || entry.address == entry.name {
+            String::new()
+        } else {
+            format!("{} · {}", entry.name, entry.address)
+        };
+        (entry.name.clone(), label)
+    });
+    fields::select(HOST, label)
+        .description(note)
+        .options(options)
+        .editable()
+}
+
+/// The keys that the settings name for a login that uses them.
+fn key_note(known: &Host, target: &Target) -> Option<String> {
+    if known.keys.is_empty() || client::login(target) != Login::Agent {
+        return None;
+    }
+    let note = t!(
+        "ssh.login.from",
+        locale = &target.locale,
+        file = hosts::FILE,
+        keys = known.keys.join(", ")
+    );
+    Some(note.into_owned())
+}
+
 fn view(target: &Target, host_key: Field) -> ui::View {
     let known = known_host(target).unwrap_or_default();
-    let host = fields::text(HOST, text("ssh.host", target))
-        .description(text("ssh.host.note", target))
-        .hint("build.example.com");
+    let listed = match &target.place.home {
+        Some(home) => hosts::read(Path::new(home)),
+        None => Vec::new(),
+    };
+    let chosen = listed
+        .iter()
+        .find(|entry| entry.name == target.setting(HOST));
+    let login_note = chosen.and_then(|_| key_note(&known, target));
+    let host = host_field(&listed, chosen, &known, target);
     let port = if known.port.is_empty() {
         "22".into()
     } else {
@@ -641,7 +711,11 @@ fn view(target: &Target, host_key: Field) -> ui::View {
             text("ssh.access", target),
             access.map(|field| marked(field.refresh(), target)),
         )
-        .field(fields::choice(LOGIN, text("ssh.login", target), logins).refresh());
+        .field(
+            fields::choice(LOGIN, text("ssh.login", target), logins)
+                .description(login_note.unwrap_or_default())
+                .refresh(),
+        );
     match client::login(target) {
         Login::Agent => {}
         Login::Key => {

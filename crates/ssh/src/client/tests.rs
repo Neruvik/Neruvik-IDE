@@ -220,3 +220,19 @@ fn the_shown_command_has_what_was_chosen() {
     ];
     assert_eq!(shown(&key, "php -v".into()), words);
 }
+
+#[test]
+fn only_keys_from_the_settings_count() {
+    let keys = |names: &[&str]| {
+        let lines: String = names
+            .iter()
+            .map(|name| format!("identityfile {name}\n"))
+            .collect();
+        Host::read(&lines).keys
+    };
+    assert_eq!(keys(&DEFAULT_KEYS), keys(&[]));
+    // Versions differ in what they try.
+    assert_eq!(keys(&DEFAULT_KEYS[..5]), keys(&[]));
+    assert_eq!(keys(&["~/.ssh/id_rsa"]), ["~/.ssh/id_rsa"]);
+    assert_eq!(keys(&["~/.ssh/id_rsa", "~/a"]), ["~/.ssh/id_rsa", "~/a"]);
+}
