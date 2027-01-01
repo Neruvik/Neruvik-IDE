@@ -2,7 +2,7 @@
 
 Code: `src/tool_window.rs`. Design: board "Tool windows" on the page **Components** of `Neruvik-IDE.fig` in `Neruvik/Neruvik-IDE-Design`.
 
-A `ToolWindow` stays open while the person works, such as the search in the project, the shelves, the project map or the output of hooks. It does not cover the app, and a click outside does not close it.
+A `ToolWindow` stays open while the person works, such as the search in the project, the shelves or the output of hooks. It does not cover the app, and a click outside does not close it.
 
 | What it is | Use |
 | --- | --- |

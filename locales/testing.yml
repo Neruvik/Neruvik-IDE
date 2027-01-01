@@ -651,8 +651,8 @@ map.empty:
   en: "The agent will describe the project's modules and the dependencies between them; the result goes to .neruvik/map.json."
   pl: "Agent opisze moduły projektu i zależności między nimi; wynik trafi do .neruvik/map.json."
 map.refresh:
-  en: "Refresh map"
-  pl: "Odśwież mapę"
+  en: "Refresh"
+  pl: "Odśwież"
 map.generate:
   en: "Generate map"
   pl: "Wygeneruj mapę"
@@ -684,14 +684,35 @@ map.find.tooltip:
   en: "Places in the code that match the question, with links"
   pl: "Miejsca w kodzie, które pasują do pytania, z linkami"
 map.question.hint:
-  en: "Ask about the project, e.g. where is the login?"
-  pl: "Zapytaj o projekt, np. gdzie jest logowanie?"
+  en: "Find a module or ask…"
+  pl: "Znajdź moduł albo zapytaj…"
 map.is_directory:
   en: "%{path} is a directory. You can find it in the project tree."
   pl: "%{path} to katalog. Znajdziesz go w drzewie projektu."
-map.uses:
-  en: "uses: %{names}"
-  pl: "korzysta z: %{names}"
+map.options:
+  en: "Map options"
+  pl: "Opcje mapy"
+map.about:
+  en: "About the project"
+  pl: "O projekcie"
+map.modules.one:
+  en: "%{n} module"
+  pl: "%{n} moduł"
+map.modules.few:
+  en: "%{n} modules"
+  pl: "%{n} moduły"
+map.modules.many:
+  en: "%{n} modules"
+  pl: "%{n} modułów"
+map.groups.one:
+  en: "%{n} group"
+  pl: "%{n} grupa"
+map.groups.few:
+  en: "%{n} groups"
+  pl: "%{n} grupy"
+map.groups.many:
+  en: "%{n} groups"
+  pl: "%{n} grup"
 map_graph.group_around:
   en: "around %{name}"
   pl: "wokół %{name}"
@@ -701,9 +722,6 @@ map_graph.group_other:
 map_graph.empty:
   en: "The map has no modules"
   pl: "Mapa nie ma modułów"
-map_graph.search.hint:
-  en: "Search modules…"
-  pl: "Szukaj modułu…"
 map_graph.fit:
   en: "Fit view"
   pl: "Dopasuj widok"

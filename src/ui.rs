@@ -434,11 +434,7 @@ impl App {
         if self.git.close_hook_output() || self.views.meaning.take().is_some() {
             return true;
         }
-        let windows = [
-            &mut self.views.explain_open,
-            &mut self.shelves_open,
-            &mut self.views.map_open,
-        ];
+        let windows = [&mut self.views.explain_open, &mut self.shelves_open];
         let open = windows.into_iter().find(|open| **open);
         open.is_some_and(std::mem::take)
     }

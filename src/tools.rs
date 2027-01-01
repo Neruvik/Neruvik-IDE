@@ -19,6 +19,7 @@ pub enum Tool {
     Mysql,
     HttpHistory,
     HttpCompare,
+    Map,
     /// A background task, by its id.
     Task(u64),
     /// A plan, by its place among those that were opened.
@@ -45,6 +46,7 @@ impl Tool {
             Self::Mysql => "mysql",
             Self::HttpHistory => "http-history",
             Self::HttpCompare => "http-compare",
+            Self::Map => "map",
             Self::Task(_) => "task",
             Self::Plan(_) => "plan",
         }
@@ -72,6 +74,7 @@ impl Tool {
             Self::Mysql => Cow::Borrowed("MySQL"),
             Self::HttpHistory => t!("http.history.title"),
             Self::HttpCompare => t!("http.compare.tab"),
+            Self::Map => t!("map.title"),
             Self::Task(_) => t!("tasks_panel.task"),
             Self::Plan(_) => t!("specs.plan"),
         }
@@ -112,6 +115,7 @@ impl App {
             Tool::Mysql => self.mysql_workspace_open(),
             Tool::HttpHistory => self.http.history.is_some(),
             Tool::HttpCompare => self.http.compare.is_some(),
+            Tool::Map => self.views.map_open && self.workspace.is_some(),
             Tool::Task(id) => self.tasks.find(id).is_some(),
             Tool::Plan(at) => self.specs.opened(at).is_some(),
         }
@@ -159,6 +163,7 @@ impl App {
             }
             Tool::HttpHistory => self.http.history = None,
             Tool::HttpCompare => self.http.compare = None,
+            Tool::Map => self.views.map_open = false,
             Tool::Task(_) | Tool::Plan(_) => self.tools.retain(|item| *item != tool),
         }
         self.prune_tools();

@@ -1,0 +1,96 @@
+{
+  "name": "The project map is a tab: its modules are found, chosen and opened",
+  "feature": "agent.map",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "files": {
+    ".neruvik/map.json": "{\"summary\": \"A small shop.\", \"commit\": \"\", \"generated\": 1798700000, \"modules\": [{\"name\": \"main\", \"path\": \"src/main.rs\", \"summary\": \"Start of the program\", \"depends\": [\"cart\", \"greet\"], \"group\": \"App\"}, {\"name\": \"cart\", \"path\": \"src/cart.rs\", \"summary\": \"The cart and its sums\", \"depends\": [\"greet\"], \"group\": \"Domain\"}, {\"name\": \"greet\", \"path\": \"src/lib.rs\", \"summary\": \"Greetings\", \"depends\": [], \"group\": \"Domain\"}]}",
+    "src/cart.rs": "pub struct Cart;\n"
+  },
+  "steps": [
+    {
+      "open": "src/main.rs"
+    },
+    {
+      "click": "Project map"
+    },
+    {
+      "expect": {
+        "visible": "Close Project map"
+      }
+    },
+    {
+      "expect": {
+        "visible": "3 modules · 2 groups"
+      }
+    },
+    {
+      "click": "Find a module or ask…"
+    },
+    {
+      "type": "cart"
+    },
+    {
+      "expect": {
+        "visible": "Ask agent"
+      }
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "Used by 1"
+      }
+    },
+    {
+      "click": "List"
+    },
+    {
+      "click": "greet, src/lib.rs"
+    },
+    {
+      "expect": {
+        "visible": "Used by 2"
+      }
+    },
+    {
+      "click": "cart"
+    },
+    {
+      "expect": {
+        "visible": "Uses 1"
+      }
+    },
+    {
+      "click": "Find a module or ask…"
+    },
+    {
+      "type": "main"
+    },
+    {
+      "expect": {
+        "hidden": "greet, src/lib.rs",
+        "visible": "main, src/main.rs"
+      }
+    },
+    {
+      "click": "Open"
+    },
+    {
+      "expect": {
+        "active": "src/cart.rs"
+      }
+    },
+    {
+      "click": "Close Project map"
+    },
+    {
+      "expect": {
+        "hidden": "Close Project map"
+      }
+    }
+  ]
+}

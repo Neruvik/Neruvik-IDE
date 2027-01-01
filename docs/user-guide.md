@@ -125,6 +125,12 @@ The PR panel uses the authenticated GitHub CLI (`gh`) or GitLab CLI (`glab`) dep
 
 A pull request opens on a page of its own. **Changes** shows its files with the comments below their lines, inline or side by side; **Conversation** has everything that was said, by time. Click a line to write a comment. Comments wait until **Finish review** sends them together with a verdict: only comments, a request for changes, or an approval. Until then they stay with the project on this computer. A reply in a thread is sent at once. **Viewed** marks and folds a file that you are done with; the mark goes away when the pull request changes that file, and GitHub or GitLab does not know of it.
 
+### Project map
+
+**Project map** above the files of the project opens a tab with its modules and what they use, which the agent writes down in `.neruvik/map.json`. Put the tab beside a file to read both. **Graph** draws the modules in the colors of their groups: the wheel zooms, a drag moves the view or a module, and a click on a group at the bottom hides it. **List** has them in their groups with what each is for. A click shows what a module uses and what uses it, and a double click opens it.
+
+The field finds modules as you type, and Enter goes to the first one. When nothing is found, Enter asks the agent. **Ask agent** and **Find in Code** are there for any text. **Refresh** makes the map again; beside it is its age and how many commits came since.
+
 ### Tests
 
 The **Tests** tab of the results lists the tests of the project and runs all of them, the failed ones or one. It knows Rust (`cargo test`), Go (`go test`), Python (pytest) and PHP (PHPUnit and Codeception). A project with several of them has a list to choose from, and the choice is kept for the project; tests that run already go on when you choose another kind. Listing tests runs code of the project, so it happens when you open the panel, click a mark or press a button: a panel that was open already when you open another project only offers **Refresh list**. The marks beside test functions in the editor run one test and show how it ended.
