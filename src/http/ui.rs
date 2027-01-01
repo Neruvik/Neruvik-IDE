@@ -6,7 +6,7 @@ use super::{
     sent::Sent,
     stream,
 };
-use crate::button::ActionButton;
+use crate::button::{ActionButton, IconButton};
 use crate::choose::{Choose, Picked};
 use crate::dialog::{Answer, Confirm};
 use crate::drop_down::DropDown;
@@ -199,6 +199,8 @@ pub struct Panel {
     pub(super) tokens: Tokens,
     /// The request of the response shown, or the one that is on its way.
     pub(super) sent: Option<Arc<Sent>>,
+    /// The header of the panel has the state of the response in this frame.
+    pub(super) facts_shown: bool,
     /// The dock is low, and shows what it can in fewer rows.
     pub(super) low: bool,
     /// The earlier exchanges, as the dock lists those of one request.
@@ -236,16 +238,18 @@ pub struct Panel {
     pub(super) trust_ask: Option<super::runner::TrustAsk>,
     /// The proxy password typed in Settings, until it is saved to the credential store.
     pub(crate) proxy_password: String,
-    /// Which sections of the panel are folded: requests, variables, secrets, tokens, other files.
-    pub(super) folded: [bool; 5],
+    /// Which sections of the panel are folded: requests, variables, tokens, other files.
+    pub(super) folded: [bool; 4],
     /// Whether the person was asked to add the private files to `.gitignore`.
     confirm_ignore: bool,
     /// Open the list of environments on the next frame.
     open_picker: bool,
     /// Whether private values are shown in the variables list.
     pub(super) reveal: bool,
-    /// The form that adds a secret: its name and value.
-    pub(super) secret_draft: (String, String),
+    /// The dialog of a new secret.
+    pub(super) secret_form: Option<super::secret_form::Form>,
+    /// What the requests of the panel are filtered by.
+    pub(super) search: String,
     pub(super) loaded: RefCell<Option<Rc<Loaded>>>,
     /// The secrets read from the credential store for one environment, until they change.
     secrets: RefCell<Option<Stored>>,
@@ -996,14 +1000,6 @@ impl App {
                 }
                 saved
             }
-            Some(Vars::Save(name, value)) => {
-                let saved = self.save_http_secret(environment, &name, &value);
-                if saved.is_ok() {
-                    self.http.secret_draft = (String::new(), String::new());
-                    self.status = t!("http.secret.saved", name = name).into_owned();
-                }
-                saved
-            }
         };
         if let Err(error) = result {
             self.status = error;
@@ -1274,7 +1270,6 @@ fn notes(
                 file = har::body_path(&path)
                     .map(|body| body.strip_prefix(root).unwrap_or(&body).to_path_buf());
                 let path = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-                lines.push(t!("http.history.saved", path = path.display()).into_owned());
                 kept = Some(path);
             }
             Err(error) => lines.push(t!("http.history.failed", error = error).into_owned()),
@@ -1497,7 +1492,6 @@ pub(super) enum Vars {
     /// Move a variable's current value into the credential store.
     Make(String, String),
     Forget(String),
-    Save(String, String),
 }
 
 /// What the bar can ask for.
@@ -1523,11 +1517,16 @@ fn request_controls(
 ) -> Option<Bar> {
     ui.spacing_mut().item_spacing.x = 12.0;
     ui.spacing_mut().interact_size.y = 26.0;
-    ui.label(
-        RichText::new(t!("http.bar.environment"))
-            .size(text::SMALL)
-            .color(pal().muted),
-    );
+    // The texts beside the controls leave first, then those of the less common buttons.
+    let room = ui.available_width();
+    let (wide, icons) = (room >= 640.0, room < 500.0);
+    if wide {
+        ui.label(
+            RichText::new(t!("http.bar.environment"))
+                .size(text::SMALL)
+                .color(pal().muted),
+        );
+    }
     let mut action = environment_selector(ui, names, choice, open).map(Bar::Pick);
     let send = ui
         .add_enabled(
@@ -1535,7 +1534,7 @@ fn request_controls(
             ActionButton::primary(t!("editor.http.send"))
                 .toolbar()
                 .icon(MenuIcon::Play)
-                .min_width(104.0),
+                .min_width(if wide { 104.0 } else { 0.0 }),
         )
         .on_hover_text(t!("editor.http.send.tooltip"));
     if send.clicked() {
@@ -1559,29 +1558,34 @@ fn request_controls(
     } else {
         "Ctrl ↵"
     };
-    if !streaming {
+    if !streaming && wide {
         ui.label(RichText::new(shortcut).size(text::SMALL).color(pal().muted));
     }
-    let run_all = ui
-        .add_enabled(
-            !busy,
-            ActionButton::secondary(t!("http.bar.run_all"))
-                .toolbar()
-                .icon(MenuIcon::PlayInBackground),
-        )
-        .on_hover_text(t!("http.bar.run_all.tooltip"));
+    let run_all = if icons {
+        let all = IconButton::new(MenuIcon::PlayInBackground, t!("http.bar.run_all"));
+        ui.add_enabled(!busy, all.hint(t!("http.bar.run_all.tooltip")))
+    } else {
+        let all = ActionButton::secondary(t!("http.bar.run_all")).toolbar();
+        ui.add_enabled(!busy, all.icon(MenuIcon::PlayInBackground))
+            .on_hover_text(t!("http.bar.run_all.tooltip"))
+    };
     if run_all.clicked() {
         action = Some(Bar::RunAll);
     }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let panel = ActionButton::toggle(t!("http.bar.panel"), panel_open)
-            .toolbar()
-            .icon(MenuIcon::PanelRight);
-        if ui
-            .add(panel)
-            .on_hover_text(t!("http.bar.panel.tooltip"))
-            .clicked()
-        {
+        let panel = if icons {
+            let panel = IconButton::new(MenuIcon::PanelRight, t!("http.bar.panel"));
+            ui.add(
+                panel
+                    .hint(t!("http.bar.panel.tooltip"))
+                    .selected(panel_open),
+            )
+        } else {
+            let panel = ActionButton::toggle(t!("http.bar.panel"), panel_open).toolbar();
+            ui.add(panel.icon(MenuIcon::PanelRight))
+                .on_hover_text(t!("http.bar.panel.tooltip"))
+        };
+        if panel.clicked() {
             action = Some(Bar::Panel);
         }
     });

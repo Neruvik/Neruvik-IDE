@@ -370,6 +370,7 @@ impl ToolWindows {
     }
 
     fn setup_mut(&mut self, panel: Panel) -> Option<&mut Setup> {
+        let panel = home(panel);
         self.setups.iter_mut().find(|setup| setup.panel == panel)
     }
 
@@ -510,6 +511,8 @@ impl ToolWindows {
     /// Gives a panel another place, with its icon before that of another one or as the last.
     /// An open panel stays open there.
     pub(crate) fn move_to(&mut self, panel: Panel, slot: Slot, before: Option<Panel>) {
+        // The panels that share a place move together.
+        let panel = home(panel);
         if before == Some(panel) {
             return;
         }
@@ -724,6 +727,19 @@ mod tests {
         assert_eq!(windows.icons(Slot::LeftTop), icons);
         windows.reset();
         assert!(windows.shows(TERMINAL) && windows.is_open(Edge::Bottom));
+    }
+
+    #[test]
+    fn the_panels_that_share_a_place_move_together() {
+        let mut windows = ToolWindows::default();
+        windows.show(Dock::Http);
+        windows.move_to(Dock::Http.into(), Slot::RightBottom, None);
+        windows.set_fit(Dock::Http.into(), Fit::Cover);
+        assert!(windows.shows(Dock::Http));
+        for dock in [Dock::Http, Dock::Sql, Dock::Tests] {
+            let setup = windows.setup(dock.into());
+            assert_eq!((setup.slot, setup.fit), (Slot::RightBottom, Fit::Cover));
+        }
     }
 
     #[test]

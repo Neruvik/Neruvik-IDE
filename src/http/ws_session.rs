@@ -410,7 +410,6 @@ pub(super) fn run(
         match har::save_websocket(&folder, request, &head, &followed.transcript, &facts, limit) {
             Ok(path) => {
                 let path = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-                notes.push(t!("http.history.saved", path = path.display()).into_owned());
                 history = Some(path);
             }
             Err(error) => notes.push(t!("http.history.failed", error = error).into_owned()),

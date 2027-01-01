@@ -7,7 +7,7 @@ use egui::{
 };
 
 use crate::badge::Badge;
-use crate::button::{ActionButton, focus_ring_in};
+use crate::button::{ActionButton, IconButton, focus_ring_in};
 use crate::pal;
 use crate::theme::{radius, row, section, text};
 
@@ -17,6 +17,8 @@ pub(crate) struct Pressed {
     /// The section opens or closes.
     pub(crate) fold: bool,
     pub(crate) action: bool,
+    /// The index of the button among those of [`SectionHeader::tool`].
+    pub(crate) tool: Option<usize>,
 }
 
 #[must_use = "a header is only drawn by `show` or `fold`"]
@@ -26,6 +28,7 @@ pub(crate) struct SectionHeader {
     problem: bool,
     note: String,
     action: Option<ActionButton>,
+    tools: Vec<IconButton>,
 }
 
 impl SectionHeader {
@@ -36,6 +39,7 @@ impl SectionHeader {
             problem: false,
             note: String::new(),
             action: None,
+            tools: Vec::new(),
         }
     }
 
@@ -60,6 +64,12 @@ impl SectionHeader {
     /// What can be done with all items of the section, at the right.
     pub(crate) fn action(mut self, button: ActionButton) -> Self {
         self.action = Some(button.row());
+        self
+    }
+
+    /// An icon at the right. The first one is the leftmost.
+    pub(crate) fn tool(mut self, button: IconButton) -> Self {
+        self.tools.push(button.row());
         self
     }
 
@@ -89,20 +99,41 @@ impl SectionHeader {
             let place = Rect::from_center_size(middle, vec2(width, row::DENSE - 2.0));
             button.show_at(ui, header.id.with("action"), place)
         });
+        let mut free = button
+            .as_ref()
+            .map_or(rect.right() - 2.0, |button| button.rect.left());
+        let mut tool = None;
+        for (index, icon) in std::mem::take(&mut self.tools)
+            .into_iter()
+            .enumerate()
+            .rev()
+        {
+            let size = row::DENSE - 4.0;
+            let place =
+                Rect::from_center_size(pos2(free - size / 2.0, rect.center().y), vec2(size, size));
+            if icon
+                .show_at(ui, header.id.with(("tool", index)), place)
+                .clicked()
+            {
+                tool = Some(index);
+            }
+            free = place.left();
+        }
         if ui.is_rect_visible(rect) {
-            let end = button
-                .as_ref()
-                .map_or(rect.right() - section::END, |button| {
-                    button.rect.left() - section::GAP
-                });
+            let end = if free < rect.right() - 2.0 {
+                free - section::GAP
+            } else {
+                rect.right() - section::END
+            };
             let shape = self.shape(ui, &header, open, end);
             ui.painter().set(behind, shape);
             focus_ring_in(ui, &header, rect.shrink(1.0), radius::SMALL);
         }
         let action = button.is_some_and(|button| button.clicked());
         Pressed {
-            fold: header.clicked() && !action,
+            fold: header.clicked() && !action && tool.is_none(),
             action,
+            tool,
         }
     }
 

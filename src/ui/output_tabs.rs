@@ -1,14 +1,14 @@
 //! The tabs of the panels that share a place at the bottom: the history with the branches, and the
 //! results.
 
-use crate::tabs::{Tab, TabStrip};
+use crate::tabs::{Shown, Tab, TabStrip};
 use crate::tool_windows::{Panel, RESULTS, tabs_of};
 use crate::{App, Dock, Ui};
 
 impl App {
     /// Draws the tabs of the panel that `front` shares with others, and shows the one that was
     /// clicked. Gives the shown tab.
-    pub(super) fn dock_tabs(&mut self, ui: &mut Ui, front: Dock) -> egui::Id {
+    pub(super) fn dock_tabs(&mut self, ui: &mut Ui, front: Dock) -> Shown<Dock> {
         let docks = tabs_of(front.into()).iter().copied().filter_map(dock_of);
         let (name, views) = if tabs_of(RESULTS).contains(&front.into()) {
             // The one in front stays, even with nothing in it.
@@ -25,7 +25,7 @@ impl App {
         if strip.pressed {
             self.show_panel(shown.into());
         }
-        strip.selected
+        strip
     }
 }
 

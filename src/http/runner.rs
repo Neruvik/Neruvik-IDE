@@ -127,6 +127,11 @@ pub struct Batch {
 }
 
 impl Batch {
+    /// Whether the response view holds the row that is open.
+    pub(super) fn is_shown(&self) -> bool {
+        self.opened.is_some() && self.opened == self.shown
+    }
+
     fn new(title: String, steps: Vec<Step>, multi: bool, environment: Option<String>) -> Self {
         Self {
             title,

@@ -5,7 +5,7 @@ use super::{
     body_file::{self, Info, Kind},
     graphql::Errors,
     system,
-    view::{Parsed, json_line, mono, plain_line},
+    view::{ABOVE, Parsed, gutter, json_line_indented, line_number, mono, plain_line_indented},
 };
 use crate::badge::{Badge, Tone};
 use crate::button::{ActionButton, IconButton};
@@ -103,7 +103,7 @@ fn style_of(file: &Path) -> Style {
 }
 
 /// `PNG`, `JPEG`, `GIF` or `WebP`, by the media type.
-fn format_name(mime: &str) -> &'static str {
+pub(super) fn format_name(mime: &str) -> &'static str {
     match mime {
         "image/png" => "PNG",
         "image/jpeg" => "JPEG",
@@ -705,16 +705,19 @@ fn draw_rows(ui: &mut Ui, rows: &Rows<'_>) {
     if let Some(line) = rows.offset {
         area = area.vertical_scroll_offset(line * height);
     }
+    ui.add_space(ABOVE);
+    let gutter = gutter(ui, rows.lines.len());
     crate::chrome::show_rows(ui, area, height, rows.lines.len(), |ui, range| {
         for (at, line) in range.clone().zip(&rows.lines[range]) {
             let job = match (rows.style, rows.colored.and_then(|jobs| jobs.get(at))) {
-                (Style::Json, _) => json_line(line, size),
-                (Style::Grammar, Some(job)) => job.clone(),
-                _ => plain_line(line, size),
+                (Style::Json, _) => json_line_indented(line, size, gutter),
+                (Style::Grammar, Some(job)) => indented(job, gutter),
+                _ => plain_line_indented(line, size, gutter),
             };
             let band = band_color(rows, at);
             let shape = band.map(|_| ui.painter().add(egui::Shape::Noop));
             let label = ui.add(egui::Label::new(job).extend());
+            line_number(ui, at, label.rect, gutter);
             if let (Some(shape), Some(fill)) = (shape, band) {
                 let rect =
                     egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), label.rect.y_range());
@@ -723,6 +726,15 @@ fn draw_rows(ui: &mut Ui, rows: &Rows<'_>) {
             }
         }
     });
+}
+
+/// A colored line, set in by `indent`.
+fn indented(job: &LayoutJob, indent: f32) -> LayoutJob {
+    let mut job = job.clone();
+    if let Some(first) = job.sections.first_mut() {
+        first.leading_space = indent;
+    }
+    job
 }
 
 fn band_color(rows: &Rows<'_>, at: usize) -> Option<Color32> {
@@ -820,6 +832,8 @@ mod tests {
                     egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.pos.y)),
                     _ => None,
                 })
+                // Without the numbers of the lines.
+                .filter(|(text, _)| text.starts_with("line"))
                 .collect();
         }
         painted
@@ -840,6 +854,6 @@ mod tests {
         let painted = painted(400.0, Some(300.0));
         let (line, top) = &painted[0];
         assert_eq!(line, "line 300");
-        assert!(top.abs() < 1.0, "{top}");
+        assert!((top - ABOVE).abs() < 1.0, "{top}");
     }
 }

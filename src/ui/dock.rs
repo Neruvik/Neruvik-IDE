@@ -97,7 +97,11 @@ impl App {
                         self.terminal_tabs(ui)
                     } else {
                         self.dock_buttons(ui, panel);
-                        self.dock_tabs(ui, dock)
+                        let tabs = self.dock_tabs(ui, dock);
+                        if dock == Dock::Http {
+                            self.http_facts_in_header(ui, tabs.rest);
+                        }
+                        tabs.selected
                     });
                 },
             );
@@ -108,6 +112,10 @@ impl App {
 
     /// From the right: hide, the menu, and at the bottom maximize.
     fn dock_buttons(&mut self, ui: &mut Ui, panel: Panel) {
+        if panel == Dock::Http.into() {
+            self.http_buttons(ui);
+            return;
+        }
         self.panel_buttons(ui, panel, &t!("dock.hide_tooltip"));
         self.maximize_at_bottom(ui, panel);
         if panel == Dock::Search.into() {
@@ -116,7 +124,7 @@ impl App {
     }
 
     /// Only a panel at the bottom can cover the window.
-    pub(super) fn maximize_at_bottom(&mut self, ui: &mut Ui, panel: Panel) {
+    pub(crate) fn maximize_at_bottom(&mut self, ui: &mut Ui, panel: Panel) {
         if self.panels.setup(panel).slot.edge() == Edge::Bottom {
             self.maximize_button(ui);
         }

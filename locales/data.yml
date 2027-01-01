@@ -158,9 +158,6 @@ http.error.save:
 http.saved_response:
   en: "Response saved to %{path}"
   pl: "Odpowiedź zapisana w %{path}"
-http.history.saved:
-  en: "History: %{path}"
-  pl: "Historia: %{path}"
 http.history.failed:
   en: "History was not saved: %{error}"
   pl: "Nie zapisano historii: %{error}"
@@ -170,9 +167,6 @@ http.run.tooltip:
 http.sending:
   en: "Sending…"
   pl: "Wysyłanie…"
-http.response.headers:
-  en: "Response headers"
-  pl: "Nagłówki odpowiedzi"
 http.panel.intro:
   en: "Requests from .http files · project variables %{environment}"
   pl: "Żądania z plików .http · zmienne projektu %{environment}"
@@ -471,11 +465,11 @@ http.secret.add:
   en: "Add secret"
   pl: "Dodaj sekret"
 http.secret.name:
-  en: "name"
-  pl: "nazwa"
+  en: "Name"
+  pl: "Nazwa"
 http.secret.value:
-  en: "value"
-  pl: "wartość"
+  en: "Value"
+  pl: "Wartość"
 http.secret.save:
   en: "Save to keychain"
   pl: "Zapisz w magazynie kluczy"

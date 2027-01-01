@@ -37,7 +37,7 @@
       "keys": "Mod+Enter"
     },
     {
-      "click": "Response headers, 3"
+      "click": "Response tab: Headers, 3"
     },
     {
       "frames": 2
@@ -46,6 +46,9 @@
       "expect": {
         "visible": "content-type: application/json"
       }
+    },
+    {
+      "click": "Response tab: Response"
     },
     {
       "expect": {

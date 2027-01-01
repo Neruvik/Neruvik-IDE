@@ -71,7 +71,7 @@
     },
     {
       "expect": {
-        "visible": "Response headers, 3",
+        "visible": "Response tab: Headers, 3",
         "timeout_ms": 5000
       }
     }

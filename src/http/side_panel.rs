@@ -1,14 +1,13 @@
-//! The HTTP panel on the right, in the place of the agent: the requests of the open file, its
-//! variables, the secrets and the OAuth tokens.
+//! The page HTTP of the panel Data: the requests of the open file, the other files with requests,
+//! the variables with the secrets among them, and the OAuth tokens.
 
 use super::{Scope, Source, Value, is_http_file, summaries, ui::Vars};
-use crate::button::ActionButton;
-use crate::checkbox::Checkbox;
+use crate::button::{ActionButton, IconButton};
 use crate::empty_state::EmptyState;
 use crate::list_row::ListRow;
 use crate::menu::{self, Item};
 use crate::message::Message;
-use crate::section::SectionHeader;
+use crate::section::{Pressed, SectionHeader};
 use crate::text_field::TextField;
 use crate::theme::text;
 use crate::ui::menu_icons::MenuIcon;
@@ -18,18 +17,14 @@ use egui::{FontId, Rect, Sense, Stroke, vec2};
 /// The room at the right end of a variable for its lock or its ✕.
 const MARK: f32 = 24.0;
 
-/// What the buttons at the foot of the panel do.
-#[derive(Clone, Copy)]
-enum Footer {
-    NewFile,
-    Import,
-}
-
 /// The header of a section of the panel. True while the section is open.
 fn section(ui: &mut Ui, folded: &mut bool, header: SectionHeader) -> bool {
-    if header.show(ui, !*folded).fold {
-        *folded = !*folded;
-    }
+    pressed(folded, header.show(ui, !*folded))
+}
+
+/// Folds the section whose header was pressed. True while it is open.
+fn pressed(folded: &mut bool, pressed: Pressed) -> bool {
+    *folded ^= pressed.fold;
     !*folded
 }
 
@@ -67,70 +62,42 @@ fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
         .x
 }
 
-/// The buttons at the foot of the panel: side by side, or one under the other when their texts
-/// need more room than that.
-fn footer_buttons(ui: &mut Ui) -> Option<Footer> {
-    const GAP: f32 = 6.0;
-    let mut clicked = None;
-    let items = [
-        (t!("http.panel.new_file"), Footer::NewFile),
-        (t!("http.postman.import"), Footer::Import),
-    ];
-    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-    let half = (ui.available_width() - GAP) / 2.0;
-    let items = items.map(|(text, action)| (ActionButton::secondary(text).toolbar(), action));
-    let beside = items.iter().all(|(button, _)| button.width(ui) <= half);
-    if beside {
-        ui.horizontal(|ui| {
-            for (button, action) in items {
-                if ui.add(button.min_width(half)).clicked() {
-                    clicked = Some(action);
-                }
-            }
-        });
-    } else {
-        for (button, action) in items {
-            if ui.add(button.min_width(ui.available_width())).clicked() {
-                clicked = Some(action);
-            }
-        }
-    }
-    clicked
-}
-
 impl App {
+    /// The search, the history, and the menu with what can be added.
+    fn http_side_bar(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let field = TextField::search(&mut self.http.search)
+                .hint(t!("http.panel.search"))
+                .width((ui.available_width() - 64.0).max(60.0));
+            ui.add(field);
+            let history = IconButton::new(MenuIcon::History, t!("http.history.open"));
+            if ui.add(history).clicked() {
+                self.open_http_history();
+            }
+            let add = ui.add(IconButton::new(MenuIcon::Plus, t!("http.panel.add")));
+            menu::below(&add).show(|ui| {
+                if Item::new(t!("http.panel.new_file")).chosen(ui) {
+                    self.create_http_file();
+                }
+                if Item::new(t!("http.postman.import")).chosen(ui) {
+                    self.import_postman_collection();
+                }
+            });
+        });
+    }
+
     /// The tab HTTP of the data.
     pub(crate) fn http_side_panel(&mut self, ui: &mut Ui) {
-        let history = Frame::new()
+        self.secret_dialog(&ui.ctx().clone());
+        Frame::new()
             .inner_margin(egui::Margin {
-                left: 12,
-                right: 12,
+                left: 8,
+                right: 8,
                 top: 8,
                 bottom: 0,
             })
-            .show(ui, |ui| {
-                let width = ui.available_width();
-                ui.add(
-                    ActionButton::secondary(t!("http.history.open"))
-                        .toolbar()
-                        .min_width(width),
-                )
-                .clicked()
-            })
-            .inner;
-        if history {
-            self.open_http_history();
-        }
-        let footer = egui::Panel::bottom("http-side-footer")
-            .resizable(false)
-            .frame(Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
-            .show(ui, footer_buttons)
-            .inner;
-        match footer {
-            Some(Footer::NewFile) => self.create_http_file(),
-            Some(Footer::Import) => self.import_postman_collection(),
-            None => {}
-        }
+            .show(ui, |ui| self.http_side_bar(ui));
         egui::ScrollArea::vertical()
             .id_salt("http-side-panel")
             .auto_shrink([false, false])
@@ -158,84 +125,78 @@ impl App {
                     tab.cursor_position().line,
                 )
             });
-        let Some((relative, text, cursor)) = file else {
-            EmptyState::new(MenuIcon::Cloud, t!("http.panel.empty")).show(ui);
-            return;
-        };
-        self.scripts_trust_notice(ui, &text);
-        let mut folded = self.http.folded;
-        let mut goto = None;
-        let mut open_file = None;
-        let requests = summaries(&text);
-        let selected = requests.iter().rposition(|summary| summary.line <= cursor);
-        if section(
-            ui,
-            &mut folded[0],
-            SectionHeader::new(t!("http.panel.requests")).count(requests.len()),
-        ) {
-            for (index, summary) in requests.iter().enumerate() {
-                if request_row(ui, summary, selected == Some(index)) {
-                    goto = Some(summary.line);
-                }
-            }
-        }
+        let query = self.http.search.trim().to_lowercase();
+        let found = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+        let open = file.as_ref().map(|(relative, ..)| relative.clone());
         let others: Vec<PathBuf> = self.workspace.as_ref().map_or_default(|workspace| {
             workspace
                 .files
                 .iter()
-                .filter(|path| is_http_file(path) && **path != relative)
+                .filter(|path| is_http_file(path) && Some(*path) != open.as_ref())
+                .filter(|path| found(&path.to_string_lossy()))
                 .cloned()
                 .collect()
         });
+        let mut folded = self.http.folded;
+        if let Some((relative, text, cursor)) = &file {
+            self.scripts_trust_notice(ui, text);
+            let mut goto = None;
+            let requests = summaries(text);
+            let selected = requests.iter().rposition(|summary| summary.line <= *cursor);
+            let name = relative
+                .file_name()
+                .map_or_default(|name| name.to_string_lossy().into_owned());
+            let header = SectionHeader::new(name).count(requests.len());
+            if section(ui, &mut folded[0], header) {
+                let listed = |summary: &super::Summary| {
+                    found(&format!("{} {}", summary.method, summary.name))
+                };
+                for (index, summary) in requests.iter().enumerate() {
+                    if listed(summary) && request_row(ui, summary, selected == Some(index)) {
+                        goto = Some(summary.line);
+                    }
+                }
+            }
+            if let Some(line) = goto {
+                self.open_at(relative, language::Position { line, character: 0 });
+            }
+        } else if others.is_empty() && query.is_empty() {
+            let new = ActionButton::primary(t!("http.panel.new_file")).icon(MenuIcon::Plus);
+            let empty = EmptyState::new(MenuIcon::Cloud, t!("http.panel.empty"));
+            if empty.action(new).show(ui) {
+                self.create_http_file();
+            }
+            return;
+        }
         if !others.is_empty() {
-            separator(ui);
-            if section(
-                ui,
-                &mut folded[4],
-                SectionHeader::new(t!("http.panel.files")).count(others.len()),
-            ) {
+            if file.is_some() {
+                separator(ui);
+            }
+            let header = SectionHeader::new(t!("http.panel.files")).count(others.len());
+            if section(ui, &mut folded[3], header) {
                 for path in &others {
                     if file_row(ui, path) {
-                        open_file = Some(path.clone());
+                        self.open_tab(path);
                     }
                 }
             }
         }
+        let Some((relative, text, _)) = file else {
+            self.http.folded = folded;
+            return;
+        };
         separator(ui);
-        let name = relative
-            .file_name()
-            .map_or_default(|name| name.to_string_lossy().into_owned());
-        if section(
-            ui,
-            &mut folded[1],
-            SectionHeader::new(t!("http.panel.variables")).note(name),
-        ) {
-            self.variables_rows(ui, &relative, &text);
-        }
-        separator(ui);
-        if section(
-            ui,
-            &mut folded[2],
-            SectionHeader::new(t!("http.panel.secrets")),
-        ) {
-            self.secrets_form(ui, &relative);
-        }
+        self.variables_section(ui, &mut folded[1], (&relative, &text));
         separator(ui);
         let count = self.token_count(&ui.ctx().clone());
         if section(
             ui,
-            &mut folded[3],
+            &mut folded[2],
             SectionHeader::new(t!("http.tokens.title")).count(count),
         ) {
             self.http_tokens_section(ui);
         }
         self.http.folded = folded;
-        if let Some(path) = open_file {
-            self.open_tab(&path);
-        }
-        if let Some(line) = goto {
-            self.open_at(&relative, language::Position { line, character: 0 });
-        }
     }
 
     /// Scripts run code from the project, so they stay off until the project is trusted.
@@ -261,6 +222,38 @@ impl App {
         ui.add_space(6.0);
     }
 
+    /// The variables that the requests of the file can use, the secrets among them.
+    fn variables_section(
+        &mut self,
+        ui: &mut Ui,
+        folded: &mut bool,
+        (relative, text): (&std::path::Path, &str),
+    ) {
+        let eye = IconButton::new(MenuIcon::Eye, t!("http.vars.reveal"));
+        let environment = self
+            .http
+            .choice(relative)
+            .name()
+            .unwrap_or_default()
+            .to_owned();
+        let header = SectionHeader::new(t!("http.panel.variables"))
+            .note(environment)
+            .tool(eye.selected(self.http.reveal))
+            .tool(IconButton::new(MenuIcon::Plus, t!("http.secret.new")))
+            .show(ui, !*folded);
+        match header.tool {
+            Some(0) => self.http.reveal = !self.http.reveal,
+            Some(_) => {
+                let choice = self.http.choice(relative);
+                self.http.secret_form = Some(super::secret_form::Form::new(choice.name()));
+            }
+            None => {}
+        }
+        if pressed(folded, header) {
+            self.variables_rows(ui, relative, text);
+        }
+    }
+
     fn variables_rows(&mut self, ui: &mut Ui, relative: &std::path::Path, text: &str) {
         let choice = self.http.choice(relative);
         let loaded = self.http_environment_at(relative, choice.name());
@@ -268,7 +261,7 @@ impl App {
         // The settings of the OAuth entries are not variables a request refers to.
         all.retain(|name, _| !name.starts_with("Security."));
         let captured = self.http.captured.clone();
-        let mut reveal = self.http.reveal;
+        let reveal = self.http.reveal;
         let mut action = None;
         if all.is_empty() {
             ui.add_space(4.0);
@@ -287,8 +280,6 @@ impl App {
             let held = captured.contains_key(name);
             action = variable_row(ui, (name, value), (longest, reveal, held)).or(action);
         }
-        ui.add_space(6.0);
-        ui.add(Checkbox::new(&mut reveal, t!("http.vars.reveal")));
         if !captured.is_empty() {
             ui.add_space(4.0);
             let width = ui.available_width();
@@ -303,39 +294,6 @@ impl App {
                 action = Some(Vars::ClearAll);
             }
         }
-        self.http.reveal = reveal;
-        self.apply_vars(action, choice.name());
-    }
-
-    fn secrets_form(&mut self, ui: &mut Ui, relative: &std::path::Path) {
-        let choice = self.http.choice(relative);
-        let mut draft = self.http.secret_draft.clone();
-        ui.add_space(6.0);
-        ui.add(TextField::new(&mut draft.0).hint(t!("http.secret.name")));
-        ui.add_space(6.0);
-        ui.add(
-            TextField::new(&mut draft.1)
-                .secret(true)
-                .hint(t!("http.secret.value")),
-        );
-        ui.add_space(8.0);
-        let save = ActionButton::primary(t!("http.secret.save_keychain"))
-            .toolbar()
-            .min_width(ui.available_width());
-        let mut action = None;
-        if ui.add(save).clicked() {
-            action = Some(Vars::Save(draft.0.clone(), draft.1.clone()));
-        }
-        ui.add_space(6.0);
-        ui.add(
-            egui::Label::new(
-                RichText::new(t!("http.secret.help"))
-                    .size(text::CAPTION)
-                    .color(pal().muted),
-            )
-            .wrap(),
-        );
-        self.http.secret_draft = draft;
         self.apply_vars(action, choice.name());
     }
 }

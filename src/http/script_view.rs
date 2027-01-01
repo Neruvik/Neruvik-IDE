@@ -105,19 +105,31 @@ fn failure_text(test: &TestResult) -> String {
 }
 
 impl App {
-    /// The strip of tabs under the status line, and the ID of the selected one.
-    pub(super) fn tab_strip(&mut self, ui: &mut Ui) -> egui::Id {
+    /// The tabs of the pages, and the room between them and the buttons at the right, which take
+    /// `taken`. `headers` is how many headers came, and `scripts` adds the pages of the scripts.
+    pub(super) fn http_page_tabs(
+        &mut self,
+        ui: &mut Ui,
+        headers: usize,
+        scripts: bool,
+        taken: f32,
+    ) -> (tabs::Shown<Tab>, egui::Rect) {
         // Other panels have a "History" and "Tests" too.
         let new = |tab, title: std::borrow::Cow<'_, str>| {
             let name = t!("http.tab.access", name = title);
             tabs::Tab::new(tab, title).name(name)
         };
         let mut items = vec![new(Tab::Response, t!("http.tab.response"))];
+        if headers > 0 {
+            let name = t!("http.tab.headers.access", count = headers);
+            let tab = new(Tab::Headers, t!("http.tab.headers")).count(headers);
+            items.push(tab.name(name));
+        }
         if self.http.sent.is_some() {
             items.push(new(Tab::Request, t!("http.tab.request")));
             items.push(new(Tab::History, t!("http.tab.history")));
         }
-        if self.http.has_script_tabs() {
+        if scripts && self.http.has_script_tabs() {
             let title = t!("http.tab.tests");
             let badge = test_badge(&self.http.scripts);
             items.push(match badge {
@@ -131,20 +143,21 @@ impl App {
             items.push(new(Tab::Post, t!("http.tab.post")));
             items.push(new(Tab::Auth, t!("http.tab.auth")));
         }
-        let strip = TabStrip::new(t!("http.tabs"), items).inset(f32::from(SIDE) - tab::PADDING);
+        let there: Vec<Tab> = items.iter().map(tabs::Tab::value).collect();
+        self.settle_page(&there);
+        let strip = TabStrip::new(t!("http.tabs"), items).room(taken);
         let shown = strip.show(ui, &mut self.http.tab);
         if shown.changed {
             // Other windows and tools can add to the history too.
             self.http.past.expire();
         }
-        let rest = shown.rest.with_min_x(shown.rest.left() + tab::PADDING);
-        let room = rest.with_max_x(shown.rest.right() - f32::from(SIDE));
-        self.request_on_strip(ui, room);
-        shown.selected
+        let rest = shown.rest;
+        let room = rest.with_max_x(rest.right() - taken);
+        (shown, room.with_min_x(rest.left() + 2.0 * tab::PADDING))
     }
 
     /// The tab that `self.http.tab` names, below the strip.
-    pub(super) fn http_tab_content(&mut self, ui: &mut Ui) {
+    pub(super) fn http_tab_content(&mut self, ui: &mut Ui, headers: &[(String, String)]) {
         let goto = match self.http.tab {
             Tab::Tests => self.tests_tab(ui),
             Tab::Pre => self.script_tab(ui, Phase::Pre),
@@ -159,6 +172,10 @@ impl App {
             }
             Tab::History => {
                 self.past_tab(ui);
+                None
+            }
+            Tab::Headers => {
+                Self::headers_tab(ui, headers);
                 None
             }
             Tab::Response => None,
