@@ -188,7 +188,7 @@ mod tests {
     /// Labels have a capital letter at the start and in names, such as "Open file".
     #[test]
     fn english_labels_are_in_sentence_case() {
-        const NAMES: [&str; 38] = [
+        const NAMES: [&str; 39] = [
             "Agent",
             "Cargo",
             "Claude",
@@ -227,6 +227,7 @@ mod tests {
             "Target",
             "Usages",
             "Windows",
+            "Xdebug",
         ];
         // The keys of a keyboard, and names that programs give.
         let other =
