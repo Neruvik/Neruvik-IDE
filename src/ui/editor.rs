@@ -99,6 +99,7 @@ impl App {
             Some(tools::Tool::Compare) => self.compare_ui(ui, ctx),
             Some(tools::Tool::Diff) if self.git.diff.is_some() => self.diff_ui(ui, ctx),
             Some(tools::Tool::HttpCompare) => self.http_compare_ui(ui),
+            Some(tools::Tool::Map) => self.map_page(ui, ctx),
             None if self.open_problem.is_some() => self.problem_card(ui, ctx),
             _ => {
                 let mut rect = ui.available_rect_before_wrap();
@@ -1941,6 +1942,11 @@ fn tool_tab(tool: tools::Tool, title: &str, dirty: bool) -> Tab<Option<PaneTab>>
             let color = if selected { pal().accent } else { pal().muted };
             let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
             menu_icons::paint(ui, place, MenuIcon::List, color);
+        }),
+        tools::Tool::Map => tab.icon(|ui, center, selected| {
+            let color = if selected { pal().accent } else { pal().muted };
+            let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+            menu_icons::paint(ui, place, MenuIcon::Structure, color);
         }),
         _ => tab,
     }

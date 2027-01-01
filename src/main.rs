@@ -1114,6 +1114,7 @@ impl App {
                     | tools::Tool::Review
                     | tools::Tool::HttpHistory
                     | tools::Tool::HttpCompare
+                    | tools::Tool::Map
                     | tools::Tool::Task(_)
                     | tools::Tool::Plan(_)
             )

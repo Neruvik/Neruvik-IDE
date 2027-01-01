@@ -102,7 +102,6 @@ then the most important details and any pitfalls. You may look at other project 
     }
 
     pub(crate) fn agent_windows(&mut self, ctx: &Context) {
-        self.map_window(ctx);
         self.meaning_window(ctx);
         self.explain_window(ctx);
     }

@@ -111,7 +111,7 @@ impl App {
                     .on_hover_text(t!("agent_panel.generate_map.tooltip"))
                     .clicked()
                 {
-                    self.views.map_open = true;
+                    self.show_map();
                     self.generate_map(ctx);
                 }
             }
