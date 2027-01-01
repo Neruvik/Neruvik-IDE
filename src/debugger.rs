@@ -4,111 +4,30 @@
 //! under lldb-dap or gdb (`gdb -i dap`); `debug_adapter` in `.neruvik/config.json` names
 //! any other adapter for them. PHP runs under Xdebug, for which [`xdebug`] is the adapter.
 
+mod adapters;
 mod breakpoints;
+#[cfg(test)]
+mod by_port;
+mod client;
 mod dbgp;
 mod xdebug;
 #[cfg(test)]
 mod xdebug_from_outside;
 
+pub use adapters::Adapter;
 pub use breakpoints::{Breakpoint, Exceptions, Hits, Look};
 
 use crate::{App, Context, Path, PathBuf, name, workspace};
+use client::Client;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    io::{self, BufReader, Write as _},
+    io,
     ops::Range,
-    process::{Child, Stdio},
+    process::Stdio,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::Instant,
 };
-
-/// One adapter process and the messages it sends.
-struct Client {
-    /// Tests have none, nor has an adapter that is a part of the editor.
-    child: Option<Child>,
-    input: mpsc::SyncSender<String>,
-    messages: Receiver<Value>,
-    seq: i64,
-}
-
-impl Client {
-    fn start(root: &Path, command: &[String], ctx: &Context) -> io::Result<Self> {
-        let (program, args) = command
-            .split_first()
-            .ok_or_else(|| io::Error::other(t!("debugger.error.no_command")))?;
-        let mut child = workspace::tool(program)
-            .args(args)
-            .current_dir(root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| io::Error::other(t!("debugger.error.no_stdin")))?;
-        let mut reader = BufReader::new(
-            child
-                .stdout
-                .take()
-                .ok_or_else(|| io::Error::other(t!("debugger.error.no_stdout")))?,
-        );
-        let (tx, messages) = mpsc::channel();
-        let repaint = ctx.clone();
-        std::thread::spawn(move || {
-            while let Ok(message) = crate::language::read_message(&mut reader) {
-                if tx.send(message).is_err() {
-                    break;
-                }
-                repaint.request_repaint();
-            }
-            repaint.request_repaint();
-        });
-        let (input, writes) = mpsc::sync_channel::<String>(64);
-        std::thread::spawn(move || {
-            while let Ok(body) = writes.recv() {
-                if write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len())
-                    .and_then(|()| stdin.flush())
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-        Ok(Self {
-            child: Some(child),
-            input,
-            messages,
-            seq: 0,
-        })
-    }
-
-    fn request(&mut self, command: &str, arguments: &Value) -> i64 {
-        self.seq += 1;
-        let message =
-            json!({"seq": self.seq, "type": "request", "command": command, "arguments": arguments});
-        let _ = self.input.try_send(message.to_string());
-        self.seq
-    }
-
-    /// Refuse a request from the adapter, such as `runInTerminal`.
-    fn refuse(&mut self, request: &Value) {
-        self.seq += 1;
-        let message = json!({"seq": self.seq, "type": "response", "request_seq": request["seq"],
-            "command": request["command"], "success": false, "message": t!("debugger.unsupported")});
-        let _ = self.input.try_send(message.to_string());
-    }
-}
-
-impl Drop for Client {
-    fn drop(&mut self) {
-        if let Some(child) = &mut self.child {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
@@ -380,10 +299,15 @@ pub enum Target {
     Native,
     /// A PHP file, run by PHP with Xdebug.
     Php(PathBuf),
+    /// A file of another language, with the adapter for it.
+    Other(PathBuf, Box<Adapter>),
 }
 
 /// The adapter command for a target, from the project's setting or what is installed.
 pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String> {
+    if let Target::Other(_, adapter) = target {
+        return adapter.command();
+    }
     if !custom.is_empty() && !matches!(target, Target::Php(_)) {
         return Ok(custom.to_vec());
     }
@@ -404,7 +328,7 @@ pub fn adapter(target: &Target, custom: &[String]) -> Result<Vec<String>, String
             Err(t!("debugger.error.no_adapter").into_owned())
         }
         // A part of the editor.
-        Target::Php(_) => Ok(Vec::new()),
+        Target::Php(_) | Target::Other(..) => Ok(Vec::new()),
     }
 }
 
@@ -416,6 +340,7 @@ pub fn launch_arguments(target: &Target, program: &Path, root: &Path) -> Value {
             "program": program, "cwd": root, "console": "internalConsole",
             "justMyCode": true, "stopOnEntry": false,
         }),
+        Target::Other(_, adapter) => adapter.launch(program, root),
         Target::Native | Target::Php(_) => json!({
             "name": "Neruvik", "program": program, "cwd": root, "args": [], "stopOnEntry": false,
         }),
@@ -843,7 +768,7 @@ fn response(session: &mut Session, pending: &Pending, body: &Value, handled: &mu
         Pending::Initialize => {
             session.capabilities = body.clone();
             let launch = session.launch.clone();
-            let how = if session.listens.is_some() {
+            let how = if session.listens.is_some() || launch["request"] == "attach" {
                 "attach"
             } else {
                 "launch"
@@ -1093,7 +1018,7 @@ impl App {
             }
         };
         match target {
-            Target::Python(ref path) | Target::Php(ref path) => {
+            Target::Python(ref path) | Target::Php(ref path) | Target::Other(ref path, _) => {
                 self.launch_debugger(&target, &root.join(path), ctx);
             }
             Target::Native => {
@@ -1181,11 +1106,18 @@ impl App {
             let ext = active.as_ref().and_then(|path| path.extension());
             ext.is_some_and(|ext| ext == ending)
         };
+        let settings = self.workspace.as_ref().map(|workspace| &workspace.settings);
+        let adapters = settings.map_or(&[][..], |settings| &settings.debuggers);
+        let adapter = active
+            .as_ref()
+            .and_then(|path| adapters::find(path, adapters));
         match &active {
+            Some(path) if let Some(adapter) = adapter => {
+                Ok(Target::Other(path.clone(), Box::new(adapter)))
+            }
             Some(path) if is("py") => Ok(Target::Python(path.clone())),
             Some(path) if is("php") => Ok(Target::Php(path.clone())),
             _ if root.is_some_and(|root| root.join("Cargo.toml").is_file()) => Ok(Target::Native),
-            Some(_) if is("go") => Err(t!("debugger.error.go").into_owned()),
             _ => Err(t!("debugger.error.unsupported_file").into_owned()),
         }
     }
@@ -1196,7 +1128,7 @@ impl App {
         };
         let root = workspace.root().to_path_buf();
         let command = match adapter(target, &workspace.settings.debug_adapter) {
-            Ok(command) => command,
+            Ok(command) => adapters::filled(&command, program, &root),
             Err(error) => {
                 self.debugger.error = Some(error);
                 return;
@@ -1209,8 +1141,12 @@ impl App {
                 session.dialect = match target {
                     Target::Python(_) => breakpoints::Dialect::Python,
                     Target::Native => breakpoints::Dialect::Native,
-                    Target::Php(_) => breakpoints::Dialect::Both,
+                    Target::Php(_) | Target::Other(..) => breakpoints::Dialect::Both,
                 };
+                // Some arguments name a directory in place of it.
+                if let Target::Other(path, _) = target {
+                    session.program = name(path);
+                }
                 self.debugger.session = Some(session);
             }
             Err(error) => {

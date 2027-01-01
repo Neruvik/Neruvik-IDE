@@ -168,7 +168,7 @@ impl Settings {
         let mut kinds = vec![each, (Kind::From, t!("breakpoint.hits.from"))];
         // Debuggers of native code only know from which hit on they stop.
         let ending = self.path.extension().and_then(|ending| ending.to_str());
-        if matches!(ending, Some("php" | "py")) {
+        if matches!(ending, Some("php" | "py" | "go")) {
             kinds.push((Kind::Exactly, t!("breakpoint.hits.exactly")));
             kinds.push((Kind::Every, t!("breakpoint.hits.every")));
         }

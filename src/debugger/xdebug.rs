@@ -8,7 +8,7 @@
 
 mod places;
 
-use super::Client;
+use super::client::Client;
 use super::dbgp::{self, Command, Element};
 use crate::i18n::plural;
 use crate::run_targets::paths::PathMap;

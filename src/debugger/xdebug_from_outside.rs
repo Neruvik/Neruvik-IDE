@@ -3,7 +3,7 @@
 use super::live::{press, session, value, wait};
 use super::*;
 use std::fs;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
 const PAGE: &str = r#"<?php
@@ -28,7 +28,7 @@ class Cart {
 ";
 
 /// The server of PHP, which is stopped with the test.
-struct Server(Child);
+struct Server(std::process::Child);
 
 impl Drop for Server {
     fn drop(&mut self) {

@@ -1,0 +1,43 @@
+{
+  "name": "Go has a debugger, and the settings of the project can add one for another language",
+  "feature": "run.debugger",
+  "fixture": "rust-basic",
+  "files": {
+    "main.go": "package main\n\nfunc main() {}\n",
+    "shop.rb": "puts 1\n",
+    ".neruvik/config.json": "{\"debuggers\": [{\"files\": [\"rb\"], \"command\": [\"rdbg\", \"--open\", \"--port=${port}\", \"${file}\"]}]}\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "main.go"
+    },
+    {
+      "keys": "Mod+K"
+    },
+    {
+      "type": "Show debugger"
+    },
+    {
+      "frames": 30
+    },
+    {
+      "click": "Show debugger"
+    },
+    {
+      "expect": {
+        "visible": "Debug main.go"
+      }
+    },
+    {
+      "open": "shop.rb"
+    },
+    {
+      "expect": {
+        "visible": "Debug shop.rb"
+      }
+    }
+  ]
+}
