@@ -23,6 +23,7 @@ use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
 use super::panes::PaneButton;
 use crate::chrome::{paint_clipped, whole};
+use crate::debugger::{self, Breakpoint};
 use crate::foldview::{Command as FoldCommand, FoldView};
 use crate::panes::{Direction, PaneId};
 use crate::tabs::{Tab, TabStrip};
@@ -690,6 +691,11 @@ impl App {
                 crate::gutter::run(self, action, line, ctx);
             }
             Some(gutter::Event::Line { line }) => self.click_breakpoint(ctx, id, index, line),
+            Some(gutter::Event::Menu { line }) => {
+                let path = self.tabs[index].relative.clone();
+                let at = ctx.pointer_interact_pos().unwrap_or_default();
+                self.breakpoint_settings(&path, line, at);
+            }
             Some(gutter::Event::Annotation { line }) => {
                 let hash = self
                     .blame
@@ -881,12 +887,20 @@ impl App {
             .filter(|line| !lines_with.contains(line))
             .map(|line| beside_number(line, Icon::Arrow, ColorRole::Warning));
         let breakpoints = lines_with.into_iter().map(|line| {
-            let icon = if stopped == Some(line) {
-                Icon::DotArrow
-            } else {
-                Icon::Dot
+            let breakpoint = self.debugger.breakpoint(&tab.relative, line);
+            let look = breakpoint.map_or(debugger::Look::Plain, Breakpoint::look);
+            let (icon, role) = match look {
+                _ if stopped == Some(line) => (Icon::DotArrow, ColorRole::Error),
+                debugger::Look::Plain => (Icon::Dot, ColorRole::Error),
+                debugger::Look::Conditional => (Icon::DotBars, ColorRole::Error),
+                debugger::Look::Prints => (Icon::Diamond, ColorRole::Warning),
+                debugger::Look::Off => (Icon::Ring, ColorRole::Muted),
             };
-            beside_number(line, icon, ColorRole::Error)
+            let summary = breakpoint.map(Breakpoint::summary);
+            Mark {
+                tooltip: summary.filter(|summary| !summary.is_empty()),
+                ..beside_number(line, icon, role)
+            }
         });
         let provided = crate::gutter::marks(self, tab)
             .into_iter()

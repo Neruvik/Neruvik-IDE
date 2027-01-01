@@ -155,6 +155,7 @@ pub(super) fn read(reader: &mut impl BufRead) -> io::Result<Option<Element>> {
 pub(super) struct Command {
     name: &'static str,
     arguments: String,
+    data: Option<String>,
 }
 
 impl Command {
@@ -162,6 +163,7 @@ impl Command {
         Self {
             name,
             arguments: String::new(),
+            data: None,
         }
     }
 
@@ -173,11 +175,19 @@ impl Command {
         self
     }
 
+    /// Adds what is not an option, such as an expression.
+    pub(super) fn data(mut self, data: &str) -> Self {
+        self.data = Some(STANDARD.encode(data));
+        self
+    }
+
     /// The bytes to send, with the number that the answer repeats.
     pub(super) fn bytes(&self, number: u32) -> Vec<u8> {
         // A zero would end the command too early.
         let arguments = self.arguments.replace('\0', "");
-        format!("{} -i {number}{arguments}\0", self.name).into_bytes()
+        let data = self.data.as_ref();
+        let data = data.map_or_else(String::new, |data| format!(" -- {data}"));
+        format!("{} -i {number}{arguments}{data}\0", self.name).into_bytes()
     }
 }
 

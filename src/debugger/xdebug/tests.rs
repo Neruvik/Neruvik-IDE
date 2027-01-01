@@ -1,4 +1,5 @@
 use super::*;
+use crate::debugger::breakpoints::{Breakpoint, Lines};
 use crate::debugger::{Pending, Session, State, handle};
 use std::io::BufRead as _;
 
@@ -9,6 +10,11 @@ const SHOP_URI: &str = if cfg!(windows) {
 } else {
     "file:///shop"
 };
+
+fn lines(lines: &[usize]) -> Lines {
+    let plain = |line: &usize| (*line, Breakpoint::default());
+    lines.iter().map(plain).collect()
+}
 
 fn in_shop(file: &str) -> PathBuf {
     Path::new(SHOP).join(file)
@@ -64,7 +70,7 @@ fn until(session: &mut Session, done: impl Fn(&Session) -> bool) {
             .messages
             .recv_timeout(Duration::from_secs(20));
         if handle(session, &message.expect("a message")).configure {
-            session.set_breakpoints(&in_shop("src/Cart.php"), &[8, 11]);
+            session.set_breakpoints(&in_shop("src/Cart.php"), &lines(&[8, 11]));
             session.send("configurationDone", &json!({}), Pending::Other);
             session.state = State::Running;
         }
@@ -107,7 +113,7 @@ fn rows(session: &Session) -> Vec<(&str, &str, &str)> {
 #[test]
 fn a_stop_shows_the_frames_and_the_variables() {
     let (mut session, commands) = start(cart);
-    until(&mut session, |session| session.variables.len() > 2);
+    until(&mut session, |session| session.variables.len() > 3);
     let sent: Vec<String> = commands.try_iter().collect();
     let set =
         |line| format!(r#"breakpoint_set -t "line" -f "{SHOP_URI}/src/Cart.php" -n "{line}""#);
@@ -129,17 +135,18 @@ fn a_stop_shows_the_frames_and_the_variables() {
         ("$name", "\"é\"", "string"),
         ("$on", "true", "bool"),
         ("$this", "2 properties", "Cart"),
+        ("Globals", "", "scope"),
         ("Superglobals", "", "scope"),
     ];
     assert_eq!(rows(&session), expected);
 
     // The children come in pages.
     session.press(3);
-    until(&mut session, |session| session.variables.len() > 5);
+    until(&mut session, |session| session.variables.len() > 6);
     assert_eq!(rows(&session)[4], ("items", "0 elements", "array"));
     assert_eq!(rows(&session)[5], ("\u{2026}", "1 more", ""));
     session.press(5);
-    until(&mut session, |session| session.variables.len() > 7);
+    until(&mut session, |session| session.variables.len() > 8);
     assert_eq!(rows(&session)[6], ("last", "null", "null"));
 }
 
@@ -154,15 +161,15 @@ fn a_breakpoint_waits_until_xdebug_listens() {
         }
         cart(command)
     });
-    until(&mut session, |session| session.variables.len() > 2);
+    until(&mut session, |session| session.variables.len() > 3);
     commands.try_iter().for_each(drop);
     session.command("next");
     let sent = commands.recv_timeout(Duration::from_millis(300));
     assert!(sent.is_err(), "the answer is still awaited: {sent:?}");
-    session.set_breakpoints(&in_shop("src/Cart.php"), &[2]);
+    session.set_breakpoints(&in_shop("src/Cart.php"), &lines(&[2]));
     thread::sleep(Duration::from_millis(100));
     release.send(()).expect("Xdebug waits");
-    until(&mut session, |session| session.variables.len() > 2);
+    until(&mut session, |session| session.variables.len() > 3);
     let sent: Vec<String> = commands.try_iter().collect();
     assert_eq!(sent[0], "step_over");
     assert!(sent[1].starts_with("breakpoint_remove") && sent[2].starts_with("breakpoint_remove"));

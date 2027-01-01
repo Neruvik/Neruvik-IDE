@@ -3,10 +3,11 @@
 
 mod columns;
 mod notes;
+mod points;
 
 use crate::button::{ActionButton, IconButton, paint_spinner};
 use crate::chrome::bottom_border;
-use crate::debugger::{Session, State, Target};
+use crate::debugger::{Breakpoint, Exceptions, Session, State, Target};
 use crate::empty_state::EmptyState;
 use crate::link::Link;
 use crate::message::Message;
@@ -18,10 +19,11 @@ use crate::ui::menu_icons::{self, MenuIcon};
 use crate::{App, Context, Dock, Ui, name, pal};
 use columns::{output, stack, title, variables};
 use egui::{
-    Align, FontId, Frame, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Rect, RichText,
-    Sense, Stroke, UiBuilder, pos2, vec2,
+    Align, FontId, Frame, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Pos2, Rect,
+    RichText, Sense, Stroke, UiBuilder, pos2, vec2,
 };
-use std::path::PathBuf;
+use points::{Point, Points};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// In less width the steps are below the title, and the parts below each other.
@@ -47,6 +49,20 @@ enum Click {
     /// Goes to a breakpoint, or takes it away.
     Open(PathBuf, usize),
     Clear(PathBuf, usize),
+    /// Turns a breakpoint on or off.
+    Switch(PathBuf, usize),
+    Settings(PathBuf, usize, Pos2),
+    /// Shows the breakpoints in place of the call stack, or not.
+    List(bool),
+    Exceptions(Exceptions),
+    /// A class of exceptions that is typed. None ends it.
+    NewClass(Option<String>),
+    AddClass(String),
+    /// Opens a variable for a new value, which is typed, taken or given up.
+    Edit(usize),
+    Typed(String),
+    Change,
+    Leave,
 }
 
 /// What the header says about the program.
@@ -87,7 +103,27 @@ impl App {
                 self.open_at(&path, position);
             }
             Click::Clear(path, line) => self.toggle_breakpoint(&path, line),
-            Click::Command(_) | Click::Stop | Click::Frame(_) | Click::Toggle(_) => {
+            Click::Switch(path, line) => {
+                let breakpoint = self.debugger.breakpoint(&path, line).cloned();
+                let breakpoint = breakpoint.map(|breakpoint| Breakpoint {
+                    off: !breakpoint.off,
+                    ..breakpoint
+                });
+                self.change_breakpoint(&path, line, breakpoint);
+            }
+            Click::Settings(path, line, at) => self.breakpoint_settings(&path, line, at),
+            Click::List(list) => self.debugger.lists_breakpoints = list,
+            Click::NewClass(class) => self.debugger.new_class = class,
+            Click::AddClass(class) => {
+                self.debugger.new_class = None;
+                self.debugger.exceptions.classes.insert(class, true);
+                self.exceptions_changed();
+            }
+            Click::Exceptions(exceptions) => {
+                self.debugger.exceptions = exceptions;
+                self.exceptions_changed();
+            }
+            _ => {
                 let Some(session) = self.debugger.session.as_mut() else {
                     return;
                 };
@@ -95,6 +131,15 @@ impl App {
                     Click::Command(command) => session.command(command),
                     Click::Stop => session.stop(),
                     Click::Toggle(index) => session.press(index),
+                    Click::Edit(index) => session.edit(index),
+                    Click::Change => session.change(),
+                    Click::Leave => session.edit = None,
+                    Click::Typed(text) => {
+                        if let Some(edit) = &mut session.edit {
+                            edit.text = text;
+                            edit.fresh = false;
+                        }
+                    }
                     Click::Frame(index) => {
                         session.select_frame(index);
                         self.show_frame();
@@ -121,7 +166,7 @@ impl App {
     /// The title, what the program does, the steps, and the buttons that every panel has.
     fn debug_header(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
         let mood = self.mood();
-        let pauses = self.debugger.session.as_ref().is_none_or(|it| it.pauses);
+        let pauses = self.debugger.session.as_ref().is_none_or(Session::pauses);
         let panel = Panel::Dock(Dock::Debug);
         let mut click = None;
         let name = t!("dock.tab.debug");
@@ -187,13 +232,14 @@ impl App {
                 ui.add(small(format!("{} \u{b7} {seconds} s", session.program)));
                 ui.ctx().request_repaint_after(Duration::from_millis(500));
             }
-            State::Stopped { reason, .. } => {
+            State::Stopped { reason, about, .. } => {
                 pill(ui, mood, &t!("debug_panel.status.stopped"));
                 let frame = session.frames.get(session.frame);
                 let place = frame.and_then(columns::place_of);
                 let clicked = place.is_some_and(|place| ui.add(Link::new(place).code()).clicked());
                 if !matches!(reason.as_str(), "breakpoint" | "step" | "pause") {
-                    ui.add(small(reason.clone()));
+                    let about = if about.is_empty() { reason } else { about };
+                    ui.add(small(about.clone())).on_hover_text(about);
                 }
                 return clicked.then_some(Click::Show);
             }
@@ -211,11 +257,12 @@ impl App {
             None => self.breakpoints(ui, wide),
             Some(Mood::Stopped) => {
                 let outside = self.debugger.outside;
+                let points = self.points();
                 let session = self.debugger.session.as_ref()?;
                 if wide {
-                    beside(ui, session, outside)
+                    beside(ui, session, outside, &points)
                 } else {
-                    below(ui, session, outside)
+                    below(ui, session, outside, &points)
                 }
             }
             Some(mood) => {
@@ -234,15 +281,16 @@ impl App {
 
     /// The breakpoints, and the button that starts.
     fn breakpoints(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
-        let list = self.breakpoint_lines();
+        let list = self.points();
         let mut click = None;
-        if !list.is_empty() {
+        if !list.rows.is_empty() || list.exceptions.is_some() {
             let mut contents = |ui: &mut Ui| {
-                title(ui, &t!("debug_panel.breakpoints"), Some(list.len()), "");
+                let count = list.rows.len();
+                title(ui, &t!("debug_panel.breakpoints"), Some(count), "");
                 egui::ScrollArea::vertical()
                     .id_salt("debug-breakpoints")
                     .auto_shrink([false, false])
-                    .show(ui, |ui| click = columns::breakpoint_rows(ui, &list));
+                    .show(ui, |ui| click = points::rows(ui, &list));
             };
             let size = ui.available_size();
             if wide {
@@ -277,8 +325,32 @@ impl App {
         click
     }
 
+    /// The breakpoints, and the exceptions when the program can stop at them.
+    fn points(&mut self) -> Points {
+        let session = self.debugger.session.as_ref();
+        let session = session.filter(|_| self.debugger.active());
+        let (php, python) = match (session, self.debug_target()) {
+            (Some(session), _) => {
+                let ending = Path::new(&session.program).extension();
+                (session.is_php(), ending.is_some_and(|it| it == "py"))
+            }
+            (None, Ok(target)) => (
+                matches!(target, Target::Php(_)),
+                matches!(target, Target::Python(_)),
+            ),
+            (None, Err(_)) => (false, false),
+        };
+        Points {
+            rows: self.breakpoint_lines(),
+            exceptions: (php || python).then(|| self.debugger.exceptions.clone()),
+            php,
+            new_class: self.debugger.new_class.clone(),
+            listed: self.debugger.lists_breakpoints,
+        }
+    }
+
     /// Each breakpoint with its file, its line and the code there.
-    fn breakpoint_lines(&mut self) -> Vec<(PathBuf, usize, String)> {
+    fn breakpoint_lines(&mut self) -> Vec<Point> {
         let root = self.workspace.as_ref().map(crate::Workspace::root);
         let mut found = Vec::new();
         for (path, lines) in &self.debugger.breakpoints {
@@ -293,13 +365,18 @@ impl App {
                 let text = text.lines().map(str::to_owned).collect();
                 texts.insert(path.clone(), text);
             }
-            for line in lines {
+            for (line, breakpoint) in lines {
                 let code = match tab {
                     Some(tab) => tab.text.lines().nth(*line),
                     None => texts[path].get(*line).map(String::as_str),
                 };
                 let code = code.unwrap_or_default().trim().to_owned();
-                found.push((path.clone(), *line, code));
+                found.push(Point {
+                    path: path.clone(),
+                    line: *line,
+                    code,
+                    breakpoint: breakpoint.clone(),
+                });
             }
         }
         found
@@ -437,16 +514,26 @@ fn column(ui: &mut Ui, id: &str, right: bool, room: f32, contents: impl FnOnce(&
 }
 
 /// The call stack, the variables and the output beside each other.
-fn beside(ui: &mut Ui, session: &Session, outside: bool) -> Option<Click> {
-    let (mut frame, mut variable) = (None, None);
+fn beside(ui: &mut Ui, session: &Session, outside: bool, points: &Points) -> Option<Click> {
+    let (mut frame, mut variable, mut tab) = (None, None, None);
     let room = ui.available_width();
     column(ui, "debug-stack", false, room, |ui| {
         let own = session.frames.iter().filter(|frame| session.is_own(frame));
-        title(ui, &t!("debug_panel.call_stack"), Some(own.count()), "");
+        let titles = [
+            (t!("debug_panel.call_stack"), own.count()),
+            (t!("debug_panel.breakpoints.short"), points.rows.len()),
+        ];
+        tab = points::titles(ui, &titles, usize::from(points.listed));
         egui::ScrollArea::vertical()
             .id_salt("debug-stack")
             .auto_shrink([false, false])
-            .show(ui, |ui| frame = stack(ui, session, outside));
+            .show(ui, |ui| {
+                frame = if points.listed {
+                    points::rows(ui, points)
+                } else {
+                    stack(ui, session, outside)
+                };
+            });
     });
     column(ui, "debug-output", true, room, |ui| {
         title(ui, &t!("debug_panel.output"), None, &session.program);
@@ -463,11 +550,12 @@ fn beside(ui: &mut Ui, session: &Session, outside: bool) -> Option<Click> {
                 .auto_shrink([false, false])
                 .show(ui, |ui| variable = variables(ui, session));
         });
-    frame.or(variable)
+    let tab = tab.map(|tab| Click::List(tab == 1));
+    frame.or(variable).or(tab)
 }
 
 /// The same below each other, in sections that fold.
-fn below(ui: &mut Ui, session: &Session, outside: bool) -> Option<Click> {
+fn below(ui: &mut Ui, session: &Session, outside: bool, points: &Points) -> Option<Click> {
     let mut click = None;
     egui::ScrollArea::vertical()
         .id_salt("debug-sections")
@@ -481,6 +569,9 @@ fn below(ui: &mut Ui, session: &Session, outside: bool) -> Option<Click> {
             click = frame.flatten().or(variable.flatten());
             let header = SectionHeader::new(t!("debug_panel.output")).note(&session.program);
             header.fold(ui, "debug-output", true, |ui| output(ui, session, false));
+            let header = SectionHeader::new(t!("debug_panel.breakpoints")).count(points.rows.len());
+            let point = header.fold(ui, "debug-points", false, |ui| points::rows(ui, points));
+            click = click.take().or(point.flatten());
         });
     click
 }
@@ -505,7 +596,7 @@ fn running(ui: &mut Ui, session: &Session, mood: Mood) {
                     .with_max_x(foot.right() - 12.0),
             )
             .layout(Layout::left_to_right(Align::Center));
-        let about = if session.pauses {
+        let about = if session.pauses() {
             t!("debug_panel.running.about")
         } else {
             t!("debug_panel.running.never_pauses")

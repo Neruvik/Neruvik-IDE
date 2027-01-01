@@ -3,11 +3,11 @@ use crate::debugger::tests::{session, stop};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::json;
-use std::path::Path;
 
 struct Page {
     session: Session,
     outside: bool,
+    points: Points,
     click: Option<Click>,
 }
 
@@ -26,15 +26,16 @@ fn page(wide: bool) -> Harness<'static, Page> {
     let page = Page {
         session,
         outside: false,
+        points: Points::default(),
         click: None,
     };
     let draw = move |ui: &mut Ui, page: &mut Page| {
         crate::theme::apply(ui.ctx(), "material");
         ui.spacing_mut().item_spacing.y = 0.0;
         let click = if wide {
-            beside(ui, &page.session, page.outside)
+            beside(ui, &page.session, page.outside, &page.points)
         } else {
-            below(ui, &page.session, page.outside)
+            below(ui, &page.session, page.outside, &page.points)
         };
         page.click = click.or(page.click.take());
     };

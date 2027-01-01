@@ -3,14 +3,14 @@
 
 use super::Click;
 use crate::badge::Badge;
-use crate::button::IconButton;
 use crate::chrome::text_cell;
-use crate::debugger::{Session, StackFrame, Variable};
+use crate::debugger::{Session, StackFrame, ValueEdit, Variable};
 use crate::i18n::plural;
 use crate::list_row::ListRow;
 use crate::menu::{self, Item};
 use crate::section::chevron;
-use crate::theme::{control, row, text};
+use crate::text_field::TextField;
+use crate::theme::{control, text};
 use crate::ui::menu_icons::MenuIcon;
 use crate::ui::parts;
 use crate::{Ui, name, pal};
@@ -18,7 +18,7 @@ use egui::{
     Align, Color32, FontId, Frame, Key, Label, Layout, Margin, Modifiers, Rect, Response, RichText,
     Sense, Stroke, UiBuilder, pos2, vec2,
 };
-use std::path::PathBuf;
+use std::borrow::Cow;
 
 /// The line above a part.
 const TITLE: f32 = 28.0;
@@ -58,7 +58,7 @@ pub(super) fn place_of(frame: &StackFrame) -> Option<String> {
     Some(format!("{}:{}", name(path), frame.line))
 }
 
-fn around(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+pub(super) fn around(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     let margin = Margin::symmetric(AROUND, 4);
     Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -138,6 +138,7 @@ pub(super) fn variables(ui: &mut Ui, session: &Session) -> Option<Click> {
     let mut click = None;
     around(ui, |ui| {
         let names = (ui.available_width() * 0.3).clamp(110.0, 240.0);
+        let edit = session.edit.as_ref();
         for (index, variable) in session.variables.iter().enumerate() {
             let pressed = ui.push_id(&variable.place, |ui| {
                 if variable.is_scope() {
@@ -145,12 +146,20 @@ pub(super) fn variables(ui: &mut Ui, session: &Session) -> Option<Click> {
                     let children = children.take_while(|row| !row.is_scope());
                     let count = children.filter(|row| row.depth == 1).count();
                     scope_row(ui, variable, count)
+                } else if let Some(edit) = edit.filter(|edit| edit.place == variable.place) {
+                    click = edit_row(ui, variable, names, edit);
+                    false
                 } else {
-                    variable_row(ui, variable, names)
+                    let changes = session.can_change(variable);
+                    let (pressed, edits) = variable_row(ui, variable, names, changes);
+                    if edits {
+                        click = Some(Click::Edit(index));
+                    }
+                    pressed
                 }
             });
             if pressed.inner {
-                click = Some(Click::Toggle(index));
+                click = click.take().or(Some(Click::Toggle(index)));
             }
         }
     });
@@ -170,15 +179,27 @@ fn toggles(ui: &Ui, response: &Response, variable: &Variable) -> bool {
                 && ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)))
 }
 
+/// The names that adapters give in English.
+fn scope_name(name: &str) -> Cow<'_, str> {
+    match name {
+        "Locals" => t!("debug_panel.scope.locals"),
+        "Globals" => t!("debug_panel.scope.globals"),
+        "Superglobals" => t!("debug_panel.scope.superglobals"),
+        "User defined constants" => t!("debug_panel.scope.constants"),
+        _ => name.into(),
+    }
+}
+
 fn scope_row(ui: &mut Ui, scope: &Variable, count: usize) -> bool {
     let look = ListRow::new().expanded(scope.expanded);
-    let (rect, response) = look.show(ui, &scope.name);
+    let title = scope_name(&scope.name);
+    let (rect, response) = look.show(ui, &title);
     let middle = rect.center().y;
     let arrow = pos2(rect.left() + 12.0, middle);
     ui.painter()
         .add(chevron(arrow, scope.expanded, pal().muted));
     let format = text::weighted(text::SMALL, text::SEMIBOLD, pal().ink);
-    let name = parts::text(ui, &scope.name, format, rect.width() - 40.0);
+    let name = parts::text(ui, &title, format, rect.width() - 40.0);
     parts::paint_text(ui, &name, rect.left() + 26.0, middle);
     if scope.expanded && count > 0 {
         let count = parts::plain(ui, &count.to_string(), text::SMALL, pal().muted);
@@ -187,7 +208,48 @@ fn scope_row(ui: &mut Ui, scope: &Variable, count: usize) -> bool {
     toggles(ui, &response, scope)
 }
 
-fn variable_row(ui: &mut Ui, variable: &Variable, names: f32) -> bool {
+/// A variable whose new value is typed.
+fn edit_row(ui: &mut Ui, variable: &Variable, names: f32, edit: &ValueEdit) -> Option<Click> {
+    // The field needs a little more than a row.
+    let size = vec2(ui.available_width(), control::HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ListRow::new().marked(true).fill(ui, rect, false);
+    let start = rect.left() + 42.0 + (variable.depth - 1) as f32 * STEP;
+    let value = (rect.left() + names).max(start + 48.0);
+    let code = FontId::monospace(text::SMALL);
+    let name = (variable.name.as_str(), code, pal().blue);
+    text_cell(ui, rect, (start, value - start - 8.0), name);
+    let place = Rect::from_min_max(
+        pos2(value - 8.0, rect.top()),
+        pos2(rect.right() - 8.0, rect.bottom()),
+    );
+    let place = UiBuilder::new()
+        .max_rect(place)
+        .layout(Layout::left_to_right(Align::Center));
+    let mut text = edit.text.clone();
+    let label = t!("debug_panel.new_value", name = variable.name);
+    let field = TextField::new(&mut text).name(label).code().toolbar();
+    let response = ui.new_child(place).add(field.invalid(edit.error.is_some()));
+    if let Some(error) = &edit.error {
+        ui.horizontal(|ui| {
+            ui.add_space(value - 8.0 - rect.left());
+            let error = RichText::new(error).size(text::SMALL).color(pal().error);
+            ui.add(Label::new(error).wrap());
+        });
+    }
+    if edit.fresh {
+        response.request_focus();
+        return Some(Click::Typed(text));
+    }
+    if response.lost_focus() {
+        let enter = ui.input(|input| input.key_pressed(Key::Enter));
+        return Some(if enter { Click::Change } else { Click::Leave });
+    }
+    response.changed().then_some(Click::Typed(text))
+}
+
+/// Whether the row was pressed, and whether its value is to be changed.
+fn variable_row(ui: &mut Ui, variable: &Variable, names: f32, changes: bool) -> (bool, bool) {
     let branch = variable.reference != 0;
     let mut look = ListRow::new();
     if branch {
@@ -237,7 +299,14 @@ fn variable_row(ui: &mut Ui, variable: &Variable, names: f32) -> bool {
     }
     cut |= text_cell(ui, rect, (value, room), (&line, code, ink));
     let pressed = toggles(ui, &response, variable);
+    let on_value = response
+        .interact_pointer_pos()
+        .is_some_and(|at| at.x >= value - 4.0);
+    let mut edits = changes && on_value && response.double_clicked();
     menu::context(&response).show(|ui| {
+        if changes && Item::new(t!("debug_panel.change_value")).chosen(ui) {
+            edits = true;
+        }
         let copy = Item::new(t!("debug_panel.copy_value")).icon(MenuIcon::Copy);
         if copy.chosen(ui) {
             ui.copy_text(variable.value.clone());
@@ -249,7 +318,7 @@ fn variable_row(ui: &mut Ui, variable: &Variable, names: f32) -> bool {
     if cut || variable.changed {
         response.on_hover_ui(|ui| hint(ui, variable));
     }
-    pressed
+    (pressed, edits)
 }
 
 /// The whole value, which can have several lines.
@@ -299,57 +368,4 @@ pub(super) fn output(ui: &mut Ui, session: &Session, scrolls: bool) {
     } else {
         contents(ui);
     }
-}
-
-/// The breakpoints with the code of their lines.
-pub(super) fn breakpoint_rows(ui: &mut Ui, list: &[(PathBuf, usize, String)]) -> Option<Click> {
-    let mut click = None;
-    around(ui, |ui| {
-        for (path, line, code) in list {
-            let place = format!("{}:{}", name(path), line + 1);
-            let said = if code.is_empty() {
-                place.clone()
-            } else {
-                format!("{place}, {code}")
-            };
-            let (rect, response) = ListRow::new().height(row::TALL).show(ui, &said);
-            let top = rect.top() + 15.0;
-            let dot = pos2(rect.left() + 14.0, top);
-            ui.painter().circle_filled(dot, 4.5, pal().error);
-            let id = response.id.with("clear");
-            let near = ui.rect_contains_pointer(rect)
-                || response.has_focus()
-                || ui.memory(|memory| memory.has_focus(id));
-            let mut end = rect.right() - 8.0;
-            if near {
-                let size = vec2(control::ROW, control::ROW);
-                let center = pos2(end - size.x / 2.0, rect.center().y);
-                let clear = IconButton::close(t!("debug_panel.clear", place = place)).row();
-                let button = Rect::from_center_size(center, size);
-                if clear.show_at(ui, id, button).clicked() {
-                    click = Some(Click::Clear(path.clone(), *line));
-                }
-                end -= size.x + 4.0;
-            }
-            let left = rect.left() + 28.0;
-            let place_of = |y: f32| {
-                let at = pos2(left, rect.top() + y);
-                let size = vec2((end - left).max(0.0), 16.0);
-                UiBuilder::new()
-                    .max_rect(Rect::from_min_size(at, size))
-                    .layout(Layout::left_to_right(Align::Center))
-            };
-            let title = RichText::new(&place).size(text::SMALL).color(pal().ink);
-            let title = Label::new(title).truncate().selectable(false);
-            ui.new_child(place_of(7.0)).add(title);
-            let code = RichText::new(code).monospace().size(text::CAPTION);
-            let code = Label::new(code.color(pal().muted)).truncate();
-            ui.new_child(place_of(23.0)).add(code.selectable(false));
-            if response.clicked() && click.is_none() {
-                click = Some(Click::Open(path.clone(), *line));
-            }
-            response.on_hover_text(path.display().to_string());
-        }
-    });
-    click
 }

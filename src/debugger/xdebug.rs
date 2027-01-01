@@ -56,8 +56,21 @@ enum Reference {
         depth: usize,
         context: String,
         name: String,
+        /// It is an object, and not an array.
+        object: bool,
         page: usize,
     },
+}
+
+/// Where a value is, to change it.
+#[derive(Clone, Debug)]
+struct Spot {
+    depth: usize,
+    context: String,
+    /// The expression that stands for it in its function.
+    name: String,
+    /// The object that it is a property of.
+    owner: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,7 +86,8 @@ enum Phase {
 struct Lost;
 
 /// What the editor asked for, or why Xdebug does not say it.
-type Answer = Result<Result<Value, String>, Lost>;
+type Answered = Result<Value, String>;
+type Answer = Result<Answered, Lost>;
 
 struct Bridge {
     root: PathBuf,
@@ -94,9 +108,22 @@ struct Bridge {
     phase: Phase,
     /// The IDs that Xdebug gave, by the file.
     breakpoints: HashMap<PathBuf, Vec<String>>,
-    /// The lines to set once Xdebug listens again.
-    waiting: HashMap<PathBuf, Vec<u64>>,
+    /// What to set once Xdebug listens again, as the editor asked for it.
+    waiting: HashMap<PathBuf, Vec<Value>>,
+    /// The texts of the breakpoints that print in place of a stop, by their IDs.
+    logs: HashMap<String, String>,
+    /// The IDs of the breakpoints for exceptions, and the names of those to set.
+    exceptions: Vec<String>,
+    wanted: Option<Vec<String>>,
+    /// How the program went on.
+    going: &'static str,
+    /// How many functions the call stack has.
+    frames: usize,
+    /// Where the program ended because of an exception, which leaves no call stack.
+    fatal: Option<Value>,
     references: Vec<Reference>,
+    /// The values that were shown, by the number of what they are in and their names.
+    spots: HashMap<(usize, String), Spot>,
 }
 
 /// The adapter for the PHP programs of a project.
@@ -134,7 +161,14 @@ fn connect(root: &Path, ctx: &Context, socket: Option<TcpStream>) -> Client {
         phase: Phase::Starting,
         breakpoints: HashMap::new(),
         waiting: HashMap::new(),
+        logs: HashMap::new(),
+        exceptions: Vec::new(),
+        wanted: None,
+        going: "run",
+        frames: 0,
+        fatal: None,
         references: Vec::new(),
+        spots: HashMap::new(),
     };
     if let Some(socket) = socket {
         bridge.connected(socket);
@@ -218,8 +252,16 @@ impl Bridge {
         let arguments = &request["arguments"];
         match request["command"].as_str().unwrap_or_default() {
             "initialize" => {
-                // Not a part of the protocol, which has no word for it.
-                self.answer(request, &json!({"supportsPauseRequest": false}));
+                let filters = ["all", "uncaught", "errors"].map(|it| json!({"filter": it}));
+                let body = json!({
+                    "supportsSetVariable": true,
+                    "supportsExceptionFilterOptions": true,
+                    "exceptionBreakpointFilters": filters,
+                    // Not a part of the protocol, which has no words for them.
+                    "supportsPauseRequest": false,
+                    "language": "php",
+                });
+                self.answer(request, &body);
             }
             "launch" => match self.launch(arguments) {
                 Ok(()) => self.answer(request, &json!({})),
@@ -230,9 +272,15 @@ impl Bridge {
             },
             "setBreakpoints" => {
                 let file = PathBuf::from(arguments["source"]["path"].as_str().unwrap_or_default());
-                let lines = arguments["breakpoints"].as_array().into_iter().flatten();
-                let lines = lines.filter_map(|one| one["line"].as_u64()).collect();
-                self.waiting.insert(file, lines);
+                let lines = arguments["breakpoints"].as_array().cloned();
+                self.waiting.insert(file, lines.unwrap_or_default());
+                if self.phase == Phase::Stopped {
+                    self.set_breakpoints()?;
+                }
+                self.answer(request, &json!({}));
+            }
+            "setExceptionBreakpoints" => {
+                self.wanted = Some(exception_names(arguments));
                 if self.phase == Phase::Stopped {
                     self.set_breakpoints()?;
                 }
@@ -249,6 +297,7 @@ impl Bridge {
             "stackTrace" => self.when_stopped(request, Self::stack)?,
             "scopes" => self.when_stopped(request, Self::scopes)?,
             "variables" => self.when_stopped(request, Self::variables)?,
+            "setVariable" => self.when_stopped(request, Self::set_variable)?,
             "disconnect" => {
                 self.answer(request, &json!({}));
                 return Err(Lost);
@@ -452,17 +501,7 @@ impl Bridge {
         match packet.attribute("status") {
             "break" if self.phase == Phase::Running => {
                 self.phase = Phase::Stopped;
-                self.set_breakpoints()?;
-                let message = packet.child("message");
-                let exception = message.map_or("", |message| message.attribute("exception"));
-                let reason = if !exception.is_empty() {
-                    "exception"
-                } else if packet.child("breakpoint").is_some() {
-                    "breakpoint"
-                } else {
-                    "step"
-                };
-                self.event("stopped", &json!({"reason": reason, "threadId": 1}));
+                return self.stopped(packet);
             }
             // The script is done. It ends once it may go on.
             "stopping" if self.phase == Phase::Running => {
@@ -484,6 +523,9 @@ impl Bridge {
 
     fn go_on(&mut self, command: &'static str) -> Result<(), Lost> {
         self.references.clear();
+        self.spots.clear();
+        self.fatal = None;
+        self.going = command;
         self.phase = Phase::Running;
         self.send(&Command::new(command)).map(|_| ())
     }
@@ -492,6 +534,7 @@ impl Bridge {
     fn set_breakpoints(&mut self) -> Result<(), Lost> {
         for (file, lines) in std::mem::take(&mut self.waiting) {
             for id in self.breakpoints.remove(&file).unwrap_or_default() {
+                self.logs.remove(&id);
                 self.ask(&Command::new("breakpoint_remove").with('d', id))?;
             }
             // Xdebug knows a file by its real path.
@@ -500,17 +543,126 @@ impl Bridge {
                 continue;
             };
             let mut ids = Vec::new();
-            for line in lines {
-                let command = Command::new("breakpoint_set").with('t', "line");
-                let answer = self.ask(&command.with('f', &uri).with('n', line))?;
-                match answer.attribute("id") {
-                    "" => {}
-                    id => ids.push(id.to_owned()),
+            for one in &lines {
+                let id = self.set_breakpoint(&uri, one)?;
+                if let Some(log) = one["logMessage"].as_str() {
+                    self.logs.insert(id.clone(), log.to_owned());
                 }
+                ids.push(id);
             }
             self.breakpoints.insert(file, ids);
         }
+        if let Some(names) = self.wanted.take() {
+            for id in std::mem::take(&mut self.exceptions) {
+                self.ask(&Command::new("breakpoint_remove").with('d', id))?;
+            }
+            for name in names {
+                let command = Command::new("breakpoint_set").with('t', "exception");
+                let answer = self.ask(&command.with('x', name))?;
+                self.exceptions.push(answer.attribute("id").to_owned());
+            }
+        }
         Ok(())
+    }
+
+    /// Sets a breakpoint of a line. The ID that Xdebug gives it.
+    fn set_breakpoint(&mut self, uri: &url::Url, one: &Value) -> Result<String, Lost> {
+        let line = one["line"].as_u64().unwrap_or(1);
+        let condition = one["condition"].as_str().unwrap_or_default().trim();
+        let kind = if condition.is_empty() {
+            "line"
+        } else {
+            "conditional"
+        };
+        let command = Command::new("breakpoint_set").with('t', kind);
+        let mut command = command.with('f', uri).with('n', line);
+        let hits = one["hitCondition"].as_str().unwrap_or_default();
+        let digits = hits.find(|letter: char| letter.is_ascii_digit());
+        if let Some((sign, count)) = digits.map(|at| hits.split_at(at)) {
+            command = command.with('h', count).with('o', sign);
+        }
+        if !condition.is_empty() {
+            // Xdebug passes a condition that it cannot read, and says nothing.
+            let check = format!("(function () {{ return ({condition}); }}) && true");
+            if let Err(reason) = self.evaluate(&check)? {
+                let text = t!(
+                    "debugger.php.condition",
+                    place = format!("{}:{line}", last_part(uri)),
+                    condition = condition,
+                    reason = reason
+                );
+                self.event("output", &json!({"output": format!("{text}\n")}));
+            }
+            command = command.data(condition);
+        }
+        let answer = self.ask(&command)?;
+        Ok(answer.attribute("id").to_owned())
+    }
+
+    /// The program has stopped: the editor shows it, unless the breakpoint only prints.
+    fn stopped(&mut self, packet: &Element) -> Result<(), Lost> {
+        self.set_breakpoints()?;
+        let breakpoint = packet.child("breakpoint");
+        let log = breakpoint.and_then(|it| self.logs.get(it.attribute("id")));
+        if let Some(log) = log.cloned() {
+            let text = self.printed(&log)?;
+            self.event("output", &json!({"output": format!("{text}\n")}));
+            // A step that comes to the line ends there.
+            if self.going == "run" {
+                return self.go_on("run");
+            }
+        }
+        let message = packet.child("message");
+        let exception = message.map_or("", |message| message.attribute("exception"));
+        let mut body = json!({"reason": "step", "threadId": 1});
+        if let Some(message) = message.filter(|_| !exception.is_empty()) {
+            let text = message.text();
+            body["reason"] = json!("exception");
+            body["text"] = if exception == FATAL {
+                json!(text.lines().next().unwrap_or_default())
+            } else {
+                json!(format!("{exception}: {text}"))
+            };
+            let mut frame = json!({"id": 1, "name": "{main}", "line": message.number("lineno")});
+            add_source(&mut frame, message.attribute("filename"));
+            self.fatal = (exception == FATAL).then_some(frame);
+        } else if breakpoint.is_some() {
+            body["reason"] = json!("breakpoint");
+        }
+        self.event("stopped", &body);
+        Ok(())
+    }
+
+    /// The text of a breakpoint with the values of the expressions in braces.
+    fn printed(&mut self, log: &str) -> Result<String, Lost> {
+        let mut text = String::new();
+        let mut rest = log;
+        while let Some(start) = rest.find('{') {
+            let (before, from) = rest.split_at(start);
+            text.push_str(before);
+            let Some(end) = closing(from) else {
+                rest = from;
+                break;
+            };
+            match self.evaluate(&from[1..end])? {
+                Ok(value) if value.attribute("type") == "string" => text.push_str(&value.text()),
+                Ok(value) => text.push_str(&shown(&value).0),
+                Err(reason) => text.push_str(&format!("{{{reason}}}")),
+            }
+            rest = &from[end + 1..];
+        }
+        text.push_str(rest);
+        Ok(text)
+    }
+
+    /// The value of an expression in the function where the program is.
+    fn evaluate(&mut self, expression: &str) -> Result<Result<Element, String>, Lost> {
+        let answer = self.ask(&Command::new("eval").data(expression))?;
+        if let Some(error) = answer.error() {
+            return Ok(Err(error));
+        }
+        let value = answer.child("property").cloned();
+        Ok(Ok(value.unwrap_or_default()))
     }
 
     fn stack(&mut self, _: &Value) -> Answer {
@@ -518,7 +670,7 @@ impl Bridge {
         if let Some(error) = answer.error() {
             return Ok(Err(error));
         }
-        let frames: Vec<Value> = answer
+        let mut frames: Vec<Value> = answer
             .all("stack")
             .map(|frame| {
                 let mut row = json!({
@@ -527,14 +679,15 @@ impl Bridge {
                     "name": frame.attribute("where"),
                     "line": frame.number("lineno"),
                 });
-                // Code from `eval` has no file.
-                let path = url::Url::parse(frame.attribute("filename")).ok();
-                if let Some(path) = path.and_then(|uri| uri.to_file_path().ok()) {
-                    row["source"] = json!({"path": path});
-                }
+                add_source(&mut row, frame.attribute("filename"));
                 row
             })
             .collect();
+        self.frames = frames.len();
+        // The functions are gone by then, and only the error knows its line.
+        if let Some(fatal) = self.fatal.clone() {
+            frames = vec![fatal];
+        }
         Ok(Ok(json!({"stackFrames": frames})))
     }
 
@@ -553,6 +706,17 @@ impl Bridge {
                 json!({"name": context.attribute("name"), "expensive": !locals,
                 "variablesReference": reference}),
             );
+            // The variables of the main script are the global ones.
+            let main = self.frames.saturating_sub(1);
+            if locals && depth < main {
+                let context = "0".to_owned();
+                let reference = self.refer(Reference::Context {
+                    depth: main,
+                    context,
+                });
+                scopes.push(json!({"name": "Globals", "expensive": true,
+                    "variablesReference": reference}));
+            }
         }
         Ok(Ok(json!({"scopes": scopes})))
     }
@@ -564,8 +728,8 @@ impl Bridge {
     }
 
     fn variables(&mut self, arguments: &Value) -> Answer {
-        let reference = self.references.get(index(&arguments["variablesReference"]));
-        let Some(reference) = reference.cloned() else {
+        let number = index(&arguments["variablesReference"]);
+        let Some(reference) = self.references.get(number).cloned() else {
             return Ok(Ok(json!({"variables": []})));
         };
         let (depth, context) = match &reference {
@@ -588,13 +752,27 @@ impl Bridge {
             Reference::Property { .. } => answer.child("property").unwrap_or(&answer),
         };
         let mut rows = Vec::new();
+        let owner = match &reference {
+            Reference::Property {
+                object: true, name, ..
+            } => Some(name.clone()),
+            _ => None,
+        };
         for property in parent.all("property") {
             let children = property.attribute("children") == "1";
+            let spot = Spot {
+                depth,
+                context: context.clone(),
+                name: property.part("fullname"),
+                owner: owner.clone(),
+            };
+            self.spots.insert((number, property.part("name")), spot);
             let reference = if children {
                 self.refer(Reference::Property {
                     depth,
                     context: context.clone(),
                     name: property.part("fullname"),
+                    object: property.attribute("type") == "object",
                     page: 0,
                 })
             } else {
@@ -606,7 +784,10 @@ impl Bridge {
                 "variablesReference": reference}),
             );
         }
-        if let Reference::Property { name, page, .. } = reference {
+        if let Reference::Property {
+            name, object, page, ..
+        } = reference
+        {
             let seen = (page + 1) * PAGE;
             let left = parent.number("numchildren").saturating_sub(seen);
             if left > 0 {
@@ -615,6 +796,7 @@ impl Bridge {
                     depth,
                     context,
                     name,
+                    object,
                     page,
                 });
                 rows.push(
@@ -624,6 +806,127 @@ impl Bridge {
             }
         }
         Ok(Ok(json!({"variables": rows})))
+    }
+}
+
+impl Bridge {
+    /// Gives a variable the value of an expression.
+    fn set_variable(&mut self, arguments: &Value) -> Answer {
+        let number = index(&arguments["variablesReference"]);
+        let name = arguments["name"].as_str().unwrap_or_default().to_owned();
+        let value = arguments["value"].as_str().unwrap_or_default();
+        let value = value.trim().trim_end_matches(';');
+        let constant = || Ok(Err(t!("debugger.php.constant").into_owned()));
+        let Some(spot) = self.spots.get(&(number, name.clone())).cloned() else {
+            return constant();
+        };
+        if !spot.name.starts_with('$') || spot.name == "$this" {
+            return constant();
+        }
+        let global = spot.context == "0" && spot.depth > 0 && spot.depth + 1 == self.frames;
+        if spot.context == "0" && spot.depth > 0 && !global {
+            return self.set_far(&spot, value);
+        }
+        let place = |name: &str| {
+            if global {
+                in_globals(name)
+            } else {
+                name.into()
+            }
+        };
+        let first = self.evaluate(&format!("{} = ({value})", place(&spot.name)))?;
+        let (Err(reason), Some(owner)) = (&first, &spot.owner) else {
+            return Ok(first.map(|_| json!({})));
+        };
+        // A private property can only be changed from inside of its class.
+        let quoted = name.replace('\\', "\\\\").replace('\'', "\\'");
+        let inside = format!("(function ($value) {{ $this->{{'{quoted}'}} = $value; }})");
+        let call = format!("{inside}->call({}, ({value}))", place(owner));
+        let second = self.evaluate(&call)?;
+        Ok(second.map(|_| json!({})).map_err(|_| reason.clone()))
+    }
+
+    /// The same in a function that waits for another one. Xdebug evaluates only in the last one,
+    /// so the value cannot have variables, and it has to be a simple one.
+    fn set_far(&mut self, spot: &Spot, value: &str) -> Answer {
+        let far = || Ok(Err(t!("debugger.php.far").into_owned()));
+        if value.contains('$') {
+            return far();
+        }
+        let value = match self.evaluate(value)? {
+            Ok(value) => value,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        let kind = value.attribute("type");
+        if !matches!(kind, "int" | "float" | "string" | "bool") {
+            return far();
+        }
+        let command = Command::new("property_set").with('d', spot.depth);
+        let command = command.with('n', &spot.name).with('t', kind);
+        let answer = self.ask(&command.data(&value.text()))?;
+        Ok(match answer.error() {
+            Some(reason) => Err(reason),
+            None if answer.attribute("success") == "1" => Ok(json!({})),
+            None => Err(t!("debugger.php.far").into_owned()),
+        })
+    }
+}
+
+/// What Xdebug calls an error that ends the program, such as an exception that nobody catches.
+const FATAL: &str = "Fatal error";
+
+/// The exceptions and errors to stop at, as Xdebug names them.
+fn exception_names(arguments: &Value) -> Vec<String> {
+    let filters = arguments["filters"].as_array().into_iter().flatten();
+    let mut names: Vec<String> = filters
+        .filter_map(Value::as_str)
+        .flat_map(|filter| match filter {
+            "all" => &["*"][..],
+            "uncaught" => &[FATAL],
+            "errors" => &["Warning", "Notice", "Deprecated", "Recoverable fatal error"],
+            _ => &[],
+        })
+        .map(|name| (*name).to_owned())
+        .collect();
+    let options = arguments["filterOptions"].as_array().into_iter().flatten();
+    for classes in options.filter_map(|option| option["condition"].as_str()) {
+        let classes = classes.split(',').map(str::trim);
+        names.extend(classes.map(|class| class.trim_start_matches('\\').to_owned()));
+    }
+    names
+}
+
+/// `$rate["a"]` as `$GLOBALS['rate']["a"]`.
+fn in_globals(name: &str) -> String {
+    let bare = name.strip_prefix('$').unwrap_or(name);
+    let end = bare.find(['[', '-', ':']);
+    let (variable, rest) = bare.split_at(end.unwrap_or(bare.len()));
+    format!("$GLOBALS['{variable}']{rest}")
+}
+
+/// Where the brace that the text starts with is closed.
+fn closing(text: &str) -> Option<usize> {
+    let mut open = 0_usize;
+    text.char_indices().find_map(|(at, letter)| {
+        match letter {
+            '{' => open += 1,
+            '}' => open -= 1,
+            _ => {}
+        }
+        (open == 0).then_some(at)
+    })
+}
+
+fn last_part(uri: &url::Url) -> String {
+    let path = uri.to_file_path().unwrap_or_default();
+    crate::name(&path)
+}
+
+/// Adds the file to a frame. Code from `eval` has none.
+fn add_source(frame: &mut Value, uri: &str) {
+    let path = url::Url::parse(uri).ok();
+    if let Some(path) = path.and_then(|uri| uri.to_file_path().ok()) {
+        frame["source"] = json!({"path": path});
     }
 }
 

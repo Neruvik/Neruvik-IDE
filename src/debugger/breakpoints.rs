@@ -1,0 +1,265 @@
+//! What a breakpoint does besides stopping at its line, and the exceptions that stop a program.
+
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// When a breakpoint counts that the program comes to again and again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Hits {
+    /// The first hits are passed.
+    From(u32),
+    Exactly(u32),
+    /// Each time after so many.
+    Every(u32),
+}
+
+impl Hits {
+    pub fn count(self) -> u32 {
+        match self {
+            Self::From(count) | Self::Exactly(count) | Self::Every(count) => count,
+        }
+    }
+
+    /// As the adapter reads it.
+    fn written(self, dialect: Dialect) -> String {
+        let sign = match self {
+            _ if dialect == Dialect::Native => "",
+            Self::From(_) => ">=",
+            Self::Exactly(_) => "==",
+            Self::Every(_) => "%",
+        };
+        format!("{sign}{}", self.count())
+    }
+}
+
+/// What adapters make of a condition and a number of hits.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum Dialect {
+    /// Only the hits with a condition that is true count.
+    #[default]
+    Both,
+    /// Debuggers of native code only know a number, from which on they stop.
+    Native,
+    /// The adapter of Python stops for either of them.
+    Python,
+}
+
+/// A condition of Python that counts how often it is true. The program keeps the count.
+fn counted(condition: &str, hits: Hits, (file, line): (&str, usize)) -> String {
+    let counts = match hits {
+        Hits::From(count) => format!(">= {count}"),
+        Hits::Exactly(count) => format!("== {count}"),
+        Hits::Every(count) => format!("% {count} == 0"),
+    };
+    let key = json!(format!("{file}:{line}"));
+    let kept = "__import__('sys').__dict__.setdefault('_neruvik_hits', {})";
+    format!(
+        "({condition}) and (lambda hits: hits.append(0) or len(hits) {counts})\
+         ({kept}.setdefault({key}, []))"
+    )
+}
+
+/// A breakpoint of a line.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Breakpoint {
+    /// It stays in the list, and the program passes it.
+    pub off: bool,
+    /// An expression of the language. It always stops without one.
+    pub condition: String,
+    pub hits: Option<Hits>,
+    /// A text to print in place of a stop.
+    pub log: String,
+}
+
+/// How a breakpoint is drawn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Look {
+    Plain,
+    Conditional,
+    Prints,
+    Off,
+}
+
+impl Breakpoint {
+    pub fn look(&self) -> Look {
+        if self.off {
+            Look::Off
+        } else if !self.log.is_empty() {
+            Look::Prints
+        } else if !self.condition.is_empty() || self.hits.is_some() {
+            Look::Conditional
+        } else {
+            Look::Plain
+        }
+    }
+
+    /// When it stops and what it prints, in a line. Empty for a plain one.
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.condition.is_empty() {
+            parts.push(t!("debug_panel.when", condition = self.condition).into_owned());
+        }
+        parts.extend(self.hits.map(|hits| {
+            let n = hits.count();
+            let text = match hits {
+                Hits::From(_) => t!("debug_panel.hits.from", n = n),
+                Hits::Exactly(_) => t!("debug_panel.hits.exactly", n = n),
+                Hits::Every(_) => t!("debug_panel.hits.every", n = n),
+            };
+            text.into_owned()
+        }));
+        if !self.log.is_empty() {
+            parts.push(t!("debug_panel.prints", text = self.log).into_owned());
+        }
+        parts.join(" \u{b7} ")
+    }
+}
+
+/// The breakpoints of a file, by their lines from 0.
+pub type Lines = BTreeMap<usize, Breakpoint>;
+
+/// The breakpoints that are on, for an adapter.
+pub(super) fn request(lines: &Lines, file: &str, dialect: Dialect) -> Vec<Value> {
+    let on = lines.iter().filter(|(_, breakpoint)| !breakpoint.off);
+    on.map(|(line, breakpoint)| {
+        let mut row = json!({"line": line + 1});
+        let condition = &breakpoint.condition;
+        match breakpoint.hits {
+            Some(hits) if dialect == Dialect::Python && !condition.is_empty() => {
+                row["condition"] = json!(counted(condition, hits, (file, *line)));
+            }
+            hits => {
+                if !condition.is_empty() {
+                    row["condition"] = json!(condition);
+                }
+                if let Some(hits) = hits {
+                    row["hitCondition"] = json!(hits.written(dialect));
+                }
+            }
+        }
+        if !breakpoint.log.is_empty() {
+            row["logMessage"] = json!(breakpoint.log);
+        }
+        row
+    })
+    .collect()
+}
+
+/// The exceptions and errors that stop a program.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Exceptions {
+    pub all: bool,
+    pub uncaught: bool,
+    /// Warnings and errors of PHP, which are no exceptions.
+    pub errors: bool,
+    /// Classes, and whether they are on.
+    pub classes: BTreeMap<String, bool>,
+}
+
+impl Default for Exceptions {
+    fn default() -> Self {
+        Self {
+            all: false,
+            uncaught: true,
+            errors: false,
+            classes: BTreeMap::new(),
+        }
+    }
+}
+
+/// What adapters call every exception that is thrown.
+const ALL: [&str; 4] = ["all", "raised", "cpp_throw", "throw"];
+
+impl Exceptions {
+    /// For an adapter with these capabilities. None when it knows no exceptions.
+    pub(super) fn request(&self, capabilities: &Value) -> Option<Value> {
+        let known = capabilities["exceptionBreakpointFilters"].as_array()?;
+        let known: Vec<&str> = known
+            .iter()
+            .filter_map(|it| it["filter"].as_str())
+            .collect();
+        let all = known.iter().find(|filter| ALL.contains(filter));
+        let wanted = |filter: &&&str| {
+            self.all && Some(*filter) == all
+                || self.uncaught && **filter == "uncaught"
+                || self.errors && **filter == "errors"
+        };
+        let mut body = json!({"filters": known.iter().filter(wanted).collect::<Vec<_>>()});
+        let classes = self.classes.iter().filter(|(_, on)| **on);
+        let classes: Vec<&str> = classes.map(|(class, _)| class.as_str()).collect();
+        let options = capabilities["supportsExceptionFilterOptions"] == true;
+        if let Some(all) = all.filter(|_| options && !self.all && !classes.is_empty()) {
+            body["filterOptions"] = json!([{"filterId": all, "condition": classes.join(", ")}]);
+        }
+        Some(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_adapter_gets_only_what_is_on() {
+        let breakpoint = Breakpoint {
+            condition: "total > 2".into(),
+            hits: Some(Hits::From(3)),
+            log: "total {total}".into(),
+            ..Breakpoint::default()
+        };
+        let off = Breakpoint {
+            off: true,
+            ..breakpoint.clone()
+        };
+        let lines = Lines::from([(1, Breakpoint::default()), (4, breakpoint), (6, off)]);
+        let expected = json!([
+            {"line": 2},
+            {"line": 5, "condition": "total > 2", "hitCondition": ">=3", "logMessage": "total {total}"},
+        ]);
+        assert_eq!(json!(request(&lines, "a.py", Dialect::Both)), expected);
+        let native = request(&lines, "a.rs", Dialect::Native);
+        assert_eq!(native[1]["hitCondition"], "3");
+        let python = request(&lines, "a.py", Dialect::Python);
+        assert_eq!(python[1].get("hitCondition"), None);
+        let condition = python[1]["condition"].as_str().unwrap_or_default();
+        assert!(
+            condition.starts_with("(total > 2) and (lambda"),
+            "{condition}"
+        );
+    }
+
+    #[test]
+    fn a_breakpoint_tells_what_it_does() {
+        let mut breakpoint = Breakpoint::default();
+        assert_eq!(
+            (breakpoint.look(), &*breakpoint.summary()),
+            (Look::Plain, "")
+        );
+        breakpoint.condition = "$item > 60".into();
+        breakpoint.hits = Some(Hits::Every(2));
+        assert_eq!(breakpoint.look(), Look::Conditional);
+        assert_eq!(breakpoint.summary(), "when $item > 60 \u{b7} every 2 hits");
+        breakpoint.log = "x".into();
+        assert_eq!(breakpoint.look(), Look::Prints);
+        breakpoint.off = true;
+        assert_eq!(breakpoint.look(), Look::Off);
+    }
+
+    #[test]
+    fn exceptions_follow_what_the_adapter_knows() {
+        let python = json!({"supportsExceptionFilterOptions": true, "exceptionBreakpointFilters":
+            [{"filter": "raised"}, {"filter": "uncaught"}, {"filter": "userUnhandled"}]});
+        let mut exceptions = Exceptions::default();
+        assert_eq!(exceptions.request(&json!({})), None);
+        let expected = json!({"filters": ["uncaught"]});
+        assert_eq!(exceptions.request(&python), Some(expected));
+        let classes = [("KeyError", true), ("OSError", false), ("ValueError", true)];
+        exceptions.classes = classes.map(|(name, on)| (name.to_owned(), on)).into();
+        let options = json!([{"filterId": "raised", "condition": "KeyError, ValueError"}]);
+        let expected = json!({"filters": ["uncaught"], "filterOptions": options});
+        assert_eq!(exceptions.request(&python), Some(expected));
+        exceptions.all = true;
+        let expected = json!({"filters": ["raised", "uncaught"]});
+        assert_eq!(exceptions.request(&python), Some(expected));
+    }
+}

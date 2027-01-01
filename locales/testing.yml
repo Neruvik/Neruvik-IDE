@@ -503,6 +503,15 @@ debugger.php.more.few:
 debugger.php.more.many:
   en: "%{n} more"
   pl: "jeszcze %{n}"
+debugger.php.condition:
+  en: "%{place}: Xdebug cannot read the condition %{condition} (%{reason}), so the breakpoint never stops."
+  pl: "%{place}: Xdebug nie rozumie warunku %{condition} (%{reason}), więc program tu nie stanie."
+debugger.php.constant:
+  en: "This value cannot be changed."
+  pl: "Tej wartości nie można zmienić."
+debugger.php.far:
+  en: "In a function that waits for another one only a variable can get a number, a text or a bool."
+  pl: "W funkcji, która czeka na inną, zmienna może dostać tylko liczbę, tekst albo wartość logiczną."
 debugger.php.uninitialized:
   en: "not initialized"
   pl: "bez wartości"
@@ -1001,6 +1010,117 @@ debug_panel.status.ended:
 debug_panel.breakpoints:
   en: "Breakpoints"
   pl: "Punkty przerwania"
+debug_panel.when:
+  en: "when %{condition}"
+  pl: "gdy %{condition}"
+debug_panel.hits.from:
+  en: "from hit %{n}"
+  pl: "od trafienia %{n}"
+debug_panel.hits.exactly:
+  en: "only hit %{n}"
+  pl: "tylko trafienie %{n}"
+debug_panel.hits.every:
+  en: "every %{n} hits"
+  pl: "co %{n} trafienia"
+debug_panel.prints:
+  en: "prints: %{text}"
+  pl: "wypisuje: %{text}"
+debug_panel.off:
+  en: "off"
+  pl: "wyłączony"
+debug_panel.settings:
+  en: "Settings of the breakpoint %{place}"
+  pl: "Ustawienia punktu przerwania %{place}"
+debug_panel.switch:
+  en: "Breakpoint %{place} is on"
+  pl: "Punkt przerwania %{place} jest włączony"
+debug_panel.exceptions:
+  en: "Exceptions and errors"
+  pl: "Wyjątki i błędy"
+debug_panel.exceptions.all:
+  en: "All exceptions"
+  pl: "Wszystkie wyjątki"
+debug_panel.exceptions.uncaught:
+  en: "Uncaught exceptions"
+  pl: "Nieobsłużone wyjątki"
+debug_panel.exceptions.errors:
+  en: "PHP warnings and errors"
+  pl: "Ostrzeżenia i błędy PHP"
+debug_panel.exceptions.add:
+  en: "Add a class of exceptions"
+  pl: "Dodaj klasę wyjątków"
+debug_panel.exceptions.class:
+  en: "Class"
+  pl: "Klasa"
+debug_panel.exceptions.remove:
+  en: "Remove %{class}"
+  pl: "Usuń %{class}"
+debug_panel.breakpoints.short:
+  en: "Breakpoints"
+  pl: "Punkty"
+debug_panel.change_value:
+  en: "Change the value"
+  pl: "Zmień wartość"
+debug_panel.new_value:
+  en: "New value of %{name}"
+  pl: "Nowa wartość %{name}"
+debug_panel.scope.locals:
+  en: "Locals"
+  pl: "Lokalne"
+debug_panel.scope.globals:
+  en: "Globals"
+  pl: "Globalne"
+debug_panel.scope.superglobals:
+  en: "Superglobals"
+  pl: "Superglobalne"
+debug_panel.scope.constants:
+  en: "Constants"
+  pl: "Stałe"
+breakpoint.title:
+  en: "Breakpoint"
+  pl: "Punkt przerwania"
+breakpoint.condition:
+  en: "Condition"
+  pl: "Warunek"
+breakpoint.condition.about:
+  en: "An expression. The program stops when it is true."
+  pl: "Wyrażenie. Program stanie, gdy jest prawdziwe."
+breakpoint.hits:
+  en: "Hits"
+  pl: "Trafienia"
+breakpoint.hits.each:
+  en: "Each time"
+  pl: "Za każdym razem"
+breakpoint.hits.from:
+  en: "From hit"
+  pl: "Od trafienia"
+breakpoint.hits.exactly:
+  en: "Only hit"
+  pl: "Tylko trafienie"
+breakpoint.hits.every:
+  en: "Every"
+  pl: "Co"
+breakpoint.hits.count:
+  en: "Number of hits"
+  pl: "Liczba trafień"
+breakpoint.log:
+  en: "Print"
+  pl: "Wypisz"
+breakpoint.log.hint:
+  en: "such as total: %{example}"
+  pl: "np. razem: %{example}"
+breakpoint.log.about:
+  en: "Prints the text in Output and does not stop."
+  pl: "Zamiast zatrzymania wypisze tekst w Wyjściu."
+breakpoint.on:
+  en: "On"
+  pl: "Włączony"
+breakpoint.remove:
+  en: "Remove"
+  pl: "Usuń"
+breakpoint.done:
+  en: "Done"
+  pl: "Gotowe"
 debug_panel.clear:
   en: "Remove the breakpoint %{place}"
   pl: "Usuń punkt przerwania %{place}"

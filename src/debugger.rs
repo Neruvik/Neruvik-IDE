@@ -4,13 +4,16 @@
 //! under lldb-dap or gdb (`gdb -i dap`); `debug_adapter` in `.neruvik/config.json` names
 //! any other adapter for them. PHP runs under Xdebug, for which [`xdebug`] is the adapter.
 
+mod breakpoints;
 mod dbgp;
 mod xdebug;
+
+pub use breakpoints::{Breakpoint, Exceptions, Hits, Look};
 
 use crate::{App, Context, Path, PathBuf, name, workspace};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     io::{self, BufReader, Write as _},
     process::{Child, Stdio},
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -108,7 +111,12 @@ impl Drop for Client {
 pub enum State {
     Starting,
     Running,
-    Stopped { thread: i64, reason: String },
+    Stopped {
+        thread: i64,
+        reason: String,
+        /// What went wrong, for an exception.
+        about: String,
+    },
     Ended(String),
 }
 
@@ -128,6 +136,8 @@ pub struct Variable {
     pub kind: String,
     /// Children to ask for, 0 when there are none.
     pub reference: i64,
+    /// The number of what it is in.
+    pub parent: i64,
     pub depth: usize,
     pub expanded: bool,
     /// The names on the way to it. No two rows have the same.
@@ -164,6 +174,8 @@ enum Pending {
     Scopes,
     /// The place of the row whose children these are.
     Variables(String),
+    /// A new value for a variable.
+    Change,
     Other,
 }
 
@@ -182,8 +194,23 @@ pub struct Session {
     pub output: String,
     /// The program, for the panel.
     pub program: String,
-    /// A running program can be paused.
-    pub pauses: bool,
+    /// What the adapter said that it can do.
+    capabilities: Value,
+    dialect: breakpoints::Dialect,
+    /// The variable whose value is being changed.
+    pub edit: Option<ValueEdit>,
+}
+
+/// A new value while it is typed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ValueEdit {
+    /// The place of the variable.
+    pub place: String,
+    pub text: String,
+    /// Why the value was not taken.
+    pub error: Option<String>,
+    /// It was opened just now, and gets the keyboard.
+    pub fresh: bool,
 }
 
 /// Breakpoints, the session, and the build that comes before a native one.
@@ -191,7 +218,14 @@ pub struct Session {
 pub struct Debugger {
     pub session: Option<Session>,
     /// Lines from 0 by file, relative to the project.
-    pub breakpoints: BTreeMap<PathBuf, BTreeSet<usize>>,
+    pub breakpoints: BTreeMap<PathBuf, breakpoints::Lines>,
+    pub exceptions: Exceptions,
+    /// The settings of a breakpoint that are open.
+    pub settings: Option<crate::ui::breakpoint::Settings>,
+    /// A class of exceptions while it is typed.
+    pub new_class: Option<String>,
+    /// The breakpoints are shown in place of the call stack.
+    pub lists_breakpoints: bool,
     build: Option<Receiver<Result<PathBuf, String>>>,
     pub building: bool,
     pub error: Option<String>,
@@ -214,7 +248,11 @@ impl Debugger {
     pub fn lines(&self, path: &Path) -> Vec<usize> {
         self.breakpoints
             .get(path)
-            .map_or_else(Vec::new, |lines| lines.iter().copied().collect())
+            .map_or_else(Vec::new, |lines| lines.keys().copied().collect())
+    }
+
+    pub fn breakpoint(&self, path: &Path, line: usize) -> Option<&Breakpoint> {
+        self.breakpoints.get(path)?.get(&line)
     }
 
     /// The line, from 0, where the program stopped in this file.
@@ -334,7 +372,9 @@ impl Session {
             variables: Vec::new(),
             output: String::new(),
             program,
-            pauses: true,
+            capabilities: Value::Null,
+            dialect: breakpoints::Dialect::default(),
+            edit: None,
         }
     }
 
@@ -343,13 +383,66 @@ impl Session {
         self.pending.insert(id, pending);
     }
 
-    fn set_breakpoints(&mut self, file: &Path, lines: &[usize]) {
-        let breakpoints: Vec<Value> = lines.iter().map(|line| json!({"line": line + 1})).collect();
+    fn set_breakpoints(&mut self, file: &Path, lines: &breakpoints::Lines) {
+        let breakpoints = breakpoints::request(lines, &file.to_string_lossy(), self.dialect);
         self.send(
             "setBreakpoints",
             &json!({"source": {"path": file, "name": name(file)}, "breakpoints": breakpoints}),
             Pending::Other,
         );
+    }
+
+    fn set_exceptions(&mut self, exceptions: &Exceptions) {
+        if let Some(wanted) = exceptions.request(&self.capabilities) {
+            self.send("setExceptionBreakpoints", &wanted, Pending::Other);
+        }
+    }
+
+    /// A running program can be paused.
+    pub fn pauses(&self) -> bool {
+        self.capabilities["supportsPauseRequest"] != false
+    }
+
+    pub fn is_php(&self) -> bool {
+        self.capabilities["language"] == "php"
+    }
+
+    /// Whether the value of a row can be changed.
+    pub fn can_change(&self, row: &Variable) -> bool {
+        self.capabilities["supportsSetVariable"] == true && row.depth > 0 && row.parent != 0
+    }
+
+    /// Opens a row for a new value.
+    pub fn edit(&mut self, index: usize) {
+        let row = self.variables.get(index).cloned();
+        let Some(row) = row.filter(|row| self.can_change(row)) else {
+            return;
+        };
+        let text = if self.is_php() {
+            php_value(&row)
+        } else {
+            row.value
+        };
+        self.edit = Some(ValueEdit {
+            place: row.place,
+            text,
+            error: None,
+            fresh: true,
+        });
+    }
+
+    /// Asks the adapter to take the new value.
+    pub fn change(&mut self) {
+        let Some(edit) = &self.edit else {
+            return;
+        };
+        let Some(row) = self.variables.iter().find(|row| row.place == edit.place) else {
+            self.edit = None;
+            return;
+        };
+        let arguments = json!({"variablesReference": row.parent, "name": row.name,
+            "value": edit.text});
+        self.send("setVariable", &arguments, Pending::Change);
     }
 
     fn thread(&self) -> Option<i64> {
@@ -378,6 +471,9 @@ impl Session {
         self.state = State::Running;
         self.since = Instant::now();
         self.frames.clear();
+        // The call stack of the last stop can still be on its way.
+        self.pending
+            .retain(|_, pending| !matches!(pending, Pending::StackTrace));
         self.forget_variables();
     }
 
@@ -397,6 +493,7 @@ impl Session {
 
     /// Clear the variables, and drop the answers still on the way for rows that are gone.
     fn forget_variables(&mut self) {
+        self.edit = None;
         self.variables.clear();
         self.pending
             .retain(|_, pending| !matches!(pending, Pending::Scopes | Pending::Variables(_)));
@@ -465,6 +562,24 @@ impl Session {
     }
 }
 
+/// The value of a row as PHP code. Empty for one that is not simple or not whole.
+fn php_value(row: &Variable) -> String {
+    match row.kind.as_str() {
+        "string" => {
+            let value = row.value.strip_prefix('"');
+            let value = value.and_then(|value| value.strip_suffix('"'));
+            let Some(value) = value.filter(|value| !value.ends_with('\u{2026}')) else {
+                return String::new();
+            };
+            // Nothing in single quotes stands for something else.
+            let value = value.replace('\\', "\\\\").replace('\'', "\\'");
+            format!("'{value}'")
+        }
+        "int" | "float" | "bool" | "null" => row.value.clone(),
+        _ => String::new(),
+    }
+}
+
 /// What a message changed, for the app to follow up.
 #[derive(Default)]
 struct Handled {
@@ -483,11 +598,14 @@ fn handle(session: &mut Session, message: &Value) -> Handled {
             let id = message["request_seq"].as_i64().unwrap_or(-1);
             let pending = session.pending.remove(&id).unwrap_or(Pending::Other);
             if message["success"] == false {
-                if matches!(pending, Pending::Launch | Pending::Initialize) {
-                    let reason = message["message"]
-                        .as_str()
-                        .or(message["body"]["error"]["format"].as_str())
-                        .map_or_else(|| t!("debugger.error.no_description"), Into::into);
+                let reason = message["message"]
+                    .as_str()
+                    .or(message["body"]["error"]["format"].as_str())
+                    .map_or_else(|| t!("debugger.error.no_description"), Into::into);
+                if let (Pending::Change, Some(edit)) = (&pending, &mut session.edit) {
+                    edit.error = Some(reason.into_owned());
+                    edit.fresh = true;
+                } else if matches!(pending, Pending::Launch | Pending::Initialize) {
                     handled.refused = Some(if message["body"]["whole"] == true {
                         reason.into_owned()
                     } else {
@@ -508,7 +626,7 @@ fn handle(session: &mut Session, message: &Value) -> Handled {
 fn response(session: &mut Session, pending: &Pending, body: &Value, handled: &mut Handled) {
     match pending {
         Pending::Initialize => {
-            session.pauses = body["supportsPauseRequest"] != false;
+            session.capabilities = body.clone();
             let launch = session.launch.clone();
             session.send("launch", &launch, Pending::Launch);
         }
@@ -547,6 +665,7 @@ fn response(session: &mut Session, pending: &Pending, body: &Value, handled: &mu
                     value: String::new(),
                     kind: "scope".into(),
                     reference: scope["variablesReference"].as_i64().unwrap_or(0),
+                    parent: 0,
                     depth: 0,
                     expanded: false,
                     place,
@@ -562,6 +681,8 @@ fn response(session: &mut Session, pending: &Pending, body: &Value, handled: &mu
             let rows = body["variables"].as_array().into_iter().flatten();
             add_variables(session, place, rows);
         }
+        // Another value can change others too.
+        Pending::Change => session.select_frame(session.frame),
         Pending::Launch | Pending::Other => {}
     }
 }
@@ -583,6 +704,7 @@ fn add_variables<'a>(
         // It was opened twice, and the first answer is there.
         return;
     }
+    let number = session.variables[index].reference;
     let function = session.function();
     let mut names: HashMap<&str, usize> = HashMap::new();
     let mut rows = Vec::new();
@@ -602,6 +724,7 @@ fn add_variables<'a>(
             value,
             kind: child["type"].as_str().unwrap_or_default().to_owned(),
             reference: child["variablesReference"].as_i64().unwrap_or(0),
+            parent: number,
             depth,
             expanded: false,
             place: seen.1,
@@ -622,6 +745,16 @@ fn add_variables<'a>(
     }
 }
 
+/// What an adapter says about a stop: the class of an exception and its message.
+fn about(body: &Value) -> String {
+    let part = |name: &str| body[name].as_str().unwrap_or_default();
+    match (part("text"), part("description")) {
+        ("", other) | (other, "") => other.to_owned(),
+        (text, description) if text == description => text.to_owned(),
+        (text, description) => format!("{text}: {description}"),
+    }
+}
+
 fn event(session: &mut Session, message: &Value, handled: &mut Handled) {
     let body = &message["body"];
     match message["event"].as_str() {
@@ -631,6 +764,7 @@ fn event(session: &mut Session, message: &Value, handled: &mut Handled) {
             session.state = State::Stopped {
                 thread,
                 reason: body["reason"].as_str().unwrap_or("pause").to_owned(),
+                about: about(body),
             };
             session.send(
                 "stackTrace",
@@ -668,22 +802,42 @@ fn event(session: &mut Session, message: &Value, handled: &mut Handled) {
 impl App {
     /// Set or clear a breakpoint; a running session learns of it at once.
     pub(super) fn toggle_breakpoint(&mut self, path: &Path, line: usize) {
-        let lines = self
-            .debugger
-            .breakpoints
-            .entry(path.to_path_buf())
-            .or_default();
-        if !lines.remove(&line) {
-            lines.insert(line);
-        }
+        let there = self.debugger.breakpoint(path, line).is_some();
+        let breakpoint = (!there).then(Breakpoint::default);
+        self.change_breakpoint(path, line, breakpoint);
+    }
+
+    /// Puts a breakpoint in a line in place of the one there, or takes it away.
+    pub(super) fn change_breakpoint(
+        &mut self,
+        path: &Path,
+        line: usize,
+        breakpoint: Option<Breakpoint>,
+    ) {
+        let breakpoints = &mut self.debugger.breakpoints;
+        let lines = breakpoints.entry(path.to_path_buf()).or_default();
+        match breakpoint {
+            Some(breakpoint) => lines.insert(line, breakpoint),
+            None => lines.remove(&line),
+        };
+        let lines = lines.clone();
         self.debugger.texts.remove(path);
-        let lines: Vec<usize> = lines.iter().copied().collect();
         if let (Some(session), Some(root)) = (
             self.debugger.session.as_mut(),
             self.workspace.as_ref().map(|w| w.root().to_path_buf()),
         ) && matches!(session.state, State::Running | State::Stopped { .. })
         {
             session.set_breakpoints(&root.join(path), &lines);
+        }
+    }
+
+    /// A running session learns of other exceptions at once.
+    pub(super) fn exceptions_changed(&mut self) {
+        let debugger = &mut self.debugger;
+        if let Some(session) = &mut debugger.session
+            && matches!(session.state, State::Running | State::Stopped { .. })
+        {
+            session.set_exceptions(&debugger.exceptions);
         }
     }
 
@@ -777,7 +931,14 @@ impl App {
         };
         let launch = launch_arguments(target, program, &root);
         match Session::start(&root, &command, launch, ctx) {
-            Ok(session) => self.debugger.session = Some(session),
+            Ok(mut session) => {
+                session.dialect = match target {
+                    Target::Python(_) => breakpoints::Dialect::Python,
+                    Target::Native => breakpoints::Dialect::Native,
+                    Target::Php(_) => breakpoints::Dialect::Both,
+                };
+                self.debugger.session = Some(session);
+            }
             Err(error) => {
                 let command = command.join(" ");
                 let message = if matches!(target, Target::Python(_)) {
@@ -828,9 +989,9 @@ impl App {
                     let handled = handle(session, &message);
                     if handled.configure {
                         for (path, lines) in &self.debugger.breakpoints {
-                            let lines: Vec<usize> = lines.iter().copied().collect();
-                            session.set_breakpoints(&root.join(path), &lines);
+                            session.set_breakpoints(&root.join(path), lines);
                         }
+                        session.set_exceptions(&self.debugger.exceptions);
                         session.send("configurationDone", &json!({}), Pending::Other);
                         session.state = State::Running;
                     }
@@ -1045,7 +1206,7 @@ pub(crate) mod tests {
             .breakpoints
             .entry("a.py".into())
             .or_default()
-            .insert(3);
+            .insert(3, Breakpoint::default());
         assert_eq!(debugger.lines(Path::new("a.py")), [3]);
         assert_eq!(debugger.lines(Path::new("b.py")), Vec::<usize>::new());
     }
@@ -1263,7 +1424,7 @@ exit(3);
             session(&app).output
         );
         assert_eq!(app.debugger.stopped_at(&root, file), Some(8));
-        assert!(!session(&app).pauses);
+        assert!(!session(&app).pauses());
         let names: Vec<&str> = session(&app).frames.iter().map(|it| &*it.name).collect();
         assert_eq!(names, ["Cart->total", "{main}"]);
         assert_eq!(value(&app, "$item"), Some("100"));
@@ -1302,5 +1463,155 @@ exit(3);
         let session = session(&app);
         assert!(matches!(&session.state, State::Ended(why) if why.contains("code 3")));
         assert_eq!(session.output, "Zażółć\n82.25\ndone\n");
+    }
+
+    const SHOP: &str = r#"<?php
+class Cart {
+    private $items = ['a' => 1];
+    public function add(int $n): int {
+        $sum = $n + $this->items['a'];
+        return $sum;
+    }
+}
+class Lost extends RuntimeException {}
+$rate = 2;
+$cart = new Cart;
+for ($i = 1; $i <= 6; $i++) {
+    $cart->add($i);
+}
+try { throw new Lost('found'); } catch (Lost $e) {}
+echo $undefined ?? 'rate ', $rate, "\n";
+echo $missing;
+throw new LogicException('end');
+"#;
+
+    fn change(app: &mut App, ctx: &Context, (name, text): (&str, &str)) -> Option<String> {
+        let mut rows = session(app).variables.iter();
+        let index = rows.position(|row| row.name == name).expect(name);
+        let session = app.debugger.session.as_mut().expect("a session");
+        session.edit(index);
+        session.edit.as_mut().expect("a field").text = text.into();
+        session.change();
+        let done = |app: &App| {
+            let edit = app
+                .debugger
+                .session
+                .as_ref()
+                .and_then(|it| it.edit.as_ref());
+            edit.is_none_or(|edit| edit.error.is_some())
+        };
+        assert!(wait(app, ctx, done), "{name}");
+        let rows = |app: &App| {
+            app.debugger
+                .session
+                .as_ref()
+                .is_some_and(|it| it.variables.len() > 5)
+        };
+        assert!(wait(app, ctx, rows), "{name}");
+        let edit = app.debugger.session.as_mut().and_then(|it| it.edit.take());
+        edit.and_then(|edit| edit.error)
+    }
+
+    #[test]
+    #[ignore = "needs PHP with Xdebug 3"]
+    fn php_has_conditions_exceptions_and_new_values() {
+        let temp = tempfile::tempdir().expect("a directory");
+        fs::write(temp.path().join("shop.php"), SHOP).expect("a file");
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(temp.path(), &ctx);
+        let file = Path::new("shop.php");
+        app.open_tab(file);
+        let mut set = |line: usize, condition: &str, hits: Option<Hits>, log: &str, off: bool| {
+            let (condition, log) = (condition.to_owned(), log.to_owned());
+            let breakpoint = Breakpoint {
+                off,
+                condition,
+                hits,
+                log,
+            };
+            app.change_breakpoint(file, line, Some(breakpoint));
+        };
+        set(4, "$n > 2", Some(Hits::From(2)), "", false);
+        set(
+            5,
+            "$n % 2 == 0",
+            None,
+            "{$n}: {$sum} {$this->items} {nope(}",
+            false,
+        );
+        set(11, "", None, "", true);
+        set(12, "$i >", None, "", false);
+        app.debugger.exceptions.errors = true;
+        app.debugger
+            .exceptions
+            .classes
+            .insert("\\Lost".into(), true);
+        app.start_debugging(&ctx);
+        let at = |app: &App, line: usize, name: &str| {
+            let frame = session(app).frames.first();
+            frame.is_some_and(|frame| frame.line == line) && value(app, name).is_some()
+        };
+        assert!(wait(&mut app, &ctx, |app| at(app, 5, "$n")));
+        assert_eq!(
+            value(&app, "$n"),
+            Some("4"),
+            "the second hit of the condition"
+        );
+        let output = &session(&app).output;
+        assert!(output.contains("2: 3 1 element {"), "{output}");
+        assert!(output.contains("shop.php:13: Xdebug cannot read the condition $i >"));
+
+        // The global variables are there in every function, and all can be changed.
+        press(&mut app, "Globals");
+        assert!(wait(&mut app, &ctx, |app| value(app, "$rate").is_some()));
+        assert_eq!(change(&mut app, &ctx, ("$n", "10 * 2")), None);
+        assert!(wait(&mut app, &ctx, |app| value(app, "$n") == Some("20")));
+        assert!(wait(&mut app, &ctx, |app| value(app, "$rate").is_some()));
+        assert_eq!(change(&mut app, &ctx, ("$rate", "$n + 1")), None);
+        assert!(wait(&mut app, &ctx, |app| value(app, "$rate") == Some("21")));
+        press(&mut app, "$this");
+        assert!(wait(&mut app, &ctx, |app| value(app, "items").is_some()));
+        assert_eq!(
+            change(&mut app, &ctx, ("items", "['a' => 5, 'b' => 6]")),
+            None
+        );
+        assert!(wait(&mut app, &ctx, |app| value(app, "items")
+            == Some("2 elements")));
+        assert!(change(&mut app, &ctx, ("$n", "1 +")).is_some());
+        assert!(change(&mut app, &ctx, ("$this", "1")).is_some());
+        // The private property of an object in another function.
+        app.debugger
+            .session
+            .as_mut()
+            .expect("a session")
+            .select_frame(1);
+        assert!(wait(&mut app, &ctx, |app| value(app, "$cart").is_some()));
+        assert_eq!(change(&mut app, &ctx, ("$i", "5")), None);
+        assert!(wait(&mut app, &ctx, |app| value(app, "$i") == Some("5")));
+
+        // Exceptions and warnings say what is wrong.
+        app.change_breakpoint(file, 4, None);
+        let about = |app: &App, wanted: &str| {
+            matches!(&session(app).state,
+            State::Stopped { about, .. } if about.contains(wanted))
+        };
+        app.debug_step("continue");
+        assert!(wait(&mut app, &ctx, |app| about(app, "Lost: found")
+            && at(app, 15, "$cart")));
+        app.debug_step("continue");
+        assert!(wait(&mut app, &ctx, |app| about(
+            app,
+            "Warning: Undefined variable $missing"
+        )));
+        assert!(session(&app).output.contains("rate 21"));
+        app.debug_step("continue");
+        let uncaught = "Uncaught LogicException: end";
+        assert!(wait(&mut app, &ctx, |app| about(app, uncaught)
+            && !session(app).frames.is_empty()));
+        assert_eq!(session(&app).frames[0].line, 18);
+        app.debug_step("continue");
+        assert!(wait(&mut app, &ctx, |app| !app.debugger.active()));
     }
 }

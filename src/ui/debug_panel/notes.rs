@@ -138,6 +138,7 @@ class Cart:
             value: value.into(),
             kind: String::new(),
             reference,
+            parent: 1,
             depth: 1,
             expanded: false,
             place: name.into(),
