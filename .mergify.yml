@@ -12,6 +12,5 @@ queue_rules:
     update_method: merge
 
 merge_queue:
-  mode: serial
   # Comment only when a pull request is merged or leaves the queue.
   status_comments: outcomes
