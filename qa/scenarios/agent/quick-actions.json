@@ -22,7 +22,7 @@
     {"expect": {"visible": "Settings for this explanation only"}},
     {"click": "High"},
     {"click": "Explain once"},
-    {"expect": {"answer_contains": "One-time explanation"}},
+    {"expect": {"answer_contains": "One-time explanation", "agent_busy": false}},
     {"click": "Explain"},
     {"expect": {"answer_contains": "Default explanation"}}
   ]

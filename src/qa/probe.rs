@@ -29,6 +29,8 @@ pub struct State {
     pub shown: String,
     /// The blame of the line the caret is on, as "author hash subject".
     pub blame: Option<String>,
+    /// Whether an agent request is still running.
+    pub agent_busy: bool,
     /// The agent's last answer.
     pub answer: Option<String>,
     /// The gray suggestion after the caret.
@@ -90,6 +92,7 @@ impl State {
                     commit.summary
                 ))
             }),
+            agent_busy: app.agent_job.is_some(),
             answer: app.agent_turns.last().map(|turn| turn.answer.clone()),
             suggestion: app
                 .active
@@ -181,6 +184,11 @@ impl State {
             let blame = self.blame.as_deref().unwrap_or_default();
             check(blame.contains(part.as_str()), &|| {
                 format!("the blame of the caret's line is {blame:?}, which lacks {part:?}")
+            });
+        }
+        if let Some(busy) = expect.agent_busy {
+            check(self.agent_busy == busy, &|| {
+                format!("agent busy is {}, expected {busy}", self.agent_busy)
             });
         }
         if let Some(part) = &expect.answer_contains {

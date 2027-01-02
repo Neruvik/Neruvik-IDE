@@ -151,6 +151,7 @@ Every field that is set must hold at once. Lines and columns start at 1, and col
 | `shown_contains`, `shown_lacks` | The editor draws, or does not draw, this text. Unlike `text`, it leaves out the lines hidden in a fold. |
 | `blame_contains` | The Git blame of the line the caret is on, as `author hash subject`, contains this. |
 | `answer_contains` | The agent's last answer contains this. |
+| `agent_busy` | Whether an agent request is still running; use `false` to wait for it to finish after its answer appears. |
 | `git` | What Git says: `branch`, `subject` of the last commit, and the sorted file lists `staged`, `unstaged`, `untracked` and `conflicted`. |
 | `timeout_ms` | How long to wait for the state. |
 
@@ -219,3 +220,4 @@ of a signed local catalog through `NERUVIK_QA_ELASTIC_CATALOG`. CI can set
 `NERUVIK_ELASTIC_PLUGIN_REVISION` to a published commit of the plugin repository
 to build and exercise both artifacts. The Elasticsearch scenarios that require
 these artifacts are skipped when the corresponding artifact is absent.
+
