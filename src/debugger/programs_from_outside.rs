@@ -173,7 +173,8 @@ fn pages_from_another_place_stop_one_after_another() {
     assert!(text.expect("the page").ends_with("outer inner 3 3"));
 }
 
-/// A server of PHP that only tells the editor of a request with the key.
+/// A server of PHP with one way of Xdebug to start.
+#[cfg(unix)]
 fn server(directory: &Path, (xdebug, web): (u16, u16), start: &str) -> Server {
     let server = std::process::Command::new("php")
         .args(["-d", &format!("xdebug.start_with_request={start}")])
@@ -244,7 +245,8 @@ fn two_windows_and_a_project_that_is_not_open() {
     let index = blog.join("index.php").to_string_lossy().into_owned();
     assert!(wait(&mut first, &ctx, |app| session(app).stranger()
         == Some(&index)));
-    session_of(&mut first).hide_stranger();
+    let shown = first.debugger.session.as_mut().expect("a session");
+    shown.hide_stranger();
     assert_eq!(session(&first).stranger(), None);
     assert_eq!(session(&first).state, State::Running);
 
@@ -261,10 +263,6 @@ fn two_windows_and_a_project_that_is_not_open() {
     assert!(killed.is_ok_and(|status| status.success()));
     std::thread::sleep(std::time::Duration::from_secs(1));
     goes_on(&mut second, ask(mine, "/index.php"));
-}
-
-fn session_of(app: &mut App) -> &mut Session {
-    app.debugger.session.as_mut().expect("a session")
 }
 
 #[test]
