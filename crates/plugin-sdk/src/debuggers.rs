@@ -28,11 +28,12 @@
 //! ```
 
 use crate::runtime::{self, Identity, Plugin, Request, VERSION};
-use crate::targets::{Os, reply};
+use crate::targets::{Command, Os, Outcome, reply};
 use std::io;
 
 pub use crate::targets::Probe;
 pub use neruvik_plugin_api::debuggers::*;
+use setup::{SETUP, SetupReply, SetupRequest};
 
 /// Messages of the Debug Adapter Protocol, for a plugin whose program is the adapter too.
 /// [`Start::Launch`] then names that program with an argument, and it does not call [`serve`].
@@ -61,6 +62,39 @@ pub mod adapter {
     }
 }
 
+/// The check of an adapter that the settings of the project name, in place of one that the plugin
+/// looks for. `not_found` and `own` are texts for the person.
+///
+/// # Errors
+/// Returns the probe whose result it needs first.
+pub fn own_adapter(
+    request: &SetupRequest,
+    name: &str,
+    (not_found, own): (&str, &str),
+) -> Result<Option<setup::Check>, Vec<Probe>> {
+    const PROBE: &str = "own-adapter";
+    let Some((program, _)) = request.adapter.split_first() else {
+        return Ok(None);
+    };
+    let Some(outcome) = request.result(PROBE) else {
+        let command = Command::new(program).arg("--version");
+        return Err(vec![Probe::new(PROBE, command)]);
+    };
+    // It is enough that it starts: not every adapter knows the argument.
+    let missing = matches!(outcome, Outcome::NotFound | Outcome::Failed { .. });
+    let (level, note) = if missing {
+        (setup::Level::Wrong, not_found)
+    } else {
+        (setup::Level::Right, own)
+    };
+    Ok(Some(setup::Check {
+        name: name.into(),
+        value: request.adapter.join(" "),
+        level,
+        note: note.into(),
+    }))
+}
+
 /// What a plugin with debuggers answers. The methods must not block.
 pub trait Provider {
     /// The debuggers, with their texts in this locale, for a computer with this system. `None`
@@ -69,6 +103,11 @@ pub trait Provider {
 
     /// How to start the program of a file or a project.
     fn start(&self, request: &StartRequest) -> Start;
+
+    /// Whether the debugger has what it needs, for one with a [`setup::Setup`].
+    fn setup(&self, _: &SetupRequest) -> SetupReply {
+        SetupReply::Report(Box::default())
+    }
 }
 
 /// Serves a plugin that provides nothing but debuggers.
@@ -107,6 +146,9 @@ pub fn answer(provider: &impl Provider, request: &Request) -> io::Result<bool> {
         })?,
         START => reply(request, Start::is_valid, |request| {
             Ok(provider.start(request))
+        })?,
+        SETUP => reply(request, SetupReply::is_valid, |request| {
+            Ok(provider.setup(request))
         })?,
         _ => return Ok(false),
     }

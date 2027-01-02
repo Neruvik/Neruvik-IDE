@@ -1,6 +1,7 @@
 use super::{App, Context, Duration, Instant, Path, PathBuf, fs, tools, workspace};
 use serde::{Deserialize, Serialize};
 
+mod debuggers;
 mod exclusions;
 mod view;
 pub(crate) mod widgets;

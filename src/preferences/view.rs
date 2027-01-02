@@ -45,6 +45,8 @@ pub enum Page {
     Shortcuts,
     Exclusions,
     Agent,
+    /// The page of a debugger, which one is in [`crate::debugger::setup::Pages`].
+    Debugger,
 }
 
 /// Whether a setting holds for every project or for the open one.
@@ -81,7 +83,7 @@ impl Scope {
     fn pages(self) -> &'static [Page] {
         match self {
             Self::Global => &[Page::Terminal, Page::Plugins, Page::Shortcuts],
-            Self::Project => &[Page::Run, Page::Exclusions, Page::Agent],
+            Self::Project => &[Page::Run, Page::Exclusions, Page::Agent, Page::Debugger],
         }
     }
 
@@ -124,7 +126,7 @@ impl Group {
 
 impl Page {
     /// Every page, in the order a search lists them.
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Language,
         Self::Interface,
         Self::Theme,
@@ -137,6 +139,7 @@ impl Page {
         Self::Run,
         Self::Exclusions,
         Self::Agent,
+        Self::Debugger,
         Self::Shortcuts,
     ];
 
@@ -169,6 +172,7 @@ impl Page {
             Self::Shortcuts => t!("prefs.page.shortcuts"),
             Self::Exclusions => t!("exclusions.title"),
             Self::Agent => t!("prefs.nav.agent"),
+            Self::Debugger => t!("debugger.setup.title"),
         }
     }
 
@@ -187,6 +191,7 @@ impl Page {
             Self::Shortcuts => t!("prefs.sub.shortcuts"),
             Self::Exclusions => t!("exclusions.subtitle"),
             Self::Agent => t!("prefs.sub.agent"),
+            Self::Debugger => t!("debugger.setup.none"),
         }
     }
 
@@ -257,6 +262,14 @@ impl Page {
                 "prefs.agent_budget",
                 "prefs.page.project",
             ],
+            Self::Debugger => &[
+                "debugger.setup.title",
+                "debugger.setup.port",
+                "debugger.setup.key",
+                "debugger.setup.address",
+                "debugger.setup.adapter",
+                "prefs.page.project",
+            ],
             Self::Plugins => &[
                 "sidebar.plugins.title",
                 "plugins.subtitle",
@@ -301,8 +314,8 @@ impl Page {
 
 /// What a page asks the app to do once it is drawn.
 #[derive(Default)]
-struct Actions {
-    edit_runs: bool,
+pub(super) struct Actions {
+    pub(super) edit_runs: bool,
     open_config: bool,
     session: bool,
 }
@@ -323,6 +336,10 @@ impl App {
     pub(crate) fn settings_view(&mut self, ui: &mut Ui, ctx: &Context) {
         let before = self.preferences.clone();
         let mut changed = false;
+        if self.preferences_page.scope() == Scope::Project {
+            // Those with something to set have a page.
+            self.ask_debug_plugins(ctx);
+        }
         egui::Panel::left("settings-nav")
             .exact_size(232.0)
             .resizable(false)
@@ -421,12 +438,17 @@ impl App {
                     changed |= self.nav_group(ui, group, searching);
                 }
                 // Without groups there are no chevrons to leave room for.
-                let row = if scope.groups().is_empty() {
+                let debuggers = self.debugger_rows(scope == Scope::Project);
+                let row = if scope.groups().is_empty() && debuggers.is_empty() {
                     NavRow::Alone
                 } else {
                     NavRow::BesideGroups
                 };
                 for &page in scope.pages() {
+                    if page == Page::Debugger {
+                        changed |= self.nav_debuggers(ui, &debuggers, searching);
+                        continue;
+                    }
                     let selected = !searching && self.preferences_page == page;
                     if nav_row(ui, &page.title(), row, selected).clicked() {
                         self.select_page(page);
@@ -448,31 +470,61 @@ impl App {
         ui.add(search.hint(t!("prefs.search"))).changed()
     }
 
-    /// One branch: its title and, unless it is folded, its pages.
-    fn nav_group(&mut self, ui: &mut Ui, group: Group, searching: bool) -> bool {
-        let id = ui.scope_id().with(("settings-group", group.title()));
-        let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(true);
-        let mut changed = false;
-        if nav_row(ui, &group.title(), NavRow::Group { open }, false).clicked() {
-            ui.data_mut(|data| data.insert_temp(id, !open));
+    /// The debuggers with a page, for the settings of a project.
+    fn debugger_rows(&self, project: bool) -> Vec<(crate::debugger::setup::Name, String)> {
+        if !project || self.workspace.is_none() {
+            return Vec::new();
         }
-        if !open {
+        let pages = self.debugger.known.with_pages();
+        pages
+            .map(|found| {
+                let name = crate::debugger::setup::name_of(found);
+                (name, found.debugger.name.clone())
+            })
+            .collect()
+    }
+
+    /// The branch with the debuggers.
+    fn nav_debuggers(
+        &mut self,
+        ui: &mut Ui,
+        debuggers: &[(crate::debugger::setup::Name, String)],
+        searching: bool,
+    ) -> bool {
+        if debuggers.is_empty() {
             return false;
         }
-        let top = ui.cursor().top();
-        for &page in group.pages() {
-            let selected = !searching && self.preferences_page == page;
-            if nav_row(ui, &page.title(), NavRow::InGroup, selected).clicked() {
-                self.select_page(page);
-                changed = true;
+        let shown = self.debugger_page().map(crate::debugger::setup::name_of);
+        let shown = shown.filter(|_| !searching && self.preferences_page == Page::Debugger);
+        let mut chosen = None;
+        branch(ui, &t!("debugger.setup.title"), |ui| {
+            for (name, title) in debuggers {
+                let selected = shown.as_ref() == Some(name);
+                if nav_row(ui, title, NavRow::InGroup, selected).clicked() {
+                    chosen = Some(name.clone());
+                }
             }
-        }
-        let left = ui.max_rect().left() + 15.0;
-        ui.painter().vline(
-            left,
-            top..=ui.cursor().top() - 2.0,
-            Stroke::new(1.0_f32, pal().soft_line),
-        );
+        });
+        let Some(name) = chosen else {
+            return false;
+        };
+        self.select_page(Page::Debugger);
+        self.debugger.pages.choose(name);
+        true
+    }
+
+    /// One branch: its title and, unless it is folded, its pages.
+    fn nav_group(&mut self, ui: &mut Ui, group: Group, searching: bool) -> bool {
+        let mut changed = false;
+        branch(ui, &group.title(), |ui| {
+            for &page in group.pages() {
+                let selected = !searching && self.preferences_page == page;
+                if nav_row(ui, &page.title(), NavRow::InGroup, selected).clicked() {
+                    self.select_page(page);
+                    changed = true;
+                }
+            }
+        });
         changed
     }
 
@@ -481,6 +533,9 @@ impl App {
         let query = self.preferences_search.trim().to_lowercase();
         if query.is_empty() {
             let page = self.preferences_page;
+            if page == Page::Debugger {
+                return self.debugger_settings(ui, ctx, true);
+            }
             let mut crumbs = vec![t!("rail.settings").into_owned()];
             if page.scope() == Scope::Project {
                 crumbs.push(Scope::Project.title().into_owned());
@@ -540,6 +595,7 @@ impl App {
             Page::Terminal => self.terminal_page(ui),
             Page::Exclusions => self.exclusions_page(ui, ctx),
             Page::Agent => self.agent_page(ui),
+            Page::Debugger => return self.debugger_settings(ui, ctx, false),
             Page::Plugins => self.plugins_view(ui, ctx, room),
             Page::Proxy => self.proxy_page(ui),
             Page::History => self.history_page(ui),
@@ -1014,6 +1070,26 @@ fn scope_switch(ui: &mut Ui, scope: &mut Scope) -> bool {
     Segmented::new(t!("prefs.scope"), options)
         .wide(ui.available_width())
         .show(ui, scope)
+}
+
+/// A branch of the tree: its title, and its pages unless it is folded.
+fn branch(ui: &mut Ui, title: &str, pages: impl FnOnce(&mut Ui)) {
+    let id = ui.scope_id().with(("settings-group", title));
+    let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(true);
+    if nav_row(ui, title, NavRow::Group { open }, false).clicked() {
+        ui.data_mut(|data| data.insert_temp(id, !open));
+    }
+    if !open {
+        return;
+    }
+    let top = ui.cursor().top();
+    pages(ui);
+    let left = ui.max_rect().left() + 15.0;
+    ui.painter().vline(
+        left,
+        top..=ui.cursor().top() - 2.0,
+        Stroke::new(1.0_f32, pal().soft_line),
+    );
 }
 
 /// What a row of the tree stands for.

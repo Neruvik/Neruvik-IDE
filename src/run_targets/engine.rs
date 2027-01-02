@@ -218,6 +218,50 @@ impl<'a> Engine<'a> {
         Ok(ready)
     }
 
+    /// What a target is for the programs in it.
+    pub(crate) fn place_in(&self, id: &str) -> Result<Place, Failure> {
+        self.inside(&self.chain(id)?)
+    }
+
+    /// Runs commands in a target to their ends, side by side, and gives their outcomes in order.
+    pub(crate) fn run_in(&self, id: &str, probes: &[Probe]) -> Result<Vec<Outcome>, Failure> {
+        let chain = self.chain(id)?;
+        let (mut commands, mut exits) = (Vec::new(), Vec::new());
+        for probe in probes {
+            let command = &probe.command;
+            let variables = command
+                .variables
+                .iter()
+                .filter_map(|(name, value)| match value {
+                    Value::Text(text) => Some((name.clone(), text.clone())),
+                    Value::Secret(_) => None,
+                });
+            let invocation = Invocation {
+                program: command.program.clone(),
+                args: command.args.clone(),
+                directory: elsewhere(command.directory.clone()),
+                variables: variables.collect(),
+            };
+            let (ready, _) = self.wrap(&chain, &invocation, false)?;
+            let way = LONGEST_STEP * u32::try_from(chain.len()).unwrap_or(u32::MAX);
+            let own = Duration::from_millis(probe.timeout_ms).clamp(SHORTEST, LONGEST);
+            let runnable = Runnable {
+                program: ready.program,
+                stops: ready.stops,
+            };
+            commands.push((runnable, own + way));
+            exits.push(ready.exits);
+        }
+        let outcomes = self.host.run(commands);
+        if self.host.cancelled() {
+            return Err(Failure::Stopped);
+        }
+        let outcomes = exits.iter().zip(outcomes);
+        outcomes
+            .map(|(exits, outcome)| lost(exits, outcome))
+            .collect()
+    }
+
     fn chain(&self, id: &str) -> Result<Vec<&'a Target>, Failure> {
         match self.way(id) {
             (chain, None) => Ok(chain),

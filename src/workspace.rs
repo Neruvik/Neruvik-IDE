@@ -49,6 +49,13 @@ pub struct Settings {
     /// it, the key has the name of the project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debug_key: Option<String>,
+    /// The address of the page that is debugged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debug_url: Option<String>,
+    /// The commands of adapters by the ID of the debugger, each in place of `debug_adapter`. An
+    /// empty one is for the adapter that the plugin picks.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub debug_adapters: BTreeMap<String, Vec<String>>,
     /// Files and directories, relative to the project, that the tree shows but that are neither
     /// searched nor watched. The key is from when only directories could be excluded.
     #[serde(rename = "excluded_dirs")]
@@ -81,6 +88,12 @@ pub struct RunConfig {
 }
 
 impl Settings {
+    /// The adapter that the project names for a debugger, or none for that of its plugin.
+    pub fn adapter_of(&self, debugger: &str) -> Vec<String> {
+        let own = self.debug_adapters.get(debugger);
+        own.unwrap_or(&self.debug_adapter).clone()
+    }
+
     /// What the person excluded from the project.
     pub fn exclusions(&self) -> neruvik_watch::Exclusions {
         neruvik_watch::Exclusions {

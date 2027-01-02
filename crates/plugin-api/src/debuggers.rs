@@ -5,6 +5,8 @@
 //! Adapter Protocol; Neruvik runs it and talks to it. Every call is stateless and carries the
 //! results of the probes so far.
 
+pub mod setup;
+
 use crate::targets::{Command, MAX_PROBES, Os, Outcome, Probe, ProbeResult, Value as Variable};
 use crate::ui::valid_id;
 use serde::{Deserialize, Serialize};
@@ -67,6 +69,9 @@ pub struct Debugger {
     /// Programs that somebody else starts can connect to the debugger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listens: Option<Listens>,
+    /// Its page in the settings of a project. Absent when there is nothing to set or to check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<setup::Setup>,
 }
 
 /// A debugger that waits for programs, such as those of a web server. [`PORT`] and [`KEY`] in
@@ -162,6 +167,13 @@ impl Debuggers {
                         .exceptions
                         .as_ref()
                         .is_none_or(|it| it.example.len().max(it.errors.len()) <= MAX_NAME)
+                    && debugger.setup.as_ref().is_none_or(|setup| {
+                        // It is no use to name a port where nobody waits.
+                        let waits = debugger.listens.is_some();
+                        let fits =
+                            |it: &setup::Field| waits || it.kind == setup::FieldKind::Adapter;
+                        setup.is_valid() && setup.fields.iter().all(fits)
+                    })
                     && debugger.evaluate.len().max(debugger.variable.len()) <= MAX_NAME
                     && debugger.listens.as_ref().is_none_or(|listens| {
                         let texts = [&listens.waiting, &listens.about, &listens.note];

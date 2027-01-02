@@ -33,7 +33,11 @@ impl App {
                 .show(ui, |ui| {
                     if let Some(listens) = &session.about.listens {
                         let filled = |text: &str| filled(text, port, &session.key);
-                        settings(ui, listens, &filled);
+                        let name = session.about.setup.as_ref();
+                        let name = name.map(|_| &*session.about.name);
+                        if settings(ui, listens, name, &filled) {
+                            click = Some(Click::Page);
+                        }
                     }
                 });
         } else {
@@ -87,14 +91,28 @@ pub(super) fn port_of(port: u16, windows: &[String]) -> String {
     .into_owned()
 }
 
-fn settings(ui: &mut Ui, listens: &Listens, filled: &impl Fn(&str) -> String) {
+/// What a program needs. True when the person wants the settings of the debugger with this name.
+fn settings(
+    ui: &mut Ui,
+    listens: &Listens,
+    name: Option<&str>,
+    filled: &impl Fn(&str) -> String,
+) -> bool {
+    let mut opens = false;
     EmptyState::new(MenuIcon::Bug, filled(&listens.waiting))
         .about(filled(&listens.about))
         .inline()
         .wide()
         .show(ui);
+    if let Some(name) = name {
+        ui.vertical_centered(|ui| {
+            let label = t!("debug_panel.listening.setup", name = name);
+            opens = ui.add(ActionButton::secondary(label).toolbar()).clicked();
+        });
+        ui.add_space(10.0);
+    }
     if listens.settings.is_empty() {
-        return;
+        return opens;
     }
     let lines = listens.settings.iter();
     let lines: Vec<(&str, String)> = lines
@@ -139,4 +157,5 @@ fn settings(ui: &mut Ui, listens: &Listens, filled: &impl Fn(&str) -> String) {
         ui.add(Label::new(note.size(text::SMALL).color(pal().muted)).wrap());
         ui.add_space(12.0);
     });
+    opens
 }

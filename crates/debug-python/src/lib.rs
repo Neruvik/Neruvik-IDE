@@ -3,8 +3,11 @@
 //! Nothing here starts a program: the plugin answers with commands, which Neruvik runs.
 
 use neruvik_locales::_rust_i18n_try_translate;
+use neruvik_plugin_sdk::debuggers::setup::{
+    Check, Field, FieldKind, Level, Report, Setup, SetupReply, SetupRequest, Step, Steps,
+};
 use neruvik_plugin_sdk::debuggers::{
-    Debugger, Dialect, Exceptions, Hits, Probe, Provider, Start, StartRequest,
+    Debugger, Dialect, Exceptions, Hits, Probe, Provider, Start, StartRequest, own_adapter,
 };
 use neruvik_plugin_sdk::targets::{Command, Os};
 use rust_i18n::_tr as _rust_i18n_t;
@@ -27,7 +30,7 @@ const ASK: &str = "import importlib.util as u; print(u.find_spec('debugpy') is n
 pub struct Python;
 
 impl Provider for Python {
-    fn debuggers(&self, _: &str, _: Option<Os>) -> Vec<Debugger> {
+    fn debuggers(&self, locale: &str, _: Option<Os>) -> Vec<Debugger> {
         vec![Debugger {
             id: DEBUGGER.into(),
             name: "Python".into(),
@@ -38,8 +41,25 @@ impl Provider for Python {
                 example: "ValueError".into(),
                 ..Exceptions::default()
             }),
+            setup: Some(Setup {
+                name: "debugpy".into(),
+                fields: vec![Field {
+                    kind: FieldKind::Adapter,
+                    hint: t!("debugger.python.setup.adapter", locale = locale).into_owned(),
+                    example: "python -m debugpy.adapter".into(),
+                }],
+                targets: false,
+            }),
             ..Debugger::default()
         }]
+    }
+
+    fn setup(&self, request: &SetupRequest) -> SetupReply {
+        // The interpreter of `.venv` is a program of the project.
+        if !request.asked {
+            return SetupReply::Report(Box::default());
+        }
+        setup(request).unwrap_or_else(|probes| SetupReply::Probes { probes })
     }
 
     fn start(&self, request: &StartRequest) -> Start {
@@ -47,7 +67,7 @@ impl Provider for Python {
             // The person chose the adapter, and with it the interpreter.
             return launch(request, Command::new(program).args(args), None);
         }
-        let interpreters = interpreters(request);
+        let interpreters = interpreters(&request.root, request.os);
         let asked = interpreters.iter().enumerate();
         let missing: Vec<Probe> = asked
             .filter(|(index, _)| request.result(&probe(*index)).is_none())
@@ -88,10 +108,9 @@ fn probe(index: usize) -> String {
 }
 
 /// The interpreters to try, the one of the project first.
-fn interpreters(request: &StartRequest) -> Vec<String> {
-    let windows = request.os == Some(Os::Windows);
+fn interpreters(root: &str, os: Option<Os>) -> Vec<String> {
+    let windows = os == Some(Os::Windows);
     let own = |directory: &str| {
-        let root = &request.root;
         if windows {
             format!(r"{root}\{directory}\Scripts\python.exe")
         } else {
@@ -106,6 +125,111 @@ fn interpreters(request: &StartRequest) -> Vec<String> {
     };
     let own = [".venv", "venv"].map(own);
     own.into_iter().chain(names.map(Into::into)).collect()
+}
+
+/// Says the version of an interpreter, and that of debugpy.
+const VERSIONS: &str = "import sys
+try:
+    import debugpy
+    found = debugpy.__version__
+except ImportError:
+    found = ''
+print('.'.join(map(str, sys.version_info[:3])), found)";
+
+/// What is there, or what has to run first.
+fn setup(request: &SetupRequest) -> Result<SetupReply, Vec<Probe>> {
+    let locale = &request.locale;
+    let text = |key: &str| t!(key, locale = locale).into_owned();
+    let root = request.root.as_deref().unwrap_or(".");
+    let interpreters = interpreters(root, request.os);
+    let mut missing: Vec<Probe> = interpreters
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| request.result(&probe(*index)).is_none())
+        .map(|(index, program)| {
+            Probe::new(probe(index), Command::new(program).args(["-c", VERSIONS]))
+        })
+        .collect();
+    let texts = (text("debugger.setup.not_found"), text("debugger.setup.own"));
+    let name = text("debugger.setup.adapter");
+    let own = own_adapter(request, &name, (&texts.0, &texts.1)).unwrap_or_else(|probe| {
+        missing.extend(probe);
+        None
+    });
+    if !missing.is_empty() {
+        return Err(missing);
+    }
+    let found = interpreters
+        .iter()
+        .enumerate()
+        .filter_map(|(index, program)| {
+            let output = request.result(&probe(index))?.output()?;
+            let (python, debugpy) = output.trim_end_matches(['\r', '\n']).split_once(' ')?;
+            Some((program, python, debugpy))
+        });
+    let found: Vec<_> = found.collect();
+    let report = |checks, missing: &str, steps| {
+        let missing = (!missing.is_empty())
+            .then(|| t!("debugger.setup.missing", locale = locale, name = missing).into_owned());
+        SetupReply::Report(Box::new(Report {
+            checks,
+            missing: missing.unwrap_or_default(),
+            change: None,
+            steps,
+        }))
+    };
+    let Some((program, python, _)) = found.first().copied() else {
+        let check = Check {
+            name: "Python".into(),
+            value: texts.0,
+            level: Level::Wrong,
+            note: String::new(),
+        };
+        return Ok(report(vec![check], "Python", None));
+    };
+    let inside = program.strip_prefix(root).unwrap_or(program);
+    let mut checks = vec![Check {
+        name: "Python".into(),
+        value: format!("{python} · {}", inside.trim_start_matches(['/', '\\'])),
+        ..Check::default()
+    }];
+    if let Some(own) = own {
+        checks.push(own);
+        return Ok(report(checks, "", None));
+    }
+    let debugpy = found.iter().find(|(_, _, debugpy)| !debugpy.is_empty());
+    if let Some((_, _, version)) = debugpy {
+        checks.push(Check {
+            name: "debugpy".into(),
+            value: (*version).into(),
+            ..Check::default()
+        });
+        return Ok(report(checks, "", None));
+    }
+    checks.push(Check {
+        name: "debugpy".into(),
+        value: text("debugger.setup.not_there"),
+        level: Level::Wrong,
+        note: text("debugger.python.setup.no_debugpy"),
+    });
+    let quote = if program.contains(' ') { "\"" } else { "" };
+    // PowerShell takes a name in quotes for a text.
+    let call = if quote.is_empty() || request.os != Some(Os::Windows) {
+        ""
+    } else {
+        "& "
+    };
+    let steps = Steps {
+        title: t!("debugger.setup.install", locale = locale, name = "debugpy").into_owned(),
+        about: format!("Python {python}"),
+        steps: vec![Step {
+            text: text("debugger.setup.install_step"),
+            command: format!("{call}{quote}{program}{quote} -m pip install debugpy"),
+            ..Step::default()
+        }],
+        note: String::new(),
+    };
+    Ok(report(checks, "debugpy", Some(steps)))
 }
 
 fn launch(request: &StartRequest, adapter: Command, interpreter: Option<&str>) -> Start {
