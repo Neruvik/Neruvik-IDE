@@ -134,6 +134,9 @@ plugins.adds.framework:
 plugins.adds.watch:
   en: "Changes from other programs"
   pl: "Zmiany z innych programów"
+plugins.adds.debugger_core:
+  en: "Debugging sessions"
+  pl: "Sesje debugowania"
 plugins.adds.discovery:
   en: "Detected frameworks"
   pl: "Wykryte frameworki"
@@ -155,12 +158,18 @@ plugins.about.target:
 plugins.about.watch:
   en: "Shows changes made by other programs in the editor and the project tree."
   pl: "Pokazuje w edytorze i drzewie zmiany zrobione przez inne programy."
+plugins.about.debugger_core:
+  en: "Runs the debuggers of languages and the programs in them, outside of the editor."
+  pl: "Uruchamia debuggery języków i programy w nich, poza edytorem."
 plugins.about.discovery:
   en: "Finds the frameworks that the project uses."
   pl: "Znajduje frameworki, których używa projekt."
 plugins.about.engine:
   en: "Connects to databases of this kind and runs queries."
   pl: "Łączy się z bazami tego rodzaju i wykonuje zapytania."
+plugins.debugger:
+  en: "Debugging"
+  pl: "Debugowanie"
 plugins.discovery:
   en: "Framework detection"
   pl: "Wykrywanie frameworków"

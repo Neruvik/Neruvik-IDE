@@ -1251,17 +1251,30 @@ pub(crate) fn stop_process_tree(child: &mut std::process::Child) {
         signal_group(group, libc::SIGKILL);
     }
     #[cfg(windows)]
-    {
-        let mut taskkill = Command::new("taskkill");
-        hide_console(&mut taskkill);
-        let _ = taskkill
-            .args(["/F", "/T", "/PID", &child.id().to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
+    kill_tree(child.id());
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Ends a process that another one started and left, with its group.
+pub(crate) fn kill_group(process: u32) {
+    #[cfg(unix)]
+    if let Ok(group) = libc::pid_t::try_from(process) {
+        signal_group(group, libc::SIGKILL);
+    }
+    #[cfg(windows)]
+    kill_tree(process);
+}
+
+#[cfg(windows)]
+fn kill_tree(process: u32) {
+    let mut taskkill = Command::new("taskkill");
+    hide_console(&mut taskkill);
+    let _ = taskkill
+        .args(["/F", "/T", "/PID", &process.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// Sends `signal` to every process in `group`; false when the group has no processes.

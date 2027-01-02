@@ -1241,6 +1241,12 @@ debug_panel.listening.copy:
 debug_panel.listen.command:
   en: "Listen for debugger connections"
   pl: "Nasłuchuj połączeń debugera"
+debugger.worker.failed:
+  en: "The debugger stopped working, and the program with it. F5 starts again."
+  pl: "Debugger przestał działać, a program razem z nim. F5 zacznie od nowa."
+debugger.worker.missing:
+  en: "The debugger plugin is missing or does not match this version. Reinstall Neruvik."
+  pl: "Brak wtyczki debuggera lub nie pasuje do tej wersji. Zainstaluj Neruvik ponownie."
 debugger.asks_plugins:
   en: "Looking for debuggers…"
   pl: "Szukam debuggerów…"

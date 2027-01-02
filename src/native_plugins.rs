@@ -9,6 +9,7 @@ pub(super) fn bundled(plugin: BundledPlugin, enabled: bool) -> Host {
         http_registration(),
         framework_registration(),
         watch_registration(),
+        debugger_registration(),
     ]
     .into_iter()
     .chain(
@@ -46,6 +47,10 @@ pub(super) fn framework_registration() -> BundledPlugin {
 pub(super) fn watch_registration() -> BundledPlugin {
     BundledPlugin::new(neruvik_watch::PLUGIN, neruvik_watch::identity())
         .with_permissions(&[Permission::WorkspaceRead])
+}
+
+pub(super) fn debugger_registration() -> BundledPlugin {
+    BundledPlugin::new(neruvik_debugger::PLUGIN, neruvik_debugger::identity())
 }
 
 /// A plugin of this distribution that provides run targets or debuggers.
@@ -89,7 +94,7 @@ const DEBUGGERS: &[(&str, &str, &str)] = &[
 ];
 
 /// Where QA has the workers.
-fn qa_directory() -> Option<std::path::PathBuf> {
+pub(super) fn qa_directory() -> Option<std::path::PathBuf> {
     // Release builds, which people use, do not look at the variable.
     if cfg!(any(test, debug_assertions)) {
         std::env::var_os("NERUVIK_QA_TARGETS_PLUGIN_DIR").map(std::path::PathBuf::from)

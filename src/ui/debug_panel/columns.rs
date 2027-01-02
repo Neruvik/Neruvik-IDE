@@ -74,14 +74,14 @@ pub(super) fn around(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 /// The frames. Those from outside of the project are one row until they are wanted.
 pub(super) fn stack(ui: &mut Ui, session: &Session, outside: bool) -> Option<Click> {
     let mut click = None;
-    let others = session.frames.iter().filter(|frame| !session.is_own(frame));
+    let others = session.frames.iter().filter(|frame| !frame.own);
     let others = others.count();
     // There would be nothing else, or the chosen one would be hidden.
     let chosen = session.frames.get(session.frame);
-    let forced = others == session.frames.len() || chosen.is_some_and(|it| !session.is_own(it));
+    let forced = others == session.frames.len() || chosen.is_some_and(|it| !it.own);
     around(ui, |ui| {
         for (index, frame) in session.frames.iter().enumerate() {
-            let own = session.is_own(frame);
+            let own = frame.own;
             if !(own || outside || forced) {
                 continue;
             }

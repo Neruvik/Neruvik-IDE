@@ -11,7 +11,7 @@ const USAGE: &str = "Usage: cargo all [--release]";
 
 /// The features that turn the plugins which are also libraries of the program into programs.
 const WORKERS: &str = "neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,\
-                       neruvik-watch/worker";
+                       neruvik-watch/worker,neruvik-debugger/worker";
 
 const STAGE: &str = "scripts/stage-optional-plugins.sh";
 

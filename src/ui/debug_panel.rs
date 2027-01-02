@@ -213,7 +213,11 @@ impl App {
     /// The title, what the program does, the steps, and the buttons that every panel has.
     fn debug_header(&mut self, ui: &mut Ui, wide: bool) -> Option<Click> {
         let mood = self.mood();
-        let pauses = self.debugger.session.as_ref().is_none_or(Session::pauses);
+        let pauses = self
+            .debugger
+            .session
+            .as_ref()
+            .is_none_or(|session| session.abilities.pauses);
         let panel = Panel::Dock(Dock::Debug);
         let mut click = None;
         let name = t!("dock.tab.debug");
@@ -596,7 +600,7 @@ fn beside(ui: &mut Ui, session: &Session, outside: bool, points: &Points) -> Opt
     let (mut frame, mut variable, mut tab, mut asked) = (None, None, None, None);
     let room = ui.available_width();
     column(ui, "debug-stack", false, room, |ui| {
-        let own = session.frames.iter().filter(|frame| session.is_own(frame));
+        let own = session.frames.iter().filter(|frame| frame.own);
         let titles = [
             (t!("debug_panel.call_stack"), own.count()),
             (t!("debug_panel.breakpoints.short"), points.rows.len()),
@@ -645,7 +649,7 @@ fn below(ui: &mut Ui, session: &Session, outside: bool, points: &Points) -> Opti
         .id_salt("debug-sections")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let own = session.frames.iter().filter(|frame| session.is_own(frame));
+            let own = session.frames.iter().filter(|frame| frame.own);
             let header = SectionHeader::new(t!("debug_panel.call_stack")).count(own.count());
             let frame = header.fold(ui, "debug-stack", true, |ui| stack(ui, session, outside));
             let header = SectionHeader::new(t!("debug_panel.variables"));
@@ -688,7 +692,7 @@ fn running(ui: &mut Ui, session: &Session, mood: Mood) {
             .layout(Layout::left_to_right(Align::Center));
         let about = if let Some(port) = session.listens {
             listening::waits(session, port).into()
-        } else if session.pauses() {
+        } else if session.abilities.pauses {
             t!("debug_panel.running.about")
         } else {
             t!("debug_panel.running.never_pauses")

@@ -55,11 +55,11 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component clippy
       # CI on pull requests skips macOS, so the release checks it before packaging.
-      - run: cargo clippy --locked --workspace --all-targets --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker,neruvik-debugger/worker -- -D warnings
       - name: Stage native workers for QA
         shell: bash
         run: |
-          cargo build --locked -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust -p neruvik-debug-php --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+          cargo build --locked -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-debugger -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust -p neruvik-debug-php --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker,neruvik-debugger/worker
           cargo build --locked -p neruvik-plugin-sdk --example run-target
           sh scripts/stage-optional-plugins.sh target/debug
           sh scripts/stage-example-target.sh target/debug
@@ -68,7 +68,7 @@ jobs:
         env:
           NERUVIK_ELASTIC_PLUGIN_REVISION: ${{ vars.NERUVIK_ELASTIC_PLUGIN_REVISION }}
         run: sh scripts/stage-external-elastic-qa.sh
-      - run: cargo test --locked --workspace --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+      - run: cargo test --locked --workspace --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker,neruvik-debugger/worker
         env:
           NERUVIK_QA_DATABASE_PLUGIN_DIR: ${{ github.workspace }}/target/debug
           NERUVIK_QA_HTTP_PLUGIN_DIR: ${{ github.workspace }}/target/debug
@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal
       - run: cargo build --release --locked -p neruvik
-      - run: cargo build --release --locked -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust -p neruvik-debug-php --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+      - run: cargo build --release --locked -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-debugger -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust -p neruvik-debug-php --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker,neruvik-debugger/worker
       - name: Stage release licenses
         shell: bash
         run: sh scripts/stage-licenses.sh target/windows-release/licenses
@@ -100,7 +100,7 @@ jobs:
         shell: bash
         run: |
           cp target/release/neruvik.exe target/release/neruvik-http-script.exe target/windows-release/
-          for worker in neruvik-framework neruvik-watch neruvik-docker neruvik-docker-compose neruvik-ssh neruvik-wsl neruvik-debug-go neruvik-debug-python neruvik-debug-rust neruvik-debug-php neruvik-http-client neruvik-sqlite neruvik-postgres neruvik-mysql; do
+          for worker in neruvik-framework neruvik-watch neruvik-debugger neruvik-docker neruvik-docker-compose neruvik-ssh neruvik-wsl neruvik-debug-go neruvik-debug-python neruvik-debug-rust neruvik-debug-php neruvik-http-client neruvik-sqlite neruvik-postgres neruvik-mysql; do
             cp "target/release/$worker.exe" target/windows-release/
           done
           sh scripts/stage-optional-plugins.sh target/windows-release
@@ -130,11 +130,11 @@ jobs:
       - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libgtk-3-dev
       - run: rustup toolchain install stable --profile minimal --component clippy
-      - run: cargo clippy --locked --workspace --all-targets --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker,neruvik-debugger/worker -- -D warnings
       - name: Stage native workers for QA
         shell: bash
         run: |
-          cargo build --locked -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust -p neruvik-debug-php --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+          cargo build --locked -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-debugger -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust -p neruvik-debug-php --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker,neruvik-debugger/worker
           cargo build --locked -p neruvik-plugin-sdk --example run-target
           sh scripts/stage-optional-plugins.sh target/debug
           sh scripts/stage-example-target.sh target/debug
@@ -143,7 +143,7 @@ jobs:
         env:
           NERUVIK_ELASTIC_PLUGIN_REVISION: ${{ vars.NERUVIK_ELASTIC_PLUGIN_REVISION }}
         run: sh scripts/stage-external-elastic-qa.sh
-      - run: cargo test --locked --workspace --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+      - run: cargo test --locked --workspace --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker,neruvik-debugger/worker
         env:
           NERUVIK_QA_DATABASE_PLUGIN_DIR: ${{ github.workspace }}/target/debug
           NERUVIK_QA_HTTP_PLUGIN_DIR: ${{ github.workspace }}/target/debug

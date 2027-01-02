@@ -111,7 +111,7 @@ pub(super) fn rows(ui: &mut Ui, list: &Points) -> Option<Click> {
 fn point_row(ui: &mut Ui, point: &Point) -> Option<Click> {
     let mut click = None;
     let place = format!("{}:{}", name(&point.path), point.line + 1);
-    let summary = point.breakpoint.summary();
+    let summary = crate::debugger::summary(&point.breakpoint);
     let below = if summary.is_empty() {
         &point.code
     } else {

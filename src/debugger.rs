@@ -1,11 +1,14 @@
-//! The debugger: a Debug Adapter Protocol client. Breakpoints are set in the gutter,
-//! F5 starts the program under the adapter, and when it stops Neruvik shows the call stack
-//! and the variables, steps, and goes on. [`plugins`] bring
-//! the adapters of languages, and [`adapters`] those of the settings.
+//! The debugger, as the editor sees it. Breakpoints are set in the gutter, F5 starts the program,
+//! and when it stops Neruvik shows the call stack and the variables, steps, and goes on.
+//!
+//! The adapter and the program belong to the plugin `neruvik-debugger`, which speaks the Debug
+//! Adapter Protocol; [`link`] is the way to it. [`plugins`] bring the adapters of languages, and
+//! [`adapters`] those of the settings. Breakpoints stay here, so nothing that ends the worker
+//! takes them away.
 
 mod adapters;
 mod breakpoints;
-mod client;
+pub(crate) mod link;
 pub(crate) mod plugins;
 #[cfg(test)]
 mod programs_from_outside;
@@ -13,165 +16,48 @@ mod programs_from_outside;
 mod real_adapters;
 
 pub use adapters::Adapter;
-pub use breakpoints::{Breakpoint, Exceptions, Hits, Look};
+pub use breakpoints::summary;
+pub use neruvik_debugger::{
+    Breakpoint, Exceptions, Hits, Lines, Look, StackFrame, State, Variable,
+};
 
 use crate::{App, Context, Path, PathBuf, name, workspace};
-use client::{Client, Tool};
+use link::{Link, Told};
+use neruvik_debugger::{Action, Start, Update, View};
 use neruvik_plugin_api::debuggers::Debugger as About;
 use neruvik_plugin_api::targets::PathPair;
-use serde_json::{Value, json};
+use neruvik_plugin_host::Error;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    io,
-    ops::Range,
+    collections::{BTreeMap, HashMap},
+    ops::Deref,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::Instant,
 };
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum State {
-    Starting,
-    Running,
-    Stopped {
-        thread: i64,
-        reason: String,
-        /// What went wrong, for an exception.
-        about: String,
-    },
-    Ended(String),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct StackFrame {
-    pub id: i64,
-    pub name: String,
-    pub path: Option<PathBuf>,
-    /// From 1, as the adapter counts.
-    pub line: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Variable {
-    pub name: String,
-    pub value: String,
-    pub kind: String,
-    /// Children to ask for, 0 when there are none.
-    pub reference: i64,
-    /// The number of what it is in.
-    pub parent: i64,
-    pub depth: usize,
-    pub expanded: bool,
-    /// The names on the way to it. No two rows have the same.
-    pub place: String,
-    /// It had another value when the program stopped before.
-    pub changed: bool,
-    /// The expression that stands for it, when the adapter says it.
-    pub expression: Option<String>,
-    /// The value as the language writes it, when the adapter says that.
-    pub code: Option<String>,
-    /// The value is why there is none.
-    pub failed: bool,
-}
-
-/// The place of the group with the watched expressions.
-const WATCHED: &str = "watched";
-
-impl Variable {
-    /// A group such as the locals, which has no value.
-    pub fn is_scope(&self) -> bool {
-        self.depth == 0
-    }
-
-    /// The group of the watched expressions.
-    pub fn is_watched(&self) -> bool {
-        self.place == WATCHED
-    }
-
-    /// A watched expression, and not something in its value.
-    pub fn is_watch(&self) -> bool {
-        self.depth == 1 && self.place.starts_with(WATCHED)
-    }
-
-    /// A group without its rows.
-    fn scope(name: String, place: String, reference: i64) -> Self {
-        Self {
-            name,
-            value: String::new(),
-            kind: "scope".into(),
-            reference,
-            parent: 0,
-            depth: 0,
-            expanded: false,
-            place,
-            changed: false,
-            expression: None,
-            code: None,
-            failed: false,
-        }
-    }
-}
-
-/// The function that a value was seen in, and the place of the variable.
-type Seen = (String, String);
-
-/// What is kept of the variables while the program goes on.
-#[derive(Default)]
-struct Memory {
-    /// The values of this stop, and those of the one before.
-    now: HashMap<Seen, String>,
-    before: HashMap<Seen, String>,
-    /// What the person opened and folded.
-    opened: HashSet<String>,
-    folded: HashSet<String>,
-}
-
-enum Pending {
-    Initialize,
-    Launch,
-    StackTrace,
-    Scopes,
-    /// The place of the row whose children these are.
-    Variables(String),
-    /// A new value for a variable.
-    Change,
-    /// The value of the watched expression at a place.
-    Watch(String),
-    /// The value of an expression that was written below the output.
-    Ask,
-    Other,
-}
-
 pub struct Session {
-    client: Client,
-    pending: HashMap<i64, Pending>,
-    launch: Value,
-    root: PathBuf,
-    memory: Memory,
+    link: Link,
+    /// As the worker told it.
+    view: View,
+    /// The last action after which the view was cleared here, and not by the worker.
+    cleared: u64,
     /// When it started or went on.
     pub since: Instant,
-    pub state: State,
-    pub frames: Vec<StackFrame>,
-    pub frame: usize,
-    pub variables: Vec<Variable>,
-    pub output: String,
-    /// The parts of the output that the program did not write, such as the text of a breakpoint.
-    pub notes: Vec<Range<usize>>,
     /// The port where it waits for one program after another.
     pub listens: Option<u16>,
-    watches: Vec<String>,
-    /// The program, for the panel.
-    pub program: String,
-    /// What the adapter said that it can do.
-    capabilities: Value,
-    dialect: breakpoints::Dialect,
     /// What the plugin says about its debugger. That of the settings has nothing to say.
     pub(crate) about: About,
-    /// Where the files of the project are in the run targets, until the adapter knows it.
+    /// Where the files of the project are in the run targets, until the worker knows it.
     paths: Option<Receiver<Vec<Vec<PathPair>>>>,
-    /// What the adapter built is here. It goes after the adapter.
-    _scratch: Option<tempfile::TempDir>,
     /// The variable whose value is being changed.
     pub edit: Option<ValueEdit>,
+}
+
+impl Deref for Session {
+    type Target = View;
+
+    fn deref(&self) -> &View {
+        &self.view
+    }
 }
 
 /// A new value while it is typed.
@@ -275,7 +161,7 @@ impl Drop for Asked {
 pub struct Debugger {
     pub session: Option<Session>,
     /// Lines from 0 by file, relative to the project.
-    pub breakpoints: BTreeMap<PathBuf, breakpoints::Lines>,
+    pub breakpoints: BTreeMap<PathBuf, Lines>,
     pub exceptions: Exceptions,
     /// The settings of a breakpoint that are open.
     pub settings: Option<crate::ui::breakpoint::Settings>,
@@ -292,6 +178,8 @@ pub struct Debugger {
     /// The debuggers of plugins.
     pub(crate) known: plugins::Known,
     preparing: Option<Preparing>,
+    /// The number of the last session.
+    number: u64,
     pub error: Option<String>,
     /// The frames from outside of the project are shown.
     pub outside: bool,
@@ -361,104 +249,17 @@ pub enum Target {
 }
 
 impl Session {
-    fn start(root: &Path, tool: &Tool, launch: Value, ctx: &Context) -> io::Result<Self> {
-        let mut client = Client::start(root, tool, ctx)?;
-        let mut pending = HashMap::new();
-        let id = client.request(
-            "initialize",
-            &json!({"clientID": "neruvik", "clientName": "Neruvik", "adapterID": "neruvik",
-                   "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path",
-                   "supportsVariableType": true, "supportsRunInTerminalRequest": false,
-                   "locale": &*rust_i18n::locale()}),
-        );
-        pending.insert(id, Pending::Initialize);
-        Ok(Self::new(root, client, pending, launch))
-    }
-
-    fn new(root: &Path, client: Client, pending: HashMap<i64, Pending>, launch: Value) -> Self {
-        let program = launch["program"]
-            .as_str()
-            .map_or_else(String::new, |path| name(Path::new(path)));
+    fn new(link: Link, program: String) -> Self {
         Self {
-            client,
-            pending,
-            launch,
-            root: root.to_path_buf(),
-            memory: Memory::default(),
+            link,
+            view: View::new(program),
+            cleared: 0,
             since: Instant::now(),
-            state: State::Starting,
-            frames: Vec::new(),
-            frame: 0,
-            variables: Vec::new(),
-            output: String::new(),
-            notes: Vec::new(),
             listens: None,
-            watches: Vec::new(),
-            program,
-            capabilities: Value::Null,
-            dialect: breakpoints::Dialect::default(),
             about: About::default(),
             paths: None,
-            _scratch: None,
             edit: None,
         }
-    }
-
-    fn start_program(&mut self) {
-        let launch = self.launch.clone();
-        let how = if launch["request"] == "attach" {
-            "attach"
-        } else {
-            "launch"
-        };
-        self.send(how, &launch, Pending::Launch);
-    }
-
-    fn send(&mut self, command: &str, arguments: &Value, pending: Pending) {
-        let id = self.client.request(command, arguments);
-        self.pending.insert(id, pending);
-    }
-
-    fn set_breakpoints(&mut self, file: &Path, lines: &breakpoints::Lines) {
-        let breakpoints = breakpoints::request(lines, &file.to_string_lossy(), &self.dialect);
-        self.send(
-            "setBreakpoints",
-            &json!({"source": {"path": file, "name": name(file)}, "breakpoints": breakpoints}),
-            Pending::Other,
-        );
-    }
-
-    fn set_exceptions(&mut self, exceptions: &Exceptions) {
-        if let Some(wanted) = exceptions.request(&self.capabilities) {
-            self.send("setExceptionBreakpoints", &wanted, Pending::Other);
-        }
-    }
-
-    /// A running program can be paused.
-    pub fn pauses(&self) -> bool {
-        self.capabilities["supportsPauseRequest"] != false
-    }
-
-    /// Tells the adapter about the run targets, once both are ready.
-    fn tell_paths(&mut self) {
-        if self.capabilities["supportsPathsRequest"] != true {
-            return;
-        }
-        let Some(paths) = &self.paths else {
-            return;
-        };
-        let targets = match paths.try_recv() {
-            Ok(targets) => targets,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Vec::new(),
-        };
-        self.paths = None;
-        self.send("paths", &json!({"targets": targets}), Pending::Other);
-    }
-
-    /// Whether the value of a row can be changed.
-    pub fn can_change(&self, row: &Variable) -> bool {
-        self.capabilities["supportsSetVariable"] == true && row.depth > 0 && row.parent != 0
     }
 
     /// Opens a row for a new value.
@@ -475,466 +276,100 @@ impl Session {
         });
     }
 
-    /// Asks the adapter to take the new value.
+    /// Asks for the new value.
     pub fn change(&mut self) {
         let Some(edit) = &self.edit else {
             return;
         };
-        let Some(row) = self.variables.iter().find(|row| row.place == edit.place) else {
+        if self.variables.iter().any(|row| row.place == edit.place) {
+            let (place, value) = (edit.place.clone(), edit.text.clone());
+            self.link.send(Action::Change { place, value });
+        } else {
             self.edit = None;
-            return;
-        };
-        let arguments = json!({"variablesReference": row.parent, "name": row.name,
-            "value": edit.text});
-        self.send("setVariable", &arguments, Pending::Change);
-    }
-
-    /// Shows the values of other expressions.
-    fn watch(&mut self, watches: &[String]) {
-        watches.clone_into(&mut self.watches);
-        if matches!(self.state, State::Stopped { .. }) {
-            self.select_frame(self.frame);
         }
-    }
-
-    /// Asks for the value of an expression in the chosen frame.
-    fn evaluate(&mut self, expression: &str, pending: Pending) {
-        let Some(frame) = self.frames.get(self.frame).map(|frame| frame.id) else {
-            return;
-        };
-        // Some adapters have commands of their own there.
-        let once = matches!(pending, Pending::Ask) && !self.dialect.of_adapter.commands;
-        let context = if once { "repl" } else { "watch" };
-        let arguments = json!({"expression": expression, "frameId": frame, "context": context});
-        self.send("evaluate", &arguments, pending);
     }
 
     /// Calculates an expression, and writes it and its value to the output.
     pub fn ask(&mut self, expression: &str) {
-        if matches!(self.state, State::Stopped { .. }) {
-            self.write(&format!("> {expression}\n"), false);
-            self.evaluate(expression, Pending::Ask);
-        }
+        self.link.send(Action::Ask(expression.to_owned()));
     }
 
-    /// Adds to the output. A note is not from the program.
-    fn write(&mut self, text: &str, note: bool) {
-        let start = self.output.len();
-        self.output.push_str(text);
-        if note {
-            self.notes.push(start..self.output.len());
-        }
-        if self.output.len() > 100_000 {
-            let cut = self.output.len() - 80_000;
-            let cut = (cut..self.output.len()).find(|at| self.output.is_char_boundary(*at));
-            let cut = cut.unwrap_or(0);
-            self.output.drain(..cut);
-            self.notes.retain(|note| note.end > cut);
-            for note in &mut self.notes {
-                *note = note.start.saturating_sub(cut)..note.end - cut;
-            }
-        }
-    }
-
-    /// The watched expressions below their group, whose values come later.
-    fn show_watches(&mut self) {
-        let Some(at) = self.variables.iter().position(Variable::is_watched) else {
-            return;
-        };
-        self.variables[at].expanded = true;
-        let watches = self.watches.clone();
-        for (index, watch) in watches.into_iter().enumerate() {
-            let place = format!("{WATCHED}\n{watch}");
-            let row = Variable {
-                depth: 1,
-                kind: String::new(),
-                expression: Some(watch.clone()),
-                ..Variable::scope(watch.clone(), place.clone(), 0)
-            };
-            self.variables.insert(at + 1 + index, row);
-            self.evaluate(&watch, Pending::Watch(place));
-        }
-    }
-
-    /// The value of a watched expression, or why there is none.
-    fn watched(&mut self, place: &str, value: Result<&Value, String>) {
-        let function = self.function();
-        let Some(index) = self.variables.iter().position(|row| row.place == place) else {
-            return;
-        };
-        let row = &mut self.variables[index];
-        match value {
-            Ok(body) => {
-                row.value = body["result"].as_str().unwrap_or_default().to_owned();
-                row.kind = body["type"].as_str().unwrap_or_default().to_owned();
-                row.reference = body["variablesReference"].as_i64().unwrap_or(0);
-                let seen = (function, place.to_owned());
-                let before = self.memory.before.get(&seen);
-                row.changed = before.is_some_and(|before| *before != row.value);
-                self.memory.now.insert(seen, row.value.clone());
-                if row.reference != 0 && self.memory.opened.contains(place) {
-                    self.toggle(index);
-                }
-            }
-            Err(reason) => {
-                row.value = reason;
-                row.failed = true;
-            }
-        }
-    }
-
-    fn thread(&self) -> Option<i64> {
-        match self.state {
-            State::Stopped { thread, .. } => Some(thread),
-            _ => None,
-        }
-    }
-
-    /// Continue, step or pause the stopped thread.
+    /// Continue, step or pause the program.
     pub fn command(&mut self, command: &str) {
-        let Some(thread) = self.thread().or((command == "pause").then_some(1)) else {
+        let pauses = command == "pause";
+        if !pauses && !matches!(self.state, State::Stopped { .. }) {
             return;
-        };
-        self.send(command, &json!({"threadId": thread}), Pending::Other);
-        if command != "pause" {
-            self.go_on();
         }
-    }
-
-    /// The program runs again. Its values are kept, to compare them with those of the next stop.
-    fn go_on(&mut self) {
-        if matches!(self.state, State::Stopped { .. }) {
-            self.memory.before = std::mem::take(&mut self.memory.now);
+        self.link.send(Action::Command(command.to_owned()));
+        if !pauses {
+            // What is shown belongs to a stop that is over.
+            self.view.go_on();
+            self.cleared = self.link.sent;
+            self.since = Instant::now();
+            self.edit = None;
         }
-        self.state = State::Running;
-        self.since = Instant::now();
-        self.frames.clear();
-        // The call stack of the last stop can still be on its way.
-        self.pending
-            .retain(|_, pending| !matches!(pending, Pending::StackTrace));
-        self.forget_variables();
-    }
-
-    /// Whether a frame is in a file of the project, and not in a library.
-    pub fn is_own(&self, frame: &StackFrame) -> bool {
-        frame.path.as_ref().is_some_and(|path| {
-            path.starts_with(&self.root)
-                || dunce::canonicalize(&self.root).is_ok_and(|root| path.starts_with(root))
-        })
-    }
-
-    /// The function of the chosen frame.
-    fn function(&self) -> String {
-        let frame = self.frames.get(self.frame);
-        frame.map_or_else(String::new, |frame| frame.name.clone())
-    }
-
-    /// Clear the variables, and drop the answers still on the way for rows that are gone.
-    fn forget_variables(&mut self) {
-        self.edit = None;
-        self.variables.clear();
-        self.pending.retain(|_, pending| !{
-            matches!(
-                pending,
-                Pending::Scopes | Pending::Variables(_) | Pending::Watch(_)
-            )
-        });
     }
 
     pub fn stop(&mut self) {
-        self.send(
-            "disconnect",
-            &json!({"terminateDebuggee": true}),
-            Pending::Other,
-        );
-        self.state = State::Ended(t!("debugger.stopped").into_owned());
+        self.link.send(Action::Stop);
     }
 
-    /// The scopes of the chosen frame.
+    /// Shows the values of a frame.
     pub fn select_frame(&mut self, index: usize) {
-        let Some(id) = self.frames.get(index).map(|frame| frame.id) else {
+        if index >= self.frames.len() {
             return;
-        };
-        self.frame = index;
-        self.forget_variables();
-        self.send("scopes", &json!({"frameId": id}), Pending::Scopes);
+        }
+        self.link.send(Action::Frame(index));
+        self.view.frame = index;
+        self.view.variables.clear();
+        self.cleared = self.link.sent;
+        self.edit = None;
     }
 
     /// Show or hide a variable's children, also at the next stop.
     pub fn press(&mut self, index: usize) {
-        let Some(row) = self.variables.get(index).filter(|row| row.reference != 0) else {
-            return;
+        if let Some(row) = self.variables.get(index) {
+            let place = row.place.clone();
+            self.link.send(Action::Press(place));
+        }
+    }
+
+    /// Tells where the files of the project are, once the run targets have said it.
+    fn tell_paths(&mut self) {
+        let targets = match self.paths.as_ref().map(Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => return,
+            Some(Ok(targets)) => targets,
+            Some(Err(TryRecvError::Disconnected)) => Vec::new(),
         };
-        let (place, memory) = (row.place.clone(), &mut self.memory);
-        let (from, to) = if row.expanded {
-            (&mut memory.opened, &mut memory.folded)
-        } else {
-            (&mut memory.folded, &mut memory.opened)
-        };
-        from.remove(&place);
-        to.insert(place);
-        self.toggle(index);
+        self.paths = None;
+        self.link.send(Action::Paths(targets));
     }
 
-    /// Show or hide a variable's children.
-    fn toggle(&mut self, index: usize) {
-        let Some(row) = self.variables.get_mut(index) else {
-            return;
-        };
-        if row.reference == 0 {
-            return;
+    /// Takes what the worker told. True when the program stopped at a new place.
+    fn take(&mut self, mut update: Update) -> bool {
+        if update.act < self.cleared {
+            // It is from before the last step or frame. The worker tells all of this again after it.
+            update.state = None;
+            update.frames = None;
+            update.frame = None;
+            update.variables = None;
+            update.stopped = false;
         }
-        if row.expanded {
-            row.expanded = false;
-            let depth = row.depth;
-            let end = self.variables[index + 1..]
-                .iter()
-                .position(|child| child.depth <= depth)
-                .map_or(self.variables.len(), |at| index + 1 + at);
-            self.variables.drain(index + 1..end);
-        } else if row.is_watched() {
-            self.show_watches();
-        } else {
-            row.expanded = true;
-            let (reference, place) = (row.reference, row.place.clone());
-            self.send(
-                "variables",
-                &json!({"variablesReference": reference}),
-                Pending::Variables(place),
-            );
+        if let Some(edit) = &mut self.edit
+            && update.unchanged.is_some()
+        {
+            edit.error = update.unchanged.take();
+            edit.fresh = true;
         }
-    }
-}
-
-/// What a message changed, for the app to follow up.
-#[derive(Default)]
-struct Handled {
-    /// The adapter is configured: breakpoints go now.
-    configure: bool,
-    /// The program stopped at a new place: the editor shows it.
-    stopped: bool,
-    /// Why the adapter did not start the program.
-    refused: Option<String>,
-}
-
-fn handle(session: &mut Session, message: &Value) -> Handled {
-    let mut handled = Handled::default();
-    match message["type"].as_str() {
-        Some("response") => {
-            let id = message["request_seq"].as_i64().unwrap_or(-1);
-            let pending = session.pending.remove(&id).unwrap_or(Pending::Other);
-            if message["success"] == false {
-                let reason = message["message"]
-                    .as_str()
-                    .or(message["body"]["error"]["format"].as_str())
-                    .map_or_else(|| t!("debugger.error.no_description"), Into::into);
-                if let Pending::Watch(place) = &pending {
-                    session.watched(place, Err(reason.into_owned()));
-                } else if matches!(pending, Pending::Ask) {
-                    session.write(&format!("{reason}\n"), true);
-                } else if let (Pending::Change, Some(edit)) = (&pending, &mut session.edit) {
-                    edit.error = Some(reason.into_owned());
-                    edit.fresh = true;
-                } else if matches!(pending, Pending::Launch | Pending::Initialize) {
-                    handled.refused = Some(if message["body"]["whole"] == true {
-                        reason.into_owned()
-                    } else {
-                        t!("debugger.error.refused", reason = reason).into_owned()
-                    });
-                }
-                return handled;
-            }
-            response(session, &pending, &message["body"], &mut handled);
+        if update.reread {
+            self.edit = None;
         }
-        Some("event") => event(session, message, &mut handled),
-        Some("request") => session.client.refuse(message),
-        _ => {}
-    }
-    handled
-}
-
-fn response(session: &mut Session, pending: &Pending, body: &Value, handled: &mut Handled) {
-    match pending {
-        Pending::Initialize => {
-            session.capabilities = body.clone();
-            if !session.dialect.of_adapter.starts_at_once {
-                session.start_program();
-            }
+        if update.state == Some(State::Running) && self.state != State::Running {
+            self.since = Instant::now();
         }
-        Pending::StackTrace => {
-            session.frames = body["stackFrames"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|frame| StackFrame {
-                    id: frame["id"].as_i64().unwrap_or(0),
-                    name: frame["name"].as_str().unwrap_or("?").to_owned(),
-                    path: frame["source"]["path"].as_str().map(PathBuf::from),
-                    line: usize::try_from(frame["line"].as_u64().unwrap_or(0)).unwrap_or(0),
-                })
-                .collect();
-            // The first frame with a source file of the program, not a library's.
-            let frames = session.frames.iter();
-            let own = frames.clone().position(|frame| session.is_own(frame));
-            let known = || frames.clone().position(|frame| frame.path.is_some());
-            session.frame = own.or_else(known).unwrap_or(0);
-            session.select_frame(session.frame);
-            handled.stopped = true;
-        }
-        Pending::Scopes => {
-            let title = t!("debug_panel.watched").into_owned();
-            let group = Variable::scope(title, WATCHED.to_owned(), -1);
-            session.variables.push(group);
-            if !session.memory.folded.contains(WATCHED) {
-                session.show_watches();
-            }
-            let scopes: Vec<&Value> = body["scopes"].as_array().into_iter().flatten().collect();
-            for (index, scope) in scopes.iter().enumerate() {
-                let name = scope["name"].as_str().unwrap_or("?").to_owned();
-                let place = format!("{index} {name}");
-                let memory = &session.memory;
-                // The first cheap scope, usually Locals, opens by itself.
-                let first = index == 0 && scope["expensive"] != true;
-                let open =
-                    memory.opened.contains(&place) || first && !memory.folded.contains(&place);
-                let reference = scope["variablesReference"].as_i64().unwrap_or(0);
-                let row = Variable::scope(name, place, reference);
-                session.variables.push(row);
-                if open {
-                    let last = session.variables.len() - 1;
-                    session.toggle(last);
-                }
-            }
-        }
-        Pending::Variables(place) => {
-            let rows = body["variables"].as_array().into_iter().flatten();
-            add_variables(session, place, rows);
-        }
-        // Another value can change others too.
-        Pending::Change => session.select_frame(session.frame),
-        Pending::Watch(place) => session.watched(place, Ok(body)),
-        Pending::Ask => {
-            let value = body["result"].as_str().unwrap_or_default();
-            if !value.is_empty() {
-                session.write(&format!("{}\n", value.trim_end()), true);
-            }
-            // It can have changed something.
-            session.select_frame(session.frame);
-        }
-        Pending::Launch | Pending::Other => {}
-    }
-}
-
-/// Puts the children below the row at `parent`, and opens those that were open before.
-fn add_variables<'a>(
-    session: &mut Session,
-    parent: &str,
-    children: impl Iterator<Item = &'a Value>,
-) {
-    // The parent row may be gone, if it was folded meanwhile.
-    let mut rows = session.variables.iter();
-    let Some(index) = rows.position(|row| row.place == parent && row.expanded) else {
-        return;
-    };
-    let depth = session.variables[index].depth + 1;
-    let after = session.variables.get(index + 1);
-    if after.is_some_and(|row| row.depth == depth) {
-        // It was opened twice, and the first answer is there.
-        return;
-    }
-    let number = session.variables[index].reference;
-    let function = session.function();
-    let mut names: HashMap<&str, usize> = HashMap::new();
-    let mut rows = Vec::new();
-    for child in children {
-        let name = child["name"].as_str().unwrap_or("?");
-        let same = names.entry(name).or_default();
-        *same += 1;
-        // A name can be there twice, when a later variable hides another one.
-        let place = format!("{parent}\n{name}#{same}");
-        let value = child["value"].as_str().unwrap_or_default().to_owned();
-        let seen = (function.clone(), place);
-        let before = session.memory.before.get(&seen);
-        let changed = before.is_some_and(|before| *before != value);
-        session.memory.now.insert(seen.clone(), value.clone());
-        rows.push(Variable {
-            name: name.to_owned(),
-            value,
-            kind: child["type"].as_str().unwrap_or_default().to_owned(),
-            reference: child["variablesReference"].as_i64().unwrap_or(0),
-            parent: number,
-            depth,
-            expanded: false,
-            place: seen.1,
-            changed,
-            expression: child["evaluateName"].as_str().map(str::to_owned),
-            code: child["code"].as_str().map(str::to_owned),
-            failed: false,
-        });
-    }
-    let opened: Vec<String> = rows
-        .iter()
-        .filter(|row| row.reference != 0 && session.memory.opened.contains(&row.place))
-        .map(|row| row.place.clone())
-        .collect();
-    session.variables.splice(index + 1..=index, rows);
-    for place in opened {
-        let row = session.variables.iter().position(|row| row.place == place);
-        if let Some(row) = row {
-            session.toggle(row);
-        }
-    }
-}
-
-/// What an adapter says about a stop: the class of an exception and its message.
-fn about(body: &Value) -> String {
-    let part = |name: &str| body[name].as_str().unwrap_or_default();
-    match (part("text"), part("description")) {
-        ("", other) | (other, "") => other.to_owned(),
-        (text, description) if text == description => text.to_owned(),
-        (text, description) => format!("{text}: {description}"),
-    }
-}
-
-fn event(session: &mut Session, message: &Value, handled: &mut Handled) {
-    let body = &message["body"];
-    match message["event"].as_str() {
-        Some("initialized") => handled.configure = true,
-        Some("stopped") => {
-            let thread = body["threadId"].as_i64().unwrap_or(1);
-            session.state = State::Stopped {
-                thread,
-                reason: body["reason"].as_str().unwrap_or("pause").to_owned(),
-                about: about(body),
-            };
-            session.send(
-                "stackTrace",
-                &json!({"threadId": thread, "startFrame": 0, "levels": 50}),
-                Pending::StackTrace,
-            );
-        }
-        Some("continued") => session.go_on(),
-        Some("output") if body["category"] != "telemetry" => {
-            let note = body["category"] == "console";
-            session.write(body["output"].as_str().unwrap_or_default(), note);
-        }
-        Some("process") if session.listens.is_some() => {
-            body["name"]
-                .as_str()
-                .unwrap_or_default()
-                .clone_into(&mut session.program);
-        }
-        Some("terminated") => session.state = State::Ended(t!("debugger.ended").into_owned()),
-        Some("exited") => {
-            session.state = State::Ended(
-                t!(
-                    "debugger.ended_code",
-                    code = body["exitCode"].as_i64().unwrap_or(0)
-                )
-                .into_owned(),
-            );
-        }
-        _ => {}
+        let stopped = update.stopped;
+        self.view.take(update);
+        stopped
     }
 }
 
@@ -964,19 +399,18 @@ impl App {
         if let (Some(session), Some(root)) = (
             self.debugger.session.as_mut(),
             self.workspace.as_ref().map(|w| w.root().to_path_buf()),
-        ) && matches!(session.state, State::Running | State::Stopped { .. })
-        {
-            session.set_breakpoints(&root.join(path), &lines);
+        ) {
+            let file = root.join(path);
+            session.link.send(Action::Breakpoints { file, lines });
         }
     }
 
     /// A running session learns of other exceptions at once.
     pub(super) fn exceptions_changed(&mut self) {
         let debugger = &mut self.debugger;
-        if let Some(session) = &mut debugger.session
-            && matches!(session.state, State::Running | State::Stopped { .. })
-        {
-            session.set_exceptions(&debugger.exceptions);
+        if let Some(session) = &mut debugger.session {
+            let exceptions = debugger.exceptions.clone();
+            session.link.send(Action::Exceptions(exceptions));
         }
     }
 
@@ -1086,7 +520,7 @@ impl App {
     pub(super) fn watches_changed(&mut self) {
         let debugger = &mut self.debugger;
         if let Some(session) = &mut debugger.session {
-            session.watch(&debugger.watches);
+            session.link.send(Action::Watches(debugger.watches.clone()));
         }
     }
 
@@ -1120,23 +554,47 @@ impl App {
     /// Starts a file with an adapter of the settings.
     fn launch_debugger(&mut self, file: &Path, adapter: &Adapter, root: &Path, ctx: &Context) {
         let program = root.join(file);
-        let tool = Tool::from(adapters::filled(&adapter.command, &program, root));
-        let launch = adapter.launch(&program, root);
-        match Session::start(root, &tool, launch, ctx) {
-            Ok(session) => {
-                self.debugger.session = Some(Session {
-                    watches: self.debugger.watches.clone(),
-                    // Some arguments name a directory in place of it.
-                    program: name(file),
-                    ..session
-                });
-            }
-            Err(error) => {
-                let command = tool.command.join(" ");
-                let message = t!("debugger.error.adapter", command = command, error = error);
-                self.debugger.error = Some(message.into_owned());
-            }
-        }
+        let command = adapters::filled(&adapter.command, &program, root);
+        let prepared = plugins::Prepared {
+            tool: link::tool(&command, BTreeMap::new(), root.to_path_buf()),
+            arguments: adapter.launch(&program, root),
+            dialect: neruvik_plugin_api::debuggers::Dialect::default(),
+            scratch: None,
+        };
+        // Some arguments name a directory in place of it.
+        let session = self.open_session(prepared, name(file), None, ctx);
+        self.debugger.session = session;
+    }
+
+    /// Has the worker start an adapter, in place of the one before.
+    fn open_session(
+        &mut self,
+        prepared: plugins::Prepared,
+        program: String,
+        counted: Option<String>,
+        ctx: &Context,
+    ) -> Option<Session> {
+        let root = self.workspace.as_ref()?.root().to_path_buf();
+        let debugger = &mut self.debugger;
+        debugger.number += 1;
+        let breakpoints = debugger.breakpoints.iter();
+        let breakpoints = breakpoints.map(|(path, lines)| (root.join(path), lines.clone()));
+        let start = Start {
+            session: debugger.number,
+            breakpoints: breakpoints.collect(),
+            root,
+            adapter: prepared.tool,
+            launch: prepared.arguments,
+            dialect: prepared.dialect,
+            counted,
+            listens: false,
+            program: program.clone(),
+            exceptions: debugger.exceptions.clone(),
+            watches: debugger.watches.clone(),
+            locale: rust_i18n::locale().to_string(),
+        };
+        let link = Link::start(&mut self.debugger_host, start, prepared.scratch, ctx);
+        Some(Session::new(link, program))
     }
 
     /// The plugins are only asked once somebody wants to debug.
@@ -1219,81 +677,56 @@ impl App {
         let (about, listens) = (std::mem::take(&mut asked.about), asked.listen);
         let paths = asked.paths.take();
         self.debugger.preparing = None;
-        let Some(root) = self.workspace.as_ref().map(crate::Workspace::root) else {
-            return;
+        let prepared = match answer {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.debugger.error = Some(error);
+                return;
+            }
         };
-        let started = answer.and_then(|prepared| {
-            let plugins::Prepared {
-                tool,
-                arguments,
-                dialect,
-                scratch,
-            } = prepared;
-            let session = Session::start(root, &tool, arguments, ctx);
-            let session = session.map_err(|error| {
-                let command = tool.command.join(" ");
-                t!("debugger.error.adapter", command = command, error = error).into_owned()
-            });
-            session.map(|session| Session {
-                // That of a project is in the arguments.
-                program: program.unwrap_or_else(|| session.program.clone()),
-                dialect,
-                about,
-                listens,
-                paths,
-                watches: self.debugger.watches.clone(),
-                _scratch: Some(scratch),
-                ..session
-            })
+        // That of a project is in the arguments.
+        let named = || prepared.arguments["program"].as_str().map(Path::new);
+        let program = program.or_else(|| named().map(name)).unwrap_or_default();
+        let counted = about.counted.clone();
+        let session = self.open_session(prepared, program, counted, ctx);
+        self.debugger.session = session.map(|session| Session {
+            listens,
+            about,
+            paths,
+            ..session
         });
-        match started {
-            Ok(session) => self.debugger.session = Some(session),
-            Err(error) => self.debugger.error = Some(error),
-        }
     }
 
-    /// Follow the build and the adapter: configure, show where the program stopped.
+    /// Follow the build and the program: show where it stopped.
     pub(super) fn poll_debugger(&mut self, ctx: &Context) {
         self.poll_debug_plugins(ctx);
-        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-            return;
-        };
         let Some(session) = &mut self.debugger.session else {
             return;
         };
+        session.tell_paths();
         let mut stopped = false;
-        loop {
-            match session.client.messages.try_recv() {
-                Ok(message) => {
-                    let handled = handle(session, &message);
-                    if handled.configure {
-                        for (path, lines) in &self.debugger.breakpoints {
-                            session.set_breakpoints(&root.join(path), lines);
-                        }
-                        session.set_exceptions(&self.debugger.exceptions);
-                        session.send("configurationDone", &json!({}), Pending::Other);
-                        if session.dialect.of_adapter.starts_at_once {
-                            session.start_program();
-                        }
-                        session.state = State::Running;
-                    }
-                    stopped |= handled.stopped;
-                    if handled.refused.is_some() {
-                        self.debugger.error = handled.refused;
-                        self.debugger.session = None;
-                        return;
-                    }
+        while let Ok(told) = session.link.told.try_recv() {
+            let refused = match told {
+                Told::Update(mut update) => {
+                    let refused = update.refused.take();
+                    stopped |= session.take(*update);
+                    refused
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    if !matches!(session.state, State::Ended(_)) {
-                        session.state = State::Ended(t!("debugger.adapter_ended").into_owned());
-                    }
-                    break;
+                Told::Refused(reason) => Some(reason),
+                Told::Failed(error) => {
+                    stopped = false;
+                    session.view.go_on();
+                    session.view.state = State::Ended(failure(&error));
+                    session.edit = None;
+                    None
                 }
+            };
+            if refused.is_some() {
+                self.debugger.error = refused;
+                self.debugger.session = None;
+                return;
             }
         }
-        session.tell_paths();
         if stopped {
             self.show_frame();
         }
@@ -1344,118 +777,96 @@ impl App {
     }
 }
 
+/// Why the worker does nothing. The next start gets a new one.
+fn failure(error: &Error) -> String {
+    match error {
+        Error::Missing | Error::Installation | Error::Incompatible | Error::Manifest(_) => {
+            t!("debugger.worker.missing")
+        }
+        _ => t!("debugger.worker.failed"),
+    }
+    .into_owned()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 
-    /// A session without an adapter: [`stop`] says what it would answer.
-    pub(crate) fn session(root: &Path) -> Session {
-        // Nobody reads what is sent, and nothing comes.
-        let (input, _) = mpsc::sync_channel(64);
-        let (_, messages) = mpsc::channel();
-        let client = Client {
-            child: None,
-            input,
-            messages,
-            seq: 0,
-            reads: false,
+    /// A session without a worker: [`stop`] is what it would tell.
+    pub(crate) fn session() -> Session {
+        Session::new(Link::silent(), "app.py".into())
+    }
+
+    /// The program stopped in `total`, with these locals.
+    pub(crate) fn stop(session: &mut Session, root: &Path, locals: &[Variable]) {
+        let frame = |id, name: &str, line, path: Option<&Path>| StackFrame {
+            id,
+            name: name.into(),
+            path: path.map(Path::to_path_buf),
+            line,
+            own: path.is_some_and(|path| path.starts_with(root)),
         };
-        let launch = json!({"program": root.join("app.py")});
-        Session::new(root, client, HashMap::new(), launch)
-    }
-
-    fn answer(session: &mut Session, which: impl Fn(&Pending) -> bool, body: &Value) {
-        let mut waiting = session.pending.iter();
-        let id = waiting
-            .find(|(_, pending)| which(pending))
-            .map(|(id, _)| *id);
-        let id = id.expect("a request that waits");
-        let message = json!({"type": "response", "request_seq": id, "body": body});
-        handle(session, &message);
-    }
-
-    /// The program stops in `total`, with these locals.
-    pub(crate) fn stop(session: &mut Session, locals: &Value) {
-        let event = json!({"type": "event", "event": "stopped",
-            "body": {"reason": "breakpoint", "threadId": 1}});
-        handle(session, &event);
-        let file = session.root.join("app.py");
+        let file = root.join("app.py");
         let library = Path::new("/usr/lib/python3/runpy.py");
-        let frames = json!({"stackFrames": [
-            {"id": 1, "name": "sum", "line": 3, "source": {"path": library}},
-            {"id": 2, "name": "total", "line": 9, "source": {"path": file}},
-            {"id": 3, "name": "<module>", "line": 15, "source": {"path": file}},
-            {"id": 4, "name": "_run_code", "line": 88},
-        ]});
-        answer(session, |it| matches!(it, Pending::StackTrace), &frames);
-        let scopes = json!({"scopes": [
-            {"name": "Locals", "variablesReference": 1, "expensive": false},
-            {"name": "Globals", "variablesReference": 2, "expensive": true},
-        ]});
-        answer(session, |it| matches!(it, Pending::Scopes), &scopes);
-        let locals = json!({"variables": locals});
-        answer(session, |it| matches!(it, Pending::Variables(_)), &locals);
+        let scope = |name: &str, place: &str, reference, expanded| Variable {
+            expanded,
+            ..Variable::scope(name.into(), place.into(), reference)
+        };
+        let mut variables = vec![scope("Watched", neruvik_debugger::WATCHED, -1, true)];
+        variables.push(scope("Locals", "0 Locals", 1, true));
+        variables.extend_from_slice(locals);
+        variables.push(scope("Globals", "1 Globals", 2, false));
+        let update = Update {
+            act: session.link.sent,
+            state: Some(State::Stopped {
+                thread: 1,
+                reason: "breakpoint".into(),
+                about: String::new(),
+            }),
+            frames: Some(vec![
+                frame(1, "sum", 3, Some(library)),
+                frame(2, "total", 9, Some(&file)),
+                frame(3, "<module>", 15, Some(&file)),
+                frame(4, "_run_code", 88, None),
+            ]),
+            frame: Some(1),
+            variables: Some(variables),
+            stopped: true,
+            ..Update::default()
+        };
+        assert!(session.take(update));
+    }
+
+    /// A row below the locals.
+    pub(crate) fn local(name: &str, value: &str, kind: &str) -> Variable {
+        Variable {
+            value: value.into(),
+            kind: kind.into(),
+            parent: 1,
+            depth: 1,
+            ..Variable::scope(name.into(), format!("0 Locals\n{name}#1"), 0)
+        }
     }
 
     #[test]
-    fn values_that_changed_and_open_branches_are_remembered() {
+    fn what_was_told_before_a_step_does_not_come_back() {
         let root = std::env::temp_dir();
-        let mut session = session(&root);
-        let locals = |total: &str| {
-            json!([
-                {"name": "cart", "value": "Cart", "type": "Cart", "variablesReference": 5},
-                {"name": "total", "value": total, "type": "float"},
-                {"name": "total", "value": "0", "type": "int"},
-            ])
+        let mut session = session();
+        stop(&mut session, &root, &[local("n", "1", "int")]);
+        let late = Update {
+            act: session.link.sent,
+            variables: Some(vec![local("n", "1", "int")]),
+            output: Some(neruvik_debugger::Output::More("hello".into())),
+            stopped: true,
+            ..Update::default()
         };
-        stop(&mut session, &locals("1.5"));
-        assert_eq!(session.frame, 1, "the library is not of the project");
-        let names = |session: &Session| -> Vec<String> {
-            let rows = session.variables.iter();
-            rows.map(|row| row.name.clone()).collect()
-        };
-        assert_eq!(
-            names(&session),
-            ["Watched", "Locals", "cart", "total", "total", "Globals"]
-        );
-        assert!(session.variables.iter().all(|row| !row.changed));
-        session.press(2);
-        let items = json!({"variables": [{"name": "items", "value": "[1]"}]});
-        answer(
-            &mut session,
-            |it| matches!(it, Pending::Variables(_)),
-            &items,
-        );
-        assert_eq!(session.variables[3].depth, 2);
-
         session.command("next");
-        assert!(session.variables.is_empty() && session.state == State::Running);
-        stop(&mut session, &locals("2.5"));
-        let changed: Vec<bool> = session.variables.iter().map(|row| row.changed).collect();
-        assert_eq!(changed, [false, false, false, true, false, false]);
-        assert!(session.variables[2].expanded, "it was open before");
-        answer(
-            &mut session,
-            |it| matches!(it, Pending::Variables(_)),
-            &items,
-        );
-        assert!(!session.variables[3].changed);
-
-        // The locals stay folded too.
-        session.press(1);
-        assert_eq!(names(&session), ["Watched", "Locals", "Globals"]);
-        session.command("next");
-        let event = json!({"type": "event", "event": "stopped", "body": {"threadId": 1}});
-        handle(&mut session, &event);
-        let frames = json!({"stackFrames": [{"id": 2, "name": "total", "line": 9}]});
-        answer(
-            &mut session,
-            |it| matches!(it, Pending::StackTrace),
-            &frames,
-        );
-        let scopes = json!({"scopes": [{"name": "Locals", "variablesReference": 1}]});
-        answer(&mut session, |it| matches!(it, Pending::Scopes), &scopes);
-        assert!(!session.variables[1].expanded);
+        assert!(session.state == State::Running && session.frames.is_empty());
+        assert!(!session.take(late));
+        assert_eq!(session.variables, []);
+        assert_eq!(session.output, "hello");
+        stop(&mut session, &root, &[]);
+        assert_eq!(session.frames.len(), 4);
     }
 
     #[test]
@@ -1626,6 +1037,60 @@ while True:
         Ok(())
     }
 
+    /// The worker is killed, as if it had crashed, under an adapter that does not notice.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs Python, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
+    fn a_crash_ends_the_program_and_keeps_the_editor() {
+        let temp = tempfile::tempdir().expect("a directory");
+        let root = temp.path();
+        fs::write(root.join("app.py"), "a = 1\nb = 2\n").expect("a file");
+        let mut deaf = "open('pid', 'w').write(str(__import__('os').getpid()))\n".to_owned();
+        deaf.push_str(&ADAPTER.replacen("sys.exit(0)", "__import__('time').sleep(60)", 1));
+        fs::write(root.join("adapter.py"), deaf).expect("a file");
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        if let Some(workspace) = &mut app.workspace {
+            let adapter = root.join("adapter.py").display().to_string();
+            workspace.settings.debug_adapter = vec!["python3".into(), adapter];
+        }
+        let file = Path::new("app.py");
+        app.open_tab(file);
+        app.toggle_breakpoint(file, 1);
+        let stopped = |app: &App| value(app, "point").is_some();
+        start(&mut app, &ctx);
+        assert!(wait(&mut app, &ctx, stopped), "{:?}", app.debugger.error);
+
+        let signal = |signal: &str, process: &str| {
+            let sent = std::process::Command::new("kill")
+                .args([signal, process])
+                .stderr(std::process::Stdio::null())
+                .status();
+            sent.is_ok_and(|status| status.success())
+        };
+        let adapter = fs::read_to_string(root.join("pid")).expect("a number");
+        let neruvik_plugin_host::Status::Running { pid, .. } = app.debugger_host.status() else {
+            panic!("no worker");
+        };
+        assert!(signal("-9", &pid.to_string()));
+        assert!(wait(&mut app, &ctx, |app| !app.debugger.active()));
+        let now = session(&app);
+        assert!(matches!(&now.state, State::Ended(why) if why.contains("stopped working")));
+        assert!(now.variables.is_empty() && now.output == "hello\n");
+        let asked = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &adapter])
+            .output()
+            .expect("ps");
+        let left = String::from_utf8_lossy(&asked.stdout).trim().to_owned();
+        assert!(left.is_empty() || left.starts_with('Z'), "{left}");
+        assert_eq!(app.debugger.lines(file), [1]);
+
+        start(&mut app, &ctx);
+        assert!(wait(&mut app, &ctx, stopped), "{:?}", app.debugger.error);
+    }
+
     const PHP: &str = r#"<?php
 class Cart {
     protected ?string $note = null;
@@ -1689,7 +1154,7 @@ exit(3);
             session(&app).output
         );
         assert_eq!(app.debugger.stopped_at(&root, file), Some(8));
-        assert!(!session(&app).pauses());
+        assert!(!session(&app).abilities.pauses);
         let names: Vec<&str> = session(&app).frames.iter().map(|it| &*it.name).collect();
         assert_eq!(names, ["Cart->total", "{main}"]);
         assert_eq!(value(&app, "$item"), Some("100"));

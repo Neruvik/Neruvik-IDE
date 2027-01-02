@@ -3203,6 +3203,7 @@ dependencies = [
  "libc",
  "md-5",
  "neruvik-database",
+ "neruvik-debugger",
  "neruvik-editor",
  "neruvik-framework",
  "neruvik-http",
@@ -3314,6 +3315,22 @@ dependencies = [
  "neruvik-plugin-host",
  "neruvik-plugin-sdk",
  "rust-i18n",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "neruvik-debugger"
+version = "0.1.0"
+dependencies = [
+ "dunce",
+ "libc",
+ "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
+ "neruvik-plugin-sdk",
+ "rust-i18n",
+ "serde",
  "serde_json",
  "tempfile",
 ]

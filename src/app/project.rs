@@ -254,6 +254,9 @@ impl App {
         self.views = agent::Views::default();
         self.specs = specs::Panel::new();
         self.reviews = review::Panel::default();
+        // The program of the project before ends with its session.
+        self.debugger = crate::debugger::Debugger::default();
+        self.debugger_host.close_project();
         self.http_host.close_project();
         self.framework_host.close_project();
         self.target_plugins.close_project();

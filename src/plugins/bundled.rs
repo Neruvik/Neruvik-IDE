@@ -23,6 +23,8 @@ enum Kind {
     Target,
     Debugger,
     Watch,
+    /// What runs the debuggers.
+    Adapters,
     Discovery,
     Engine(neruvik_database::Kind),
 }
@@ -32,7 +34,10 @@ const WSL: &str = "neruvik.wsl";
 impl Kind {
     /// The editor needs it, so it has no switch.
     fn always_on(self) -> bool {
-        matches!(self, Self::Watch | Self::Discovery | Self::Engine(_))
+        matches!(
+            self,
+            Self::Watch | Self::Adapters | Self::Discovery | Self::Engine(_)
+        )
     }
 
     fn about(self) -> std::borrow::Cow<'static, str> {
@@ -44,6 +49,7 @@ impl Kind {
             Self::Target => t!("plugins.about.target"),
             Self::Debugger => t!("plugins.about.debugger"),
             Self::Watch => t!("plugins.about.watch"),
+            Self::Adapters => t!("plugins.about.debugger_core"),
             Self::Discovery => t!("plugins.about.discovery"),
             Self::Engine(_) => t!("plugins.about.engine"),
         }
@@ -58,6 +64,7 @@ impl Kind {
             Self::Target => t!("plugins.adds.targets"),
             Self::Debugger => t!("plugins.adds.debuggers"),
             Self::Watch => t!("plugins.adds.watch"),
+            Self::Adapters => t!("plugins.adds.debugger_core"),
             Self::Discovery => t!("plugins.adds.discovery"),
             Self::Engine(_) => t!("plugins.adds.engine"),
         }
@@ -71,7 +78,11 @@ impl Kind {
             Self::Watch => native_plugins::watch_registration().permissions(),
             Self::Discovery => native_plugins::framework_registration().permissions(),
             Self::Engine(kind) => crate::database::plugin::registration(kind).permissions(),
-            Self::Language | Self::Framework(_) | Self::Target | Self::Debugger => &[],
+            Self::Language
+            | Self::Framework(_)
+            | Self::Target
+            | Self::Debugger
+            | Self::Adapters => &[],
         }
     }
 }
@@ -158,6 +169,11 @@ impl App {
             Kind::Watch,
         ));
         plugins.push(plugin(
+            &neruvik_debugger::identity().id,
+            t!("plugins.debugger").into_owned(),
+            Kind::Adapters,
+        ));
+        plugins.push(plugin(
             &neruvik_framework::identity().id,
             t!("plugins.discovery").into_owned(),
             Kind::Discovery,
@@ -205,6 +221,7 @@ impl App {
         let host = match plugin.kind {
             Kind::Elastic => &self.elastic_host,
             Kind::Http => &self.http_host,
+            Kind::Adapters => &self.debugger_host,
             Kind::Discovery => &self.framework_host,
             Kind::Engine(kind) => self.db.engine_host(kind),
             Kind::Target if unavailable(&plugin.id) => return None,
@@ -406,6 +423,7 @@ impl App {
                 self.elastic_host.restart();
             }
             Some(Kind::Http) => self.http_host.restart(),
+            Some(Kind::Adapters) => self.debugger_host.restart(),
             Some(Kind::Discovery) => self.framework_host.restart(),
             Some(Kind::Engine(kind)) => self.db.restart_engine(kind),
             Some(Kind::Target) => self.target_plugins.restart(id),
