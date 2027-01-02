@@ -15,7 +15,7 @@ const LONGEST: u64 = 64 * 1024 * 1024;
 
 /// An element of a packet, without the prefixes of names.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Element {
+pub(crate) struct Element {
     pub name: String,
     attributes: Vec<(String, String)>,
     pub children: Vec<Element>,
@@ -66,7 +66,7 @@ impl Element {
     }
 
     /// The value of an attribute, empty without it.
-    pub(super) fn attribute(&self, name: &str) -> &str {
+    pub(crate) fn attribute(&self, name: &str) -> &str {
         let mut attributes = self.attributes.iter();
         let found = attributes.find(|(key, _)| key == name);
         found.map_or("", |(_, value)| value)
@@ -76,7 +76,7 @@ impl Element {
         self.attribute(name).parse().unwrap_or(0)
     }
 
-    pub(super) fn child(&self, name: &str) -> Option<&Self> {
+    pub(crate) fn child(&self, name: &str) -> Option<&Self> {
         self.children.iter().find(|child| child.name == name)
     }
 
@@ -85,7 +85,7 @@ impl Element {
     }
 
     /// The text, which can be encoded.
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         if self.attribute("encoding") != "base64" {
             return self.text.trim().to_owned();
         }
@@ -125,6 +125,11 @@ fn resolved(reference: &BytesRef<'_>) -> String {
 
 /// The next packet. None at the end of the connection.
 pub(super) fn read(reader: &mut impl BufRead) -> io::Result<Option<Element>> {
+    Ok(packet(reader)?.map(|(element, _)| element))
+}
+
+/// The same, with the document as it came.
+pub(crate) fn packet(reader: &mut impl BufRead) -> io::Result<Option<(Element, Vec<u8>)>> {
     let mut length = Vec::new();
     reader.by_ref().take(20).read_until(0, &mut length)?;
     if length.is_empty() {
@@ -145,21 +150,24 @@ pub(super) fn read(reader: &mut impl BufRead) -> io::Result<Option<Element>> {
     if body.pop() != Some(0) {
         return Err(wrong());
     }
-    Element::parse(&String::from_utf8_lossy(&body))
-        .map(Some)
-        .ok_or_else(wrong)
+    let element = Element::parse(&String::from_utf8_lossy(&body)).ok_or_else(wrong)?;
+    Ok(Some((element, body)))
+}
+
+pub(crate) fn encoded(text: &str) -> String {
+    STANDARD.encode(text)
 }
 
 /// A command for Xdebug.
 #[derive(Clone, Debug)]
-pub(super) struct Command {
+pub(crate) struct Command {
     name: &'static str,
     arguments: String,
     data: Option<String>,
 }
 
 impl Command {
-    pub(super) fn new(name: &'static str) -> Self {
+    pub(crate) fn new(name: &'static str) -> Self {
         Self {
             name,
             arguments: String::new(),
@@ -176,13 +184,13 @@ impl Command {
     }
 
     /// Adds what is not an option, such as an expression.
-    pub(super) fn data(mut self, data: &str) -> Self {
+    pub(crate) fn data(mut self, data: &str) -> Self {
         self.data = Some(STANDARD.encode(data));
         self
     }
 
     /// The bytes to send, with the number that the answer repeats.
-    pub(super) fn bytes(&self, number: u32) -> Vec<u8> {
+    pub(crate) fn bytes(&self, number: u32) -> Vec<u8> {
         // A zero would end the command too early.
         let arguments = self.arguments.replace('\0', "");
         let data = self.data.as_ref();

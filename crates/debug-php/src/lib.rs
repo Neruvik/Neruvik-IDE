@@ -5,10 +5,11 @@
 //! starts nothing and answers with commands.
 
 pub mod adapter;
+pub mod exchange;
 
 use neruvik_locales::_rust_i18n_try_translate;
 use neruvik_plugin_sdk::debuggers::{
-    Debugger, Dialect, Exceptions, Hits, Listens, PORT, Probe, Provider, Setting, Start,
+    Debugger, Dialect, Exceptions, Hits, KEY, Listens, PORT, Probe, Provider, Setting, Start,
     StartRequest,
 };
 use neruvik_plugin_sdk::targets::{Command, Os, Outcome};
@@ -21,6 +22,8 @@ pub const ID: &str = "neruvik.debug-php";
 pub const DEBUGGER: &str = "xdebug";
 /// The argument that makes the program of the plugin the adapter.
 pub const ADAPTER: &str = "adapter";
+/// The argument that makes it the process that has the port, see [`exchange`].
+pub const EXCHANGE: &str = "exchange";
 
 /// Says the version of Xdebug, also after warnings that PHP prints first.
 const ASK: &str = "echo 'xdebug=', phpversion('xdebug');";
@@ -49,7 +52,10 @@ impl Provider for Php {
 
     fn start(&self, request: &StartRequest) -> Start {
         if let Some(port) = request.listen {
-            return launch(json!({"request": "attach", "port": port, "cwd": request.root}));
+            return launch(
+                json!({"request": "attach", "port": port, "key": request.key,
+                "cwd": request.root}),
+            );
         }
         let outcomes = PROBES.map(|probe| request.result(probe));
         let [Some(plain), Some(loaded)] = outcomes else {
@@ -108,7 +114,7 @@ impl Provider for Php {
 fn listens(locale: &str) -> Listens {
     let settings = [
         ("xdebug.mode", "debug"),
-        ("xdebug.start_with_request", "yes"),
+        ("xdebug.start_with_request", "trigger"),
         ("xdebug.client_host", "127.0.0.1"),
         ("xdebug.client_port", PORT),
     ];
@@ -120,7 +126,7 @@ fn listens(locale: &str) -> Listens {
         projects: vec!["composer.json".into()],
         port: adapter::PORT,
         waiting: t!("debugger.php.waiting", locale = locale, port = PORT).into_owned(),
-        about: t!("debugger.php.waiting.about", locale = locale).into_owned(),
+        about: t!("debugger.php.waiting.about", locale = locale, key = KEY).into_owned(),
         settings: settings.map(setting).into(),
         note: t!("debugger.php.waiting.where", locale = locale).into_owned(),
     }
@@ -158,6 +164,7 @@ mod tests {
             root: "/shop".into(),
             os: Some(Os::Linux),
             listen: None,
+            key: String::new(),
             scratch: "/tmp/one".into(),
             adapter: Vec::new(),
             results: outcomes

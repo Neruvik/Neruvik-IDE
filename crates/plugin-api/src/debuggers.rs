@@ -22,6 +22,9 @@ pub const START: &str = "debuggers/start";
 /// listens in place of its standard input.
 pub const PORT: &str = "${port}";
 
+/// Stands in the texts of [`Listens`] for the key of the project.
+pub const KEY: &str = "${key}";
+
 const MAX_DEBUGGERS: usize = 32;
 const MAX_ENDINGS: usize = 64;
 const MAX_SETTINGS: usize = 32;
@@ -66,8 +69,8 @@ pub struct Debugger {
     pub listens: Option<Listens>,
 }
 
-/// A debugger that waits for programs, such as those of a web server. [`PORT`] in its texts stands
-/// for the port.
+/// A debugger that waits for programs, such as those of a web server. [`PORT`] and [`KEY`] in
+/// its texts stand for the port and the key of the project.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Listens {
     /// The names of files at the top of the projects that can have such programs, besides those
@@ -194,6 +197,10 @@ pub struct StartRequest {
     /// debugger that [`listens`](Debugger::listens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen: Option<u16>,
+    /// The key of the project, which a program can have in its request. So it comes to the right
+    /// one of the windows that wait. Only with `listen`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
     /// An empty directory for what is built. Neruvik removes it after the session.
     pub scratch: String,
     /// The adapter and its arguments, when the project names one of its own. It takes the place of

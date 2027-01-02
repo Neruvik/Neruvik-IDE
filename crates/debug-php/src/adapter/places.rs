@@ -1,5 +1,6 @@
 //! Where the files of a program are, which can run in a container or on another computer.
 
+use crate::exchange::Claim;
 use neruvik_plugin_sdk::paths::PathMap;
 use neruvik_plugin_sdk::targets::PathPair;
 use serde_json::Value;
@@ -33,6 +34,28 @@ impl Remote {
         self.maps = Some(maps.collect());
     }
 
+    /// How sure it is that a program is of this project, how much of its path says so, and for a
+    /// guess a file there with the text that it has here.
+    pub(super) fn claim(
+        &self,
+        root: &Path,
+        path: &str,
+    ) -> (Claim, usize, Option<(String, String)>) {
+        match self.find(root, path) {
+            Place::Here(_) => (Claim::Here, root.as_os_str().len(), None),
+            Place::Unknown => (Claim::None, 0, None),
+            Place::There(map, file) => {
+                let known = self.maps.iter().flatten();
+                let mut known = known.filter_map(|map| map.to_project(path));
+                // The end of a path is as long as the file, and the rest is of the target.
+                if known.any(|one| one == file) {
+                    return (Claim::Target, path.len().saturating_sub(file.len()), None);
+                }
+                (Claim::Guess, file.len(), proof(root, &map, &file))
+            }
+        }
+    }
+
     /// Finds the file of a program. Without a run target that has it, a path with the same end
     /// tells where the project is.
     pub(super) fn find(&self, root: &Path, path: &str) -> Place {
@@ -52,6 +75,21 @@ impl Remote {
 /// Whether the program is where the project is.
 pub(super) fn is_here(root: &Path, path: &str) -> bool {
     here(root, path).is_some()
+}
+
+/// A file that tells projects apart: that of Composer, as many have the same `index.php`.
+fn proof(root: &Path, map: &PathMap, file: &str) -> Option<(String, String)> {
+    let first = Path::new(file).components().next();
+    let inner = first.map(|first| root.join(first).join("composer.json"));
+    let files = [
+        Some(root.join("composer.json")),
+        inner,
+        Some(root.join(file)),
+    ];
+    files.into_iter().flatten().find_map(|file| {
+        let text = std::fs::read_to_string(&file).ok()?;
+        Some((map.to_target(&file)?, text))
+    })
 }
 
 fn here(root: &Path, path: &str) -> Option<String> {
@@ -104,7 +142,7 @@ fn pair(root: &Path, path: &str) -> Option<(PathPair, String)> {
 }
 
 /// The path in a URI of Xdebug, as the computer of the program writes it.
-pub(super) fn remote_path(uri: &str) -> Option<String> {
+pub(crate) fn remote_path(uri: &str) -> Option<String> {
     let uri = url::Url::parse(uri)
         .ok()
         .filter(|uri| uri.scheme() == "file")?;
@@ -133,7 +171,7 @@ pub(super) fn remote_uri(path: &str) -> Option<url::Url> {
 
 /// Xdebug can be on this computer, in a container or a virtual machine. Nobody from the internet
 /// has a program to debug here.
-pub(super) fn is_near(from: IpAddr) -> bool {
+pub(crate) fn is_near(from: IpAddr) -> bool {
     match from {
         IpAddr::V4(from) => from.is_loopback() || from.is_private() || from.is_link_local(),
         IpAddr::V6(from) => from.is_loopback(),

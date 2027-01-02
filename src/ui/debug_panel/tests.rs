@@ -135,3 +135,28 @@ fn the_steps_keep_their_places() {
         assert_eq!(places(mood), stopped);
     }
 }
+
+#[test]
+fn a_program_of_nobody_is_named_and_can_be_hidden() {
+    let draw = |ui: &mut Ui, click: &mut Option<Click>| {
+        crate::theme::apply(ui.ctx(), "material");
+        let pressed = listening::stranger(ui, "/var/www/blog/index.php");
+        *click = pressed.or(click.take());
+    };
+    let mut harness = Harness::builder()
+        .with_size(vec2(560.0, 240.0))
+        .build_ui_state(draw, None);
+    harness.run_steps(3);
+    harness.get_by_label_contains("/var/www/blog/index.php");
+    harness.get_by_label("Hide").click();
+    harness.run_steps(2);
+    assert!(matches!(harness.state(), Some(Click::HideStranger)));
+    harness.get_by_label("It is this project\u{2026}").click();
+    harness.run_steps(2);
+    assert!(matches!(harness.state(), Some(Click::Targets)));
+
+    let names = ["shop".to_owned(), "api".to_owned()];
+    assert_eq!(listening::port_of(9003, &names[..1]), "port 9003");
+    let both = listening::port_of(9003, &names);
+    assert_eq!(both, "port 9003 \u{b7} shared by shop, api");
+}

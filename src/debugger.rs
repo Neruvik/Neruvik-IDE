@@ -28,7 +28,7 @@ use neruvik_plugin_api::debuggers::Debugger as About;
 use neruvik_plugin_api::targets::PathPair;
 use neruvik_plugin_host::Error;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     ops::Deref,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::Instant,
@@ -44,6 +44,10 @@ pub struct Session {
     pub since: Instant,
     /// The port where it waits for one program after another.
     pub listens: Option<u16>,
+    /// What a program has in its request to come here.
+    pub key: String,
+    /// Programs of nobody that the person does not want to hear of any more.
+    hidden: HashSet<String>,
     /// What the plugin says about its debugger. That of the settings has nothing to say.
     pub(crate) about: About,
     /// Where the files of the project are in the run targets, until the worker knows it.
@@ -137,6 +141,8 @@ struct Wish {
     program: Option<String>,
     /// Programs of others are awaited at this port.
     listen: Option<u16>,
+    /// The key of the project, for them.
+    key: String,
 }
 
 /// A plugin says how to start a file or the project.
@@ -145,6 +151,7 @@ struct Asked {
     program: Option<String>,
     about: About,
     listen: Option<u16>,
+    key: String,
     paths: Option<Receiver<Vec<Vec<PathPair>>>>,
     answer: Receiver<Result<plugins::Prepared, String>>,
     progress: plugins::Progress,
@@ -256,6 +263,8 @@ impl Session {
             cleared: 0,
             since: Instant::now(),
             listens: None,
+            key: String::new(),
+            hidden: HashSet::new(),
             about: About::default(),
             paths: None,
             edit: None,
@@ -312,6 +321,17 @@ impl Session {
 
     pub fn stop(&mut self) {
         self.link.send(Action::Stop);
+    }
+
+    /// The file of a program that is nobody's, unless it is hidden.
+    pub fn stranger(&self) -> Option<&str> {
+        let stranger = self.stranger.as_deref();
+        stranger.filter(|path| !self.hidden.contains(*path))
+    }
+
+    pub fn hide_stranger(&mut self) {
+        let stranger = self.stranger.clone();
+        self.hidden.extend(stranger);
     }
 
     /// Shows the values of a frame.
@@ -448,7 +468,7 @@ impl App {
                 let wish = Wish {
                     program: Some(name(&path)),
                     open: Some(path),
-                    listen: None,
+                    ..Wish::default()
                 };
                 self.prepare_plugin(wish, found, ctx);
             }
@@ -487,9 +507,20 @@ impl App {
         let port = settings.and_then(|it| it.debug_port);
         let wish = Wish {
             listen: Some(port.unwrap_or(listens.port)),
+            key: self.debug_key(),
             ..Wish::default()
         };
         self.prepare_plugin(wish, found, ctx);
+    }
+
+    /// What a program has in its request to come to this project.
+    fn debug_key(&self) -> String {
+        let Some(workspace) = &self.workspace else {
+            return String::new();
+        };
+        let own = workspace.settings.debug_key.as_ref();
+        own.cloned()
+            .unwrap_or_else(|| key_of(&name(workspace.root())))
     }
 
     /// The debugger that can wait for the programs of the project.
@@ -562,7 +593,7 @@ impl App {
             scratch: None,
         };
         // Some arguments name a directory in place of it.
-        let session = self.open_session(prepared, name(file), None, ctx);
+        let session = self.open_session(prepared, name(file), (None, false), ctx);
         self.debugger.session = session;
     }
 
@@ -571,7 +602,7 @@ impl App {
         &mut self,
         prepared: plugins::Prepared,
         program: String,
-        counted: Option<String>,
+        (counted, listens): (Option<String>, bool),
         ctx: &Context,
     ) -> Option<Session> {
         let root = self.workspace.as_ref()?.root().to_path_buf();
@@ -587,7 +618,7 @@ impl App {
             launch: prepared.arguments,
             dialect: prepared.dialect,
             counted,
-            listens: false,
+            listens,
             program: program.clone(),
             exceptions: debugger.exceptions.clone(),
             watches: debugger.watches.clone(),
@@ -615,6 +646,7 @@ impl App {
             open,
             program,
             listen,
+            key,
         } = wish;
         let paths = listen.and_then(|_| self.ask_paths(ctx));
         let about = found.debugger.clone();
@@ -623,6 +655,7 @@ impl App {
         let adapter = settings.map_or_else(Vec::new, |it| it.debug_adapter.clone());
         let progress = plugins::Progress::default();
         let (sender, answer) = mpsc::channel();
+        let asked_key = key.clone();
         let (path, seen) = (open.map(|open| root.join(open)), progress.clone());
         let (tools, ctx) = (workspace::tools_dir(), ctx.clone());
         std::thread::spawn(move || {
@@ -631,6 +664,7 @@ impl App {
                 file: path.as_deref(),
                 root: &root,
                 listen,
+                key: asked_key,
                 adapter,
             };
             let prepared = plugins::prepare(&plugins, &found, asked, &seen);
@@ -642,6 +676,7 @@ impl App {
             program,
             about,
             listen,
+            key,
             paths,
             answer,
             progress,
@@ -675,6 +710,7 @@ impl App {
         };
         let program = asked.program.take();
         let (about, listens) = (std::mem::take(&mut asked.about), asked.listen);
+        let key = std::mem::take(&mut asked.key);
         let paths = asked.paths.take();
         self.debugger.preparing = None;
         let prepared = match answer {
@@ -688,9 +724,10 @@ impl App {
         let named = || prepared.arguments["program"].as_str().map(Path::new);
         let program = program.or_else(|| named().map(name)).unwrap_or_default();
         let counted = about.counted.clone();
-        let session = self.open_session(prepared, program, counted, ctx);
+        let session = self.open_session(prepared, program, (counted, listens.is_some()), ctx);
         self.debugger.session = session.map(|session| Session {
             listens,
+            key,
             about,
             paths,
             ..session
@@ -775,6 +812,16 @@ impl App {
             },
         );
     }
+}
+
+/// The key of a project without one of its own. It can stand in an address as it is.
+fn key_of(project: &str) -> String {
+    let letters = project.to_lowercase();
+    let words = letters.split(|letter: char| !letter.is_ascii_alphanumeric());
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    format!("neruvik-{}", words.join("-"))
+        .trim_end_matches('-')
+        .to_owned()
 }
 
 /// Why the worker does nothing. The next start gets a new one.
@@ -867,6 +914,17 @@ pub(crate) mod tests {
         assert_eq!(session.output, "hello");
         stop(&mut session, &root, &[]);
         assert_eq!(session.frames.len(), 4);
+    }
+
+    #[test]
+    fn the_key_of_a_project_fits_an_address() {
+        for (project, key) in [
+            ("Mój Sklep 2", "neruvik-m-j-sklep-2"),
+            ("shop_api", "neruvik-shop-api"),
+            ("\u{17c}", "neruvik"),
+        ] {
+            assert_eq!(key_of(project), key);
+        }
     }
 
     #[test]

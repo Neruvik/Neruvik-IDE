@@ -181,6 +181,8 @@ pub(super) struct Asked<'a> {
     pub file: Option<&'a Path>,
     pub root: &'a Path,
     pub listen: Option<u16>,
+    /// The key of the project, with `listen`.
+    pub key: String,
     /// The adapter of the settings.
     pub adapter: Vec<String>,
 }
@@ -204,6 +206,7 @@ pub(super) fn prepare(
         root: text(root),
         os: Some(this_system().0),
         listen: asked.listen,
+        key: asked.key,
         scratch: text(scratch.path()),
         adapter: asked.adapter,
         results: Vec::new(),

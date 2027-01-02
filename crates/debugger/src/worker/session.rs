@@ -707,6 +707,12 @@ fn event(session: &mut Session, message: &Value) {
                 .unwrap_or_default()
                 .clone_into(&mut session.view.program);
         }
+        Some("sharing") => {
+            let windows = body["windows"].as_array().into_iter().flatten();
+            let windows = windows.filter_map(|name| Some(name.as_str()?.to_owned()));
+            session.view.sharing = windows.collect();
+        }
+        Some("stranger") => session.view.stranger = body["path"].as_str().map(str::to_owned),
         Some("terminated") => session.view.state = State::Ended(t!("debugger.ended").into_owned()),
         Some("exited") => {
             session.view.state = State::Ended(

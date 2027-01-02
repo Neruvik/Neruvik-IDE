@@ -1,9 +1,10 @@
 //! The panel while it waits for programs: what they need to connect, or what came since.
 
 use super::{Click, Mood, running};
-use crate::button::IconButton;
+use crate::button::{ActionButton, IconButton};
 use crate::debugger::Session;
 use crate::empty_state::EmptyState;
+use crate::message::Message;
 use crate::theme::{control, text};
 use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Ui, pal};
@@ -13,22 +14,26 @@ use egui::{
     vec2,
 };
 
-use neruvik_plugin_api::debuggers::{Listens, PORT};
+use neruvik_plugin_api::debuggers::{KEY, Listens, PORT};
 
 /// The settings, as wide as in the design.
 const BOX: f32 = 430.0;
 
 impl App {
     pub(super) fn listening(&mut self, ui: &mut Ui, wide: bool, port: u16) -> Option<Click> {
-        let click = self.breakpoint_list(ui, wide);
+        let mut click = self.breakpoint_list(ui, wide);
         let session = self.debugger.session.as_ref()?;
+        if let Some(path) = session.stranger() {
+            click = stranger(ui, path).or(click);
+        }
         if session.output.is_empty() {
             egui::ScrollArea::vertical()
                 .id_salt("debug-listening")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if let Some(listens) = &session.about.listens {
-                        settings(ui, listens, port);
+                        let filled = |text: &str| filled(text, port, &session.key);
+                        settings(ui, listens, &filled);
                     }
                 });
         } else {
@@ -41,16 +46,50 @@ impl App {
 /// What the panel says while nobody has connected.
 pub(super) fn waits(session: &Session, port: u16) -> String {
     let listens = session.about.listens.as_ref();
-    listens.map_or_else(String::new, |it| with_port(&it.waiting, port))
+    listens.map_or_else(String::new, |it| filled(&it.waiting, port, &session.key))
 }
 
-fn with_port(text: &str, port: u16) -> String {
-    text.replace(PORT, &port.to_string())
+fn filled(text: &str, port: u16, key: &str) -> String {
+    text.replace(PORT, &port.to_string()).replace(KEY, key)
 }
 
-fn settings(ui: &mut Ui, listens: &Listens, port: u16) {
-    EmptyState::new(MenuIcon::Bug, with_port(&listens.waiting, port))
-        .about(with_port(&listens.about, port))
+/// A program has connected that is of no open project.
+pub(super) fn stranger(ui: &mut Ui, path: &str) -> Option<Click> {
+    let frame = Frame::new().inner_margin(Margin::symmetric(12, 8));
+    let pressed = frame.show(ui, |ui| {
+        let message = Message::warning(path).title(t!("debug_panel.stranger"));
+        let hide = ActionButton::quiet(t!("debug_panel.stranger.hide"));
+        let mine = ActionButton::secondary(t!("debug_panel.stranger.mine"));
+        let (click, _) = message.show_with(ui, |ui| {
+            ui.horizontal(|ui| {
+                let mine = ui.add(mine.toolbar()).clicked();
+                let hide = ui.add(hide.toolbar()).clicked();
+                mine.then_some(Click::Targets)
+                    .or(hide.then_some(Click::HideStranger))
+            })
+            .inner
+        });
+        click
+    });
+    pressed.inner
+}
+
+/// The port, and the windows that share it.
+pub(super) fn port_of(port: u16, windows: &[String]) -> String {
+    if windows.len() < 2 {
+        return t!("debug_panel.listening.port", port = port).into_owned();
+    }
+    t!(
+        "debug_panel.sharing",
+        port = port,
+        names = windows.join(", ")
+    )
+    .into_owned()
+}
+
+fn settings(ui: &mut Ui, listens: &Listens, filled: &impl Fn(&str) -> String) {
+    EmptyState::new(MenuIcon::Bug, filled(&listens.waiting))
+        .about(filled(&listens.about))
         .inline()
         .wide()
         .show(ui);
@@ -59,7 +98,7 @@ fn settings(ui: &mut Ui, listens: &Listens, port: u16) {
     }
     let lines = listens.settings.iter();
     let lines: Vec<(&str, String)> = lines
-        .map(|line| (&*line.name, with_port(&line.value, port)))
+        .map(|line| (&*line.name, filled(&line.value)))
         .collect();
     // The panel is low, and the rest belongs to it.
     ui.add_space(-6.0);
@@ -96,7 +135,7 @@ fn settings(ui: &mut Ui, listens: &Listens, port: u16) {
             ui.copy_text(text.collect());
         }
         ui.add_space(6.0);
-        let note = RichText::new(with_port(&listens.note, port));
+        let note = RichText::new(filled(&listens.note));
         ui.add(Label::new(note.size(text::SMALL).color(pal().muted)).wrap());
         ui.add_space(12.0);
     });
