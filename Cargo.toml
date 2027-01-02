@@ -26,6 +26,7 @@ neruvik-framework = { path = "crates/framework" }
 neruvik-http = { path = "crates/http" }
 neruvik-editor = { path = "crates/editor" }
 neruvik-locales = { path = "crates/locales" }
+neruvik-debugger = { path = "crates/debugger" }
 neruvik-watch = { path = "crates/watch" }
 directories = "6"
 dunce = "1"

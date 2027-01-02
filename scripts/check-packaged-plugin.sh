@@ -36,6 +36,7 @@ for name, plugin_id, capability in (
     ("neruvik-http-client", "neruvik.http", "neruvik.http.v1"),
     ("neruvik-framework", "neruvik.framework", "neruvik.framework.v1"),
     ("neruvik-watch", "neruvik.watch", "neruvik.watch.v1"),
+    ("neruvik-debugger", "neruvik.debugger", "neruvik.debugger.v1"),
     ("neruvik-docker", "neruvik.docker", "neruvik.run-targets.v1"),
     ("neruvik-docker-compose", "neruvik.docker-compose", "neruvik.run-targets.v1"),
     ("neruvik-ssh", "neruvik.ssh", "neruvik.run-targets.v1"),

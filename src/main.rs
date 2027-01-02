@@ -457,6 +457,8 @@ struct App {
     http_host: neruvik_plugin_host::Host,
     framework_host: neruvik_plugin_host::Host,
     watch_host: neruvik_plugin_host::Host,
+    /// The plugin that runs the adapters and the debugged programs.
+    debugger_host: neruvik_plugin_host::Host,
     watch: watch::Watch,
     reviews: review::Panel,
     db: database::Panel,
@@ -646,6 +648,7 @@ impl App {
             http_host: http::transport_host(),
             framework_host: workspace::framework_host(),
             watch_host: watch::host(),
+            debugger_host: debugger::link::host(),
             watch: watch::Watch::default(),
             reviews: review::Panel::default(),
             db: database::Panel::default(),
@@ -1027,6 +1030,8 @@ impl App {
         self.debug_plugins.stop();
         self.elastic_host.stop();
         self.watch_host.stop();
+        self.debugger.session = None;
+        self.debugger_host.stop();
         self.extensions.stop();
         language::stop_all(self.clients.drain().map(|(_, client)| client));
     }

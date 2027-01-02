@@ -1,9 +1,8 @@
 use super::*;
-use crate::debugger::tests::{session, stop};
+use crate::debugger::Variable;
+use crate::debugger::tests::{local, session, stop};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
-use serde_json::json;
-use std::path::Path;
 
 struct Page {
     session: Session,
@@ -14,16 +13,16 @@ struct Page {
 
 fn page(wide: bool) -> Harness<'static, Page> {
     let root = std::env::temp_dir();
-    let mut session = session(Path::new(&root));
-    let locals = |total: &str| {
-        json!([
-            {"name": "self", "value": "Cart", "type": "Cart", "variablesReference": 5},
-            {"name": "total", "value": total, "type": "float"},
-        ])
+    let mut session = session();
+    let cart = Variable {
+        reference: 5,
+        ..local("self", "Cart", "Cart")
     };
-    stop(&mut session, &locals("1.5"));
-    session.command("next");
-    stop(&mut session, &locals("214.5"));
+    let total = Variable {
+        changed: true,
+        ..local("total", "214.5", "float")
+    };
+    stop(&mut session, &root, &[cart, total]);
     let page = Page {
         session,
         outside: false,

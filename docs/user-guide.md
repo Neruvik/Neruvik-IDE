@@ -187,6 +187,8 @@ For Python and Rust another program that speaks the Debug Adapter Protocol can t
 - **Watched** has the values of your expressions at every stop: add one with **+**, or choose **Watch** in the menu of a variable.
 - The field below the output calculates an expression once. It can also change something, such as `$total = 5`. The arrow keys up and down lead to those before.
 
+The debugger and your program run outside of the editor, in the plugin **Debugging** that is always on. If it ever crashes, your program ends too, and the editor goes on with your files and breakpoints. `F5` starts again.
+
 ### PHP from a browser, tests or a container
 
 **Listen for connections** in the panel, or **Listen for debugger connections** in the search (`Cmd/Ctrl+K`), waits for programs that the editor did not start. The panel shows what `php.ini` needs; in a container `xdebug.client_host` is `host.docker.internal`. Each request then gets your breakpoints, and the output says which file connected. When a page asks another page of the same site, both can stop.

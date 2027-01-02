@@ -36,7 +36,8 @@ fn ruby_runs_under_an_adapter_from_the_settings() {
         .split("```json")
         .find(|it| it.contains("\"debuggers\""));
     let example = example.and_then(|it| it.split("```").next());
-    let example: Value = serde_json::from_str(example.expect("an example")).expect("JSON");
+    let example: serde_json::Value =
+        serde_json::from_str(example.expect("an example")).expect("JSON");
     let temp = tempfile::tempdir().expect("a directory");
     let text = "total = 1\nputs 'hello'\ntotal += 2\nputs total\n";
     fs::write(temp.path().join("shop.rb"), text).expect("a file");
@@ -232,11 +233,8 @@ fn debug_rust(adapter: &[&str]) {
     }
     app.change_breakpoint(file, 3, None);
     let ended = wait(&mut app, &ctx, |app| {
-        if let Some(Session {
-            state: State::Stopped { .. },
-            ..
-        }) = &app.debugger.session
-        {
+        let session = app.debugger.session.as_ref();
+        if session.is_some_and(|it| matches!(it.state, State::Stopped { .. })) {
             return true;
         }
         !app.debugger.active()

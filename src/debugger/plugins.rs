@@ -1,17 +1,17 @@
 //! The debuggers of plugins: which ones there are, and how one of them starts a program.
 
-use super::breakpoints::Dialect;
-use super::client::Tool;
+use super::link;
 use crate::run_targets::plugins::{Error, Plugins};
 use crate::run_targets::process::{self, Program, Runnable, Stops};
 use crate::run_targets::{Cancel, this_system};
 use crate::{Context, workspace};
 use neruvik_plugin_api::debuggers::{
-    Debugger, Debuggers, LIST, ListRequest, START, Start, StartRequest,
+    Debugger, Debuggers, Dialect, LIST, ListRequest, START, Start, StartRequest,
 };
 use neruvik_plugin_api::targets::{Command, Outcome, Probe, ProbeResult, Value as Variable};
 use serde_json::Value;
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -168,10 +168,11 @@ pub(super) struct Progress {
 
 /// An adapter that a plugin named, with a directory for what it builds.
 pub(super) struct Prepared {
-    pub tool: Tool,
+    pub tool: neruvik_debugger::Tool,
     pub arguments: Value,
     pub dialect: Dialect,
-    pub scratch: TempDir,
+    /// It goes after the session.
+    pub scratch: Option<TempDir>,
 }
 
 /// What a plugin is asked about.
@@ -223,13 +224,10 @@ pub(super) fn prepare(
                 dialect,
             } => {
                 return Ok(Prepared {
-                    tool: tool(adapter),
+                    tool: tool(adapter, root),
                     arguments: Value::Object(arguments),
-                    dialect: Dialect {
-                        of_adapter: dialect,
-                        counted: found.debugger.counted.clone(),
-                    },
-                    scratch,
+                    dialect,
+                    scratch: Some(scratch),
                 });
             }
             Start::Probes { probes } => {
@@ -248,32 +246,35 @@ pub(super) fn prepare(
     Err(crashed())
 }
 
-fn tool(command: Command) -> Tool {
-    let variables = command.variables.into_iter().filter_map(|(name, value)| {
+fn variables(command: &Command) -> BTreeMap<String, String> {
+    let variables = command.variables.iter().filter_map(|(name, value)| {
         let Variable::Text(text) = value else {
             return None;
         };
-        Some((name, text))
+        Some((name.clone(), text.clone()))
     });
-    Tool {
-        command: std::iter::once(command.program)
-            .chain(command.args)
-            .collect(),
-        variables: variables.collect(),
-        directory: command.directory.map(Into::into),
-    }
+    variables.collect()
+}
+
+fn directory(command: &Command, root: &Path) -> PathBuf {
+    let directory = command.directory.as_ref();
+    directory.map_or_else(|| root.to_path_buf(), PathBuf::from)
+}
+
+fn tool(command: Command, root: &Path) -> neruvik_debugger::Tool {
+    let (variables, directory) = (variables(&command), directory(&command, root));
+    let program = std::iter::once(command.program).chain(command.args);
+    link::tool(&program.collect::<Vec<_>>(), variables, directory)
 }
 
 /// Runs probes side by side.
 fn run(probes: &[Probe], root: &Path, cancel: &Cancel) -> Vec<(String, Outcome)> {
     let one = |probe: &Probe| {
-        let tool = tool(probe.command.clone());
-        let (program, arguments) = tool.command.split_first().expect("a program is first");
-        let mut command = workspace::tool(program);
+        let mut command = workspace::tool(&probe.command.program);
         command
-            .args(arguments)
-            .envs(&tool.variables)
-            .current_dir(tool.directory.as_deref().unwrap_or(root));
+            .args(&probe.command.args)
+            .envs(variables(&probe.command))
+            .current_dir(directory(&probe.command, root));
         let program = Program {
             command,
             input: probe.command.input.clone(),

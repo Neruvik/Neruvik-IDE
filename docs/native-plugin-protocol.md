@@ -870,3 +870,28 @@ over. The worker waits for 100 ms without changes before it replies, and for one
 second at most. It reads names and types of entries and never the contents of
 files. The IDE compares open tabs with the disk itself. After a crash it starts
 the worker again up to three times per project and reads everything once more.
+
+`neruvik-debugger` runs the adapters that the plugins of [debuggers](#debuggers-v1) name,
+and the programs in them. It is part of the editor too, and starts with the first
+session. The worker speaks the Debug Adapter Protocol, and keeps the call stack, the
+variables, the watched expressions and the output. The editor asks the plugins of
+languages, keeps the breakpoints, and draws.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `debugger/start` | `session` (a number of the editor), `root`, `adapter` (`command`, all `variables`, `directory`), `launch`, `dialect`, optional `counted`, `listens`, `program`, `breakpoints`, `exceptions`, `watches`, `locale` | `adapter`, the process that it started |
+| `debugger/next` | the number of the session | An update with what has changed, once something has |
+| `debugger/act` | `session`, `number`, `action` | nothing |
+| `debugger/end` | the number of the session | nothing, once the adapter is gone |
+
+- There is one session, and a new one ends the one before. An update with `ended`
+  says so to whoever still waits for it.
+- The editor clears the values itself when a person steps or chooses a frame. It counts
+  its actions, and an update has the number of the last one. So it can skip what was on its
+  way, and the worker sends the whole state after such an action.
+- An adapter is in a process group of its own on Unix. At the end it gets half a second
+  without an input, then its group is ended.
+- When the worker crashes, an adapter notices that its input is closed. The editor ends
+  the group of one that does not, says what happened, and keeps the output and
+  the breakpoints. The next start gets a new worker. It does not start by itself, as the
+  program is gone.

@@ -896,7 +896,7 @@ impl App {
                 debugger::Look::Prints => (Icon::Diamond, ColorRole::Warning),
                 debugger::Look::Off => (Icon::Ring, ColorRole::Muted),
             };
-            let summary = breakpoint.map(Breakpoint::summary);
+            let summary = breakpoint.map(debugger::summary);
             Mark {
                 tooltip: summary.filter(|summary| !summary.is_empty()),
                 ..beside_number(line, icon, role)
