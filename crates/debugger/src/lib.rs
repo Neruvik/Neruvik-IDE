@@ -132,6 +132,8 @@ pub struct View {
     pub sharing: Vec<String>,
     /// The file of the last program that is of none of them. It goes on without a debugger.
     pub stranger: Option<String>,
+    /// How many programs have connected, of this project and of none.
+    pub met: (u64, u64),
 }
 
 impl View {
@@ -147,6 +149,7 @@ impl View {
             abilities: Abilities::default(),
             sharing: Vec::new(),
             stranger: None,
+            met: (0, 0),
         }
     }
 
@@ -172,6 +175,7 @@ impl View {
             abilities: changed(&self.abilities, &before.abilities),
             sharing: changed(&self.sharing, &before.sharing),
             stranger: changed(&self.stranger, &before.stranger).flatten(),
+            met: changed(&self.met, &before.met),
             ..Update::default()
         };
         (update != Update::default()).then_some(update)
@@ -209,6 +213,7 @@ impl View {
         put(&mut self.program, update.program);
         put(&mut self.abilities, update.abilities);
         put(&mut self.sharing, update.sharing);
+        put(&mut self.met, update.met);
         if update.stranger.is_some() {
             self.stranger = update.stranger;
         }
@@ -249,6 +254,7 @@ pub struct Update {
     pub abilities: Option<Abilities>,
     pub sharing: Option<Vec<String>>,
     pub stranger: Option<String>,
+    pub met: Option<(u64, u64)>,
     /// The program stopped at a new place, which the editor shows.
     pub stopped: bool,
     /// The variables are read again, so a value that is being typed has no place any more.

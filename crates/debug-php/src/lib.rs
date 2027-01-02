@@ -6,8 +6,10 @@
 
 pub mod adapter;
 pub mod exchange;
+mod setup;
 
 use neruvik_locales::_rust_i18n_try_translate;
+use neruvik_plugin_sdk::debuggers::setup::{SetupReply, SetupRequest};
 use neruvik_plugin_sdk::debuggers::{
     Debugger, Dialect, Exceptions, Hits, KEY, Listens, PORT, Probe, Provider, Setting, Start,
     StartRequest,
@@ -46,8 +48,13 @@ impl Provider for Php {
             variable: "$total".into(),
             evaluate: t!("debugger.php.evaluate", locale = locale).into_owned(),
             listens: Some(listens(locale)),
+            setup: Some(setup::page(locale)),
             ..Debugger::default()
         }]
+    }
+
+    fn setup(&self, request: &SetupRequest) -> SetupReply {
+        setup::setup(request)
     }
 
     fn start(&self, request: &StartRequest) -> Start {

@@ -3,8 +3,11 @@
 //! Nothing here starts a program: the plugin answers with commands, which Neruvik runs.
 
 use neruvik_locales::_rust_i18n_try_translate;
+use neruvik_plugin_sdk::debuggers::setup::{
+    Check, Field, FieldKind, Level, Report, Setup, SetupReply, SetupRequest, Step, Steps,
+};
 use neruvik_plugin_sdk::debuggers::{
-    Count, Debugger, Dialect, Probe, Provider, Start, StartRequest,
+    Count, Debugger, Dialect, Probe, Provider, Start, StartRequest, own_adapter,
 };
 use neruvik_plugin_sdk::targets::{Command, Os, Outcome};
 use rust_i18n::_tr as _rust_i18n_t;
@@ -34,13 +37,26 @@ const MOST_ERRORS: usize = 3000;
 pub struct Rust;
 
 impl Provider for Rust {
-    fn debuggers(&self, _: &str, _: Option<Os>) -> Vec<Debugger> {
+    fn debuggers(&self, locale: &str, _: Option<Os>) -> Vec<Debugger> {
         vec![Debugger {
             id: DEBUGGER.into(),
             name: "Rust".into(),
             projects: vec!["Cargo.toml".into()],
+            setup: Some(Setup {
+                name: "lldb-dap / gdb".into(),
+                fields: vec![Field {
+                    kind: FieldKind::Adapter,
+                    hint: t!("debugger.rust.setup.adapter", locale = locale).into_owned(),
+                    example: "lldb-dap".into(),
+                }],
+                targets: false,
+            }),
             ..Debugger::default()
         }]
+    }
+
+    fn setup(&self, request: &SetupRequest) -> SetupReply {
+        setup(request).unwrap_or_else(|probes| SetupReply::Probes { probes })
     }
 
     fn start(&self, request: &StartRequest) -> Start {
@@ -145,6 +161,102 @@ fn adapter(request: &StartRequest) -> Result<Adapter, Missing> {
     }
     let message = t!("debugger.error.no_adapter", locale = &request.locale);
     Err(Missing::Part(message.into_owned()))
+}
+
+/// What is there, or what has to run first. Cargo is not asked: a project can name one that it
+/// brings itself.
+fn setup(request: &SetupRequest) -> Result<SetupReply, Vec<Probe>> {
+    let locale = &request.locale;
+    let text = |key: &str| t!(key, locale = locale).into_owned();
+    let report = |checks, steps: Option<Steps>| {
+        let name = "lldb-dap / gdb";
+        let missing = steps
+            .as_ref()
+            .map(|_| t!("debugger.setup.missing", locale = locale, name = name).into_owned());
+        SetupReply::Report(Box::new(Report {
+            checks,
+            missing: missing.unwrap_or_default(),
+            change: None,
+            steps,
+        }))
+    };
+    let (name, lost, own) = (
+        text("debugger.setup.adapter"),
+        text("debugger.setup.not_found"),
+        text("debugger.setup.own"),
+    );
+    let own = own_adapter(request, &name, (&lost, &own))?;
+    if let Some(own) = own {
+        return Ok(report(vec![own], None));
+    }
+    let missing = ADAPTERS.iter().filter(|it| request.result(it).is_none());
+    let probes: Vec<Probe> = missing
+        .map(|it| Probe::new(*it, Command::new(*it).arg("--version")))
+        .collect();
+    if !probes.is_empty() {
+        return Err(probes);
+    }
+    let lldb = ADAPTERS.iter().filter(|it| **it != GDB).find_map(|it| {
+        let outcome = request.result(it)?;
+        matches!(outcome, Outcome::Exited { .. } | Outcome::TimedOut).then(|| {
+            // LLVM version 18.1.3
+            let output = outcome.output().unwrap_or_default();
+            let words = output.split_whitespace();
+            let version = words.skip_while(|word| *word != "version").nth(1);
+            version.map_or_else(|| (*it).to_owned(), |version| format!("{version} · {it}"))
+        })
+    });
+    let gdb = request.result(GDB).and_then(Outcome::output);
+    let (gdb, new) = gdb.map_or((None, false), |output| {
+        let line = output.lines().next().unwrap_or_default();
+        let version = line.split_whitespace().next_back().unwrap_or_default();
+        let new = major(output).is_none_or(|version| version >= FIRST_GDB);
+        (Some(version.to_owned()), new)
+    });
+    let works = lldb.is_some() || new;
+    // One is enough, so the other is only named when it is there.
+    let level = if works { Level::Right } else { Level::Wrong };
+    let mut checks = Vec::new();
+    if lldb.is_some() || !works {
+        checks.push(Check {
+            name: "lldb-dap".into(),
+            note: if works {
+                String::new()
+            } else {
+                text("debugger.rust.setup.either")
+            },
+            value: lldb.unwrap_or_else(|| lost.clone()),
+            level,
+        });
+    }
+    if gdb.is_some() || !works {
+        let old = gdb.is_some() && !new;
+        checks.push(Check {
+            name: "gdb".into(),
+            value: gdb.unwrap_or(lost),
+            level: if old && works { Level::Limited } else { level },
+            note: if old {
+                text("debugger.rust.setup.old_gdb")
+            } else {
+                String::new()
+            },
+        });
+    }
+    let steps = (!works).then(|| Steps {
+        title: t!("debugger.setup.install", locale = locale, name = "lldb-dap").into_owned(),
+        about: String::new(),
+        steps: vec![Step {
+            text: text("debugger.setup.install_step"),
+            code: match request.os {
+                Some(Os::Macos) => "brew install llvm".into(),
+                Some(Os::Windows) => "winget install LLVM.LLVM".into(),
+                _ => "sudo apt-get install lldb\nsudo dnf install lldb".into(),
+            },
+            ..Step::default()
+        }],
+        note: String::new(),
+    });
+    Ok(report(checks, steps))
 }
 
 /// The version of gdb, which is at the end of the first line:

@@ -280,3 +280,53 @@ fn the_arrow_keys_lead_to_what_was_asked_before() {
     assert_eq!([true, true, true].map(&mut walk), ["$a", "$b", "$b"]);
     assert_eq!([false, false, false].map(&mut walk), ["$a", "", ""]);
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs PHP with Xdebug 3, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
+fn the_settings_check_a_page() {
+    use super::setup::Visit;
+    let temp = tempfile::tempdir().expect("a directory");
+    let root = temp.path().join("shop");
+    fs::create_dir_all(&root).expect("a directory");
+    fs::write(root.join("index.php"), "<?php\necho 'done';\n").expect("a file");
+    fs::write(root.join("composer.json"), "{}").expect("a file");
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, None);
+    app.recent_path = None;
+    app.open_project(&root, &ctx);
+    let (xdebug, web) = (free_port(), free_port());
+    if let Some(workspace) = &mut app.workspace {
+        workspace.settings.debug_port = Some(xdebug);
+        workspace.settings.debug_url = Some(format!("http://127.0.0.1:{web}/index.php?a=b"));
+    }
+    app.ask_debug_plugins(&ctx);
+    assert!(wait(&mut app, &ctx, |app| !app.debugger.known.is_asking()));
+    let _server = server(&root, (xdebug, web), "trigger");
+    app.visit_page(&ctx);
+    let opens = |app: &App| matches!(app.debugger.pages.visit, Visit::Waiting { .. });
+    assert!(
+        wait(&mut app, &ctx, opens),
+        "{:?}",
+        app.debugger.pages.visit
+    );
+    let commands = ctx.output(|output| output.commands.clone());
+    let address = commands.iter().find_map(|command| match command {
+        egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+        _ => None,
+    });
+    let address = address.expect("the page is opened");
+    let path = address.strip_prefix(&format!("http://127.0.0.1:{web}"));
+    assert_eq!(path, Some("/index.php?a=b&XDEBUG_TRIGGER=neruvik-shop"));
+
+    let answer = ask(web, path.unwrap_or_default());
+    let came = Visit::Connected("index.php".into());
+    let connected = |app: &App| app.debugger.pages.visit == came;
+    assert!(
+        wait(&mut app, &ctx, connected),
+        "{:?}",
+        app.debugger.pages.visit
+    );
+    let text = answer.recv_timeout(std::time::Duration::from_secs(10));
+    assert!(text.expect("the page").ends_with("done"));
+}

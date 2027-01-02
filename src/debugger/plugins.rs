@@ -99,6 +99,12 @@ impl Known {
         false
     }
 
+    /// The debuggers with a page in the settings of the project.
+    pub(crate) fn with_pages(&self) -> impl Iterator<Item = &Found> {
+        let found = self.found.iter();
+        found.filter(|found| found.debugger.setup.is_some())
+    }
+
     /// The first debugger for a file.
     pub(crate) fn find(&self, file: &Path) -> Option<&Found> {
         let ending = file.extension()?.to_str()?.to_lowercase();
@@ -271,7 +277,7 @@ fn tool(command: Command, root: &Path) -> neruvik_debugger::Tool {
 }
 
 /// Runs probes side by side.
-fn run(probes: &[Probe], root: &Path, cancel: &Cancel) -> Vec<(String, Outcome)> {
+pub(super) fn run(probes: &[Probe], root: &Path, cancel: &Cancel) -> Vec<(String, Outcome)> {
     let one = |probe: &Probe| {
         let mut command = workspace::tool(&probe.command.program);
         command

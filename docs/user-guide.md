@@ -177,7 +177,7 @@ The **Problems** panel lists findings from the active extension and language ser
 | The Rust project, with any other file: the program whose main file is open, or else the last one that Cargo builds | `lldb-dap`, or `gdb` without it, by the plugin **Rust debugger** | one of them, `gdb` from version 14, and `cargo` |
 | An open `.php` file | a part of the plugin **PHP debugger** | Xdebug 3, which does not have to be turned on or set up |
 
-For Python and Rust another program that speaks the Debug Adapter Protocol can take the place of the adapter: `"debug_adapter": ["/opt/llvm/bin/lldb-dap"]` in `.neruvik/config.json`, with its arguments after it.
+**Settings of the project › Debugger** has a page for each of these languages. It says whether all that the debugger needs is there, and how to install what is not. For Python, Go and Rust another program that speaks the Debug Adapter Protocol can take the place of the adapter: write its command there. The pages keep them in `"debug_adapters"` of `.neruvik/config.json`; `"debug_adapter"`, one for all languages, still works where a page has none of its own.
 
 **Breakpoints.** Click beside the number of a line to set one. A click with the right button there, or `…` in the list, opens its settings: a condition, a number of hits, and a text to print in place of a stop, where `{…}` is an expression. With a condition only the hits count at which it is true. The checkbox in the list turns a breakpoint off and keeps it. For PHP and Python the program can also stop at exceptions: all, those that nobody catches, or those of a class that you add with **+**. PHP can stop at warnings and errors too.
 
@@ -193,10 +193,13 @@ The debugger and your program run outside of the editor, in the plugin **Debuggi
 
 **Listen for connections** in the panel, or **Listen for debugger connections** in the search (`Cmd/Ctrl+K`), waits for programs that the editor did not start. The panel shows what `php.ini` needs; in a container `xdebug.client_host` is `host.docker.internal`. Each request then gets your breakpoints, and the output says which file connected. When a page asks another page of the same site, both can stop.
 
+- **Is Xdebug set up?** **Settings of PHP** in the panel opens its page in the settings of the project. Choose where PHP runs: this computer, or a [run target](#detected-configurations) such as a container. The page shows the versions and the settings of Xdebug there, and what they should be.
+- **Set it for me** writes the right lines to a file of their own, `zz-neruvik.ini`, beside the other files of PHP. You see the file and the lines first. `php.ini` stays as it is. In a container the file is gone when the container is made again, so add it to the image to keep it. When Xdebug is not installed, the page has the steps.
+- **Check with the page** opens the address of your page with the key, and says whether the program has come. Only this sees the PHP of a web server, which can be another one than that of the command line.
 - **Which window gets a program.** All windows of Neruvik can wait at the same port. The key in `XDEBUG_TRIGGER` comes first, and the panel shows the one of the project. Then the path decides: a file in the project, or in one of its [run targets](#detected-configurations), or one whose path has the same end, when its `composer.json` is the same too. A program of a project that is not open goes on without the debugger, and the panel says so.
-- The key needs `xdebug.start_with_request = trigger`. With `yes` every request connects without a key, and only the path decides. `"debug_key"` in `.neruvik/config.json` changes the key, for example to the `xdebug.trigger_value` of a server.
+- The key needs `xdebug.start_with_request = trigger`. With `yes` every request connects without a key, and only the path decides. The page in the settings changes the key, for example to the `xdebug.trigger_value` of a server.
 - The files can be in another place than the project, such as `/var/www/html`. When the panel says that a program is of no open project, or the output that its file is not in the project, add the container as a [run target](#detected-configurations) with its paths.
-- The port is 9003, as Xdebug has it. `"debug_port": 9010` in `.neruvik/config.json` changes it.
+- The port is 9003, as Xdebug has it. The same page changes it. The port, the key and the address are `"debug_port"`, `"debug_key"` and `"debug_url"` in `.neruvik/config.json`.
 - Only programs on this computer and in its private networks can connect.
 - **Stop** ends the waiting, and the pages go on without the debugger.
 

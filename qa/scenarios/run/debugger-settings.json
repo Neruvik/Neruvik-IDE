@@ -1,0 +1,329 @@
+{
+  "name": "Xdebug is set up in a service from the settings of the project",
+  "feature": "run.debugger-settings",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_targets\": [{\"id\": \"docker1\", \"name\": \"app\", \"plugin\": \"neruvik.docker-compose\", \"kind\": \"compose\", \"kind_name\": \"Docker Compose\", \"settings\": {\"service\": \"app\", \"directory\": \"/app\"}}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "commands": {
+    "docker": [
+      {
+        "args": [
+          "context",
+          "ls"
+        ],
+        "stdout": [
+          {
+            "Name": "default",
+            "Current": true,
+            "DockerEndpoint": "unix:///var/run/docker.sock"
+          }
+        ]
+      },
+      {
+        "args": [
+          "compose",
+          "version"
+        ],
+        "stdout": "Docker Compose version v5.0.0\n"
+      },
+      {
+        "args": [
+          "version"
+        ],
+        "stdout": {
+          "Client": {
+            "Version": "29.0.0"
+          },
+          "Server": {
+            "Version": "29.0.0"
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--services"
+        ],
+        "stdout": "app\ndb\n"
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--format",
+          "json"
+        ],
+        "stdout": {
+          "name": "shop",
+          "services": {
+            "app": {
+              "working_dir": "/app",
+              "volumes": [
+                {
+                  "type": "bind",
+                  "source": "${PROJECT}",
+                  "target": "/app"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "config",
+          "--variables"
+        ],
+        "stdout": "NAME REQUIRED DEFAULT\n"
+      },
+      {
+        "args": [
+          "compose",
+          "ps",
+          "app"
+        ],
+        "stdout": {
+          "ID": "c0ffee",
+          "State": "running",
+          "Labels": "com.docker.compose.oneoff=False"
+        }
+      },
+      {
+        "args": [
+          "inspect",
+          "c0ffee"
+        ],
+        "stdout": {
+          "id": "feedface",
+          "name": "/shop-app-1",
+          "status": "running",
+          "directory": "/app",
+          "number": "1",
+          "mounts": [
+            {
+              "Type": "bind",
+              "Source": "${PROJECT}",
+              "Destination": "/app"
+            }
+          ]
+        }
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "app",
+          "*file_put_contents*",
+          "*client_host = host.docker.internal*"
+        ],
+        "marks": "written"
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "app",
+          "kill -USR2 1"
+        ],
+        "after": "written",
+        "marks": "restarted"
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "app",
+          "*gethostbyname*"
+        ],
+        "stdout": "\nneruvik:php=8.3.6\nneruvik:mode=\nneruvik:config=\nneruvik:container=1\nneruvik:host=1\nneruvik:gateway=172.18.0.1\nneruvik:first=php-fpm\nneruvik:image=1\nneruvik:system=debian\n"
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "app",
+          "zend_extension=xdebug"
+        ],
+        "stdout": "\nneruvik:xdebug=3.4.0\n"
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "app",
+          "*discover_client_host*"
+        ],
+        "after": "restarted",
+        "stdout": "\nneruvik:xdebug=3.4.0\nneruvik:xdebug.mode=debug\nneruvik:xdebug.start_with_request=trigger\nneruvik:xdebug.client_host=host.docker.internal\nneruvik:xdebug.client_port=9003\nneruvik:file=/usr/local/etc/php/conf.d/zz-neruvik.ini\nneruvik:there=1\nneruvik:writable=1\n"
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "app",
+          "*discover_client_host*"
+        ],
+        "stdout": "\nneruvik:xdebug=3.4.0\nneruvik:xdebug.mode=develop\nneruvik:xdebug.start_with_request=1\nneruvik:xdebug.client_host=localhost\nneruvik:xdebug.client_port=9003\nneruvik:file=/usr/local/etc/php/conf.d/zz-neruvik.ini\nneruvik:there=\nneruvik:writable=1\n"
+      },
+      {
+        "args": [
+          "compose",
+          "exec",
+          "app",
+          "sh",
+          "-c",
+          "*/proc/uptime*"
+        ]
+      }
+    ],
+    "php": [
+      {
+        "args": [
+          "*file_put_contents*",
+          "*client_host = host.docker.internal*"
+        ],
+        "marks": "written"
+      },
+      {
+        "args": [
+          "kill -USR2 1"
+        ],
+        "after": "written",
+        "marks": "restarted"
+      },
+      {
+        "args": [
+          "*gethostbyname*"
+        ],
+        "stdout": "\nneruvik:php=8.3.6\nneruvik:mode=\nneruvik:config=\nneruvik:container=1\nneruvik:host=1\nneruvik:gateway=172.18.0.1\nneruvik:first=php-fpm\nneruvik:image=1\nneruvik:system=debian\n"
+      },
+      {
+        "args": [
+          "zend_extension=xdebug"
+        ],
+        "stdout": "\nneruvik:xdebug=3.4.0\n"
+      },
+      {
+        "args": [
+          "*discover_client_host*"
+        ],
+        "after": "restarted",
+        "stdout": "\nneruvik:xdebug=3.4.0\nneruvik:xdebug.mode=debug\nneruvik:xdebug.start_with_request=trigger\nneruvik:xdebug.client_host=host.docker.internal\nneruvik:xdebug.client_port=9003\nneruvik:file=/usr/local/etc/php/conf.d/zz-neruvik.ini\nneruvik:there=1\nneruvik:writable=1\n"
+      },
+      {
+        "args": [
+          "*discover_client_host*"
+        ],
+        "stdout": "\nneruvik:xdebug=3.4.0\nneruvik:xdebug.mode=develop\nneruvik:xdebug.start_with_request=1\nneruvik:xdebug.client_host=localhost\nneruvik:xdebug.client_port=9003\nneruvik:file=/usr/local/etc/php/conf.d/zz-neruvik.ini\nneruvik:there=\nneruvik:writable=1\n"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "Settings"
+    },
+    {
+      "click": "Project settings"
+    },
+    {
+      "expect": {
+        "visible": "PHP",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "PHP"
+    },
+    {
+      "click": "Local"
+    },
+    {
+      "click": "app · Docker Compose"
+    },
+    {
+      "expect": {
+        "visible": "To fix: 3",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "xdebug.client_host, localhost, in a container: host.docker.internal",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Set it for me…"
+    },
+    {
+      "expect": {
+        "visible": "Set up Xdebug in app?",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Save and restart"
+    },
+    {
+      "expect": {
+        "visible": "Ready",
+        "timeout_ms": 20000,
+        "hidden": "Set up Xdebug in app?"
+      }
+    },
+    {
+      "expect": {
+        "visible": "xdebug.client_host, host.docker.internal",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Port"
+    },
+    {
+      "keys": "Mod+A"
+    },
+    {
+      "type": "99999"
+    },
+    {
+      "expect": {
+        "visible": "A number from 1 to 65535",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "keys": "Mod+A"
+    },
+    {
+      "type": "9010"
+    },
+    {
+      "click": "Address of the page"
+    },
+    {
+      "type": "http://localhost:8080"
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect": {
+        "visible": "xdebug.client_port, 9003, the port below is 9010",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "The plugin can write these settings. It first shows what and where.",
+        "timeout_ms": 20000
+      }
+    }
+  ]
+}

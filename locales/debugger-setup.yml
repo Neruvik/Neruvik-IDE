@@ -1,0 +1,289 @@
+_version: 2
+debug_panel.listening.setup:
+  en: "Settings of %{name}"
+  pl: "Ustawienia %{name}"
+debugger.go.setup.adapter:
+  en: "Empty: dlv from PATH or GOPATH."
+  pl: "Puste: dlv z PATH albo z GOPATH."
+debugger.go.setup.no_delve:
+  en: "Go does not stop without it"
+  pl: "bez niego Go się nie zatrzyma"
+debugger.php.setup.address:
+  en: "For new configurations and for the check."
+  pl: "Dla nowych konfiguracji i do sprawdzenia."
+debugger.php.setup.build:
+  en: "Build the image and start the container:"
+  pl: "Zbuduj obraz i uruchom kontener:"
+debugger.php.setup.change_here:
+  en: "Set up Xdebug on this computer?"
+  pl: "Ustawić Xdebug na tym komputerze?"
+debugger.php.setup.change_in:
+  en: "Set up Xdebug in %{name}?"
+  pl: "Ustawić Xdebug w %{name}?"
+debugger.php.setup.check_again:
+  en: "Check again. Neruvik then sets it up."
+  pl: "Sprawdź ponownie. Wtedy Neruvik go ustawi."
+debugger.php.setup.dockerfile:
+  en: "Add to the Dockerfile:"
+  pl: "Dodaj do Dockerfile:"
+debugger.php.setup.file_again:
+  en: "The file that Neruvik wrote before. The other settings of PHP stay:"
+  pl: "Plik zapisany wcześniej przez Neruvik. Inne ustawienia PHP zostają:"
+debugger.php.setup.file_new:
+  en: "A new file. The other settings of PHP stay:"
+  pl: "Nowy plik, inne ustawienia PHP zostają:"
+debugger.php.setup.host_container:
+  en: "in a container: %{host}"
+  pl: "w kontenerze: %{host}"
+debugger.php.setup.host_here:
+  en: "on this computer: %{host}"
+  pl: "na tym komputerze: %{host}"
+debugger.php.setup.host_remote:
+  en: "this computer, as seen from there: %{host}"
+  pl: "ten komputer widziany stamtąd: %{host}"
+debugger.php.setup.host_unknown:
+  en: "this container does not know it, better: %{host}"
+  pl: "ten kontener go nie zna, lepiej: %{host}"
+debugger.php.setup.host_wsl:
+  en: "in WSL often: %{host}"
+  pl: "w WSL często: %{host}"
+debugger.php.setup.idle:
+  en: "installed, but not turned on"
+  pl: "zainstalowany, ale nie włączony"
+debugger.php.setup.install_here:
+  en: "Install it on this computer:"
+  pl: "Zainstaluj na tym komputerze:"
+debugger.php.setup.install_there:
+  en: "Install it where this PHP is:"
+  pl: "Zainstaluj tam, gdzie jest to PHP:"
+debugger.php.setup.key:
+  en: "The same one goes into the browser extension."
+  pl: "Ten sam wpisz w rozszerzeniu przeglądarki."
+debugger.php.setup.lines_file:
+  en: "Neruvik cannot keep this file there. Put these lines into it yourself:"
+  pl: "Neruvik nie może tam zapisać tego pliku na stałe. Wpisz do niego te linie samodzielnie:"
+debugger.php.setup.lines_ini:
+  en: "Add these lines to php.ini:"
+  pl: "Dodaj te linie do php.ini:"
+debugger.php.setup.lost:
+  en: "It is gone when the container is made again."
+  pl: "Zniknie, gdy kontener powstanie od nowa."
+debugger.php.setup.lost.about:
+  en: "To keep it, add this file to the Dockerfile, or as a volume in compose.yaml."
+  pl: "Na stałe dodaj ten plik do Dockerfile albo jako wolumen w compose.yaml."
+debugger.php.setup.mode_variable:
+  en: "from the variable XDEBUG_MODE, where debug is needed"
+  pl: "ze zmiennej XDEBUG_MODE, a tam potrzebne: debug"
+debugger.php.setup.no_install:
+  en: "Neruvik does not install it in the container, as the next image would not have it."
+  pl: "Neruvik nie instaluje go sam w kontenerze, bo zniknąłby z następnym obrazem."
+debugger.php.setup.no_xdebug:
+  en: "PHP does not stop without it"
+  pl: "bez niego PHP się nie zatrzyma"
+debugger.php.setup.old_php:
+  en: "Xdebug 3 needs PHP 7.2 or later"
+  pl: "Xdebug 3 wymaga PHP 7.2 lub nowszego"
+debugger.php.setup.old_xdebug:
+  en: "needed: version 3"
+  pl: "potrzebna: wersja 3"
+debugger.php.setup.other_port:
+  en: "the port below is %{port}"
+  pl: "port poniżej to %{port}"
+debugger.php.setup.port:
+  en: "The same as xdebug.client_port."
+  pl: "Ten sam co xdebug.client_port."
+debugger.php.setup.restart:
+  en: "Restart the web server of PHP afterwards."
+  pl: "Potem uruchom ponownie serwer PHP."
+debugger.php.setup.restart.about:
+  en: "This is the PHP of the command line. A web server can have a directory of its own for such files."
+  pl: "To PHP z wiersza poleceń. Serwer WWW może mieć własny katalog na takie pliki."
+debugger.php.setup.start_yes:
+  en: "better: trigger, then the key works"
+  pl: "lepiej: trigger, wtedy działa klucz"
+debugger.php.setup.trigger_value:
+  en: "the key below has to be the same"
+  pl: "klucz poniżej musi być taki sam"
+debugger.php.setup.wizard:
+  en: "Follow the instructions for your PHP on this page:"
+  pl: "Postępuj według instrukcji dla Twojego PHP na tej stronie:"
+debugger.php.setup.written:
+  en: "Written by Neruvik"
+  pl: "Zapisane przez Neruvik"
+debugger.python.setup.adapter:
+  en: "Empty: debugpy of .venv or of python3."
+  pl: "Puste: debugpy z .venv albo z python3."
+debugger.python.setup.no_debugpy:
+  en: "Python does not stop without it"
+  pl: "bez niego Python się nie zatrzyma"
+debugger.rust.setup.adapter:
+  en: "Empty: lldb-dap, or gdb 14 or later."
+  pl: "Puste: lldb-dap albo gdb 14 lub nowsze."
+debugger.rust.setup.old_gdb:
+  en: "needed: version 14"
+  pl: "potrzebna: wersja 14"
+debugger.rust.setup.either:
+  en: "one of the two is enough"
+  pl: "wystarczy jeden z dwóch"
+debugger.setup.adapter:
+  en: "Adapter"
+  pl: "Adapter"
+debugger.setup.address:
+  en: "Address of the page"
+  pl: "Adres strony"
+debugger.setup.address.wrong:
+  en: "An address with http:// or https://"
+  pl: "Adres z http:// albo https://"
+debugger.setup.again:
+  en: "Check again"
+  pl: "Sprawdź ponownie"
+debugger.setup.ask:
+  en: "The check runs programs of the project, so it waits for you."
+  pl: "Sprawdzenie uruchamia programy projektu, więc czeka na Ciebie."
+debugger.setup.ask_target:
+  en: "The check can start what this target needs, so it waits for you."
+  pl: "Sprawdzenie może uruchomić to, czego potrzebuje to miejsce, więc czeka na Ciebie."
+debugger.setup.can_show:
+  en: "The plugin has the lines with the right settings."
+  pl: "Wtyczka ma linie z poprawnymi ustawieniami."
+debugger.setup.can_write:
+  en: "The plugin can write these settings. It first shows what and where."
+  pl: "Wtyczka może zapisać te ustawienia. Najpierw pokaże, co i gdzie."
+debugger.setup.check:
+  en: "Check"
+  pl: "Sprawdź"
+debugger.setup.checking:
+  en: "Checking…"
+  pl: "Sprawdzam…"
+debugger.setup.command:
+  en: "Command"
+  pl: "Polecenie"
+debugger.setup.command.wrong:
+  en: "A quote is not closed"
+  pl: "Cudzysłów nie jest zamknięty"
+debugger.setup.connection:
+  en: "Connection"
+  pl: "Połączenie"
+debugger.setup.copy:
+  en: "Copy the lines"
+  pl: "Skopiuj linie"
+debugger.setup.failed:
+  en: "Cannot check"
+  pl: "Nie można sprawdzić"
+debugger.setup.install:
+  en: "Install %{name}"
+  pl: "Zainstaluj %{name}"
+debugger.setup.install_step:
+  en: "Install it on this computer:"
+  pl: "Zainstaluj na tym komputerze:"
+debugger.setup.key:
+  en: "IDE key"
+  pl: "Klucz IDE"
+debugger.setup.key.wrong:
+  en: "Letters, digits and . _ - without spaces"
+  pl: "Litery, cyfry oraz . _ - bez spacji"
+debugger.setup.missing:
+  en: "No %{name}"
+  pl: "Brakuje %{name}"
+debugger.setup.needed:
+  en: "needed: %{value}"
+  pl: "potrzebne: %{value}"
+debugger.setup.no_answer:
+  en: "does not answer"
+  pl: "nie odpowiada"
+debugger.setup.none:
+  en: "No plugin that is turned on has a debugger with settings."
+  pl: "Żadna włączona wtyczka nie ma debugera z ustawieniami."
+debugger.setup.not_found:
+  en: "not found"
+  pl: "nie znaleziono"
+debugger.setup.not_there:
+  en: "not there"
+  pl: "nie ma"
+debugger.setup.only_write:
+  en: "Only save"
+  pl: "Tylko zapisz"
+debugger.setup.own:
+  en: "from the settings of the project"
+  pl: "z ustawień projektu"
+debugger.setup.page:
+  en: "Check"
+  pl: "Sprawdzenie"
+debugger.setup.page.about:
+  en: "Opens the page with the key and waits for the program."
+  pl: "Otwiera stronę z kluczem i czeka na program."
+debugger.setup.page.busy:
+  en: "End the program that is being debugged first."
+  pl: "Najpierw zakończ debugowany program."
+debugger.setup.page.button:
+  en: "Check with the page"
+  pl: "Sprawdź przez stronę"
+debugger.setup.page.connected:
+  en: "Connected: %{program}"
+  pl: "Połączono: %{program}"
+debugger.setup.page.never:
+  en: "Not checked yet"
+  pl: "Jeszcze nie sprawdzone"
+debugger.setup.page.no_address:
+  en: "Write the address of the page and save it first."
+  pl: "Najpierw wpisz adres strony i zapisz."
+debugger.setup.page.nobody:
+  en: "Nobody has connected. The server can have another PHP than the one checked above, or it was not restarted after a change. A container also has to reach this computer."
+  pl: "Nikt się nie połączył. Serwer może mieć inne PHP niż sprawdzone powyżej albo nie został uruchomiony ponownie po zmianie. Kontener musi też mieć dostęp do tego komputera."
+debugger.setup.page.stranger:
+  en: "A program has connected, but its file is not in this project: %{path}. Add the run target with its paths."
+  pl: "Program się połączył, ale jego pliku nie ma w tym projekcie: %{path}. Dodaj miejsce uruchomienia ze ścieżkami."
+debugger.setup.page.waiting:
+  en: "Waiting for the page…"
+  pl: "Czekam na stronę…"
+debugger.setup.port:
+  en: "Port"
+  pl: "Port"
+debugger.setup.port.wrong:
+  en: "A number from 1 to 65535"
+  pl: "Liczba od 1 do 65535"
+debugger.setup.ready:
+  en: "Ready"
+  pl: "Gotowy"
+debugger.setup.restart_failed:
+  en: "It is saved, but the restart failed: %{error}"
+  pl: "Zapisano, ale nie udało się uruchomić ponownie: %{error}"
+debugger.setup.run:
+  en: "Run in the terminal"
+  pl: "Uruchom w terminalu"
+debugger.setup.saved:
+  en: "The settings of the debugger are saved."
+  pl: "Zapisano ustawienia debugera."
+debugger.setup.set:
+  en: "Set it for me…"
+  pl: "Ustaw za mnie…"
+debugger.setup.show:
+  en: "Show the changes"
+  pl: "Pokaż zmiany"
+debugger.setup.subtitle:
+  en: "%{name} · from the plugin %{plugin}"
+  pl: "%{name} · z wtyczki %{plugin}"
+debugger.setup.title:
+  en: "Debugger"
+  pl: "Debuger"
+debugger.setup.to_fix:
+  en: "To fix: %{n}"
+  pl: "Do poprawy: %{n}"
+debugger.setup.unchecked:
+  en: "Not checked"
+  pl: "Nie sprawdzono"
+debugger.setup.where:
+  en: "Where to check"
+  pl: "Gdzie sprawdzić"
+debugger.setup.works:
+  en: "Works, to improve: %{n}"
+  pl: "Działa, do poprawy: %{n}"
+debugger.setup.write:
+  en: "Save"
+  pl: "Zapisz"
+debugger.setup.write_failed:
+  en: "It was not saved: %{error}"
+  pl: "Nie zapisano: %{error}"
+debugger.setup.write_restart:
+  en: "Save and restart"
+  pl: "Zapisz i uruchom ponownie"

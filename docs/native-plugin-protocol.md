@@ -690,8 +690,9 @@ variables are the same for all languages.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `debuggers/list` | `locale`, `os` | `debuggers`: `id`, `name`, `files` (the endings of the files, in small letters and without a dot) or `projects`, and optional `hits`, `counted`, `exceptions`, `variable`, `evaluate` and `listens` |
+| `debuggers/list` | `locale`, `os` | `debuggers`: `id`, `name`, `files` (the endings of the files, in small letters and without a dot) or `projects`, and optional `hits`, `counted`, `exceptions`, `variable`, `evaluate`, `listens` and `setup` |
 | `debuggers/start` | `debugger` (the ID), `file` and `root` (absolute paths of the open file and the project), `os`, optional `listen` with `key`, `scratch`, optional `adapter`, `results`, `locale` | `status`: `probes`, `launch` with `adapter`, `arguments` and optional `dialect`, or `failed` with `message` |
+| `debuggers/setup` | `debugger` (the ID), optional `root`, `os`, `target`, `asked`, `port`, `key` and `adapter`, `results`, `locale` | `status`: `probes`, or `report` with `checks` and optional `missing`, `change` and `steps` |
 
 `projects` has names of files, such as `Cargo.toml`, for a debugger that starts a
 whole project: one that has such a file at its top. It is asked when no debugger is
@@ -768,7 +769,7 @@ some things that the protocol does not have:
 
 `scratch` is an empty directory for what the adapter builds. Neruvik removes it
 after the session, so nothing is left in the project. `adapter` is the command that
-`debug_adapter` of the project names, for a plugin that lets a person replace its own.
+`debug_adapters` of the project has for the debugger, or `debug_adapter` for all of them, for a plugin that lets a person replace its own.
 
 **Probes** work as in run targets: `id`, `command`, `timeout_ms` and `effect`.
 Neruvik runs them side by side and calls again with the `results`, up to eight
@@ -790,6 +791,32 @@ before. For a file the adapter of the project's `debuggers` setting comes first,
 then the first plugin that has its ending, and then the first one for the project. Bundled
 plugins are listed in `DEBUGGERS` in `src/native_plugins.rs`.
 
+### The page in the settings
+
+A debugger with `setup` has a page in the settings of the project. `name` is what is
+checked, such as `Xdebug`. With `targets: true` a person can check it in a run target
+too. `fields` are settings that Neruvik keeps in the project and uses itself, each with a
+`kind` and optional `hint` and `example`: `port`, `key` and `address` for a debugger that
+listens, and `adapter` for the command of another adapter.
+
+`debuggers/setup` says whether all is there. Its probes run where the person looks: on
+this computer, or in `target`, which has the `name`, the `plugin`, the `kind` and the
+`settings` of a run target without its secrets. `root` and `os` are those of that place.
+None of the probes may have an `effect`. Without `asked` the page was only opened: then
+no probe may run a program that the project brings, such as an interpreter in `.venv`. A
+report without `checks` says that the person has to ask.
+
+| Field of the report | Meaning |
+| --- | --- |
+| `checks` | What was looked at: `name`, `value`, `level` (`right`, `limited` for what works with a limit, or `wrong`) and a `note` that says what it should be |
+| `missing` | What is not there at all, in two words. Without it Neruvik counts what is wrong. |
+| `change` | A file that sets it right: `title` (a question), `about`, `file`, its whole `text`, `notices` with `title` and `text`, and the commands `write` and `restart` |
+| `steps` | What the person has to do: `title`, `about`, `steps` and `note`. A step has a `text`, and lines to copy in `code` or one line for the terminal of this computer in `command`. |
+
+Neruvik shows the whole `change` and runs `write` only after a yes, and then `restart`
+when the person wants that too. Both run where the probes ran. Without `write` the person
+can only copy the text. After a change it asks again.
+
 ### Go
 
 `neruvik-debug-go` (`crates/debug-go`, ID `neruvik.debug-go`) starts Delve. It asks
@@ -804,6 +831,8 @@ version of Xdebug, and loads Xdebug when it is only installed. Xdebug speaks DBG
 the program of the plugin is the adapter as well: with the argument `adapter` it starts
 PHP or listens, and translates. `src/adapter/places.rs` finds the files of a program
 in a container by the paths of the run targets, or by the end of its path.
+`src/setup.rs` has its page in the settings. It asks PHP itself for everything, as a
+container does not have to have much else.
 
 ### Python
 

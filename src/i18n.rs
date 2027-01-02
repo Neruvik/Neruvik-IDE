@@ -171,7 +171,7 @@ mod tests {
     /// Labels have a capital letter at the start and in names, such as "Open file".
     #[test]
     fn english_labels_are_in_sentence_case() {
-        const NAMES: [&str; 39] = [
+        const NAMES: [&str; 40] = [
             "Agent",
             "Cargo",
             "Claude",
@@ -183,6 +183,7 @@ mod tests {
             "Default",
             "Digest",
             "Docker",
+            "Dockerfile",
             "Elasticsearch",
             "Enter",
             "Explorer",

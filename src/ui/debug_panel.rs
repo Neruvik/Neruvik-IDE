@@ -45,6 +45,8 @@ enum Click {
     HideStranger,
     /// Opens the run targets, whose paths make it a program of this project.
     Targets,
+    /// Opens the page of the debugger in the settings.
+    Page,
     Command(&'static str),
     Stop,
     Frame(usize),
@@ -113,6 +115,7 @@ impl App {
         match click {
             Click::Start => self.start_debugging(ctx),
             Click::Targets => self.open_run_editor(),
+            Click::Page => self.open_debugger_page(),
             Click::HideStranger => {
                 if let Some(session) = &mut self.debugger.session {
                     session.hide_stranger();

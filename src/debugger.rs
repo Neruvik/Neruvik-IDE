@@ -14,6 +14,7 @@ pub(crate) mod plugins;
 mod programs_from_outside;
 #[cfg(test)]
 mod real_adapters;
+pub(crate) mod setup;
 
 pub use adapters::Adapter;
 pub use breakpoints::summary;
@@ -185,6 +186,8 @@ pub struct Debugger {
     /// The debuggers of plugins.
     pub(crate) known: plugins::Known,
     preparing: Option<Preparing>,
+    /// The pages of debuggers in the settings.
+    pub(crate) pages: setup::Pages,
     /// The number of the last session.
     number: u64,
     pub error: Option<String>,
@@ -491,6 +494,11 @@ impl App {
             return;
         }
         self.panels.show(crate::Dock::Debug);
+        self.listen_quietly(ctx);
+    }
+
+    /// The same, without a look at the panel.
+    fn listen_quietly(&mut self, ctx: &Context) {
         self.debugger.error = None;
         self.ask_debug_plugins(ctx);
         if self.debugger.known.poll() {
@@ -514,7 +522,7 @@ impl App {
     }
 
     /// What a program has in its request to come to this project.
-    fn debug_key(&self) -> String {
+    pub(super) fn debug_key(&self) -> String {
         let Some(workspace) = &self.workspace else {
             return String::new();
         };
@@ -652,7 +660,7 @@ impl App {
         let about = found.debugger.clone();
         let plugins = self.debugger.known.plugins();
         let settings = self.workspace.as_ref().map(|it| &it.settings);
-        let adapter = settings.map_or_else(Vec::new, |it| it.debug_adapter.clone());
+        let adapter = settings.map_or_else(Vec::new, |it| it.adapter_of(&about.id));
         let progress = plugins::Progress::default();
         let (sender, answer) = mpsc::channel();
         let asked_key = key.clone();
@@ -737,6 +745,7 @@ impl App {
     /// Follow the build and the program: show where it stopped.
     pub(super) fn poll_debugger(&mut self, ctx: &Context) {
         self.poll_debug_plugins(ctx);
+        self.poll_debugger_pages(ctx);
         let Some(session) = &mut self.debugger.session else {
             return;
         };
