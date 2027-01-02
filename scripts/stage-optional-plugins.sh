@@ -52,3 +52,4 @@ stage neruvik-wsl wsl neruvik.wsl WSL neruvik.run-targets.v1
 stage neruvik-debug-go debug-go neruvik.debug-go "Go debugger" neruvik.debuggers.v1
 stage neruvik-debug-python debug-python neruvik.debug-python "Python debugger" neruvik.debuggers.v1
 stage neruvik-debug-rust debug-rust neruvik.debug-rust "Rust debugger" neruvik.debuggers.v1
+stage neruvik-debug-php debug-php neruvik.debug-php "PHP debugger" neruvik.debuggers.v1

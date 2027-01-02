@@ -250,6 +250,7 @@ mod tests {
             file: "/shop/src/main.rs".into(),
             root: "/shop".into(),
             os: Some(Os::Linux),
+            listen: None,
             scratch: "/tmp/one".into(),
             adapter: Vec::new(),
             results: results.iter().map(result).collect(),

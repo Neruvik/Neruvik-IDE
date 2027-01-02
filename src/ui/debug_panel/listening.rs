@@ -1,7 +1,8 @@
-//! The panel while it waits for Xdebug: what PHP needs to connect, or what came since.
+//! The panel while it waits for programs: what they need to connect, or what came since.
 
 use super::{Click, Mood, running};
 use crate::button::IconButton;
+use crate::debugger::Session;
 use crate::empty_state::EmptyState;
 use crate::theme::{control, text};
 use crate::ui::menu_icons::MenuIcon;
@@ -11,6 +12,8 @@ use egui::{
     Align, Color32, FontId, Frame, Label, Layout, Margin, Rect, RichText, Stroke, TextFormat, pos2,
     vec2,
 };
+
+use neruvik_plugin_api::debuggers::{Listens, PORT};
 
 /// The settings, as wide as in the design.
 const BOX: f32 = 430.0;
@@ -23,7 +26,11 @@ impl App {
             egui::ScrollArea::vertical()
                 .id_salt("debug-listening")
                 .auto_shrink([false, false])
-                .show(ui, |ui| settings(ui, port));
+                .show(ui, |ui| {
+                    if let Some(listens) = &session.about.listens {
+                        settings(ui, listens, port);
+                    }
+                });
         } else {
             running(ui, session, Mood::Runs);
         }
@@ -31,23 +38,29 @@ impl App {
     }
 }
 
-/// What `php.ini` needs.
-fn lines(port: u16) -> [(&'static str, String); 4] {
-    [
-        ("xdebug.mode", "debug".into()),
-        ("xdebug.start_with_request", "yes".into()),
-        ("xdebug.client_host", "127.0.0.1".into()),
-        ("xdebug.client_port", port.to_string()),
-    ]
+/// What the panel says while nobody has connected.
+pub(super) fn waits(session: &Session, port: u16) -> String {
+    let listens = session.about.listens.as_ref();
+    listens.map_or_else(String::new, |it| with_port(&it.waiting, port))
 }
 
-fn settings(ui: &mut Ui, port: u16) {
-    EmptyState::new(MenuIcon::Bug, t!("debug_panel.listening", port = port))
-        .about(t!("debug_panel.listening.about"))
+fn with_port(text: &str, port: u16) -> String {
+    text.replace(PORT, &port.to_string())
+}
+
+fn settings(ui: &mut Ui, listens: &Listens, port: u16) {
+    EmptyState::new(MenuIcon::Bug, with_port(&listens.waiting, port))
+        .about(with_port(&listens.about, port))
         .inline()
         .wide()
         .show(ui);
-    let lines = lines(port);
+    if listens.settings.is_empty() {
+        return;
+    }
+    let lines = listens.settings.iter();
+    let lines: Vec<(&str, String)> = lines
+        .map(|line| (&*line.name, with_port(&line.value, port)))
+        .collect();
     // The panel is low, and the rest belongs to it.
     ui.add_space(-6.0);
     let width = BOX.min(ui.available_width() - 24.0);
@@ -78,11 +91,12 @@ fn settings(ui: &mut Ui, port: u16) {
             .show_at(ui, ui.scope_id().with("copy"), place)
             .clicked()
         {
-            let text = lines.map(|(name, value)| format!("{name} = {value}\n"));
-            ui.copy_text(text.concat());
+            let text = lines.iter();
+            let text = text.map(|(name, value)| format!("{name} = {value}\n"));
+            ui.copy_text(text.collect());
         }
         ui.add_space(6.0);
-        let note = RichText::new(t!("debug_panel.listening.where"));
+        let note = RichText::new(with_port(&listens.note, port));
         ui.add(Label::new(note.size(text::SMALL).color(pal().muted)).wrap());
         ui.add_space(12.0);
     });

@@ -294,10 +294,9 @@ pub(super) fn question(ui: &mut Ui, points: &Points) -> Option<Click> {
         .max_rect(rect.shrink2(vec2(6.0, 0.0)))
         .layout(Layout::left_to_right(Align::Center));
     let mut question = points.question.clone();
-    let hint = if points.php {
-        t!("debug_panel.evaluate.php")
-    } else {
-        t!("debug_panel.evaluate")
+    let hint = match &*points.about.evaluate {
+        "" => t!("debug_panel.evaluate"),
+        hint => hint.into(),
     };
     let id = ui.scope_id().with("question");
     let mut walked = false;

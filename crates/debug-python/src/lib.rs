@@ -36,6 +36,7 @@ impl Provider for Python {
             counted: Some(COUNTED.into()),
             exceptions: Some(Exceptions {
                 example: "ValueError".into(),
+                ..Exceptions::default()
             }),
             ..Debugger::default()
         }]
@@ -140,6 +141,7 @@ mod tests {
             file: "/shop/app.py".into(),
             root: "/shop".into(),
             os: Some(os),
+            listen: None,
             scratch: "/tmp/one".into(),
             adapter: Vec::new(),
             results: results

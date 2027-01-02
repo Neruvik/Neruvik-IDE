@@ -113,6 +113,23 @@ impl Known {
         found.find(|found| found.debugger.projects.iter().any(has))
     }
 
+    /// The first debugger that waits for the programs of a project, or for those of the open file.
+    pub(crate) fn find_listener(&self, open: Option<&Path>, root: &Path) -> Option<&Found> {
+        let listens = |found: &&Found| found.debugger.listens.is_some();
+        let has = |name: &String| root.join(name).is_file();
+        let of_project = |found: &&Found| {
+            let listens = found.debugger.listens.as_ref();
+            listens.is_some_and(|listens| listens.projects.iter().any(has))
+        };
+        let of_file = open.and_then(|open| self.find(open)).filter(listens);
+        of_file.or_else(|| self.found.iter().find(of_project))
+    }
+
+    /// Nobody has asked the plugins yet.
+    pub(crate) fn is_new(&self) -> bool {
+        self.plugins.is_none()
+    }
+
     pub(crate) fn is_asking(&self) -> bool {
         self.asking.is_some()
     }
@@ -157,26 +174,37 @@ pub(super) struct Prepared {
     pub scratch: TempDir,
 }
 
+/// What a plugin is asked about.
+pub(super) struct Asked<'a> {
+    /// The open file.
+    pub file: Option<&'a Path>,
+    pub root: &'a Path,
+    pub listen: Option<u16>,
+    /// The adapter of the settings.
+    pub adapter: Vec<String>,
+}
+
 /// Asks a plugin how to debug a file, or the project when none is open, and runs what it needs to know for that. The reason is for
 /// the person.
 pub(super) fn prepare(
     plugins: &Plugins,
     found: &Found,
-    adapter: Vec<String>,
-    (file, root): (Option<&Path>, &Path),
+    asked: Asked<'_>,
     progress: &Progress,
 ) -> Result<Prepared, String> {
     let cancel = &progress.cancel;
+    let root = asked.root;
     let scratch = tempfile::Builder::new().prefix("neruvik-debug-").tempdir();
     let scratch = scratch.map_err(|error| error.to_string())?;
     let text = |path: &Path| path.to_string_lossy().into_owned();
     let mut request = StartRequest {
         debugger: found.debugger.id.clone(),
-        file: file.map_or_else(String::new, text),
+        file: asked.file.map_or_else(String::new, text),
         root: text(root),
         os: Some(this_system().0),
+        listen: asked.listen,
         scratch: text(scratch.path()),
-        adapter,
+        adapter: asked.adapter,
         results: Vec::new(),
         locale: rust_i18n::locale().to_string(),
     };

@@ -18,6 +18,7 @@ mod views;
 pub use views::{EventError, Views};
 
 use fields::Field;
+pub use neruvik_plugin_api::paths;
 pub use neruvik_plugin_api::ui;
 pub use neruvik_plugin_api::ui::{
     Action, Control, ControlKind, Event, Mount, OutputTab, Patch, Section, Tab, Unmount, View,

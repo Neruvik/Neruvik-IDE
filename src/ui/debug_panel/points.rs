@@ -17,6 +17,7 @@ use egui::{
     Align, Key, Label, Layout, Pos2, Rect, RichText, Role, Sense, Shape, Stroke, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
+use neruvik_plugin_api::debuggers::Debugger;
 use std::borrow::Cow;
 use std::path::PathBuf;
 
@@ -34,9 +35,8 @@ pub(super) struct Points {
     pub(super) rows: Vec<Point>,
     /// None when the program cannot stop at them.
     pub(super) exceptions: Option<Exceptions>,
-    /// The name of an exception in the language.
-    pub(super) example: String,
-    pub(super) php: bool,
+    /// What the plugin says about the debugger.
+    pub(super) about: Debugger,
     pub(super) new_class: Option<String>,
     pub(super) new_watch: Option<NewWatch>,
     pub(super) question: Question,
@@ -239,9 +239,11 @@ fn exception_rows(ui: &mut Ui, list: &Points, exceptions: &Exceptions) -> Option
     line(ui, |ui| {
         ui.add(Checkbox::new(&mut changed.uncaught, uncaught))
     });
-    if list.php {
-        let errors = t!("debug_panel.exceptions.errors");
-        line(ui, |ui| ui.add(Checkbox::new(&mut changed.errors, errors)));
+    let about = list.about.exceptions.clone().unwrap_or_default();
+    if !about.errors.is_empty() {
+        line(ui, |ui| {
+            ui.add(Checkbox::new(&mut changed.errors, &about.errors))
+        });
     }
     let mut gone = None;
     for (class, on) in &mut changed.classes {
@@ -268,7 +270,7 @@ fn exception_rows(ui: &mut Ui, list: &Points, exceptions: &Exceptions) -> Option
             let field = field.name(t!("debug_panel.exceptions.class"));
             let id = ui.scope_id().with("new-class");
             let fresh = ui.ctx().read_response(id).is_none();
-            let response = ui.add(field.hint(&list.example).id(id));
+            let response = ui.add(field.hint(&about.example).id(id));
             if fresh {
                 response.request_focus();
             }

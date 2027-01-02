@@ -1,24 +1,24 @@
 //! The debugger: a Debug Adapter Protocol client. Breakpoints are set in the gutter,
 //! F5 starts the program under the adapter, and when it stops Neruvik shows the call stack
 //! and the variables, steps, and goes on. [`plugins`] bring
-//! the adapters of languages, and [`adapters`] those of the settings. PHP runs under Xdebug, for which [`xdebug`] is the adapter.
+//! the adapters of languages, and [`adapters`] those of the settings.
 
 mod adapters;
 mod breakpoints;
 mod client;
-mod dbgp;
 pub(crate) mod plugins;
 #[cfg(test)]
-mod real_adapters;
-mod xdebug;
+mod programs_from_outside;
 #[cfg(test)]
-mod xdebug_from_outside;
+mod real_adapters;
 
 pub use adapters::Adapter;
 pub use breakpoints::{Breakpoint, Exceptions, Hits, Look};
 
 use crate::{App, Context, Path, PathBuf, name, workspace};
 use client::{Client, Tool};
+use neruvik_plugin_api::debuggers::Debugger as About;
+use neruvik_plugin_api::targets::PathPair;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -67,14 +67,14 @@ pub struct Variable {
     pub changed: bool,
     /// The expression that stands for it, when the adapter says it.
     pub expression: Option<String>,
+    /// The value as the language writes it, when the adapter says that.
+    pub code: Option<String>,
     /// The value is why there is none.
     pub failed: bool,
 }
 
 /// The place of the group with the watched expressions.
 const WATCHED: &str = "watched";
-/// Where Xdebug connects by itself.
-const XDEBUG_PORT: u16 = 9003;
 
 impl Variable {
     /// A group such as the locals, which has no value.
@@ -105,6 +105,7 @@ impl Variable {
             place,
             changed: false,
             expression: None,
+            code: None,
             failed: false,
         }
     }
@@ -163,6 +164,10 @@ pub struct Session {
     /// What the adapter said that it can do.
     capabilities: Value,
     dialect: breakpoints::Dialect,
+    /// What the plugin says about its debugger. That of the settings has nothing to say.
+    pub(crate) about: About,
+    /// Where the files of the project are in the run targets, until the adapter knows it.
+    paths: Option<Receiver<Vec<Vec<PathPair>>>>,
     /// What the adapter built is here. It goes after the adapter.
     _scratch: Option<tempfile::TempDir>,
     /// The variable whose value is being changed.
@@ -231,14 +236,30 @@ impl Question {
 /// What F5 waits for.
 enum Preparing {
     /// Which debuggers the plugins have.
-    List,
-    File(Asked),
+    List {
+        listen: bool,
+    },
+    File(Box<Asked>),
+}
+
+/// What a plugin is asked to start.
+#[derive(Default)]
+struct Wish {
+    /// The open file.
+    open: Option<PathBuf>,
+    /// The name of the program, when it is known before.
+    program: Option<String>,
+    /// Programs of others are awaited at this port.
+    listen: Option<u16>,
 }
 
 /// A plugin says how to start a file or the project.
 struct Asked {
     /// The name of the file. That of a project is known once it is built.
     program: Option<String>,
+    about: About,
+    listen: Option<u16>,
+    paths: Option<Receiver<Vec<Vec<PathPair>>>>,
     answer: Receiver<Result<plugins::Prepared, String>>,
     progress: plugins::Progress,
 }
@@ -331,8 +352,6 @@ impl Debugger {
 /// What kind of program the debugger starts.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// A PHP file, run by PHP with Xdebug.
-    Php(PathBuf),
     /// A file of another language, with the adapter for it in the settings.
     Other(PathBuf, Box<Adapter>),
     /// A file with the debugger of a plugin.
@@ -342,25 +361,15 @@ pub enum Target {
 }
 
 impl Session {
-    fn start(
-        root: &Path,
-        tool: &Tool,
-        launch: Value,
-        remote: xdebug::Remote,
-        ctx: &Context,
-    ) -> io::Result<Self> {
-        let mut client = if tool.command.is_empty() {
-            xdebug::client(root, ctx, remote)
-        } else {
-            Client::start(root, tool, ctx)?
-        };
+    fn start(root: &Path, tool: &Tool, launch: Value, ctx: &Context) -> io::Result<Self> {
+        let mut client = Client::start(root, tool, ctx)?;
         let mut pending = HashMap::new();
         let id = client.request(
             "initialize",
             &json!({"clientID": "neruvik", "clientName": "Neruvik", "adapterID": "neruvik",
                    "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path",
                    "supportsVariableType": true, "supportsRunInTerminalRequest": false,
-                   "locale": "pl"}),
+                   "locale": &*rust_i18n::locale()}),
         );
         pending.insert(id, Pending::Initialize);
         Ok(Self::new(root, client, pending, launch))
@@ -370,7 +379,6 @@ impl Session {
         let program = launch["program"]
             .as_str()
             .map_or_else(String::new, |path| name(Path::new(path)));
-        let port = launch["port"].as_u64();
         Self {
             client,
             pending,
@@ -384,11 +392,13 @@ impl Session {
             variables: Vec::new(),
             output: String::new(),
             notes: Vec::new(),
-            listens: port.and_then(|port| port.try_into().ok()),
+            listens: None,
             watches: Vec::new(),
             program,
             capabilities: Value::Null,
             dialect: breakpoints::Dialect::default(),
+            about: About::default(),
+            paths: None,
             _scratch: None,
             edit: None,
         }
@@ -396,7 +406,7 @@ impl Session {
 
     fn start_program(&mut self) {
         let launch = self.launch.clone();
-        let how = if self.listens.is_some() || launch["request"] == "attach" {
+        let how = if launch["request"] == "attach" {
             "attach"
         } else {
             "launch"
@@ -429,8 +439,21 @@ impl Session {
         self.capabilities["supportsPauseRequest"] != false
     }
 
-    pub fn is_php(&self) -> bool {
-        self.capabilities["language"] == "php"
+    /// Tells the adapter about the run targets, once both are ready.
+    fn tell_paths(&mut self) {
+        if self.capabilities["supportsPathsRequest"] != true {
+            return;
+        }
+        let Some(paths) = &self.paths else {
+            return;
+        };
+        let targets = match paths.try_recv() {
+            Ok(targets) => targets,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Vec::new(),
+        };
+        self.paths = None;
+        self.send("paths", &json!({"targets": targets}), Pending::Other);
     }
 
     /// Whether the value of a row can be changed.
@@ -444,14 +467,9 @@ impl Session {
         let Some(row) = row.filter(|row| self.can_change(row)) else {
             return;
         };
-        let text = if self.is_php() {
-            php_value(&row)
-        } else {
-            row.value
-        };
         self.edit = Some(ValueEdit {
             place: row.place,
-            text,
+            text: row.code.unwrap_or(row.value),
             error: None,
             fresh: true,
         });
@@ -688,24 +706,6 @@ impl Session {
     }
 }
 
-/// The value of a row as PHP code. Empty for one that is not simple or not whole.
-fn php_value(row: &Variable) -> String {
-    match row.kind.as_str() {
-        "string" => {
-            let value = row.value.strip_prefix('"');
-            let value = value.and_then(|value| value.strip_suffix('"'));
-            let Some(value) = value.filter(|value| !value.ends_with('\u{2026}')) else {
-                return String::new();
-            };
-            // Nothing in single quotes stands for something else.
-            let value = value.replace('\\', "\\\\").replace('\'', "\\'");
-            format!("'{value}'")
-        }
-        "int" | "float" | "bool" | "null" => row.value.clone(),
-        _ => String::new(),
-    }
-}
-
 /// What a message changed, for the app to follow up.
 #[derive(Default)]
 struct Handled {
@@ -868,6 +868,7 @@ fn add_variables<'a>(
             place: seen.1,
             changed,
             expression: child["evaluateName"].as_str().map(str::to_owned),
+            code: child["code"].as_str().map(str::to_owned),
             failed: false,
         });
     }
@@ -979,8 +980,8 @@ impl App {
         }
     }
 
-    /// F5: continue a stopped program, or start one: the active Python file, or the
-    /// project's binary after a build.
+    /// F5: continue a stopped program, or start one: the open file, or the
+    /// project.
     pub(super) fn start_debugging(&mut self, ctx: &Context) {
         if let Some(session) = &mut self.debugger.session {
             if matches!(session.state, State::Stopped { .. }) {
@@ -998,7 +999,7 @@ impl App {
         self.debugger.error = None;
         self.ask_debug_plugins(ctx);
         if self.debugger.known.poll() {
-            self.debugger.preparing = Some(Preparing::List);
+            self.debugger.preparing = Some(Preparing::List { listen: false });
             return;
         }
         let target = match self.debug_target() {
@@ -1010,62 +1011,75 @@ impl App {
         };
         match target {
             Target::Plugin(path, found) => {
-                let program = Some(name(&path));
-                self.prepare_plugin(Some(path), program, found, root, ctx);
+                let wish = Wish {
+                    program: Some(name(&path)),
+                    open: Some(path),
+                    listen: None,
+                };
+                self.prepare_plugin(wish, found, ctx);
             }
             Target::Project(found) => {
-                let open = self.active.map(|index| self.tabs[index].relative.clone());
-                self.prepare_plugin(open, None, found, root, ctx);
+                let wish = Wish {
+                    open: self.active.map(|index| self.tabs[index].relative.clone()),
+                    ..Wish::default()
+                };
+                self.prepare_plugin(wish, found, ctx);
             }
-            Target::Php(path) => self.launch_debugger(&path, None, &root, ctx),
             Target::Other(path, adapter) => {
-                self.launch_debugger(&path, Some(&*adapter), &root, ctx);
+                self.launch_debugger(&path, &adapter, &root, ctx);
             }
         }
     }
 
-    /// Waits for Xdebug in programs that somebody else starts, such as a web server.
-    pub(super) fn listen_for_xdebug(&mut self, ctx: &Context) {
-        let Some(workspace) = self.workspace.as_ref().filter(|_| !self.debugger.active()) else {
+    /// Waits for programs that somebody else starts, such as a web server.
+    pub(super) fn listen_for_programs(&mut self, ctx: &Context) {
+        if self.workspace.is_none() || self.debugger.active() {
             return;
-        };
-        let root = workspace.root().to_path_buf();
-        let port = workspace.settings.debug_port.unwrap_or(XDEBUG_PORT);
-        let launcher = self.launcher(workspace);
+        }
         self.panels.show(crate::Dock::Debug);
         self.debugger.error = None;
-        let (sender, maps) = mpsc::channel();
-        let tools = workspace::tools_dir();
+        self.ask_debug_plugins(ctx);
+        if self.debugger.known.poll() {
+            self.debugger.preparing = Some(Preparing::List { listen: true });
+            return;
+        }
+        let found = self.listener().cloned();
+        let Some((found, listens)) = found.and_then(|it| Some((it.clone(), it.debugger.listens?)))
+        else {
+            self.debugger.error = Some(t!("debugger.error.nobody_listens").into_owned());
+            return;
+        };
+        let settings = self.workspace.as_ref().map(|it| &it.settings);
+        let port = settings.and_then(|it| it.debug_port);
+        let wish = Wish {
+            listen: Some(port.unwrap_or(listens.port)),
+            ..Wish::default()
+        };
+        self.prepare_plugin(wish, found, ctx);
+    }
+
+    /// The debugger that can wait for the programs of the project.
+    pub(super) fn listener(&self) -> Option<&plugins::Found> {
+        let root = self.workspace.as_ref()?.root();
+        let open = self.active.map(|index| &*self.tabs[index].relative);
+        self.debugger.known.find_listener(open, root)
+    }
+
+    /// Asks the run targets where the files of the project are in them, on a thread.
+    fn ask_paths(&self, ctx: &Context) -> Option<Receiver<Vec<Vec<PathPair>>>> {
+        let launcher = self.launcher(self.workspace.as_ref()?);
+        let (sender, paths) = mpsc::channel();
+        let (tools, ctx) = (workspace::tools_dir(), ctx.clone());
         std::thread::spawn(move || {
             workspace::set_tools_dir(tools);
             let ask = |target: &crate::run_targets::Target| {
-                let known =
-                    launcher.paths(&target.saved.id, &crate::run_targets::Cancel::default());
-                crate::run_targets::paths::PathMap::new(&launcher.root, &known.pairs)
+                let cancel = crate::run_targets::Cancel::default();
+                launcher.paths(&target.saved.id, &cancel).pairs
             };
             let _ = sender.send(launcher.targets.iter().map(ask).collect());
+            ctx.request_repaint();
         });
-        let launch = json!({"name": "Neruvik", "port": port});
-        match Session::start(
-            &root,
-            &Tool::default(),
-            launch,
-            xdebug::Remote::new(maps),
-            ctx,
-        ) {
-            Ok(mut session) => {
-                session.watches.clone_from(&self.debugger.watches);
-                self.debugger.session = Some(session);
-            }
-            Err(error) => self.debugger.error = Some(error.to_string()),
-        }
-    }
-
-    /// Whether the project can have PHP that somebody else starts.
-    pub(super) fn has_php(&self) -> bool {
-        let root = self.workspace.as_ref().map(crate::Workspace::root);
-        matches!(self.debug_target(), Ok(Target::Php(_)))
-            || root.is_some_and(|root| root.join("composer.json").is_file())
+        Some(paths)
     }
 
     /// The running session shows the values of the expressions as they are now.
@@ -1080,10 +1094,6 @@ impl App {
     pub(super) fn debug_target(&self) -> Result<Target, String> {
         let active = self.active.map(|index| self.tabs[index].relative.clone());
         let root = self.workspace.as_ref().map(crate::Workspace::root);
-        let is = |ending: &str| {
-            let ext = active.as_ref().and_then(|path| path.extension());
-            ext.is_some_and(|ext| ext == ending)
-        };
         let settings = self.workspace.as_ref().map(|workspace| &workspace.settings);
         let adapters = settings.map_or(&[][..], |settings| &settings.debuggers);
         let adapter = active
@@ -1096,7 +1106,6 @@ impl App {
             Some(path) if let Some(found) = self.debugger.known.find(path) => {
                 Ok(Target::Plugin(path.clone(), found.clone()))
             }
-            Some(path) if is("php") => Ok(Target::Php(path.clone())),
             _ if let Some(found) = root.and_then(|root| self.debugger.known.find_project(root)) => {
                 Ok(Target::Project(found.clone()))
             }
@@ -1108,23 +1117,12 @@ impl App {
         }
     }
 
-    /// Starts a file with Xdebug, or with an adapter of the settings.
-    fn launch_debugger(
-        &mut self,
-        file: &Path,
-        adapter: Option<&Adapter>,
-        root: &Path,
-        ctx: &Context,
-    ) {
+    /// Starts a file with an adapter of the settings.
+    fn launch_debugger(&mut self, file: &Path, adapter: &Adapter, root: &Path, ctx: &Context) {
         let program = root.join(file);
-        // Xdebug is a part of the editor.
-        let command = adapter.map_or_else(Vec::new, |adapter| adapter.command.clone());
-        let tool = Tool::from(adapters::filled(&command, &program, root));
-        let launch = match adapter {
-            Some(adapter) => adapter.launch(&program, root),
-            None => json!({"name": "Neruvik", "program": program, "cwd": root, "args": []}),
-        };
-        match Session::start(root, &tool, launch, xdebug::Remote::default(), ctx) {
+        let tool = Tool::from(adapters::filled(&adapter.command, &program, root));
+        let launch = adapter.launch(&program, root);
+        match Session::start(root, &tool, launch, ctx) {
             Ok(session) => {
                 self.debugger.session = Some(Session {
                     watches: self.debugger.watches.clone(),
@@ -1151,14 +1149,17 @@ impl App {
 
     /// Asks a plugin how to start a file or the project, on a thread. A project has
     /// no name for its program yet.
-    fn prepare_plugin(
-        &mut self,
-        open: Option<PathBuf>,
-        program: Option<String>,
-        found: plugins::Found,
-        root: PathBuf,
-        ctx: &Context,
-    ) {
+    fn prepare_plugin(&mut self, wish: Wish, found: plugins::Found, ctx: &Context) {
+        let Some(root) = self.workspace.as_ref().map(|it| it.root().to_path_buf()) else {
+            return;
+        };
+        let Wish {
+            open,
+            program,
+            listen,
+        } = wish;
+        let paths = listen.and_then(|_| self.ask_paths(ctx));
+        let about = found.debugger.clone();
         let plugins = self.debugger.known.plugins();
         let settings = self.workspace.as_ref().map(|it| &it.settings);
         let adapter = settings.map_or_else(Vec::new, |it| it.debug_adapter.clone());
@@ -1168,27 +1169,40 @@ impl App {
         let (tools, ctx) = (workspace::tools_dir(), ctx.clone());
         std::thread::spawn(move || {
             workspace::set_tools_dir(tools);
-            let paths = (path.as_deref(), &*root);
-            let prepared = plugins::prepare(&plugins, &found, adapter, paths, &seen);
+            let asked = plugins::Asked {
+                file: path.as_deref(),
+                root: &root,
+                listen,
+                adapter,
+            };
+            let prepared = plugins::prepare(&plugins, &found, asked, &seen);
             let _ = sender.send(prepared);
             ctx.request_repaint();
         });
         self.debugger.session = None;
-        self.debugger.preparing = Some(Preparing::File(Asked {
+        self.debugger.preparing = Some(Preparing::File(Box::new(Asked {
             program,
+            about,
+            listen,
+            paths,
             answer,
             progress,
-        }));
+        })));
     }
 
     /// Starts what waited for plugins.
     fn poll_debug_plugins(&mut self, ctx: &Context) {
         let asking = self.debugger.known.poll();
-        let asked = match &self.debugger.preparing {
+        let asked = match &mut self.debugger.preparing {
             Some(Preparing::File(asked)) => asked,
-            Some(Preparing::List) if !asking => {
+            Some(Preparing::List { listen }) if !asking => {
+                let listen = *listen;
                 self.debugger.preparing = None;
-                self.start_debugging(ctx);
+                if listen {
+                    self.listen_for_programs(ctx);
+                } else {
+                    self.start_debugging(ctx);
+                }
                 return;
             }
             _ => return,
@@ -1201,7 +1215,9 @@ impl App {
                 return;
             }
         };
-        let program = asked.program.clone();
+        let program = asked.program.take();
+        let (about, listens) = (std::mem::take(&mut asked.about), asked.listen);
+        let paths = asked.paths.take();
         self.debugger.preparing = None;
         let Some(root) = self.workspace.as_ref().map(crate::Workspace::root) else {
             return;
@@ -1213,8 +1229,7 @@ impl App {
                 dialect,
                 scratch,
             } = prepared;
-            let remote = xdebug::Remote::default();
-            let session = Session::start(root, &tool, arguments, remote, ctx);
+            let session = Session::start(root, &tool, arguments, ctx);
             let session = session.map_err(|error| {
                 let command = tool.command.join(" ");
                 t!("debugger.error.adapter", command = command, error = error).into_owned()
@@ -1223,6 +1238,9 @@ impl App {
                 // That of a project is in the arguments.
                 program: program.unwrap_or_else(|| session.program.clone()),
                 dialect,
+                about,
+                listens,
+                paths,
                 watches: self.debugger.watches.clone(),
                 _scratch: Some(scratch),
                 ..session
@@ -1275,6 +1293,7 @@ impl App {
                 }
             }
         }
+        session.tell_paths();
         if stopped {
             self.show_frame();
         }
@@ -1339,6 +1358,7 @@ pub(crate) mod tests {
             input,
             messages,
             seq: 0,
+            reads: false,
         };
         let launch = json!({"program": root.join("app.py")});
         Session::new(root, client, HashMap::new(), launch)
@@ -1644,7 +1664,7 @@ exit(3);
     }
 
     #[test]
-    #[ignore = "needs PHP with Xdebug 3"]
+    #[ignore = "needs PHP with Xdebug 3, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
     fn php_stops_steps_and_ends_under_xdebug() {
         let temp = tempfile::tempdir().expect("a directory");
         let root = temp.path().join("mój sklep");
@@ -1758,7 +1778,7 @@ throw new LogicException('end');
     }
 
     #[test]
-    #[ignore = "needs PHP with Xdebug 3"]
+    #[ignore = "needs PHP with Xdebug 3, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
     fn php_has_conditions_exceptions_and_new_values() {
         let temp = tempfile::tempdir().expect("a directory");
         fs::write(temp.path().join("shop.php"), SHOP).expect("a file");

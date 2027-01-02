@@ -3,6 +3,7 @@ use crate::debugger::tests::{session, stop};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::json;
+use std::path::Path;
 
 struct Page {
     session: Session,

@@ -3275,6 +3275,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "neruvik-debug-php"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "dunce",
+ "neruvik-locales",
+ "neruvik-plugin-api",
+ "neruvik-plugin-host",
+ "neruvik-plugin-sdk",
+ "percent-encoding",
+ "quick-xml 0.42.0",
+ "rust-i18n",
+ "serde_json",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "neruvik-debug-python"
 version = "0.1.0"
 dependencies = [

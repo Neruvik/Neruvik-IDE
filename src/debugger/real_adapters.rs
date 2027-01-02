@@ -1,4 +1,4 @@
-//! Real adapters: those that the plugins for Go, Python and Rust start, and one from the
+//! Real adapters: those that the plugins start, and one from the
 //! settings for Ruby.
 
 use super::live::{press, session, start, value, wait};
@@ -256,4 +256,32 @@ fn a_rust_project_is_built_and_runs_under_lldb() {
 #[ignore = "needs Cargo, gdb, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
 fn a_rust_project_is_built_and_runs_under_gdb() {
     debug_rust(&["gdb", "-i", "dap"]);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs PHP with Xdebug 3, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
+fn no_program_is_left_without_its_session() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let text = "<?php\nfile_put_contents('pid', getmypid());\nwhile (true) { usleep(1000); }\n";
+    fs::write(temp.path().join("loop.php"), text).expect("a file");
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, None);
+    app.recent_path = None;
+    app.open_project(temp.path(), &ctx);
+    app.open_tab(Path::new("loop.php"));
+    start(&mut app, &ctx);
+    assert!(app.debugger.error.is_none(), "{:?}", app.debugger.error);
+    let number = || fs::read_to_string(temp.path().join("pid")).unwrap_or_default();
+    assert!(wait(&mut app, &ctx, |_| !number().is_empty()));
+    let runs = || {
+        let asked = std::process::Command::new("kill")
+            .args(["-0", &number()])
+            .stderr(std::process::Stdio::null())
+            .status();
+        asked.is_ok_and(|status| status.success())
+    };
+    assert!(runs());
+    app.debugger.session = None;
+    assert!(wait(&mut app, &ctx, |_| !runs()));
 }

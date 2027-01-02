@@ -2,6 +2,7 @@
   "name": "Usages are kept in a panel with the line of code of each",
   "feature": "navigation.definition",
   "fixture": "rust-basic",
+  "modes": ["headless"],
   "language_servers": {
     "rust-analyzer": {
       "initialize": {

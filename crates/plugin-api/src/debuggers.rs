@@ -24,6 +24,7 @@ pub const PORT: &str = "${port}";
 
 const MAX_DEBUGGERS: usize = 32;
 const MAX_ENDINGS: usize = 64;
+const MAX_SETTINGS: usize = 32;
 const MAX_TEXT: usize = 4096;
 const MAX_NAME: usize = 256;
 const MAX_LAUNCH_BYTES: usize = 256 * 1024;
@@ -54,6 +55,43 @@ pub struct Debugger {
     /// class. Absent when a person cannot choose them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exceptions: Option<Exceptions>,
+    /// A variable as the language writes it, for examples: `$total`. Without it, `total`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub variable: String,
+    /// What the field for an expression says while it is empty. Neruvik has its own words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub evaluate: String,
+    /// Programs that somebody else starts can connect to the debugger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listens: Option<Listens>,
+}
+
+/// A debugger that waits for programs, such as those of a web server. [`PORT`] in its texts stands
+/// for the port.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Listens {
+    /// The names of files at the top of the projects that can have such programs, besides those
+    /// where a file of the debugger is open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
+    /// Where it waits, unless the project names another port.
+    pub port: u16,
+    /// What the panel says while nobody has connected, and what to do next.
+    pub waiting: String,
+    pub about: String,
+    /// What a program needs to connect, as lines of its settings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<Setting>,
+    /// Where they belong.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// A line of settings: `xdebug.mode = debug`.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Setting {
+    pub name: String,
+    pub value: String,
 }
 
 /// What a person can choose about exceptions.
@@ -61,6 +99,10 @@ pub struct Debugger {
 pub struct Exceptions {
     /// The name of a class, for the field where others are typed: `ValueError`.
     pub example: String,
+    /// What else can stop the program, such as warnings: the label of the filter `errors` of the
+    /// adapter.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub errors: String,
 }
 
 /// A way to count the hits of a breakpoint. A condition of the breakpoint is counted only when it
@@ -116,7 +158,20 @@ impl Debuggers {
                     && debugger
                         .exceptions
                         .as_ref()
-                        .is_none_or(|exceptions| exceptions.example.len() <= MAX_NAME)
+                        .is_none_or(|it| it.example.len().max(it.errors.len()) <= MAX_NAME)
+                    && debugger.evaluate.len().max(debugger.variable.len()) <= MAX_NAME
+                    && debugger.listens.as_ref().is_none_or(|listens| {
+                        let texts = [&listens.waiting, &listens.about, &listens.note];
+                        let settings = &listens.settings;
+                        let short = |it: &Setting| it.name.len().max(it.value.len()) <= MAX_NAME;
+                        listens.port != 0
+                            && listens.projects.len() <= MAX_ENDINGS
+                            && listens.projects.iter().all(name)
+                            && !listens.waiting.trim().is_empty()
+                            && texts.iter().all(|text| text.len() <= MAX_TEXT)
+                            && settings.len() <= MAX_SETTINGS
+                            && settings.iter().all(short)
+                    })
             })
     }
 }
@@ -135,6 +190,10 @@ pub struct StartRequest {
     /// The system of this computer. Absent when Neruvik does not know it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
+    /// Wait at this port for programs that somebody else starts, in place of a start. Only for a
+    /// debugger that [`listens`](Debugger::listens).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen: Option<u16>,
     /// An empty directory for what is built. Neruvik removes it after the session.
     pub scratch: String,
     /// The adapter and its arguments, when the project names one of its own. It takes the place of

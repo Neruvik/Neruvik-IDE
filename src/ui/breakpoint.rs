@@ -31,8 +31,8 @@ pub struct Settings {
     exists: bool,
     /// The keyboard goes to the condition at first.
     fresh: bool,
-    /// What the debugger can count, besides the hits from a number on.
-    hits: Vec<Kind>,
+    /// What the plugin of the language says about its debugger.
+    about: debuggers::Debugger,
 }
 
 enum Answer {
@@ -61,23 +61,8 @@ impl App {
             draft: there.cloned().unwrap_or_default(),
             exists: there.is_some(),
             fresh: true,
-            hits: Vec::new(),
+            about: debuggers::Debugger::default(),
         });
-    }
-
-    /// The hits that the debugger for a file can count.
-    fn hits_of(&self, path: &Path) -> Vec<Kind> {
-        let ending = path.extension().and_then(|ending| ending.to_str());
-        if ending == Some("php") {
-            return vec![Kind::Exactly, Kind::Every];
-        }
-        let found = self.debugger.known.find(path);
-        let hits = found.map_or(&[][..], |found| &found.debugger.hits);
-        let kind = |hits: &debuggers::Hits| match hits {
-            debuggers::Hits::Exactly => Kind::Exactly,
-            debuggers::Hits::Every => Kind::Every,
-        };
-        hits.iter().map(kind).collect()
     }
 
     pub(crate) fn show_breakpoint_settings(&mut self, ctx: &Context) {
@@ -85,11 +70,12 @@ impl App {
             return;
         };
         self.ask_debug_plugins(ctx);
-        let hits = self.hits_of(&path);
+        let found = self.debugger.known.find(&path);
+        let about = found.map(|found| found.debugger.clone());
         let Some(settings) = &mut self.debugger.settings else {
             return;
         };
-        settings.hits = hits;
+        settings.about = about.unwrap_or_default();
         let Some(answer) = settings.show(ctx) else {
             return;
         };
@@ -191,11 +177,16 @@ impl Settings {
         let label = t!("breakpoint.hits");
         let each = (Kind::Each, t!("breakpoint.hits.each"));
         let mut kinds = vec![each, (Kind::From, t!("breakpoint.hits.from"))];
+        // What it can count, besides the hits from a number on.
         for (kind, text) in [
             (Kind::Exactly, t!("breakpoint.hits.exactly")),
             (Kind::Every, t!("breakpoint.hits.every")),
         ] {
-            if self.hits.contains(&kind) {
+            let counted = match kind {
+                Kind::Every => debuggers::Hits::Every,
+                _ => debuggers::Hits::Exactly,
+            };
+            if self.about.hits.contains(&counted) {
                 kinds.push((kind, text));
             }
         }
@@ -227,8 +218,10 @@ impl Settings {
 
     fn log(&mut self, ui: &mut Ui) {
         let label = t!("breakpoint.log");
-        let php = self.path.extension().is_some_and(|ending| ending == "php");
-        let example = if php { "{$total}" } else { "{total}" };
+        let example = match &*self.about.variable {
+            "" => "{total}".to_owned(),
+            variable => format!("{{{variable}}}"),
+        };
         row(ui, &label, |ui| {
             let field = TextField::new(&mut self.draft.log).name(&*label).code();
             ui.add(field.hint(t!("breakpoint.log.hint", example = example)));
