@@ -691,7 +691,7 @@ variables are the same for all languages.
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `debuggers/list` | `locale`, `os` | `debuggers`: `id`, `name`, `files` (the endings of the files, in small letters and without a dot) or `projects`, and optional `hits`, `counted`, `exceptions`, `variable`, `evaluate` and `listens` |
-| `debuggers/start` | `debugger` (the ID), `file` and `root` (absolute paths of the open file and the project), `os`, optional `listen`, `scratch`, optional `adapter`, `results`, `locale` | `status`: `probes`, `launch` with `adapter`, `arguments` and optional `dialect`, or `failed` with `message` |
+| `debuggers/start` | `debugger` (the ID), `file` and `root` (absolute paths of the open file and the project), `os`, optional `listen` with `key`, `scratch`, optional `adapter`, `results`, `locale` | `status`: `probes`, `launch` with `adapter`, `arguments` and optional `dialect`, or `failed` with `message` |
 
 `projects` has names of files, such as `Cargo.toml`, for a debugger that starts a
 whole project: one that has such a file at its top. It is asked when no debugger is
@@ -720,7 +720,7 @@ in `errors` the person can also turn on its filter `errors`, such as for warning
 | Field | Meaning |
 | --- | --- |
 | `projects` | Names of files at the top of the projects that can have such programs, besides those where a file of the debugger is open |
-| `port` | Where the debugger waits. `debug_port` of the project replaces it. |
+| `port` | Where the debugger waits. `debug_port` of the project replaces it. In the texts `${port}` stands for it, and `${key}` for the key of the project. |
 | `waiting`, `about` | What the panel says while nobody has connected |
 | `settings` | Lines with a `name` and a `value` that a program needs to connect, which the person can copy |
 | `note` | Where these lines belong |
@@ -756,6 +756,10 @@ some things that the protocol does not have:
   `attach`, with `targets`: for each run target of the project its pairs `project` and
   `target`, as in [run targets](#run-targets-v1). It can come late, since other plugins
   are asked for them.
+- The event `sharing` with `windows`: the names of the projects whose sessions wait at the
+  same port. With more than one the panel names them.
+- The event `stranger` with `path`: a program has connected that is of no open project,
+  and goes on without a debugger. The panel says so above what it shows.
 - `code` of a variable: its value as the language writes it, for the field where a
   person changes it. An empty text says that there is no short way to write it.
 - `"body": {"whole": true}` of a refused `launch`: the `message` is for the person as

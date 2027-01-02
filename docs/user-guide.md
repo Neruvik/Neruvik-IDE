@@ -193,7 +193,9 @@ The debugger and your program run outside of the editor, in the plugin **Debuggi
 
 **Listen for connections** in the panel, or **Listen for debugger connections** in the search (`Cmd/Ctrl+K`), waits for programs that the editor did not start. The panel shows what `php.ini` needs; in a container `xdebug.client_host` is `host.docker.internal`. Each request then gets your breakpoints, and the output says which file connected. When a page asks another page of the same site, both can stop.
 
-- The files can be in another place than the project, such as `/var/www/html`. The paths of the [run targets](#detected-configurations) of the project decide, and without one that fits the end of the path does. When the output says that the file is not in the project, add the container as a run target with its paths.
+- **Which window gets a program.** All windows of Neruvik can wait at the same port. The key in `XDEBUG_TRIGGER` comes first, and the panel shows the one of the project. Then the path decides: a file in the project, or in one of its [run targets](#detected-configurations), or one whose path has the same end, when its `composer.json` is the same too. A program of a project that is not open goes on without the debugger, and the panel says so.
+- The key needs `xdebug.start_with_request = trigger`. With `yes` every request connects without a key, and only the path decides. `"debug_key"` in `.neruvik/config.json` changes the key, for example to the `xdebug.trigger_value` of a server.
+- The files can be in another place than the project, such as `/var/www/html`. When the panel says that a program is of no open project, or the output that its file is not in the project, add the container as a [run target](#detected-configurations) with its paths.
 - The port is 9003, as Xdebug has it. `"debug_port": 9010` in `.neruvik/config.json` changes it.
 - Only programs on this computer and in its private networks can connect.
 - **Stop** ends the waiting, and the pages go on without the debugger.

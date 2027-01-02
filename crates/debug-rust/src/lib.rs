@@ -251,6 +251,7 @@ mod tests {
             root: "/shop".into(),
             os: Some(Os::Linux),
             listen: None,
+            key: String::new(),
             scratch: "/tmp/one".into(),
             adapter: Vec::new(),
             results: results.iter().map(result).collect(),

@@ -128,6 +128,10 @@ pub struct View {
     /// The program, for the panel.
     pub program: String,
     pub abilities: Abilities,
+    /// The names of the projects whose windows wait at the same port, with this one.
+    pub sharing: Vec<String>,
+    /// The file of the last program that is of none of them. It goes on without a debugger.
+    pub stranger: Option<String>,
 }
 
 impl View {
@@ -141,6 +145,8 @@ impl View {
             notes: Vec::new(),
             program,
             abilities: Abilities::default(),
+            sharing: Vec::new(),
+            stranger: None,
         }
     }
 
@@ -164,6 +170,8 @@ impl View {
             notes: changed(&self.notes, &before.notes),
             program: changed(&self.program, &before.program),
             abilities: changed(&self.abilities, &before.abilities),
+            sharing: changed(&self.sharing, &before.sharing),
+            stranger: changed(&self.stranger, &before.stranger).flatten(),
             ..Update::default()
         };
         (update != Update::default()).then_some(update)
@@ -200,6 +208,10 @@ impl View {
         put(&mut self.notes, update.notes);
         put(&mut self.program, update.program);
         put(&mut self.abilities, update.abilities);
+        put(&mut self.sharing, update.sharing);
+        if update.stranger.is_some() {
+            self.stranger = update.stranger;
+        }
     }
 }
 
@@ -235,6 +247,8 @@ pub struct Update {
     pub notes: Option<Vec<Range<usize>>>,
     pub program: Option<String>,
     pub abilities: Option<Abilities>,
+    pub sharing: Option<Vec<String>>,
+    pub stranger: Option<String>,
     /// The program stopped at a new place, which the editor shows.
     pub stopped: bool,
     /// The variables are read again, so a value that is being typed has no place any more.

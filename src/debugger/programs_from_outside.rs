@@ -45,6 +45,11 @@ fn free_port() -> u16 {
 
 /// Asks for a page on another thread.
 fn page(port: u16) -> Receiver<String> {
+    ask(port, "/index.php")
+}
+
+fn ask(port: u16, path: &str) -> Receiver<String> {
+    let request = format!("GET {path} HTTP/1.0\r\n\r\n");
     let (sender, answer) = mpsc::channel();
     std::thread::spawn(move || {
         let end = Instant::now() + std::time::Duration::from_secs(10);
@@ -55,7 +60,7 @@ fn page(port: u16) -> Receiver<String> {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
-        let _ = socket.write_all(b"GET /index.php HTTP/1.0\r\n\r\n");
+        let _ = socket.write_all(request.as_bytes());
         let mut text = String::new();
         let _ = socket.read_to_string(&mut text);
         let _ = sender.send(text);
@@ -166,6 +171,98 @@ fn pages_from_another_place_stop_one_after_another() {
     app.debugger.session = None;
     let text = answer.recv_timeout(std::time::Duration::from_secs(10));
     assert!(text.expect("the page").ends_with("outer inner 3 3"));
+}
+
+/// A server of PHP with one way of Xdebug to start.
+#[cfg(unix)]
+fn server(directory: &Path, (xdebug, web): (u16, u16), start: &str) -> Server {
+    let server = std::process::Command::new("php")
+        .args(["-d", &format!("xdebug.start_with_request={start}")])
+        .args(["-d", &format!("xdebug.client_port={xdebug}")])
+        .args(["-d", "xdebug.client_host=127.0.0.1"])
+        .args(["-S", &format!("127.0.0.1:{web}"), "-t"])
+        .arg(directory)
+        .env("XDEBUG_MODE", "debug")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    Server(server.expect("PHP"))
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs PHP with Xdebug 3, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
+fn two_windows_and_a_project_that_is_not_open() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let page_of = |project: &str| {
+        let file = temp.path().join(project).join("index.php");
+        fs::create_dir_all(file.parent().expect("a directory")).expect("a directory");
+        fs::write(file, "<?php\n$a = 1;\necho 'done ' . $a;\n").expect("a file");
+        let about = temp.path().join(project).join("composer.json");
+        fs::write(about, format!("{{\"name\": \"{project}\"}}")).expect("a file");
+        temp.path().join(project)
+    };
+    let (shop, api, blog) = (page_of("shop"), page_of("api"), page_of("blog"));
+    let ctx = Context::default();
+    let (xdebug, web) = (free_port(), free_port());
+    let (other, mine) = (free_port(), free_port());
+    let open = |root: &Path| {
+        let mut app = App::new(&ctx, None);
+        app.recent_path = None;
+        app.open_project(root, &ctx);
+        if let Some(workspace) = &mut app.workspace {
+            workspace.settings.debug_port = Some(xdebug);
+        }
+        app.open_tab(Path::new("index.php"));
+        app.toggle_breakpoint(Path::new("index.php"), 2);
+        app.listen_for_programs(&ctx);
+        assert!(wait(&mut app, &ctx, |app| !app.debugger.is_preparing()));
+        let waits = |app: &App| session(app).state == State::Running;
+        assert!(wait(&mut app, &ctx, waits), "{:?}", app.debugger.error);
+        app
+    };
+    let (mut first, mut second) = (open(&shop), open(&api));
+    assert!(wait(&mut first, &ctx, |app| session(app).sharing
+        == ["shop", "api"]));
+    let _server = server(&blog, (xdebug, web), "trigger");
+    let _always = server(&blog, (xdebug, other), "yes");
+
+    // The key says that it is the second project, in some other place.
+    let stopped = |app: &App| value(app, "$a") == Some("1");
+    let goes_on = |app: &mut App, answer: Receiver<String>| {
+        assert!(wait(app, &ctx, stopped), "{}", session(app).output);
+        assert_eq!(session(app).program, "index.php");
+        app.debug_step("continue");
+        let text = answer.recv_timeout(std::time::Duration::from_secs(10));
+        assert!(text.expect("the page").ends_with("done 1"));
+    };
+    let answer = ask(web, "/index.php?XDEBUG_TRIGGER=neruvik-api");
+    goes_on(&mut second, answer);
+    // A page that connects without a key, and is of no open project.
+    let answer = ask(other, "/index.php");
+    let text = answer.recv_timeout(std::time::Duration::from_secs(10));
+    assert!(text.expect("the page").ends_with("done 1"));
+    let index = blog.join("index.php").to_string_lossy().into_owned();
+    assert!(wait(&mut first, &ctx, |app| session(app).stranger()
+        == Some(&index)));
+    let shown = first.debugger.session.as_mut().expect("a session");
+    shown.hide_stranger();
+    assert_eq!(session(&first).stranger(), None);
+    assert_eq!(session(&first).state, State::Running);
+
+    // The window that came first is closed, and the other one goes on.
+    first.debugger.session = None;
+    assert!(wait(&mut second, &ctx, |app| session(app).sharing == ["api"]));
+    let _own = server(&api, (xdebug, mine), "yes");
+    goes_on(&mut second, ask(mine, "/index.php"));
+
+    // The process with the port is killed, and the window takes the port again.
+    let killed = std::process::Command::new("pkill")
+        .args(["-9", "-f", &format!("exchange {xdebug}")])
+        .status();
+    assert!(killed.is_ok_and(|status| status.success()));
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    goes_on(&mut second, ask(mine, "/index.php"));
 }
 
 #[test]

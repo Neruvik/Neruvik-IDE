@@ -8,11 +8,14 @@
 
 mod dbgp;
 mod places;
+mod window;
 
-use dbgp::{Command, Element};
+use crate::exchange::{Bid, Claim};
+pub(crate) use dbgp::{Command, Element, encoded, packet};
 use neruvik_plugin_sdk::debuggers::adapter;
 use neruvik_plugin_sdk::paths::PathMap;
-use places::{Place, Remote, is_near, is_path, last_name, remote_path, remote_uri};
+use places::{Place, Remote, is_path, last_name, remote_uri};
+pub(crate) use places::{is_near, remote_path};
 use rust_i18n::t;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -24,6 +27,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
+use window::Window;
 
 /// How often it looks whether the program has ended.
 const TICK: Duration = Duration::from_millis(100);
@@ -53,6 +57,10 @@ enum Event {
     /// The editor does not want to know more.
     Gone,
     Connected(TcpStream),
+    /// What the process with the port says.
+    Exchange(Value),
+    /// That process is gone.
+    Alone,
     /// What came from a connection, by its number.
     Packet(u32, Element),
     /// Xdebug has closed it.
@@ -186,6 +194,13 @@ struct Bridge {
     ended: bool,
     /// It waits for one program after another, and did not start them.
     listens: bool,
+    /// Its place among the sessions that share the port, and that port.
+    window: Option<Window>,
+    port: u16,
+    /// The key of the project, which a program can have in its request.
+    key: String,
+    /// Programs that nobody has said anything about yet.
+    offers: Vec<(Instant, Value)>,
     remote: Remote,
     /// The program that the editor sees.
     link: Link,
@@ -246,6 +261,10 @@ impl Bridge {
             alive: Arc::new(()),
             ended: false,
             listens: false,
+            window: None,
+            port: PORT,
+            key: String::new(),
+            offers: Vec::new(),
             remote: Remote::default(),
             link: Link::new(0, None),
             parked: Vec::new(),
@@ -284,6 +303,8 @@ impl Bridge {
             Event::Request(request) => return self.request(&request),
             Event::Gone => self.ended = true,
             Event::Connected(socket) => self.connected(socket),
+            Event::Exchange(message) => self.hear(&message),
+            Event::Alone => self.join_again(),
             Event::Packet(id, packet) if id == self.link.id => return self.packet(&packet),
             Event::Packet(id, packet) => {
                 if let Some(link) = self.parked.iter_mut().find(|link| link.id == id) {
@@ -396,6 +417,7 @@ impl Bridge {
             "paths" => {
                 self.remote.learn(&self.root, &arguments["targets"]);
                 self.answer(request, &json!({}));
+                self.bid();
             }
             "setBreakpoints" => {
                 let file = PathBuf::from(arguments["source"]["path"].as_str().unwrap_or_default());
@@ -497,7 +519,7 @@ impl Bridge {
         self.child = Some(child);
         // One connection. A copy of the process would wait for ever for an answer to the next
         // one, and without a listener it goes on.
-        self.accept(listener, true);
+        self.accept(listener);
         Ok(())
     }
 
@@ -508,32 +530,87 @@ impl Bridge {
             .and_then(|port| port.try_into().ok());
         let port = port.unwrap_or(PORT);
         self.root = directory(arguments);
-        // A container reaches this computer by another address than its own programs do.
-        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port));
-        let listener = listener.and_then(|it| it.set_nonblocking(true).map(|()| it));
-        let listener = listener.map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AddrInUse {
-                t!("debugger.php.port", port = port).into_owned()
-            } else {
-                t!("debugger.php.listen", port = port, error = error).into_owned()
-            }
-        })?;
+        self.key = arguments["key"].as_str().unwrap_or_default().to_owned();
+        self.port = port;
+        self.window = Some(Window::join(port, &self.name(), &self.sender)?);
         self.listens = true;
-        self.accept(listener, false);
         Ok(())
     }
 
-    fn accept(&mut self, listener: TcpListener, once: bool) {
+    /// The name of the project, for the other windows.
+    fn name(&self) -> String {
+        last_name(&self.root.to_string_lossy()).to_owned()
+    }
+
+    /// The process with the port is gone, and somebody has to take its place.
+    fn join_again(&mut self) {
+        self.offers.clear();
+        match Window::join(self.port, &self.name(), &self.sender) {
+            Ok(window) => self.window = Some(window),
+            Err(reason) => {
+                let text = json!({"category": "console", "output": format!("{reason}\n")});
+                self.event("output", &text);
+                self.event("terminated", &json!({}));
+                self.ended = true;
+            }
+        }
+    }
+
+    /// What the process with the port says.
+    fn hear(&mut self, message: &Value) {
+        if message["offer"].is_u64() {
+            self.offers.push((Instant::now(), message.clone()));
+            self.bid();
+        } else if let Some(program) = message["program"].as_u64() {
+            let socket = self.window.as_ref().and_then(|it| it.take(program));
+            if let Some(socket) = socket {
+                self.connected(socket);
+            }
+        } else if message["windows"].is_array() {
+            self.event("sharing", &json!({"windows": message["windows"]}));
+        } else if message["stranger"].is_string() {
+            self.event("stranger", &json!({"path": message["stranger"]}));
+        }
+    }
+
+    /// Says which programs are of this project. Those from another place wait for the paths of the
+    /// run targets.
+    fn bid(&mut self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let offers = std::mem::take(&mut self.offers);
+        for (since, offer) in offers {
+            let uri = offer["uri"].as_str().unwrap_or_default();
+            let path = remote_path(uri).unwrap_or_else(|| uri.to_owned());
+            let key = !self.key.is_empty() && offer["key"] == *self.key;
+            let waits = !key && !self.remote.is_known() && since.elapsed() < PATHS;
+            if waits && !places::is_here(&self.root, &path) {
+                self.offers.push((since, offer));
+                continue;
+            }
+            let (claim, length, proof) = self.remote.claim(&self.root, &path);
+            window.bid(&Bid {
+                offer: offer["offer"].as_u64().unwrap_or_default(),
+                key,
+                claim,
+                length,
+                // Only a guess needs one.
+                proof: proof.filter(|_| claim == Claim::Guess),
+            });
+        }
+    }
+
+    /// Waits for the one connection of the program that was started.
+    fn accept(&mut self, listener: TcpListener) {
         let sender = self.sender.clone();
         let alive = Arc::downgrade(&self.alive);
         thread::spawn(move || {
             while alive.strong_count() > 0 {
                 match listener.accept() {
-                    Ok((_, from)) if !is_near(from.ip()) => {}
                     Ok((socket, _)) => {
-                        if sender.send(Event::Connected(socket)).is_err() || once {
-                            return;
-                        }
+                        let _ = sender.send(Event::Connected(socket));
+                        return;
                     }
                     // Nobody is there, or somebody went away at once.
                     Err(_) => thread::sleep(TICK / 5),
@@ -589,6 +666,7 @@ impl Bridge {
 
     /// Ends the session when the program has ended.
     fn look_after(&mut self) {
+        self.bid();
         let Some(child) = &mut self.child else {
             return;
         };

@@ -3281,6 +3281,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "dunce",
+ "getrandom 0.4.3",
  "neruvik-locales",
  "neruvik-plugin-api",
  "neruvik-plugin-host",
@@ -3288,6 +3289,7 @@ dependencies = [
  "percent-encoding",
  "quick-xml 0.42.0",
  "rust-i18n",
+ "serde",
  "serde_json",
  "tempfile",
  "url",

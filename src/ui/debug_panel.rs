@@ -41,6 +41,10 @@ enum Click {
     Start,
     /// Waits for programs of others.
     Listen,
+    /// Does not tell of this program of nobody again.
+    HideStranger,
+    /// Opens the run targets, whose paths make it a program of this project.
+    Targets,
     Command(&'static str),
     Stop,
     Frame(usize),
@@ -108,6 +112,12 @@ impl App {
     fn debug_click(&mut self, click: Click, ctx: &Context) {
         match click {
             Click::Start => self.start_debugging(ctx),
+            Click::Targets => self.open_run_editor(),
+            Click::HideStranger => {
+                if let Some(session) = &mut self.debugger.session {
+                    session.hide_stranger();
+                }
+            }
             Click::Listen => self.listen_for_programs(ctx),
             Click::NewWatch(watch) => self.debugger.new_watch = watch,
             Click::Question(question) => self.debugger.question = question,
@@ -284,9 +294,8 @@ impl App {
             State::Starting => pill(ui, mood, &t!("debug_panel.status.starting")),
             State::Running if let Some(port) = session.listens => {
                 pill(ui, mood, &t!("debug_panel.status.listening"));
-                ui.add(small(
-                    t!("debug_panel.listening.port", port = port).into_owned(),
-                ));
+                let port = listening::port_of(port, &session.sharing);
+                ui.add(small(port.clone())).on_hover_text(port);
             }
             State::Running => {
                 pill(ui, mood, &t!("debug_panel.status.running"));

@@ -328,6 +328,103 @@ fn a_program_from_a_run_target_waits_for_its_paths() {
     }
 }
 
+/// A project whose session waits at the port.
+fn window(port: u16, key: &str) -> (tempfile::TempDir, Editor) {
+    let temp = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir(temp.path().join("public")).expect("a directory");
+    std::fs::write(temp.path().join("public/index.php"), "<?php").expect("a file");
+    std::fs::write(temp.path().join("composer.json"), key).expect("a file");
+    let mut editor = idle();
+    let attach = json!({"port": port, "cwd": temp.path(), "key": key});
+    editor.ask("attach", &attach);
+    editor.event("initialized");
+    editor.send("paths", &json!({"targets": []}));
+    (temp, editor)
+}
+
+/// A program that connects, and answers what the exchange asks. The commands that it got.
+fn program(port: u16, file: &str, key: &str, is_same: bool) -> Receiver<String> {
+    let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("it waits");
+    let (sender, commands) = mpsc::channel();
+    let init = format!(r#"<init fileuri="file://{file}" idekey="{key}"/>"#);
+    thread::spawn(move || {
+        let packet = |text: &str| format!("{}\0{text}\0", text.len()).into_bytes();
+        socket.write_all(&packet(&init)).expect("a connection");
+        let mut reader = BufReader::new(socket.try_clone().expect("the same connection"));
+        let mut command = Vec::new();
+        while reader
+            .read_until(0, &mut command)
+            .is_ok_and(|read| read > 0)
+        {
+            let text = String::from_utf8_lossy(&command).into_owned();
+            let text = text.trim_end_matches('\0');
+            let number = text.split(' ').nth(2).unwrap_or_default();
+            let same = u8::from(is_same);
+            let answer = format!(
+                r#"<response transaction_id="{number}"><property type="bool">{same}</property></response>"#
+            );
+            let _ = socket.write_all(&packet(&answer));
+            let _ = sender.send(text.to_owned());
+            command.clear();
+        }
+    });
+    commands
+}
+
+fn free_port() -> u16 {
+    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    free.local_addr().expect("its address").port()
+}
+
+#[test]
+fn windows_share_a_port_and_get_their_own_programs() {
+    let port = free_port();
+    let (shop, mut first) = window(port, "neruvik-shop");
+    let (_api, mut second) = window(port, "neruvik-api");
+    let both = first.wait(|it| it["event"] == "sharing" && it["body"]["windows"][1].is_string());
+    let name = shop.path().file_name().and_then(|name| name.to_str());
+    assert_eq!(both["body"]["windows"][0].as_str(), name);
+
+    // The key decides, whatever the path is.
+    let _commands = program(port, "/srv/other.php", "neruvik-api", false);
+    assert_eq!(second.event("process")["name"], "other.php");
+    // Then the directory of the project.
+    let own = shop.path().join("public/index.php");
+    let own = remote_uri(own.to_str().expect("a path")).expect("a URI");
+    let _commands = program(port, own.path(), "", false);
+    assert_eq!(first.event("process")["name"], "index.php");
+
+    // The rest stays when the first one leaves, and the port is free after the last one.
+    first.send("disconnect", &json!({}));
+    let left = second.event("sharing");
+    assert_eq!(left["windows"].as_array().map(Vec::len), Some(1));
+    let _commands = program(port, "/srv/other.php", "neruvik-api", false);
+    assert_eq!(second.event("process")["name"], "other.php");
+    second.send("disconnect", &json!({}));
+    let end = Instant::now() + Duration::from_secs(10);
+    while TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_err() {
+        assert!(Instant::now() < end, "the port is still taken");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_program_of_a_project_that_is_not_open_goes_on() {
+    let port = free_port();
+    let (_shop, editor) = window(port, "neruvik-shop");
+    // The path ends like one of ours, but composer.json is another one.
+    let file = "/var/www/blog/public/index.php";
+    let commands = program(port, file, "", false);
+    assert_eq!(editor.event("stranger")["path"], file);
+    let sent: Vec<String> = commands.iter().collect();
+    assert_eq!(sent.len(), 1, "only the question: {sent:?}");
+    assert!(sent[0].starts_with("eval"));
+    // The same project in a container.
+    let commands = program(port, file, "", true);
+    assert_eq!(editor.event("process")["name"], "index.php");
+    assert!(commands.iter().any(|it| it.starts_with("run")));
+}
+
 #[test]
 fn letters_are_not_cut() {
     assert_eq!(whole_letters("aé".as_bytes()), 3);

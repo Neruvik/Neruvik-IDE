@@ -5,7 +5,7 @@
   "files": {
     "composer.json": "{}\n",
     "cart.php": "<?php\necho 1;\n",
-    ".neruvik/config.json": "{\"debug_port\": 19173}\n"
+    ".neruvik/config.json": "{\"debug_port\": 19173, \"debug_key\": \"neruvik-sklep\"}\n"
   },
   "modes": [
     "headless"
@@ -53,6 +53,12 @@
     {
       "expect": {
         "visible": "Copy the settings",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "expect": {
+        "visible": "Add to the address of a page: ?XDEBUG_TRIGGER=neruvik-sklep",
         "timeout_ms": 20000
       }
     },

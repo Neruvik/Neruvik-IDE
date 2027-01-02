@@ -1230,11 +1230,23 @@ debugger.php.waiting:
   en: "Waiting for Xdebug on port %{port}"
   pl: "Czekam na Xdebug na porcie %{port}"
 debugger.php.waiting.about:
-  en: "Open a page with Xdebug turned on. It stops at your breakpoints."
-  pl: "Otwórz stronę z włączonym Xdebug. Zatrzyma się na Twoich punktach."
+  en: "Add to the address of a page: ?XDEBUG_TRIGGER=%{key}"
+  pl: "Dodaj do adresu strony: ?XDEBUG_TRIGGER=%{key}"
 debugger.php.waiting.where:
   en: "Settings for php.ini. In a container client_host is host.docker.internal."
   pl: "Ustawienia dla php.ini. W kontenerze client_host to host.docker.internal."
+debug_panel.stranger:
+  en: "A program of no open project has connected. It goes on without the debugger."
+  pl: "Połączył się program spoza otwartych projektów. Działa dalej bez debugera."
+debug_panel.stranger.hide:
+  en: "Hide"
+  pl: "Ukryj"
+debug_panel.stranger.mine:
+  en: "It is this project…"
+  pl: "To ten projekt…"
+debug_panel.sharing:
+  en: "port %{port} · shared by %{names}"
+  pl: "port %{port} · wspólny: %{names}"
 debug_panel.listening.copy:
   en: "Copy the settings"
   pl: "Kopiuj ustawienia"

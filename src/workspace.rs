@@ -45,6 +45,10 @@ pub struct Settings {
     /// Where the debugger waits for programs of others; without it, where its plugin says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debug_port: Option<u16>,
+    /// What a program has in its request to come to this project, such as `XDEBUG_TRIGGER`. Without
+    /// it, the key has the name of the project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debug_key: Option<String>,
     /// Files and directories, relative to the project, that the tree shows but that are neither
     /// searched nor watched. The key is from when only directories could be excluded.
     #[serde(rename = "excluded_dirs")]
