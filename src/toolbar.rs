@@ -140,7 +140,12 @@ impl<T: Clone> Toolbar<T> {
 
     /// Draws it at the right end of `area` of a bar that is laid out by hand. Returns what was
     /// picked, and where the bar begins.
-    pub(crate) fn show_at_end(self, ui: &mut Ui, area: Rect) -> (Option<T>, f32) {
+    pub(crate) fn show_at_end_with(
+        self,
+        ui: &mut Ui,
+        area: Rect,
+        mut secondary: impl FnMut(&T, &egui::Response) -> Option<T>,
+    ) -> (Option<T>, f32) {
         if self.actions.is_empty() {
             return (None, area.right());
         }
@@ -148,10 +153,16 @@ impl<T: Clone> Toolbar<T> {
         let size = vec2(width, control::TOOLBAR);
         let corner = pos2(area.right() - width, area.center().y - size.y / 2.0);
         let rect = Rect::from_min_size(corner, size);
-        (self.draw(ui, rect, count), rect.left())
+        (self.draw(ui, rect, count, &mut secondary), rect.left())
     }
 
-    fn draw(self, ui: &mut Ui, rect: Rect, count: usize) -> Option<T> {
+    fn draw(
+        self,
+        ui: &mut Ui,
+        rect: Rect,
+        count: usize,
+        secondary: &mut impl FnMut(&T, &egui::Response) -> Option<T>,
+    ) -> Option<T> {
         let builder = UiBuilder::new()
             .id_salt(("toolbar", &self.name))
             .max_rect(rect)
@@ -168,7 +179,9 @@ impl<T: Clone> Toolbar<T> {
             let place = Rect::from_min_size(pos2(left, rect.top()), size);
             left = place.right() + GAP;
             let response = action.explain(button.show_at(ui, id.with(at), place));
-            if response.clicked() {
+            if let Some(value) = secondary(&action.value, &response) {
+                picked = Some(value);
+            } else if response.clicked() {
                 picked = Some(action.value.clone());
             }
         }
@@ -190,7 +203,10 @@ impl<T: Clone> Toolbar<T> {
                 } else {
                     entry.on_hover_text(&action.hint)
                 };
-                if entry.clicked() {
+                if let Some(value) = secondary(&action.value, &entry) {
+                    picked = Some(value);
+                    ui.close();
+                } else if entry.clicked() {
                     picked = Some(action.value.clone());
                     ui.close();
                 }

@@ -1225,7 +1225,13 @@ impl App {
         inside.set_clip_rect(bar.intersect(ui.clip_rect()));
         let inner = bar.with_min_x(bar.left() + 14.0);
         let inner = inner.with_max_x(bar.right() - crate::theme::panel::BUTTON_EDGE);
-        let action = toolbar_in(&mut inside, inner, &offered, &crumbs);
+        let action = toolbar_in(
+            &mut inside,
+            inner,
+            &offered,
+            &crumbs,
+            &self.preferences.quick_agent,
+        );
         chrome::bottom_border(ui, bar, pal().soft_line);
         if action.is_some() {
             self.focus_pane(pane);
@@ -1234,7 +1240,9 @@ impl App {
         match action {
             Some(ToolbarAction::CallHierarchy) => request = Some(Operation::CallHierarchy),
             Some(ToolbarAction::Attach) => self.attach_editor(ui.ctx(), index),
-            Some(ToolbarAction::Explain) => self.explain_selection(index, ui.ctx()),
+            Some(ToolbarAction::Explain(once)) => {
+                self.explain_selection(index, ui.ctx(), once.as_ref());
+            }
             Some(ToolbarAction::Blame) => self.toggle_blame(),
             Some(ToolbarAction::Compare) => {
                 let path = self.tabs[index].relative.clone();
@@ -2066,11 +2074,11 @@ pub(crate) fn tool_tab_rect_id(tool: tools::Tool) -> egui::Id {
     egui::Id::unique(("tool-tab-rect", tool))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum ToolbarAction {
     CallHierarchy,
     Attach,
-    Explain,
+    Explain(Option<crate::agent::QuickSettings>),
     Compare,
     Blame,
     FileHistory,
@@ -2130,7 +2138,7 @@ fn toolbar(offered: &Offered) -> Toolbar<ToolbarAction> {
     }
     if offered.access != Access::Read {
         let hint = t!("editor.toolbar.explain.tooltip");
-        let explain = Action::new(Does::Explain, t!("editor.toolbar.explain"), hint);
+        let explain = Action::new(Does::Explain(None), t!("editor.toolbar.explain"), hint);
         add(explain.icon(MenuIcon::Sparkles));
         let hint = t!("editor.toolbar.to_agent.tooltip");
         let attach = Action::new(Does::Attach, t!("editor.toolbar.to_agent"), hint);
@@ -2146,13 +2154,22 @@ fn toolbar_in(
     area: egui::Rect,
     offered: &Offered,
     crumbs: &[String],
+    quick: &crate::agent::QuickSettings,
 ) -> Option<ToolbarAction> {
     let least = crumbs
         .last()
         .map_or(0.0, |file| crumb_width(ui, &shortened(crumbs, file)));
     let least = least.min(area.width() * MOST_CRUMBS);
     let actions = area.with_min_x(area.left() + least + control::GAP);
-    let (action, end) = toolbar(offered).show_at_end(ui, actions);
+    let (action, end) = toolbar(offered).show_at_end_with(ui, actions, |action, response| {
+        if matches!(action, ToolbarAction::Explain(_)) {
+            quick
+                .explain_menu(response)
+                .map(|value| ToolbarAction::Explain(Some(value)))
+        } else {
+            None
+        }
+    });
     let rect = area.with_max_x(end - control::GAP);
     // As much of the end of the path as there is room for.
     let shown = (0..crumbs.len())
@@ -2918,7 +2935,13 @@ mod caret_tests {
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let area = ui.max_rect();
-                    let _ = toolbar_in(ui, area, &offered, &["example.rs".to_owned()]);
+                    let _ = toolbar_in(
+                        ui,
+                        area,
+                        &offered,
+                        &["example.rs".to_owned()],
+                        &crate::agent::QuickSettings::default(),
+                    );
                 });
             });
             let label = t!("editor.toolbar.calls");
@@ -2944,7 +2967,13 @@ mod caret_tests {
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let area = ui.max_rect();
-                let _ = toolbar_in(ui, area, &offered, &["example.rs".to_owned()]);
+                let _ = toolbar_in(
+                    ui,
+                    area,
+                    &offered,
+                    &["example.rs".to_owned()],
+                    &crate::agent::QuickSettings::default(),
+                );
             });
         });
         let labels: Vec<_> = output

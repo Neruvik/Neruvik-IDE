@@ -122,7 +122,8 @@ impl App {
         else {
             return;
         };
-        let engine = match agent::choose(&workspace.settings.agent) {
+        let quick = &self.preferences.quick_agent;
+        let engine = match agent::choose(quick.client(&workspace.settings.agent)) {
             Ok(engine) => engine,
             Err(error) => {
                 self.inline.error = Some(error);
@@ -150,12 +151,13 @@ impl App {
             &self.inline.original,
             self.inline.prompt.trim(),
         );
-        let command = agent::command(
+        let command = agent::command_with(
             engine,
             Access::Read,
             workspace.root(),
             None,
             &workspace.trust,
+            Some(quick),
         );
         self.inline.turn = Some(AgentTurn::new(
             self.inline.prompt.clone(),

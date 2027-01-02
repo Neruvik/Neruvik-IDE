@@ -151,6 +151,7 @@ Every field that is set must hold at once. Lines and columns start at 1, and col
 | `shown_contains`, `shown_lacks` | The editor draws, or does not draw, this text. Unlike `text`, it leaves out the lines hidden in a fold. |
 | `blame_contains` | The Git blame of the line the caret is on, as `author hash subject`, contains this. |
 | `answer_contains` | The agent's last answer contains this. |
+| `agent_busy` | Whether an agent request is still running; use `false` to wait for it to finish after its answer appears. |
 | `git` | What Git says: `branch`, `subject` of the last commit, and the sorted file lists `staged`, `unstaged`, `untracked` and `conflicted`. |
 | `timeout_ms` | How long to wait for the state. |
 
@@ -184,7 +185,7 @@ A scenario can replace what it would otherwise need installed or running. All of
 - `commands` names programs that answer by their arguments, such as `docker`: `"commands": {"docker": [{"args": ["ps"], "stdout": [{"Names": "app"}]}]}`. The first reply whose `args` are all given, in this order and with any others between them, is used (`*text*` stands for any argument that has the text, `*text*more*` for one that has both in this order); without one the program fails. `stdout` is a text, or a list whose values become lines of JSON, and `${PROJECT}` in it, and in `stderr`, is the project's directory. `input` is a text that the standard input of the program must have too, and `env` has the values that variables of its environment must have. `stderr`, `code`, `marks`, `waits_for`, `after` and `utf16` (write `stdout` in UTF-16LE, as programs of Windows do) are optional: a reply with `after` is skipped until another reply has left that mark, such as the list of containers once one was started, and a reply that waits for a mark goes on after its output until a reply that leaves this mark is used, such as the command that stops it. Name such a program in `commands` whenever a scenario could start it, so that the one on the computer is never used. A name such as `wsl.exe` is found under this name on every system.
 - `home` has files of the home directory that plugins with run targets are told, such as `"home": {".ssh/config": "Host build\n"}`. A scenario never reads the real one.
 - `system` tells plugins with run targets that this computer has another system, `{"os": "windows", "root": "C:\\\\shop"}`, where `root` is optional and stands for the project's directory. Debug builds read the same from `NERUVIK_QA_OS` and `NERUVIK_QA_ROOT`, to look at such a screen in the real window.
-- `agent` plays Claude Code: one entry for each run of the CLI. With `asks` it first asks for permission, and changes no files when that is denied. `uses` lists the tool calls it reports as its steps, `{"tool": "Read", "input": {"file_path": "src/lib.rs"}}` for one; they change nothing. `answer` is a text, or JSON for the modes that expect it.
+- `agent` uses `required_args` to check CLI arguments and plays Claude Code: one entry for each run of the CLI. With `asks` it first asks for permission, and changes no files when that is denied. `uses` lists the tool calls it reports as its steps, `{"tool": "Read", "input": {"file_path": "src/lib.rs"}}` for one; they change nothing. `answer` is a text, or JSON for the modes that expect it.
 
 The programs are one small Rust file, `qa/fakes/program.rs`, which a run compiles with `rustc` the first time it needs it. Stand-ins check how the editor talks to a program, not whether a real version of that program still answers the same way.
 
@@ -219,3 +220,4 @@ of a signed local catalog through `NERUVIK_QA_ELASTIC_CATALOG`. CI can set
 `NERUVIK_ELASTIC_PLUGIN_REVISION` to a published commit of the plugin repository
 to build and exercise both artifacts. The Elasticsearch scenarios that require
 these artifacts are skipped when the corresponding artifact is absent.
+

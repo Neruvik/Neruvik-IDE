@@ -19,7 +19,7 @@ fn harness(room: f32, rare: bool) -> Harness<'static, Page> {
             bar = bar.action(Action::new(3, "To agent", "").rare());
         }
         let area = Rect::from_min_size(pos2(8.0, 8.0), vec2(page.room, 40.0));
-        let (picked, left) = bar.show_at_end(ui, area);
+        let (picked, left) = bar.show_at_end_with(ui, area, |_, _| None);
         assert!(left >= area.left() || page.room < control::TOOLBAR);
         page.picked = page.picked.or(picked);
     };

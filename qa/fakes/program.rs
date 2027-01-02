@@ -215,6 +215,14 @@ fn turn(dir: &Path, input: &mut impl BufRead, prompt: &str) -> io::Result<()> {
         return Err(io::Error::other(format!("the prompt lacks {expected:?}")));
     }
 
+    if let Ok(expected) = fs::read_to_string(part("args")) {
+        for arg in expected.lines() {
+            if !std::env::args_os().skip(1).any(|actual| actual == arg) {
+                return Err(io::Error::other(format!("the CLI lacks {arg:?}")));
+            }
+        }
+    }
+
     if let Ok(uses) = fs::read_to_string(part("uses")) {
         say(uses.trim_end())?;
     }

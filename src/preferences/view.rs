@@ -37,6 +37,7 @@ pub enum Page {
     #[default]
     Editor,
     Saving,
+    QuickActions,
     Run,
     Terminal,
     Plugins,
@@ -116,7 +117,7 @@ impl Group {
     fn pages(self) -> &'static [Page] {
         match self {
             Self::Appearance => &[Page::Language, Page::Interface, Page::Theme],
-            Self::Editor => &[Page::Editor, Page::Saving],
+            Self::Editor => &[Page::Editor, Page::Saving, Page::QuickActions],
             Self::Http => &[Page::Proxy, Page::History],
         }
     }
@@ -124,12 +125,13 @@ impl Group {
 
 impl Page {
     /// Every page, in the order a search lists them.
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Language,
         Self::Interface,
         Self::Theme,
         Self::Editor,
         Self::Saving,
+        Self::QuickActions,
         Self::Proxy,
         Self::History,
         Self::Terminal,
@@ -162,6 +164,7 @@ impl Page {
             Self::Editor => t!("prefs.nav.editor"),
             Self::Saving => t!("prefs.nav.saving"),
             Self::Run => t!("prefs.nav.run"),
+            Self::QuickActions => t!("quick.title"),
             Self::Terminal => t!("prefs.nav.terminal"),
             Self::Plugins => t!("sidebar.plugins.title"),
             Self::Proxy => t!("prefs.nav.proxy"),
@@ -180,6 +183,7 @@ impl Page {
             Self::Editor => t!("prefs.sub.editor"),
             Self::Saving => t!("prefs.sub.saving"),
             Self::Run => t!("prefs.sub.run"),
+            Self::QuickActions => t!("quick.hint"),
             Self::Terminal => t!("prefs.sub.terminal"),
             Self::Plugins => t!("plugins.subtitle"),
             Self::Proxy => t!("prefs.sub.proxy"),
@@ -243,6 +247,13 @@ impl Page {
                 "sidebar.plugins.allow_lsp",
                 "prefs.http.help",
                 "prefs.page.project",
+            ],
+            Self::QuickActions => &[
+                "quick.title",
+                "quick.client",
+                "quick.model",
+                "quick.effort",
+                "editor.toolbar.explain",
             ],
             Self::Terminal => &["prefs.nav.terminal", "prefs.terminal_shell"],
             Self::Exclusions => &[
@@ -536,6 +547,9 @@ impl App {
             Page::Theme => self.theme_page(ui),
             Page::Editor => self.editor_page(ui),
             Page::Saving => self.saving_page(ui),
+            Page::QuickActions => {
+                ui.vertical(|ui| self.preferences.quick_agent.fields(ui));
+            }
             Page::Run => return self.run_page(ui),
             Page::Terminal => self.terminal_page(ui),
             Page::Exclusions => self.exclusions_page(ui, ctx),

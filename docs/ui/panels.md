@@ -41,3 +41,5 @@ Code: `src/editor_banner.rs`. A notice about the open file, across the top of th
 ## Tooltips
 
 Code: `src/tooltip.rs`. The name first, then the shortcut as keys: never write a shortcut in the text. `IconButton::shortcut` and `Action::shortcut` do this, and `tooltip` is for any other control. Write a sentence only when it says more than the name, or why a control cannot be used.
+
+A toolbar action can open a contextual form on a secondary click: `show_at_end_with` passes each action and its response to a callback, which returns an action when the form is submitted. The same callback is used for entries in the overflow menu.

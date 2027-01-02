@@ -230,6 +230,10 @@ The agent panel uses a locally installed, authenticated Claude Code or Codex CLI
 
 **Tasks** at the left lists work that agents do in the background, each in its own copy of the project (a Git worktree). **New tasks** takes one task per line. The list is grouped by what a task needs from you, and a task opens on a page of its own with the question of the agent, its answer and the changes. Open the changes of each file, or of all, before you merge the work into your branch or open a pull request. A **plan** is a Markdown file in `.neruvik/specs` with a goal and a list of tasks; run its tasks one by one in the project, or in the background.
 
+Set defaults for Explain, inline edits and search by meaning under **Preferences → Global → Editor → Quick agent actions**. Choose Claude Code, Codex or the project client. Leave the model empty and effort at **CLI default** to use the client's own settings. The model name and reasoning level must be supported by the selected CLI and model.
+
+Click **Explain** to use these defaults. Right-click **Explain**, adjust the settings and click **Explain once** to override them for this request. The next click uses your saved defaults. These preferences stay on your machine and do not change the chat client.
+
 Project-provided Claude settings and MCP configuration are loaded only after explicitly trusting the project. Edits to sensitive configuration such as `.git`, `.claude`, `.neruvik`, and `.mcp.json` require approval. Agent-proposed edits are not applied if the target has changed since the proposal was prepared. Secrets and dangerous changes are checked by the guard, but review remains necessary.
 
 Recipes are Markdown files under `.neruvik/prompts`; they can be invoked with `/name` and support `{input}`, `{file}`, `{selection}`, and `{diff}`. Run usage and an optional daily agent budget are stored in `.neruvik/usage.json` and project configuration respectively. Availability and cost information depend on the CLI.
