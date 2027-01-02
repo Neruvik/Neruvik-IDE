@@ -2,32 +2,45 @@
 
 mod agent_inputs;
 mod agent_panel;
+pub(crate) mod breakpoint;
+mod conversation;
 mod debug_panel;
 mod dock;
 pub(crate) mod editor;
 mod highlight;
+pub(crate) use editor::CODE_THEME;
+#[cfg(test)]
+pub(crate) use highlight::timings as text_timings;
 pub(crate) use highlight::{colored_lines, colored_text};
 pub(crate) mod commit_menu;
 pub(crate) mod menu_icons;
-mod panel_icons;
+pub(crate) mod menu_list;
+mod output_tabs;
+pub(crate) mod panel_icons;
 mod panes;
+pub(crate) mod parts;
 mod problem_card;
 mod problem_rows;
 mod rail;
 pub(super) mod references;
+mod results;
+mod run_panel;
 mod sidebar;
 pub(crate) mod statusbar;
 mod tasks_panel;
 mod tests_panel;
+pub(crate) use results::{ResultsView, agent_button, error_mark};
+pub(crate) use run_panel::RunPanel;
+mod terminal_panel;
 mod titlebar;
 pub(crate) mod tool_windows;
 pub(crate) mod tree_menu;
 
-use super::{
-    App, Closing, Context, Dock, Frame, Key, Operation, RichText, Stroke, Workspace, pal,
-    preferences,
-};
+use super::{App, Closing, Context, Dock, Key, Operation, Workspace, preferences};
+use crate::checkbox::Checkbox;
+use crate::text_field::TextField;
 
+use crate::dialog::{Answer, Confirm};
 use crate::panes::Direction;
 use editor::view_id;
 
@@ -63,132 +76,156 @@ impl LineDialog {
 
 impl App {
     pub(super) fn dialogs(&mut self, ctx: &Context) {
-        if self.palette.open {
-            let mut visible = true;
-            egui::Window::new(t!("titlebar.search"))
-                .id(egui::Id::unique("search_everywhere"))
-                .open(&mut visible)
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
-                .default_width(550.0)
-                .collapsible(false)
-                .resizable(false)
-                .frame(
-                    Frame::new()
-                        .fill(pal().panel)
-                        .corner_radius(12.0)
-                        .stroke(Stroke::new(1.0_f32, pal().line))
-                        .inner_margin(10.0),
-                )
-                .show(ctx, |ui| {
-                    if let Some(item) = self.file_search(ui) {
-                        self.perform_search(item, ctx);
-                    }
-                });
-            self.palette.open &= visible;
-        }
+        self.show_breakpoint_settings(ctx);
+        self.search_window(ctx);
         if self.scratch.open {
-            let mut visible = true;
-            egui::Window::new(t!("shell.scratch.title"))
-                .id(egui::Id::unique("new_scratch"))
-                .open(&mut visible)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .collapsible(false)
-                .show(ctx, |ui| {
+            let question = Confirm::new(
+                "new_scratch",
+                t!("shell.scratch.title"),
+                t!("shell.scratch.create"),
+            );
+            let answer = question
+                .icon(menu_icons::MenuIcon::Pencil)
+                .show_form(ctx, |ui, form| {
                     ui.label(t!("shell.scratch.name"));
-                    let input = ui.add(crate::theme::input(&mut self.scratch.text));
-                    if (ui
-                        .add(crate::theme::primary(egui::Button::new(t!(
-                            "shell.scratch.create"
-                        ))))
-                        .clicked()
-                        || (input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))))
-                        && let Some(workspace) = &self.workspace
-                    {
-                        match workspace.project.create_scratch(self.scratch.text.trim()) {
-                            Ok(path) => {
-                                self.open_tab(&path);
-                                self.scratch.open = false;
-                            }
-                            Err(error) => {
-                                self.status = t!("shell.scratch.error", error = error).into_owned();
-                            }
-                        }
-                    }
+                    let field = TextField::new(&mut self.scratch.text);
+                    form.line(ui, field.name(t!("shell.scratch.name")));
                 });
-            self.scratch.open &= visible;
+            match answer {
+                Some(Answer::Confirm) => self.create_scratch(),
+                Some(_) => self.scratch.open = false,
+                None => {}
+            }
         }
         self.closing_window(ctx);
+    }
+
+    /// Creates the scratch file. The dialog stays open when its name is not accepted.
+    fn create_scratch(&mut self) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        match workspace.project.create_scratch(self.scratch.text.trim()) {
+            Ok(path) => {
+                self.open_tab(&path);
+                self.scratch.open = false;
+            }
+            Err(error) => {
+                self.status = t!("shell.scratch.error", error = error).into_owned();
+            }
+        }
     }
 
     /// Asks before closing when files are unsaved or background tasks are working.
     pub(super) fn closing_window(&mut self, ctx: &Context) {
         let files = match &self.closing {
             Closing::Files { revisions, .. } => Some(revisions.len()),
-            Closing::Asking => None,
+            Closing::Asking | Closing::Project(_) => None,
             _ => return,
         };
-        let unsaved = files.is_some() || self.tabs.iter().any(crate::Document::dirty);
-        let running = if files.is_some() {
-            0
-        } else {
-            self.tasks.running()
+        let way = match &self.closing {
+            Closing::Project(way) => Some(way.clone()),
+            _ => None,
         };
-        let plain = files.is_none() && !unsaved && running == 0;
-        let title = if plain {
+        let window = files.is_none() && way.is_none();
+        let unsaved_files =
+            files.is_some() || window && self.tabs.iter().any(crate::Document::dirty);
+        let unsaved_runs = window && self.runs_dirty();
+        let unsaved_cells = window && self.tables_dirty();
+        let unsaved = unsaved_files || unsaved_runs || unsaved_cells;
+        let running = if window { self.tasks.running() } else { 0 };
+        let going = if files.is_none() {
+            self.going()
+        } else {
+            Vec::new()
+        };
+        let plain = window && !unsaved && running == 0 && going.is_empty();
+        let title = if way.is_some() {
+            t!("leaving.project_title")
+        } else if plain {
             t!("shell.closing.confirm_title")
+        } else if !going.is_empty() {
+            t!("leaving.window_title")
         } else if running > 0 {
             t!("shell.closing.tasks_title")
         } else {
             t!("shell.closing.unsaved_title")
         };
-        egui::Window::new(title)
-            .id(egui::Id::unique("closing_confirm"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                if let Some(count) = files {
-                    ui.label(t!("editor.tab.confirm_close", count = count));
-                } else if unsaved {
-                    ui.label(t!("shell.closing.unsaved"));
-                } else if plain {
-                    ui.label(t!("shell.closing.confirm"));
-                    let mut silent = !self.preferences.confirm_quit;
-                    if ui
-                        .checkbox(&mut silent, t!("shell.closing.dont_ask"))
-                        .changed()
-                    {
-                        self.preferences.confirm_quit = !silent;
-                        self.save_preferences();
-                    }
-                }
-                if running > 0 {
-                    ui.label(t!("shell.closing.running", running = running));
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button(t!("shell.closing.back")).clicked() {
-                        self.closing = Closing::No;
-                    }
-                    let label = match (unsaved, running > 0) {
-                        _ if plain => t!("shell.closing.quit"),
-                        (true, true) => t!("shell.closing.discard_and_stop"),
-                        (false, true) => t!("shell.closing.stop"),
-                        _ => t!("shell.closing.discard"),
-                    };
-                    if ui.button(RichText::new(label).color(pal().error)).clicked() {
-                        if files.is_some() {
-                            self.confirm_file_close();
-                        } else {
-                            self.closing = Closing::Allowed;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                    }
-                });
-            });
+        let label = match (unsaved, running > 0) {
+            _ if plain => t!("shell.closing.quit"),
+            _ if way.is_some() && going.is_empty() => t!("titlebar.project.close"),
+            (true, _) if !going.is_empty() => t!("leaving.discard_and_stop"),
+            (false, _) if !going.is_empty() => t!("leaving.stop"),
+            (true, true) => t!("shell.closing.discard_and_stop"),
+            (false, true) => t!("shell.closing.stop"),
+            _ => t!("shell.closing.discard"),
+        };
+        let mut question =
+            Confirm::new("closing_confirm", title, label).cancel(t!("shell.closing.back"));
+        if unsaved || running > 0 || !going.is_empty() {
+            question = question.danger();
+        }
+        let answer = question.show(ctx, |ui| {
+            if let Some(count) = files {
+                ui.label(t!("editor.tab.confirm_close", count = count));
+            }
+            if unsaved_files && files.is_none() {
+                ui.label(t!("shell.closing.unsaved"));
+            }
+            if unsaved_runs {
+                ui.label(t!("shell.closing.unsaved_runs"));
+            }
+            if unsaved_cells {
+                ui.label(t!("shell.closing.unsaved_cells"));
+            }
+            if plain {
+                self.quit_question(ui);
+            }
+            if running > 0 {
+                ui.label(t!("shell.closing.running", running = running));
+            }
+            if !going.is_empty() {
+                ui.label(t!("leaving.names"));
+                crate::leaving::show_names(ui, going.iter().map(String::as_str));
+            } else if way.is_some() {
+                ui.label(t!("leaving.nothing"));
+            }
+        });
+        match answer {
+            Some(Answer::Confirm) if files.is_some() => self.confirm_file_close(),
+            Some(Answer::Confirm) => match way {
+                Some(way) => self.go_way(way, ctx),
+                None => self.end_and_close(ctx),
+            },
+            Some(_) => self.closing = Closing::No,
+            None => {}
+        }
+    }
+
+    /// Asks before quitting when nothing would be lost, and offers not to ask again.
+    fn quit_question(&mut self, ui: &mut egui::Ui) {
+        ui.label(t!("shell.closing.confirm"));
+        ui.add_space(4.0);
+        let mut silent = !self.preferences.confirm_quit;
+        if ui
+            .add(Checkbox::new(&mut silent, t!("shell.closing.dont_ask")))
+            .changed()
+        {
+            self.preferences.confirm_quit = !silent;
+            self.save_preferences();
+        }
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
+        // An open dialog has the keyboard: Escape closes it, not what is behind it.
+        if ctx.memory(|memory| memory.top_modal_layer().is_some()) {
+            return;
+        }
+        // Only while a question waits: ⌘/Ctrl+Shift+A selects all in the editor otherwise.
+        let question = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        if self.question_waits() && ctx.input_mut(|input| input.consume_key(question, Key::A)) {
+            self.show_question(ctx, true);
+        }
         // Caret shortcuts in the editor win over the app's: ⌃G on macOS is not go to line,
         // Ctrl+Alt+Shift+J does not toggle the panel and ⌥⌥↑ clones instead of moving lines.
         // The tree comes first when it has the focus; the editor and the global keys follow.
@@ -210,12 +247,17 @@ impl App {
         // ⌘/Ctrl − and = fold code in the editor of a tab; elsewhere they are egui's zoom, which
         // runs at the end of the frame on the keys left over.
         let editor = self.editor_focused(ctx) && self.tool_focused().is_none();
+        let bar = crate::bars::has_focus(ctx);
         for (modifiers, key) in shortcut_keys() {
             let mac_command = cfg!(target_os = "macos") && modifiers.command;
             if (shell && !mac_command && key != Key::F10) || claimed.contains(&key) {
                 continue;
             }
             if matches!(key, Key::Minus | Key::Plus | Key::Equals) && !editor {
+                continue;
+            }
+            // On a button of a bar Shift+F10 opens its menu; the entry for F10 matches it too.
+            if key == Key::F10 && bar && ctx.input(|input| input.modifiers.shift) {
                 continue;
             }
             // egui would match them with Shift too, which jumps to the matching bracket.
@@ -281,6 +323,8 @@ impl App {
                     self.execute_elastic_tab(ctx);
                     self.execute_http_tab(ctx);
                     self.execute_sql_tab(ctx);
+                } else {
+                    self.elastic_workspace.run_by_keys(ctx);
                 }
             }
             Key::F if modifiers.alt => self.request(Operation::Format, ctx, false),
@@ -324,7 +368,7 @@ impl App {
             Key::OpenBracket => self.go_back(true),
             Key::CloseBracket => self.go_back(false),
             Key::L | Key::G => self.open_goto(ctx),
-            Key::F2 => self.open_rename(ctx),
+            Key::F2 => self.open_rename(),
             Key::Space => self.request(Operation::Complete, ctx, false),
             Key::F10 if modifiers.shift => self.run_task(ctx),
             Key::F10 if self.debugger.active() => self.debug_step("next"),
@@ -351,27 +395,57 @@ impl App {
             }
             Key::F12 if modifiers.shift => self.request(Operation::References, ctx, false),
             Key::F12 => self.request(Operation::Definition, ctx, false),
-            Key::Escape => {
-                if let Some(view) = self.editor_view_mut() {
-                    view.carets.collapse();
-                }
-                self.palette.open = false;
-                self.search.open = false;
-                self.scratch.open = false;
-                self.goto.open = false;
-                self.rename.open = false;
-                if self.find.open {
-                    self.find.open = false;
-                    self.focus_editor = true;
-                }
-                if self.inline.open {
-                    self.inline.close();
-                    self.focus_editor = true;
-                }
-                self.reset_suggestions();
-            }
+            // The key is taken before a menu could see it.
+            Key::Escape if egui::Popup::is_any_open(ctx) => egui::Popup::close_all(ctx),
+            Key::Escape => self.escape(),
             _ => {}
         }
+    }
+
+    /// Ends one thing after the other: what is typed in, then a window beside the work.
+    fn escape(&mut self) {
+        if self.nothing_to_dismiss() && self.close_tool_window() {
+            self.focus_editor = true;
+            return;
+        }
+        if let Some(view) = self.editor_view_mut() {
+            view.carets.collapse();
+        }
+        self.palette.open = false;
+        self.search.open = false;
+        self.scratch.open = false;
+        self.goto.open = false;
+        self.rename.open = false;
+        if self.find.open {
+            self.find.open = false;
+            self.focus_editor = true;
+        }
+        if self.inline.open {
+            self.inline.close();
+            self.focus_editor = true;
+        }
+        self.reset_suggestions();
+    }
+
+    /// Whether Escape has no use for what is typed in now.
+    fn nothing_to_dismiss(&self) -> bool {
+        let view = self.active.map(|index| &self.tabs[index].view);
+        let in_text = view.is_some_and(|view| {
+            view.carets.is_multi() || view.hover.is_some() || !view.completion.items.is_empty()
+        });
+        let typed = self.palette.open || self.search.open || self.scratch.open;
+        let asked = self.goto.open || self.rename.open || self.find.open || self.inline.open;
+        !in_text && !typed && !asked && self.references.is_none()
+    }
+
+    /// Closes one window that stays open beside the work, if there is one.
+    fn close_tool_window(&mut self) -> bool {
+        if self.git.close_hook_output() || self.views.meaning.take().is_some() {
+            return true;
+        }
+        let windows = [&mut self.views.explain_open, &mut self.shelves_open];
+        let open = windows.into_iter().find(|open| **open);
+        open.is_some_and(std::mem::take)
     }
 
     /// Closes the tab in front, splits its pane, or moves the focus to another pane.

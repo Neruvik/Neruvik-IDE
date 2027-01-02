@@ -52,7 +52,10 @@
       "keys": "Mod+J"
     },
     {
-      "click": "Elastic"
+      "click": "Data"
+    },
+    {
+      "click": "Open Elasticsearch"
     },
     {
       "expect": {
@@ -63,7 +66,7 @@
       "click": "products"
     },
     {
-      "click": "Index Operations"
+      "click": "Index operations"
     },
     {
       "expect": {
@@ -94,7 +97,7 @@
     },
     {
       "expect": {
-        "visible": "Refresh Index"
+        "visible": "Refresh index"
       }
     },
     {

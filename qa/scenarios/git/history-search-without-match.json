@@ -1,0 +1,69 @@
+{
+  "name": "A search without a match says so, and its button brings the commits back",
+  "feature": "interface.empty",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {
+    ".gitignore": ".neruvik/\n"
+  },
+  "setup": [
+    {
+      "write_file": {
+        "path": "docs/notes.txt",
+        "text": "one\ntwo\n"
+      }
+    },
+    {
+      "git": [
+        "add",
+        "."
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--quiet",
+        "--message=Add notes file"
+      ]
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "File history"
+    },
+    {
+      "click": "Show the history of the whole project"
+    },
+    {
+      "expect": {
+        "visible": "Add notes file"
+      }
+    },
+    {
+      "click": "Search: message, author, hash"
+    },
+    {
+      "type": "nothing-like-this"
+    },
+    {
+      "expect": {
+        "visible": "No matching commits"
+      }
+    },
+    {
+      "click": "Clear search"
+    },
+    {
+      "expect": {
+        "visible": "Add notes file",
+        "hidden": "No matching commits"
+      }
+    }
+  ]
+}

@@ -1,20 +1,32 @@
 //! The settings view in the editor area: a tree of pages on the left, the chosen page on the
 //! right.
 
-use super::widgets::{
-    self, COLUMN, Number, button, dropdown, hover_fill, inset_block, note, number_field,
-    page_header, password_field, segmented, setting_row, slider, text_field, toggle,
-};
+use super::widgets::{self, COLUMN, inset_block, note, page_header, setting_row};
 use super::{
     AutoSave, FONT_SIZES, INDENTS, LineSpacing, Preferences, matches_search, shortcut_label,
     shortcuts,
 };
-use crate::chrome::paint_icon;
+use crate::button::ActionButton;
+use crate::checkbox::switch;
+use crate::drop_down::DropDown;
+use crate::list_row::ListRow;
+use crate::number_field::NumberField;
+use crate::segmented::{Choice, Segmented};
+use crate::slider::slider;
+use crate::text_field::TextField;
+use crate::theme::row;
+use crate::theme::text;
 use crate::{
     App, Context, FontId, Frame, Path, RichText, Stroke, Ui, caption, pal, theme, welcome,
 };
 use egui::{Align, Layout, Rect, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 use std::borrow::Cow;
+
+/// The width of the page with plugins, which has a list beside the details.
+const PLUGINS_COLUMN: f32 = 892.0;
+/// What the page with plugins has over its lists, with the margins of the page.
+const PLUGINS_HEADER: f32 = 160.0;
+const LEAST_ROOM: f32 = 420.0;
 
 /// A page of the settings.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -173,7 +185,7 @@ impl Page {
             Self::Run => t!("prefs.sub.run"),
             Self::QuickActions => t!("quick.hint"),
             Self::Terminal => t!("prefs.sub.terminal"),
-            Self::Plugins => t!("elastic_plugin.preferences"),
+            Self::Plugins => t!("plugins.subtitle"),
             Self::Proxy => t!("prefs.sub.proxy"),
             Self::History => t!("prefs.sub.history"),
             Self::Shortcuts => t!("prefs.sub.shortcuts"),
@@ -232,6 +244,7 @@ impl Page {
                 "prefs.run_config",
                 "prefs.edit_runs",
                 "prefs.open_config",
+                "sidebar.plugins.allow_lsp",
                 "prefs.http.help",
                 "prefs.page.project",
             ],
@@ -255,7 +268,13 @@ impl Page {
                 "prefs.agent_budget",
                 "prefs.page.project",
             ],
-            Self::Plugins => &["sidebar.plugins.title", "elastic_plugin.enable"],
+            Self::Plugins => &[
+                "sidebar.plugins.title",
+                "plugins.subtitle",
+                "plugins.tab.catalog",
+                "plugins.tab.sources",
+                "extension.heading",
+            ],
             Self::Proxy => &[
                 "prefs.nav.proxy",
                 "prefs.http.title",
@@ -299,6 +318,17 @@ struct Actions {
     session: bool,
 }
 
+/// The margin at the sides of a page `width` wide: less of it where the settings need the room.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "clamped to what the type holds"
+)]
+fn page_margin(width: f32) -> i8 {
+    ((width - widgets::NARROWEST) / 2.0)
+        .floor()
+        .clamp(16.0, 40.0) as i8
+}
+
 impl App {
     /// The settings view, in the area of the editor.
     pub(crate) fn settings_view(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -317,21 +347,30 @@ impl App {
         if changed {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
+        // The lists of the page with plugins scroll on their own, under its header.
+        let room = (ui.available_height() - PLUGINS_HEADER).max(LEAST_ROOM);
+        let column = if self.preferences_page == Page::Plugins {
+            PLUGINS_COLUMN
+        } else {
+            COLUMN
+        };
+        // Measured outside the scroll area, whose room changes by a point with what it held in the
+        // last frame: the controls at the right edge would move back and forth.
+        let room_across = ui.available_width().floor();
+        let side = page_margin(room_across);
+        let width = (room_across - 2.0 * f32::from(side)).clamp(widgets::NARROWEST, column);
         scroll.show(ui, |ui| {
             Frame::new()
                 .inner_margin(egui::Margin {
-                    left: 40,
-                    right: 40,
+                    left: side,
+                    right: side,
                     top: 28,
                     bottom: 28,
                 })
                 .show(ui, |ui| {
-                    ui.set_max_width(
-                        ui.available_width()
-                            .clamp(super::widgets::NARROWEST, COLUMN),
-                    );
+                    ui.set_max_width(width);
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    actions = self.settings_page(ui, ctx);
+                    actions = self.settings_page(ui, ctx, room);
                 });
         });
         self.after_settings(ctx, &before, &actions);
@@ -376,7 +415,8 @@ impl App {
         let mut changed = self.nav_search(ui);
         ui.add_space(8.0);
         let scope = self.preferences_page.scope();
-        if let Some(chosen) = scope_switch(ui, scope) {
+        let mut chosen = scope;
+        if scope_switch(ui, &mut chosen) {
             self.select_page(chosen.first_page());
             changed = true;
         }
@@ -415,66 +455,8 @@ impl App {
 
     /// The search field on top of the tree.
     fn nav_search(&mut self, ui: &mut Ui) -> bool {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-        ui.painter().rect(
-            rect,
-            7.0,
-            pal().card,
-            Stroke::new(1.0_f32, pal().line),
-            egui::StrokeKind::Inside,
-        );
-        paint_icon(
-            ui,
-            self.icon_atlas.as_ref(),
-            1,
-            pos2(rect.left() + 17.0, rect.center().y),
-            14.0,
-            pal().muted,
-        );
-        let clear =
-            Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(24.0, 24.0));
-        let field = Rect::from_min_max(
-            pos2(rect.left() + 32.0, rect.top()),
-            pos2(
-                rect.right()
-                    - if self.preferences_search.is_empty() {
-                        10.0
-                    } else {
-                        30.0
-                    },
-                rect.bottom(),
-            ),
-        );
-        let mut changed = ui
-            .put(
-                field,
-                egui::TextEdit::singleline(&mut self.preferences_search)
-                    .frame(Frame::NONE)
-                    .font(FontId::proportional(12.0))
-                    .align(egui::Align2::LEFT_CENTER)
-                    .hint_text(RichText::new(t!("prefs.search")).color(pal().muted)),
-            )
-            .changed();
-        if !self.preferences_search.is_empty() {
-            let response = ui.interact(clear, ui.scope_id().with("clear-search"), Sense::click());
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("prefs.clear")));
-            if response.hovered() {
-                ui.painter().rect_filled(clear, 6.0, hover_fill());
-            }
-            paint_icon(
-                ui,
-                self.icon_atlas.as_ref(),
-                11,
-                clear.center(),
-                11.0,
-                pal().muted,
-            );
-            if response.on_hover_text(t!("prefs.clear")).clicked() {
-                self.preferences_search.clear();
-                changed = true;
-            }
-        }
-        changed
+        let search = TextField::search(&mut self.preferences_search);
+        ui.add(search.hint(t!("prefs.search"))).changed()
     }
 
     /// One branch: its title and, unless it is folded, its pages.
@@ -506,7 +488,7 @@ impl App {
     }
 
     /// The page, or every page the search finds.
-    fn settings_page(&mut self, ui: &mut Ui, ctx: &Context) -> Actions {
+    fn settings_page(&mut self, ui: &mut Ui, ctx: &Context, room: f32) -> Actions {
         let query = self.preferences_search.trim().to_lowercase();
         if query.is_empty() {
             let page = self.preferences_page;
@@ -521,7 +503,7 @@ impl App {
             }
             page_header(ui, &crumbs, &page.title(), &page.subtitle());
             ui.add_space(24.0);
-            return self.page_body(ui, ctx, page, "");
+            return self.page_body(ui, ctx, page, "", room);
         }
         let mut found = false;
         let mut actions = Actions::default();
@@ -540,7 +522,7 @@ impl App {
             };
             caption(ui, &title.to_uppercase());
             ui.add_space(10.0);
-            let page_actions = self.page_body(ui, ctx, page, &query);
+            let page_actions = self.page_body(ui, ctx, page, &query, room);
             actions.edit_runs |= page_actions.edit_runs;
             actions.open_config |= page_actions.open_config;
             actions.session |= page_actions.session;
@@ -551,7 +533,14 @@ impl App {
         actions
     }
 
-    fn page_body(&mut self, ui: &mut Ui, ctx: &Context, page: Page, query: &str) -> Actions {
+    fn page_body(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &Context,
+        page: Page,
+        query: &str,
+        room: f32,
+    ) -> Actions {
         match page {
             Page::Language => self.language_page(ui),
             Page::Interface => self.interface_page(ui),
@@ -565,11 +554,7 @@ impl App {
             Page::Terminal => self.terminal_page(ui),
             Page::Exclusions => self.exclusions_page(ui, ctx),
             Page::Agent => self.agent_page(ui),
-            Page::Plugins => {
-                self.elastic_plugin_ui(ui);
-                #[cfg(feature = "marketplace")]
-                self.marketplace_panel(ui);
-            }
+            Page::Plugins => self.plugins_view(ui, ctx, room),
             Page::Proxy => self.proxy_page(ui),
             Page::History => self.history_page(ui),
             Page::Shortcuts => shortcuts_table(ui, query),
@@ -579,18 +564,16 @@ impl App {
 
     fn language_page(&mut self, ui: &mut Ui) {
         let language = &mut self.preferences.language;
-        let current = language.label();
         setting_row(
             ui,
             &t!("prefs.language.interface"),
             Some(&t!("prefs.language.hint")),
             32.0,
             |ui| {
-                dropdown(ui, "language", &current, 200.0, |ui| {
-                    for choice in crate::i18n::Language::ALL {
-                        ui.selectable_value(language, choice, choice.label());
-                    }
-                });
+                let options = crate::i18n::Language::ALL.map(|one| (one, one.label()));
+                DropDown::new(t!("prefs.language.interface"), options)
+                    .width(200.0)
+                    .show(ui, language);
             },
         );
     }
@@ -599,20 +582,20 @@ impl App {
         let prefs = &mut self.preferences;
         let label = t!("prefs.navigation_icons_only");
         setting_row(ui, &label, None, 22.0, |ui| {
-            toggle(ui, &mut prefs.navigation_icons_only, &label);
+            switch(ui, &mut prefs.navigation_icons_only, &label);
         });
         let label = t!("prefs.agent_in_tab");
         setting_row(ui, &label, None, 22.0, |ui| {
-            toggle(ui, &mut prefs.agent_in_tab, &label);
+            switch(ui, &mut prefs.agent_in_tab, &label);
         });
         let label = t!("prefs.wide_bottom_panel");
         let hint = t!("prefs.wide_bottom_panel.hint");
         setting_row(ui, &label, Some(&hint), 22.0, |ui| {
-            toggle(ui, &mut prefs.wide_bottom_panel, &label);
+            switch(ui, &mut prefs.wide_bottom_panel, &label);
         });
         let label = t!("prefs.confirm_quit");
         setting_row(ui, &label, None, 22.0, |ui| {
-            toggle(ui, &mut prefs.confirm_quit, &label);
+            switch(ui, &mut prefs.confirm_quit, &label);
         });
         setting_row(
             ui,
@@ -620,21 +603,13 @@ impl App {
             Some(&t!("prefs.max_tabs.tooltip")),
             32.0,
             |ui| {
-                let spec = Number {
-                    id: "max-tabs",
-                    min: 1,
-                    max: super::MAX_TABS,
-                    decimals: 0,
-                    suffix: "",
-                    width: 96.0,
-                    pad: 12,
-                };
-                number_field(ui, &spec, &mut prefs.max_tabs);
+                let field = NumberField::new(&*t!("prefs.max_tabs"), 1..=super::MAX_TABS, 1);
+                field.show(ui, &mut prefs.max_tabs);
             },
         );
         let label = t!("prefs.highlight_current_line");
         setting_row(ui, &label, None, 22.0, |ui| {
-            toggle(ui, &mut prefs.highlight_current_line, &label);
+            switch(ui, &mut prefs.highlight_current_line, &label);
         });
         setting_row(ui, &t!("prefs.spacing"), None, 32.0, |ui| {
             let options = [
@@ -642,8 +617,8 @@ impl App {
                 LineSpacing::Normal,
                 LineSpacing::Relaxed,
             ]
-            .map(|spacing| (spacing, spacing.label().into_owned()));
-            segmented(ui, &mut prefs.line_spacing, &options);
+            .map(|spacing| (spacing, spacing.label()));
+            Segmented::new(t!("prefs.spacing"), options).show(ui, &mut prefs.line_spacing);
         });
         ui.add_space(24.0);
         self.editor_preview(ui);
@@ -670,7 +645,7 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     ui.spacing_mut().interact_size.y = 16.0;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&*title).size(13.0).color(palette.ink));
+                        ui.label(RichText::new(&*title).size(text::BODY).color(palette.ink));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             for color in [
@@ -689,7 +664,7 @@ impl App {
                     });
                     ui.label(
                         RichText::new("fn main() { println!(\"Neruvik\"); }")
-                            .size(13.0)
+                            .size(text::BODY)
                             .monospace()
                             .color(palette.muted),
                     );
@@ -708,17 +683,8 @@ impl App {
         let label = t!("prefs.font_size");
         setting_row(ui, &label, None, 28.0, |ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            let spec = Number {
-                id: "font-size",
-                min: *FONT_SIZES.start(),
-                max: *FONT_SIZES.end(),
-                decimals: 0,
-                suffix: " px",
-                width: 52.0,
-                pad: 8,
-            };
-            let (_, typed) = number_field(ui, &spec, &mut prefs.font_size);
-            if typed {
+            let field = NumberField::new(&*label, FONT_SIZES, 1.0).unit("px");
+            if field.show(ui, &mut prefs.font_size) {
                 prefs.font_size = prefs.font_size.round();
             }
             slider(ui, &label, &mut prefs.font_size, FONT_SIZES);
@@ -732,11 +698,11 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.label(
                     RichText::new(t!("prefs.indent.spaces"))
-                        .size(13.0)
+                        .size(text::BODY)
                         .color(pal().muted),
                 );
                 let options = INDENTS.map(|width| (width, width.to_string()));
-                segmented(ui, &mut prefs.indent, &options);
+                Segmented::new(t!("prefs.indent"), options).show(ui, &mut prefs.indent);
             },
         );
         for (label, value) in [
@@ -745,7 +711,7 @@ impl App {
             (t!("prefs.wrap"), &mut prefs.wrap),
         ] {
             setting_row(ui, &label, None, 22.0, |ui| {
-                toggle(ui, value, &label);
+                switch(ui, value, &label);
             });
         }
         setting_row(
@@ -754,9 +720,9 @@ impl App {
             Some(&t!("prefs.markdown_view.tooltip")),
             32.0,
             |ui| {
-                let options =
-                    crate::preview::View::ALL.map(|view| (view, view.label().into_owned()));
-                segmented(ui, &mut prefs.markdown_view, &options);
+                let options = crate::preview::View::ALL.map(|view| (view, view.label()));
+                Segmented::new(t!("prefs.markdown_view"), options)
+                    .show(ui, &mut prefs.markdown_view);
             },
         );
         let label = t!("prefs.suggestions");
@@ -766,20 +732,20 @@ impl App {
             Some(&t!("prefs.suggestions.tooltip")),
             22.0,
             |ui| {
-                toggle(ui, &mut prefs.suggestions, &label);
+                switch(ui, &mut prefs.suggestions, &label);
             },
         );
         setting_row(ui, &t!("prefs.suggestion_model"), None, 32.0, |ui| {
             ui.add_enabled_ui(prefs.suggestions, |ui| {
-                let options =
-                    crate::suggest::Model::ALL.map(|model| (model, model.label().into_owned()));
-                segmented(ui, &mut prefs.suggestion_model, &options);
+                let options = crate::suggest::Model::ALL.map(|model| (model, model.label()));
+                Segmented::new(t!("prefs.suggestion_model"), options)
+                    .show(ui, &mut prefs.suggestion_model);
             });
         });
         ui.add_space(24.0);
         self.editor_preview(ui);
         ui.add_space(24.0);
-        if button(ui, &t!("prefs.reset")).clicked() {
+        if ui.add(ActionButton::secondary(t!("prefs.reset"))).clicked() {
             self.preferences = Preferences::default();
         }
     }
@@ -793,16 +759,17 @@ impl App {
             Some(&t!("prefs.format_on_save.tooltip")),
             22.0,
             |ui| {
-                toggle(ui, &mut prefs.format_on_save, &label);
+                switch(ui, &mut prefs.format_on_save, &label);
             },
         );
-        let current = prefs.auto_save.label();
         setting_row(ui, &t!("prefs.auto_save"), None, 32.0, |ui| {
-            dropdown(ui, "auto-save", &current, 220.0, |ui| {
-                for mode in [AutoSave::Off, AutoSave::OnFocusLoss, AutoSave::AfterDelay] {
-                    ui.selectable_value(&mut prefs.auto_save, mode, mode.label());
-                }
-            });
+            let modes = [AutoSave::Off, AutoSave::OnFocusLoss, AutoSave::AfterDelay];
+            DropDown::new(
+                t!("prefs.auto_save"),
+                modes.map(|mode| (mode, mode.label())),
+            )
+            .width(220.0)
+            .show(ui, &mut prefs.auto_save);
         });
     }
 
@@ -853,50 +820,62 @@ impl App {
             ui.label(t!("prefs.project.none"));
             return actions;
         };
+        let has_servers = !workspace.settings.language_servers.is_empty();
         inset_block(ui, |ui| {
             ui.label(
                 RichText::new(welcome::display_path(workspace.root()))
-                    .size(13.0)
+                    .size(text::BODY)
                     .monospace()
                     .color(pal().muted),
             );
         });
         ui.add_space(24.0);
         setting_row(ui, &t!("prefs.environment"), None, 32.0, |ui| {
-            dropdown(
-                ui,
-                "preferences-environment",
-                &self.environment.clone(),
-                220.0,
-                |ui| {
-                    for name in workspace.settings.environment_names() {
-                        actions.session |= ui
-                            .selectable_value(&mut self.environment, name.clone(), name)
-                            .changed();
-                    }
-                },
-            );
+            let names = workspace.settings.environment_names().into_iter();
+            actions.session |= DropDown::new(
+                t!("prefs.environment"),
+                names.map(|name| (name.clone(), name)),
+            )
+            .shown(&*self.environment)
+            .width(220.0)
+            .show(ui, &mut self.environment);
         });
         let current = workspace.runs.get(self.task).map_or_else(
             || t!("prefs.run_config.none"),
             |config| config.name.as_str().into(),
         );
         setting_row(ui, &t!("prefs.run_config"), None, 32.0, |ui| {
-            dropdown(ui, "preferences-run", &current, 220.0, |ui| {
-                for (index, config) in workspace.runs.iter().enumerate() {
-                    actions.session |= ui
-                        .selectable_value(&mut self.task, index, &config.name)
-                        .changed();
-                }
-            });
+            let runs = workspace.runs.iter().enumerate();
+            let list = DropDown::new(
+                t!("prefs.run_config"),
+                runs.map(|(index, config)| (index, &config.name)),
+            );
+            if list.shown(current).width(220.0).show(ui, &mut self.task) {
+                self.wanted_run = None;
+                actions.session = true;
+            }
         });
+        if has_servers {
+            let label = t!("sidebar.plugins.allow_lsp");
+            let hint = t!("prefs.allow_lsp.hint");
+            let mut changed = false;
+            setting_row(ui, &label, Some(&hint), 22.0, |ui| {
+                changed = switch(ui, &mut self.custom_lsp, &label).changed();
+            });
+            if changed {
+                self.servers_changed();
+            }
+        }
         ui.add_space(24.0);
         note(ui, &t!("prefs.http.help"));
         ui.add_space(24.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            actions.edit_runs = button(ui, &t!("prefs.edit_runs")).clicked();
-            actions.open_config = button(ui, &t!("prefs.open_config"))
+            actions.edit_runs = ui
+                .add(ActionButton::secondary(t!("prefs.edit_runs")))
+                .clicked();
+            actions.open_config = ui
+                .add(ActionButton::secondary(t!("prefs.open_config")))
                 .on_hover_text(t!("prefs.open_config.tooltip"))
                 .clicked();
         });
@@ -905,13 +884,12 @@ impl App {
 
     fn terminal_page(&mut self, ui: &mut Ui) {
         let shell = &mut self.preferences.terminal_shell;
-        let current = shell.label();
         setting_row(ui, &t!("prefs.terminal_shell"), None, 32.0, |ui| {
-            dropdown(ui, "terminal-shell", &current, 220.0, |ui| {
-                for &choice in crate::pty::ShellChoice::OPTIONS {
-                    ui.selectable_value(shell, choice, choice.label());
-                }
-            });
+            let options = crate::pty::ShellChoice::OPTIONS.iter();
+            let options = options.map(|&choice| (choice, choice.label()));
+            DropDown::new(t!("prefs.terminal_shell"), options)
+                .width(220.0)
+                .show(ui, shell);
         });
     }
 
@@ -930,18 +908,11 @@ impl App {
             32.0,
             |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                ui.label(RichText::new(&*today).size(13.0).color(pal().muted));
-                let spec = Number {
-                    id: "agent-budget",
-                    min: 0.0,
-                    max: 1000.0,
-                    decimals: 2,
-                    suffix: " $",
-                    width: 96.0,
-                    pad: 12,
-                };
-                let (response, _) = number_field(ui, &spec, &mut budget);
-                committed = response.lost_focus();
+                ui.label(RichText::new(&*today).size(text::BODY).color(pal().muted));
+                let field = NumberField::new(&*t!("prefs.agent_budget"), 0.0..=1000.0, 1.0)
+                    .decimals(2)
+                    .unit("$");
+                committed = field.show(ui, &mut budget);
             },
         );
         let current = workspace.settings.agent_budget;
@@ -960,47 +931,38 @@ impl App {
             (ProxyMode::Direct, t!("prefs.http.proxy.direct")),
             (ProxyMode::Manual, t!("prefs.http.proxy.manual")),
         ];
-        let current = modes
-            .iter()
-            .find(|(mode, _)| *mode == settings.proxy_mode)
-            .map_or_else(Cow::default, |(_, label)| label.clone());
         setting_row(ui, &t!("prefs.http.proxy"), None, 32.0, |ui| {
-            dropdown(ui, "http-proxy-mode", &current, 220.0, |ui| {
-                for (mode, label) in &modes {
-                    ui.selectable_value(&mut settings.proxy_mode, *mode, &**label);
-                }
-            });
+            DropDown::new(t!("prefs.http.proxy"), modes)
+                .width(220.0)
+                .show(ui, &mut settings.proxy_mode);
         });
         if settings.proxy_mode == ProxyMode::Manual {
             setting_row(ui, &t!("prefs.http.proxy.host"), None, 32.0, |ui| {
-                let spec = Number {
-                    id: "proxy-port",
-                    min: 1,
-                    max: u16::MAX,
-                    decimals: 0,
-                    suffix: "",
-                    width: 70.0,
-                    pad: 12,
-                };
-                number_field(ui, &spec, &mut settings.proxy_port);
-                ui.label(RichText::new(":").size(13.0).color(pal().muted));
-                text_field(ui, &mut settings.proxy_host, 190.0, "proxy.example.org");
+                let field = NumberField::new(&*t!("prefs.http.proxy.port"), 1..=u16::MAX, 1);
+                field.show(ui, &mut settings.proxy_port);
+                ui.label(RichText::new(":").size(text::BODY).color(pal().muted));
+                ui.add(
+                    TextField::new(&mut settings.proxy_host)
+                        .width(190.0)
+                        .hint("proxy.example.org"),
+                );
             });
             setting_row(ui, &t!("prefs.http.proxy.user"), None, 32.0, |ui| {
-                text_field(
-                    ui,
-                    &mut settings.proxy_user,
-                    270.0,
-                    &t!("prefs.http.proxy.user.hint"),
+                ui.add(
+                    TextField::new(&mut settings.proxy_user)
+                        .width(270.0)
+                        .hint(&t!("prefs.http.proxy.user.hint")),
                 );
             });
             setting_row(ui, &t!("prefs.http.proxy.password"), None, 32.0, |ui| {
-                save_password = button(ui, &t!("prefs.http.proxy.save")).clicked();
-                password_field(
-                    ui,
-                    &mut password,
-                    200.0,
-                    &t!("prefs.http.proxy.password.hint"),
+                save_password = ui
+                    .add(ActionButton::secondary(t!("prefs.http.proxy.save")))
+                    .clicked();
+                ui.add(
+                    TextField::new(&mut password)
+                        .width(200.0)
+                        .secret(true)
+                        .hint(&t!("prefs.http.proxy.password.hint")),
                 );
             });
         }
@@ -1018,49 +980,36 @@ impl App {
         let empty = jar.as_ref().is_none_or(|(jar, _)| jar.is_empty());
         let mut clear = false;
         setting_row(ui, &t!("prefs.http.history_limit"), None, 32.0, |ui| {
-            let spec = Number {
-                id: "history-limit",
-                min: 1,
-                max: crate::http::settings::MAX_HISTORY_LIMIT,
-                decimals: 0,
-                suffix: "",
-                width: 96.0,
-                pad: 12,
-            };
-            number_field(ui, &spec, &mut settings.history_limit);
+            let field = NumberField::new(
+                &*t!("prefs.http.history_limit"),
+                1..=crate::http::settings::MAX_HISTORY_LIMIT,
+                1,
+            );
+            field.show(ui, &mut settings.history_limit);
         });
         setting_row(ui, &t!("prefs.http.history_size"), None, 32.0, |ui| {
-            let spec = Number {
-                id: "history-size",
-                min: 0,
-                max: crate::http::settings::MAX_HISTORY_MEGABYTES,
-                decimals: 0,
-                suffix: " MB",
-                width: 110.0,
-                pad: 12,
-            };
-            number_field(ui, &spec, &mut settings.history_megabytes);
+            let field = NumberField::new(
+                &*t!("prefs.http.history_size"),
+                0..=crate::http::settings::MAX_HISTORY_MEGABYTES,
+                1,
+            )
+            .unit("MB");
+            field.show(ui, &mut settings.history_megabytes);
         });
         setting_row(ui, &t!("prefs.http.script_limit"), None, 32.0, |ui| {
-            let spec = Number {
-                id: "script-limit",
-                min: 1,
-                max: 60,
-                decimals: 0,
-                suffix: " s",
-                width: 96.0,
-                pad: 12,
-            };
-            number_field(ui, &spec, &mut settings.script_time_limit);
+            let field = NumberField::new(&*t!("prefs.http.script_limit"), 1..=60, 1).unit("s");
+            field.show(ui, &mut settings.script_time_limit);
         });
         setting_row(ui, &t!("prefs.http.cookies"), None, 32.0, |ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.add_enabled_ui(!empty, |ui| {
-                clear = button(ui, &t!("http.cookies.clear")).clicked();
+                clear = ui
+                    .add(ActionButton::secondary(t!("http.cookies.clear")))
+                    .clicked();
             });
             ui.label(
                 RichText::new(t!("prefs.http.cookies.count", count = count))
-                    .size(13.0)
+                    .size(text::BODY)
                     .color(pal().muted),
             );
         });
@@ -1072,23 +1021,13 @@ impl App {
 }
 
 /// The switch between the settings of every project and those of the open one, as wide as the
-/// tree below it. Returns the half that was chosen anew.
-fn scope_switch(ui: &mut Ui, current: Scope) -> Option<Scope> {
-    let (frame, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-    widgets::segment_frame(ui, frame);
-    let inner = frame.shrink(3.0);
-    let half = (inner.width() - 2.0) / 2.0;
-    let mut chosen = None;
-    for (index, scope) in [Scope::Global, Scope::Project].into_iter().enumerate() {
-        let left = inner.left() + index as f32 * (half + 2.0);
-        let rect = Rect::from_min_size(pos2(left, inner.top()), vec2(half, inner.height()));
-        let selected = scope == current;
-        let response = widgets::segment(ui, rect, &scope.title(), &scope.label(), selected);
-        if response.clicked() && !selected {
-            chosen = Some(scope);
-        }
-    }
-    chosen
+/// tree below it. True when the other half was chosen.
+fn scope_switch(ui: &mut Ui, scope: &mut Scope) -> bool {
+    let options = [Scope::Global, Scope::Project];
+    let options = options.map(|scope| Choice::new(scope, scope.title()).name(scope.label()));
+    Segmented::new(t!("prefs.scope"), options)
+        .wide(ui.available_width())
+        .show(ui, scope)
 }
 
 /// What a row of the tree stands for.
@@ -1105,9 +1044,9 @@ enum NavRow {
 }
 
 /// One row of the tree: a branch title with its chevron, or a page.
-fn nav_row(ui: &mut Ui, label: &str, row: NavRow, selected: bool) -> egui::Response {
-    let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-    let inside = row == NavRow::InGroup;
+fn nav_row(ui: &mut Ui, label: &str, kind: NavRow, selected: bool) -> egui::Response {
+    let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), row::NORMAL), Sense::hover());
+    let inside = kind == NavRow::InGroup;
     let indent = if inside { 16.0 } else { 0.0 };
     let rect = Rect::from_min_max(pos2(full.left() + indent, full.top()), full.max);
     let response = ui.interact(
@@ -1116,29 +1055,26 @@ fn nav_row(ui: &mut Ui, label: &str, row: NavRow, selected: bool) -> egui::Respo
         Sense::click(),
     );
     // A branch says whether it is open, which also keeps its name apart from its page's.
-    let name = match row {
+    let name = match kind {
         NavRow::Group { open: true } => t!("prefs.group.expanded", title = label).into_owned(),
         NavRow::Group { open: false } => t!("prefs.group.collapsed", title = label).into_owned(),
         _ => label.to_owned(),
     };
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &name));
-    if selected {
-        ui.painter().rect_filled(rect, 6.0, pal().active);
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, hover_fill());
-    }
+    let look = ListRow::new().selected(selected);
+    look.describe(ui, &response, &name);
+    look.surface(ui, &response);
     let ink = match (selected, inside) {
         (true, _) => pal().active_ink,
         (false, false) => pal().ink,
         (false, true) => pal().muted,
     };
     let x = rect.left()
-        + match row {
+        + match kind {
             NavRow::Group { .. } | NavRow::BesideGroups => 28.0,
             NavRow::InGroup => 18.0,
             NavRow::Alone => 12.0,
         };
-    if let NavRow::Group { open } = row {
+    if let NavRow::Group { open } = kind {
         let center = pos2(rect.left() + 15.0, rect.center().y);
         if open {
             widgets::paint_chevron(ui, center, pal().muted);
@@ -1157,7 +1093,7 @@ fn nav_row(ui: &mut Ui, label: &str, row: NavRow, selected: bool) -> egui::Respo
             anchor,
             egui::Align2::LEFT_CENTER,
             label,
-            FontId::proportional(13.0),
+            FontId::proportional(text::BODY),
             ink,
         );
     } else {
@@ -1165,7 +1101,7 @@ fn nav_row(ui: &mut Ui, label: &str, row: NavRow, selected: bool) -> egui::Respo
             anchor,
             egui::Align2::LEFT_CENTER,
             label,
-            FontId::proportional(13.0),
+            FontId::proportional(text::BODY),
             ink,
         );
     }
@@ -1220,7 +1156,13 @@ fn shortcuts_table(ui: &mut Ui, query: &str) {
         );
         for (x, text, size, color, mono) in [
             (16.0, keys.as_str(), 12.0, pal().accent, true),
-            (240.0, &**label, 13.0, pal().ink, false),
+            (
+                240.0_f32.min(width * 0.42),
+                &**label,
+                13.0,
+                pal().ink,
+                false,
+            ),
         ] {
             let cell = Rect::from_min_max(pos2(row.left() + x, row.top()), row.max);
             let mut child = ui.new_child(
@@ -1230,7 +1172,8 @@ fn shortcuts_table(ui: &mut Ui, query: &str) {
                     .layout(Layout::left_to_right(Align::Center)),
             );
             let text = RichText::new(text).size(size).color(color);
-            child.label(if mono { text.monospace() } else { text });
+            let text = if mono { text.monospace() } else { text };
+            child.add(egui::Label::new(text).truncate());
         }
     }
     ui.painter().rect_stroke(

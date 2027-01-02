@@ -11,6 +11,7 @@ use super::{
     live::{Closing, Down, Link, Reason, Up},
     runner::Meta,
     send::{Response, Transport},
+    sent::Sent,
     syntax::{Protocol, Request},
     ui::{Outcome, Stage, failure},
     websocket::{self, ABNORMAL, Close, Direction, Event, Kind, Message, Outgoing, Transcript},
@@ -19,6 +20,7 @@ use super::{
 use std::{
     collections::VecDeque,
     path::Path,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tungstenite::{Error as WsError, Message as Frame};
@@ -373,6 +375,7 @@ pub(super) fn run(
             },
             effects: stage.effects,
             refused: false,
+            sent: None,
             history: None,
             body: None,
         };
@@ -407,7 +410,6 @@ pub(super) fn run(
         match har::save_websocket(&folder, request, &head, &followed.transcript, &facts, limit) {
             Ok(path) => {
                 let path = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-                notes.push(t!("http.history.saved", path = path.display()).into_owned());
                 history = Some(path);
             }
             Err(error) => notes.push(t!("http.history.failed", error = error).into_owned()),
@@ -425,6 +427,11 @@ pub(super) fn run(
         },
         effects: stage.effects,
         refused: false,
+        sent: Some(Arc::new(Sent::new(
+            request,
+            head.sent_cookie.as_deref(),
+            &[],
+        ))),
         history,
         body: None,
     }

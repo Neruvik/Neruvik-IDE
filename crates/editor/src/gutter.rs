@@ -108,6 +108,16 @@ pub enum Icon {
     /// A glyph on a rounded label filled with the mark's color.
     Label(&'static str),
     Dot,
+    /// A dot with two bars: a breakpoint with a condition.
+    DotBars,
+    /// A breakpoint that prints and does not stop.
+    Diamond,
+    /// A breakpoint that is off.
+    Ring,
+    /// Where the program stopped.
+    Arrow,
+    /// The same at a breakpoint: the arrow is in its dot.
+    DotArrow,
 }
 
 /// A mark on a line.
@@ -178,6 +188,8 @@ pub enum Event {
     Action { line: usize, action: ActionId },
     /// The gutter beside a line, away from what has its own meaning.
     Line { line: usize },
+    /// The gutter beside a line, with the other button of the mouse.
+    Menu { line: usize },
     /// The fold arrow of a line.
     Fold { line: usize },
     /// The annotation of a line.
@@ -194,6 +206,7 @@ impl Event {
                 action,
             },
             Self::Line { line } => Self::Line { line: map(line) },
+            Self::Menu { line } => Self::Menu { line: map(line) },
             Self::Fold { line } => Self::Fold { line: map(line) },
             Self::Annotation { line } => Self::Annotation { line: map(line) },
         }
@@ -209,13 +222,15 @@ pub enum CaretLine {
     Plain(usize),
     /// A bar marks it too.
     Barred(usize),
+    /// The bar is beside the lines from the second to the third, which belong together.
+    Within(usize, usize, usize),
 }
 
 impl CaretLine {
     fn line(self) -> Option<usize> {
         match self {
             Self::None => None,
-            Self::Plain(line) | Self::Barred(line) => Some(line),
+            Self::Plain(line) | Self::Barred(line) | Self::Within(line, ..) => Some(line),
         }
     }
 }
@@ -302,13 +317,19 @@ impl Gutter<'_> {
     }
 
     fn paint_caret_bar(&self, ui: &Ui, rect: Rect) {
-        let (CaretLine::Barred(line), Some(column)) = (self.caret, self.columns.line_span()) else {
+        let Some(column) = self.columns.line_span() else {
             return;
         };
-        let top = self.text_top + self.rows.span(line).0;
+        let (first, last) = match self.caret {
+            CaretLine::Barred(line) => (line, line),
+            CaretLine::Within(_, first, last) => (first, last),
+            CaretLine::Plain(_) | CaretLine::None => return,
+        };
+        let top = self.text_top + self.rows.span(first).0;
+        let last = self.text_top + self.rows.span(last).0;
         ui.painter().vline(
             self.x(rect, column.start + CARET_BAR),
-            (top + 4.0)..=(top + self.style.row_height - 4.0),
+            (top + 4.0)..=(last + self.style.row_height - 4.0),
             Stroke::new(2.0_f32, self.style.colors.accent),
         );
     }
@@ -378,16 +399,21 @@ impl Gutter<'_> {
         }
     }
 
-    /// The marks in view that have a column of their own are buttons, which a screen reader
-    /// finds by their tooltip; the one that was clicked.
+    /// The marks in view that have a column of their own, and those at the edge with a tooltip,
+    /// are buttons, which a screen reader finds by their tooltip; the one that was clicked.
     fn column_marks(&self, ui: &Ui, rect: Rect) -> Option<Event> {
         let visible = self.visible(ui);
         let mut clicked = None;
         for mark in self.marks {
-            let (Place::Column(id), Some(action)) = (mark.place, mark.action) else {
+            let Some(action) = mark.action else {
                 continue;
             };
-            let Some(span) = self.columns.marks_span(id) else {
+            let button = match mark.place {
+                Place::Column(_) => true,
+                Place::Edge => mark.tooltip.is_some(),
+                Place::Line | Place::Button => false,
+            };
+            let Some(span) = self.columns.reach(mark.place).filter(|_| button) else {
                 continue;
             };
             if !visible.contains(&mark.line) {
@@ -449,6 +475,40 @@ impl Gutter<'_> {
                 ui.painter()
                     .circle_filled(center, self.style.row_height * 0.22, color);
             }
+            Icon::DotBars => {
+                let height = self.style.row_height;
+                ui.painter().circle_filled(center, height * 0.28, color);
+                for side in [-1.0, 1.0] {
+                    let y = center.y + side * height * 0.08;
+                    let x = Rangef::point(center.x).expand(height * 0.13);
+                    ui.painter().hline(x, y, Stroke::new(1.5, colors.on_mark));
+                }
+            }
+            Icon::Diamond => {
+                let size = self.style.row_height * 0.28;
+                let corners = [(0.0, -size), (size, 0.0), (0.0, size), (-size, 0.0)];
+                let corners = corners.map(|(x, y)| center + vec2(x, y)).to_vec();
+                ui.painter()
+                    .add(Shape::convex_polygon(corners, color, Stroke::NONE));
+            }
+            Icon::Ring => {
+                let size = self.style.row_height * 0.2;
+                ui.painter()
+                    .circle_stroke(center, size, Stroke::new(1.5, color));
+            }
+            Icon::Arrow | Icon::DotArrow => {
+                let height = self.style.row_height;
+                let on_dot = mark.icon == Icon::DotArrow;
+                let (size, ink) = if on_dot {
+                    ui.painter().circle_filled(center, height * 0.32, color);
+                    (height * 0.15, colors.on_mark)
+                } else {
+                    (height * 0.2, color)
+                };
+                let tip = center + vec2(size * 0.6, 0.0);
+                let line = vec![tip + vec2(-size, -size), tip, tip + vec2(-size, size)];
+                ui.painter().line(line, Stroke::new(2.0, ink));
+            }
             Icon::Label(glyph) => {
                 let size = vec2(26.0, self.style.row_height - 4.0);
                 ui.painter()
@@ -487,10 +547,14 @@ impl Gutter<'_> {
     }
 
     fn clicked(&self, rect: Rect, response: &Response) -> Option<Event> {
-        let pointer = response
-            .interact_pointer_pos()
-            .filter(|_| response.clicked())?;
+        let pointer = response.interact_pointer_pos()?;
         let line = self.line_at(pointer.y);
+        if response.secondary_clicked() {
+            return Some(Event::Menu { line });
+        }
+        if !response.clicked() {
+            return None;
+        }
         Some(self.columns.hit(
             self.offset(rect, pointer.x),
             line,
@@ -658,13 +722,17 @@ mod tests {
         }
 
         fn click(&mut self, x: f32, y: f32) -> Option<Event> {
+            self.press(PointerButton::Primary, x, y)
+        }
+
+        fn press(&mut self, button: PointerButton, x: f32, y: f32) -> Option<Event> {
             let pos = pos2(x, y);
             self.frame(vec![egui::Event::PointerMoved(pos)]);
             let mut clicked = None;
             for pressed in [true, false] {
                 let button = egui::Event::PointerButton {
                     pos,
-                    button: PointerButton::Primary,
+                    button,
                     pressed,
                     modifiers: Modifiers::NONE,
                 };
@@ -697,6 +765,8 @@ mod tests {
             harness.time += 1.0;
         }
         assert_eq!(harness.click(98.0, 5.0), Some(Event::Fold { line: 0 }));
+        let menu = harness.press(PointerButton::Secondary, 98.0, 5.0);
+        assert_eq!(menu, Some(Event::Menu { line: 0 }));
         assert_eq!(harness.click(98.0, 25.0), Some(Event::Line { line: 1 }));
         let run = Event::Action {
             line: 1,

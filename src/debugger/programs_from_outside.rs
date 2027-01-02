@@ -1,0 +1,185 @@
+//! Programs that the editor did not start connect by themselves.
+
+use super::live::{press, session, value, wait};
+use super::*;
+use std::fs;
+use std::io::{Read as _, Write as _};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::process::Stdio;
+
+const PAGE: &str = r#"<?php
+require __DIR__ . '/../src/Cart.php';
+$cart = new Cart([1, 2]);
+if (isset($_GET['inner'])) {
+    exit('inner ' . $cart->total());
+}
+$port = $_SERVER['SERVER_PORT'];
+$inner = file_get_contents("http://127.0.0.1:$port/index.php?inner=1");
+echo "outer $inner ", $cart->total();
+"#;
+
+const CART: &str = r"<?php
+class Cart {
+    public function __construct(private array $items) {}
+    public function total(): int {
+        $sum = array_sum($this->items);
+        return $sum;
+    }
+}
+";
+
+/// The server of PHP, which is stopped with the test.
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    listener.local_addr().expect("its address").port()
+}
+
+/// Asks for a page on another thread.
+fn page(port: u16) -> Receiver<String> {
+    let (sender, answer) = mpsc::channel();
+    std::thread::spawn(move || {
+        let end = Instant::now() + std::time::Duration::from_secs(10);
+        let mut socket = loop {
+            match TcpStream::connect((Ipv4Addr::LOCALHOST, port)) {
+                Ok(socket) => break socket,
+                Err(error) => assert!(Instant::now() < end, "{error}"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let _ = socket.write_all(b"GET /index.php HTTP/1.0\r\n\r\n");
+        let mut text = String::new();
+        let _ = socket.read_to_string(&mut text);
+        let _ = sender.send(text);
+    });
+    answer
+}
+
+#[test]
+#[ignore = "needs PHP with Xdebug 3, and the plugins in NERUVIK_QA_TARGETS_PLUGIN_DIR"]
+fn pages_from_another_place_stop_one_after_another() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let (root, there) = (temp.path().join("shop"), temp.path().join("container/html"));
+    for place in [&root, &there] {
+        for (file, text) in [("public/index.php", PAGE), ("src/Cart.php", CART)] {
+            let file = place.join(file);
+            fs::create_dir_all(file.parent().expect("a directory")).expect("a directory");
+            fs::write(file, text).expect("a file");
+        }
+    }
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, None);
+    app.recent_path = None;
+    app.open_project(&root, &ctx);
+    let (xdebug, web) = (free_port(), free_port());
+    if let Some(workspace) = &mut app.workspace {
+        workspace.settings.debug_port = Some(xdebug);
+    }
+    app.open_tab(Path::new("public/index.php"));
+    app.toggle_breakpoint(Path::new("src/Cart.php"), 5);
+    app.debugger.watches = vec![
+        "$sum * 2".into(),
+        "['a' => [1, $sum]]".into(),
+        "$nope(".into(),
+    ];
+    app.listen_for_programs(&ctx);
+    assert!(wait(&mut app, &ctx, |app| !app.debugger.is_preparing()));
+    assert!(app.debugger.error.is_none(), "{:?}", app.debugger.error);
+    assert!(wait(&mut app, &ctx, |app| session(app).state == State::Running));
+    let server = std::process::Command::new("php")
+        .args(["-d", "xdebug.start_with_request=yes"])
+        .args(["-d", &format!("xdebug.client_port={xdebug}")])
+        .args(["-d", "xdebug.client_host=127.0.0.1"])
+        .args(["-S", &format!("127.0.0.1:{web}"), "-t"])
+        .arg(there.join("public"))
+        .env("XDEBUG_MODE", "debug")
+        .env("PHP_CLI_SERVER_WORKERS", "4")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let _server = Server(server.expect("PHP"));
+
+    // The page waits for another page, which stops first.
+    let answer = page(web);
+    let stops = |app: &App, line: usize| {
+        let session = session(app);
+        let own = session.frames.last();
+        value(app, "$sum * 2") == Some("6") && own.is_some_and(|frame| frame.line == line)
+    };
+    assert!(
+        wait(&mut app, &ctx, |app| stops(app, 5)),
+        "{}",
+        session(&app).output
+    );
+    let frame = &session(&app).frames[0];
+    assert_eq!(frame.path.as_deref(), Some(&*root.join("src/Cart.php")));
+    assert!(wait(&mut app, &ctx, |app| {
+        let failed = session(app)
+            .variables
+            .iter()
+            .find(|row| row.name == "$nope(");
+        failed.is_some_and(|row| row.failed)
+    }));
+    press(&mut app, "['a' => [1, $sum]]");
+    assert!(wait(&mut app, &ctx, |app| value(app, "a") == Some("2 elements")));
+    press(&mut app, "a");
+    assert!(wait(&mut app, &ctx, |app| value(app, "1") == Some("3")));
+
+    // An expression can change something.
+    let debugger = &mut app.debugger;
+    let session_now = debugger.session.as_mut().expect("a session");
+    session_now.ask("$sum = 7");
+    assert!(wait(&mut app, &ctx, |app| value(app, "$sum") == Some("7")));
+    assert!(
+        session(&app).output.ends_with("> $sum = 7\n7\n"),
+        "{}",
+        session(&app).output
+    );
+    let session_now = app.debugger.session.as_mut().expect("a session");
+    session_now.select_frame(1);
+    assert!(wait(&mut app, &ctx, |app| value(app, "$cart").is_some()));
+    assert!(wait(&mut app, &ctx, |app| {
+        value(app, "$sum * 2").is_some_and(|value| value.contains("top of the call stack"))
+    }));
+
+    app.debug_step("continue");
+    assert!(
+        wait(&mut app, &ctx, |app| stops(app, 9)),
+        "{}",
+        session(&app).output
+    );
+    app.debug_step("continue");
+    let text = answer.recv_timeout(std::time::Duration::from_secs(10));
+    assert!(text.expect("the page").ends_with("outer inner 7 3"));
+
+    // Without the editor the pages go on.
+    let answer = page(web);
+    assert!(wait(&mut app, &ctx, |app| stops(app, 5)));
+    app.debugger.session = None;
+    let text = answer.recv_timeout(std::time::Duration::from_secs(10));
+    assert!(text.expect("the page").ends_with("outer inner 3 3"));
+}
+
+#[test]
+fn the_arrow_keys_lead_to_what_was_asked_before() {
+    let mut question = Question::default();
+    for text in ["$a", "$b", "$a"] {
+        question.text = text.into();
+        assert_eq!(question.send().as_deref(), Some(text));
+    }
+    assert_eq!(question.send(), None);
+    let mut walk = |older| {
+        question.walk(older);
+        question.text.clone()
+    };
+    assert_eq!([true, true, true].map(&mut walk), ["$a", "$b", "$b"]);
+    assert_eq!([false, false, false].map(&mut walk), ["$a", "", ""]);
+}

@@ -94,9 +94,20 @@
       }
     },
     {
+      "click": "HTTP: panel options"
+    },
+    {
       "expect": {
         "visible": "Show file"
       }
+    },
+    {
+      "expect": {
+        "visible": "Show in history"
+      }
+    },
+    {
+      "keys": "Escape"
     }
   ]
 }

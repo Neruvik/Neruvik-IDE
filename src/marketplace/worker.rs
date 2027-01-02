@@ -1,5 +1,5 @@
 use super::catalog::Source;
-use super::store::{Package, Snapshot, Store, now};
+use super::store::{Package, Permit, Snapshot, Store, now};
 use super::transfer::{self, Prepared};
 use egui::Context;
 use std::path::{Path, PathBuf};
@@ -7,24 +7,34 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 pub(super) enum Task {
-    Project(Option<PathBuf>),
     Add(Source, String),
     Unsubscribe(i64),
     ChangeToken(i64, Source, String),
     Hours(u32),
     Refresh,
-    Install(PathBuf, Box<Package>),
-    Activate(PathBuf, Box<Package>, u64),
-    Rollback(PathBuf, String),
-    Remove(PathBuf, String),
-    SetDisabled(PathBuf, String, bool),
+    Install(Box<Package>),
+    /// Verifies the package again and stages it. The number tells the attempts apart.
+    Prepare(Box<Package>, u64),
+    Rollback(String),
+    Remove(String),
+    /// Turns the plugin with this SHA-256 on: the person allowed it to run.
+    Allow {
+        plugin: String,
+        sha256: String,
+    },
+    Disable(String),
 }
 
 pub(super) enum Event {
-    Snapshot(Option<PathBuf>, Snapshot),
+    Snapshot(Snapshot),
     Error(String),
-    Installed,
-    Prepared(PathBuf, Box<Prepared>, u64),
+    /// The plugin with this ID was installed or updated.
+    Installed(String),
+    Prepared {
+        plugin: String,
+        ticket: u64,
+        result: Result<Box<Prepared>, String>,
+    },
 }
 
 pub(super) fn start(directory: PathBuf, ctx: Context) -> (SyncSender<Task>, Receiver<Event>) {
@@ -46,14 +56,13 @@ fn run(directory: &Path, inbox: &Receiver<Task>, emit: &impl Fn(Event)) -> Resul
     let database = directory.join("catalog.sqlite3");
     let store = Store::open(&database)?;
     let client = transfer::client()?;
-    let mut project = None;
-    publish(&store, None, emit);
+    publish(&store, emit);
     let mut automatic = Instant::now();
     let mut manual = false;
     let mut refreshing = None;
     loop {
         if completed_refresh(&mut refreshing, emit) {
-            publish(&store, project.as_deref(), emit);
+            publish(&store, emit);
         }
         let wait = if refreshing.is_some() {
             Duration::from_millis(200)
@@ -61,10 +70,6 @@ fn run(directory: &Path, inbox: &Receiver<Task>, emit: &impl Fn(Event)) -> Resul
             Duration::from_secs(2)
         };
         match inbox.recv_timeout(wait) {
-            Ok(Task::Project(path)) => {
-                project = path;
-                publish(&store, project.as_deref(), emit);
-            }
             Ok(Task::Refresh) => manual = true,
             Ok(task) => {
                 match &task {
@@ -72,12 +77,8 @@ fn run(directory: &Path, inbox: &Receiver<Task>, emit: &impl Fn(Event)) -> Resul
                     Task::ChangeToken(..) => manual = true,
                     _ => {}
                 }
-                match apply(&store, directory, &client, task) {
-                    Ok(Some(event)) => emit(event),
-                    Ok(None) => {}
-                    Err(error) => emit(Event::Error(error)),
-                }
-                publish(&store, project.as_deref(), emit);
+                let result = apply(&store, directory, &client, task);
+                report(&store, result, emit);
             }
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
@@ -124,9 +125,20 @@ fn refresh_background(
     inbox
 }
 
-fn publish(store: &Store, project: Option<&Path>, emit: &impl Fn(Event)) {
-    match store.snapshot(project) {
-        Ok(snapshot) => emit(Event::Snapshot(project.map(Path::to_owned), snapshot)),
+fn publish(store: &Store, emit: &impl Fn(Event)) {
+    match store.snapshot() {
+        Ok(snapshot) => emit(Event::Snapshot(snapshot)),
+        Err(error) => emit(Event::Error(error)),
+    }
+}
+
+/// Tells what became of a task. The new list goes first: the page goes to a plugin that was just
+/// installed, and would choose another one while the list does not have it.
+pub(super) fn report(store: &Store, result: Result<Option<Event>, String>, emit: &impl Fn(Event)) {
+    publish(store, emit);
+    match result {
+        Ok(Some(event)) => emit(event),
+        Ok(None) => {}
         Err(error) => emit(Event::Error(error)),
     }
 }
@@ -185,29 +197,32 @@ fn apply(
             store.refresh_due(id)?;
         }
         Task::Hours(hours) => store.set_hours(hours.clamp(1, 168))?,
-        Task::Install(project, package) => {
-            install(store, directory, client, &project, &package)?;
-            return Ok(Some(Event::Installed));
+        Task::Install(package) => {
+            install(store, directory, client, &package)?;
+            return Ok(Some(Event::Installed(package.release.id)));
         }
-        Task::Activate(project, package, ticket) => {
-            let runtime = prepare_activation(store, directory, &project, &package)?;
-            return Ok(Some(Event::Prepared(project, Box::new(runtime), ticket)));
+        Task::Prepare(package, ticket) => {
+            let result = prepare_activation(store, directory, &package).map(Box::new);
+            return Ok(Some(Event::Prepared {
+                plugin: package.release.id,
+                ticket,
+                result,
+            }));
         }
-        Task::Rollback(project, plugin) => {
+        Task::Rollback(plugin) => {
             let previous = store
-                .installations(&project)?
+                .installations()?
                 .into_iter()
                 .find(|record| record.package.release.id == plugin)
                 .and_then(|record| record.previous)
                 .ok_or_else(|| t!("marketplace.error.rollback").into_owned())?;
             transfer::prepare(directory, &previous)?;
-            store.rollback(&project, &plugin, &previous)?;
+            store.rollback(&plugin, &previous)?;
         }
-        Task::Remove(project, plugin) => store.remove(&project, &plugin)?,
-        Task::SetDisabled(project, plugin, disabled) => {
-            store.set_disabled(&project, &plugin, disabled)?;
-        }
-        Task::Project(_) | Task::Refresh => {}
+        Task::Remove(plugin) => store.remove(&plugin)?,
+        Task::Allow { plugin, sha256 } => store.allow(&plugin, &sha256)?,
+        Task::Disable(plugin) => store.disable(&plugin)?,
+        Task::Refresh => {}
     }
     Ok(None)
 }
@@ -216,35 +231,33 @@ pub(super) fn install(
     store: &Store,
     cache: &Path,
     client: &reqwest::blocking::Client,
-    project: &Path,
     selection: &Package,
 ) -> Result<(), String> {
     // Refreshes can change the catalog while a button is being rendered.
     let package = store
-        .snapshot(None)?
+        .snapshot()?
         .releases
         .into_iter()
         .find(|candidate| {
             candidate.same_source(selection) && candidate.release == selection.release
         })
         .ok_or_else(|| t!("marketplace.error.expired").into_owned())?;
-    store.validate_upgrade(project, &package)?;
+    store.validate_upgrade(&package)?;
     transfer::cache_package(cache, client, &package)?;
     transfer::prepare(cache, &package)?;
-    store.save_package(project, &package)
+    store.save_package(&package)
 }
 
 pub(super) fn prepare_activation(
     store: &Store,
     cache: &Path,
-    project: &Path,
     selection: &Package,
 ) -> Result<Prepared, String> {
     let record = store
-        .installations(project)?
+        .installations()?
         .into_iter()
         .find(|record| {
-            !record.disabled
+            record.permit() == Permit::On
                 && record.package.same_source(selection)
                 && record.package.release == selection.release
         })

@@ -2,12 +2,13 @@
 
 use super::*;
 use crate::RunUiQuiet as _;
+use crate::theme::text;
 use std::sync::LazyLock;
 use syntect::highlighting::ThemeSet;
 
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
 static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
-static FONT: LazyLock<FontId> = LazyLock::new(|| FontId::monospace(14.0));
+static FONT: LazyLock<FontId> = LazyLock::new(|| FontId::monospace(text::BODY));
 
 fn grammar(name: &str) -> (&'static SyntaxReference, &'static SyntaxSet, &'static Theme) {
     let syntax = SYNTAXES.find_syntax_by_name(name).expect("a grammar");
@@ -568,7 +569,7 @@ fn what_concerns_every_line_lays_out_all_of_them() {
     let mut frames = Frames::new();
     frames.ctx.set_theme(egui::Theme::Dark);
     frames.laid_out(&text, &source("Rust"));
-    let font = FontId::monospace(20.0);
+    let font = FontId::monospace(text::TITLE);
     let larger = Source {
         font: &font,
         ..source("Rust")

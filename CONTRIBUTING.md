@@ -10,7 +10,7 @@ Thank you for helping improve Neruvik. Contributions can include bug reports, do
 
 ## Development setup
 
-Install Git and stable Rust with rustfmt and Clippy. See the [build instructions in the README](README.md#building-from-source) for platform prerequisites. Clone the repository and create a branch from `main`. Run `cargo build --locked` to compile the application or `cargo run --locked` to build and launch it.
+Install Git and stable Rust with rustfmt and Clippy. See the [build instructions in the README](README.md#building-from-source) for platform prerequisites. Clone the repository and create a branch from `main`. Run `cargo build --locked` to compile the application or `cargo run --locked` to build and launch it. `cargo all` builds it with every bundled plugin beside it.
 
 ## Submitting a change
 
@@ -25,7 +25,24 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-CI runs these checks on Linux and Windows for every pull request and push to `main`; the release workflow runs them on macOS before packaging. Branch protection requires the Linux and Windows checks, together with one approving review, before merging. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`. Database tests connect to the servers given as `host:port:user:password:database` in `NERUVIK_TEST_POSTGRES` and `NERUVIK_TEST_MYSQL`, for example `NERUVIK_TEST_POSTGRES=127.0.0.1:5432:user:password:db NERUVIK_TEST_MYSQL=127.0.0.1:3306:user:password:db cargo test -p neruvik-database --all-features`; without them only SQLite is tested. `NERUVIK_TEST_POSTGRES_SELF_SIGNED=1` adds a TLS check against a PostgreSQL server with a self-signed certificate.
+CI runs these checks on Linux and Windows for every pull request and push to `main`; the release workflow runs them on macOS before packaging. Branch protection requires the Linux and Windows checks, together with one approving review, before merging. Some integration tests require external tools or services. For example, `NERUVIK_TEST_LSP=rust,php,go,typescript cargo test real_servers -- --ignored --nocapture` requires those language servers on `PATH`. Database tests connect to the servers given as `host:port:user:password:database` in `NERUVIK_TEST_POSTGRES` and `NERUVIK_TEST_MYSQL`, for example `NERUVIK_TEST_POSTGRES=127.0.0.1:5432:user:password:db NERUVIK_TEST_MYSQL=127.0.0.1:3306:user:password:db cargo test -p neruvik-database --all-features`; without them only SQLite is tested. `NERUVIK_TEST_POSTGRES_SELF_SIGNED=1` adds a TLS check against a PostgreSQL server with a self-signed certificate. `NERUVIK_TEST_DOCKER=1 cargo test -p neruvik-docker --test engine -- --ignored` runs programs in containers of a real Docker engine, those of Compose projects too, in about a minute. It names its containers, networks and projects `neruvik-qa-*` or `neruvik-<run>` and removes them, and downloads `alpine:latest` and `debian:stable-slim` only when they are missing. `NERUVIK_TEST_SSH="host other-host" cargo test -p neruvik-ssh --test server -- --ignored` runs programs on Linux hosts that your `ssh` logs in to without a question, with your own SSH settings and known hosts; it writes nothing there. `NERUVIK_TEST_SSH_PASSWORD="host password"` adds a login with a password.
+
+### Measuring Markdown files
+
+The `timings` tests measure how long the text and the preview of a Markdown file take, by stage and for opening, typing, changing the width and scrolling. They are ignored in normal runs, because their numbers depend on the machine. They print Markdown tables, with the first run apart from the median of the next ten; run them on an idle computer:
+
+```sh
+cargo test --release --locked --bin neruvik timings -- --ignored --nocapture --test-threads=1
+```
+
+Set `NERUVIK_TIMINGS_FILE` to the full path of a Markdown file to measure that file instead of the generated documents.
+
+On Linux with KWin, Xwayland, `dbus-run-session` and libXtst, a script measures the same in the real window: the time from the key press or the click until the text or the preview is on screen, and the memory of the app. It works in a virtual session of its own, so it does not touch your settings or your screen. `-s KIB` sets the size of the generated document, `-f FILE` measures a file of yours and `-n RUNS` sets the number of runs. `-e vscode` and `-e phpstorm` measure these editors in the same way, in new profiles; the start of the script shows how:
+
+```sh
+cargo build --release --locked
+python3 scripts/bench-markdown-linux.py
+```
 
 ## Review and merge bots
 
@@ -41,7 +58,7 @@ CI runs these checks on Linux and Windows for every pull request and push to `ma
 
 ## Project conventions
 
-Read [AGENTS.md](AGENTS.md) for repository conventions. Follow the [BeautifulRust guidelines](.claude/skills/rust-best-practices/SKILL.md) and use the [Rust review checklist](.claude/skills/rust-review/SKILL.md) for review. The `[lints]` tables in [Cargo.toml](Cargo.toml) set lint levels, and [clippy.toml](clippy.toml) sets thresholds and disallowed methods. Keep functions under 120 lines. For egui panels, split rendering into methods that return user actions and handle those actions after drawing.
+Read [AGENTS.md](AGENTS.md) for repository conventions. Follow the [BeautifulRust guidelines](.claude/skills/rust-best-practices/SKILL.md) and use the [Rust review checklist](.claude/skills/rust-review/SKILL.md) for review. The `[lints]` tables in [Cargo.toml](Cargo.toml) set lint levels, and [clippy.toml](clippy.toml) sets thresholds and disallowed methods. Keep functions under 120 lines. For egui panels, split rendering into methods that return user actions and handle those actions after drawing. Build interface from the shared components and the values of `theme`: [Interface components](AGENTS.md#interface-components) links to a page about each of them, and says when to use tabs, segmented choices and buttons. Clippy refuses the plain controls of egui.
 
 Keep credentials and runtime data out of commits. Project settings and environment values may contain sensitive information. Do not edit the vendored egui text editor in `crates/editor/src/text_edit/upstream/` by hand. Add new editor behavior through the `Extension` trait. Put any necessary changes to the widget hooks in `scripts/text_edit.patch`, then run `sh scripts/vendor-text-edit.sh` to regenerate the files from the egui version in `Cargo.lock`. Pass `--check` to verify the generated files.
 

@@ -1,11 +1,17 @@
 //! Suggestions for a quoted token in an unfinished search request.
+use crate::button::ActionButton;
+use crate::pal;
 use egui::{
-    Ui,
+    Rect, ScrollArea, Ui, UiBuilder,
     text::{CCursor, CCursorRange},
     text_edit::TextEditOutput,
+    vec2,
 };
 use serde_json::Value;
 use std::ops::Range;
+
+/// How high the row of suggestions is.
+const STRIP: f32 = 32.0;
 
 #[derive(Default)]
 pub(super) struct Mapping {
@@ -157,7 +163,14 @@ fn insert(body: &mut String, range: Range<usize>, name: &str) -> usize {
     cursor
 }
 
-pub(super) fn show(ui: &mut Ui, mut edit: TextEditOutput, body: &mut String, fields: &[String]) {
+/// Draws the suggestions at the bottom of `area`, which has the editor.
+pub(super) fn show(
+    ui: &mut Ui,
+    mut edit: TextEditOutput,
+    body: &mut String,
+    fields: &[String],
+    area: Rect,
+) {
     ui.ctx()
         .accesskit_node_builder(edit.response.id, |node| node.set_label("Query DSL"));
     let Some(caret) = edit
@@ -171,14 +184,19 @@ pub(super) fn show(ui: &mut Ui, mut edit: TextEditOutput, body: &mut String, fie
     let Some(token) = token(body, caret.primary.index.into(), fields) else {
         return;
     };
-    let selected = ui
-        .horizontal_wrapped(|ui| {
-            token
-                .choices
-                .into_iter()
-                .find(|name| ui.small_button(*name).clicked())
-        })
-        .inner;
+    let strip = area.with_min_y(area.bottom() - STRIP);
+    ui.painter().rect_filled(strip, 0.0, pal().panel);
+    let place = UiBuilder::new().max_rect(strip.shrink2(vec2(10.0, 4.0)));
+    let choices = token.choices;
+    let list = ui.scope_builder(place, |ui| {
+        let list = ScrollArea::horizontal().id_salt("es-suggestions");
+        let list = list.auto_shrink([false, true]).show(ui, |ui| {
+            let button = |ui: &mut Ui, name| ui.add(ActionButton::secondary(name).row());
+            ui.horizontal(|ui| choices.into_iter().find(|name| button(ui, *name).clicked()))
+        });
+        list.inner.inner
+    });
+    let selected = list.inner;
     if let Some(name) = selected {
         let cursor = insert(body, token.range, name);
         edit.state

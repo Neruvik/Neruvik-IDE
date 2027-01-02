@@ -2,8 +2,17 @@ use super::{
     Captured, Choice, Environment, Reply, Request, Response, Scope, Source, SuggestionKind,
     Summary, Transport, Value, cookies, har, ignore, is_http_file, live, oauth,
     pipeline::{self, Effects, Session},
-    plan, request_at, runner, save_body, script, secrets, send_reply, stream,
+    plan, request_at, runner, save_body, script, secrets, send_reply,
+    sent::Sent,
+    stream,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::choose::{Choose, Picked};
+use crate::dialog::{Answer, Confirm};
+use crate::drop_down::DropDown;
+use crate::message::Message;
+use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{
     App, Context, Dock, Document, Frame, PathBuf, Receiver, RichText, TryRecvError, Ui,
     completion::Local,
@@ -61,6 +70,8 @@ pub(super) struct Outcome {
     pub(super) effects: Effects,
     /// The request was never sent: a script failed or a variable is missing.
     pub(super) refused: bool,
+    /// What was sent; none when nothing was.
+    pub(super) sent: Option<Arc<Sent>>,
     /// The file of the history that holds the exchange.
     pub(super) history: Option<PathBuf>,
     /// The file that holds the body of the response, and how the view shows it.
@@ -80,6 +91,8 @@ pub struct Finished {
     pub(super) effects: Effects,
     /// The request was never sent: a script failed or a variable is missing. The run goes on.
     pub(super) refused: bool,
+    /// What was sent; none when nothing was.
+    pub(super) sent: Option<Arc<Sent>>,
     /// The file of the history that holds the exchange.
     pub(super) history: Option<PathBuf>,
     /// The file that holds the body of the response, and how the view shows it.
@@ -151,6 +164,12 @@ pub(super) struct Loaded {
     unignored: Vec<PathBuf>,
 }
 
+/// An environment to choose, or none.
+struct Offer {
+    name: Option<String>,
+    about: String,
+}
+
 #[derive(Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -178,6 +197,14 @@ pub struct Panel {
     pub(super) auth: Vec<oauth::Used>,
     /// Where tokens are kept, how a browser is opened, and the button that is working.
     pub(super) tokens: Tokens,
+    /// The request of the response shown, or the one that is on its way.
+    pub(super) sent: Option<Arc<Sent>>,
+    /// The header of the panel has the state of the response in this frame.
+    pub(super) facts_shown: bool,
+    /// The dock is low, and shows what it can in fewer rows.
+    pub(super) low: bool,
+    /// The earlier exchanges, as the dock lists those of one request.
+    pub(super) past: super::past_view::Past,
     /// The history file of the response shown, relative to the project.
     pub(super) history_file: Option<PathBuf>,
     /// The body of the response shown: its file, the colored lines, the picture and the search.
@@ -203,26 +230,40 @@ pub struct Panel {
     asking: Option<usize>,
     /// Whether `Run all` waits for the environment to run in.
     pub(super) asking_all: bool,
+    /// What the question about the environment offers, read when it opens.
+    offers: Option<Vec<Offer>>,
+    /// The environment that the last question about each file was answered with.
+    last_asked: BTreeMap<PathBuf, Option<String>>,
     /// A run with scripts that waits for the person to trust the project.
     pub(super) trust_ask: Option<super::runner::TrustAsk>,
     /// The proxy password typed in Settings, until it is saved to the credential store.
     pub(crate) proxy_password: String,
-    /// Which sections of the panel are folded: requests, variables, secrets, tokens, other files.
-    pub(super) folded: [bool; 5],
+    /// Which sections of the panel are folded: requests, variables, tokens, other files.
+    pub(super) folded: [bool; 4],
     /// Whether the person was asked to add the private files to `.gitignore`.
     confirm_ignore: bool,
     /// Open the list of environments on the next frame.
     open_picker: bool,
     /// Whether private values are shown in the variables list.
     pub(super) reveal: bool,
-    /// The form that adds a secret: its name and value.
-    pub(super) secret_draft: (String, String),
+    /// The dialog of a new secret.
+    pub(super) secret_form: Option<super::secret_form::Form>,
+    /// What the requests of the panel are filtered by.
+    pub(super) search: String,
     pub(super) loaded: RefCell<Option<Rc<Loaded>>>,
     /// The secrets read from the credential store for one environment, until they change.
     secrets: RefCell<Option<Stored>>,
 }
 
 impl Panel {
+    /// Whether an answer, a run of requests or a stream can be shown.
+    pub(crate) fn has_result(&self) -> bool {
+        !self.result.is_empty()
+            || self.batch.is_some()
+            || self.stream.is_some()
+            || self.socket.is_some()
+    }
+
     /// Says what the request of `result` spoke, and for GraphQL reads the errors of the
     /// response once, so that drawing a frame does not parse it again.
     pub(super) fn show_protocol(&mut self, protocol: super::Protocol) {
@@ -232,8 +273,14 @@ impl Panel {
             .flatten();
     }
 
-    /// Whether the response has tabs: it does when a script ran for it or a token was used.
+    /// Whether the response has tabs: it does when it is known what was sent.
     pub(super) fn has_tabs(&self) -> bool {
+        self.sent.is_some() || self.has_script_tabs()
+    }
+
+    /// Whether the tabs of the scripts and the tokens are among them: they are when a script ran
+    /// for the response or a token was used.
+    pub(super) fn has_script_tabs(&self) -> bool {
         !self.scripts.is_empty() || !self.auth.is_empty()
     }
 
@@ -580,6 +627,7 @@ impl App {
             line,
             name: name.clone(),
             environment: selected.map(str::to_owned),
+            template: std::mem::take(&mut request.origin.template),
         };
         Ok((name, request))
     }
@@ -625,6 +673,7 @@ impl App {
                 meta: runner::Meta::default(),
                 effects: Effects::default(),
                 refused: false,
+                sent: None,
                 history: None,
                 body: None,
             },
@@ -634,6 +683,7 @@ impl App {
         self.poll_live();
         self.http.live = None;
         self.http.history_file.clone_from(&finished.history);
+        self.http.sent.clone_from(&finished.sent);
         self.http.response = super::response_body::Shown::new(finished.body.clone());
         let changes = &finished.effects.globals;
         if changes.cleared_all {
@@ -804,36 +854,36 @@ impl App {
         if self.http.trust_ask.is_none() {
             return;
         }
-        let mut trust = false;
-        let mut cancel = false;
-        let dialog = egui::Modal::new(egui::Id::unique("http-trust-scripts")).show(ctx, |ui| {
-            ui.set_width(420.0_f32.min((ctx.content_rect().width() - 48.0).max(120.0)));
-            ui.heading(t!("http.trust.title"));
-            ui.add_space(6.0);
-            ui.label(t!("http.trust.explain"));
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                let run = egui::Button::new(RichText::new(t!("http.trust.run")).strong());
-                trust = ui.add(crate::theme::primary(run)).clicked();
-                cancel = ui.button(t!("http.trust.cancel")).clicked();
+        let question = Confirm::new(
+            "http-trust-scripts",
+            t!("http.trust.title"),
+            t!("http.trust.run"),
+        );
+        let answer = question
+            .caution()
+            .cancel(t!("http.trust.cancel"))
+            .show(ctx, |ui| {
+                ui.label(t!("http.trust.explain"));
             });
-        });
-        if trust {
-            if let Some(workspace) = &mut self.workspace {
-                workspace.trust.http_scripts = true;
-            }
-            self.save_trust();
-            if let Some(ask) = self.http.trust_ask.take() {
-                self.begin_http_run(
-                    &ask.file,
-                    ask.steps,
-                    ask.multi,
-                    ask.selected.as_deref(),
-                    ctx,
-                );
-            }
-        } else if cancel || dialog.should_close() {
-            self.http.trust_ask = None;
+        let Some(answer) = answer else {
+            return;
+        };
+        let ask = self.http.trust_ask.take();
+        if answer != Answer::Confirm {
+            return;
+        }
+        if let Some(workspace) = &mut self.workspace {
+            workspace.trust.http_scripts = true;
+        }
+        self.save_trust();
+        if let Some(ask) = ask {
+            self.begin_http_run(
+                &ask.file,
+                ask.steps,
+                ask.multi,
+                ask.selected.as_deref(),
+                ctx,
+            );
         }
     }
 
@@ -843,38 +893,91 @@ impl App {
         let (Some(line), Some(index)) = (self.http.asking.or(all.then_some(0)), self.active) else {
             return;
         };
-        let tab = &self.tabs[index];
-        let names = self.http_environment(tab, None).environment.names.clone();
-        let mut picked: Option<Option<String>> = None;
-        let mut open = true;
-        egui::Window::new(t!("http.ask.title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .open(&mut open)
-            .show(ctx, |ui| {
-                if ui.button(t!("http.env.none")).clicked() {
-                    picked = Some(None);
-                }
-                for name in &names {
-                    if ui.button(name).clicked() {
-                        picked = Some(Some(name.clone()));
-                    }
-                }
+        let relative = self.tabs[index].relative.clone();
+        let offers = self.http.offers.take();
+        let offers = offers.unwrap_or_else(|| self.http_offers(&relative));
+        let file = crate::name(&relative);
+        let about = if all {
+            t!("http.ask.all", file = file)
+        } else {
+            let request = super::summary_at(&self.tabs[index].text, line);
+            let (request, line) = request.map_or((String::new(), line), |request| {
+                (
+                    format!("{} {}", request.method, request.target),
+                    request.line,
+                )
             });
-        if !open {
-            self.http.asking = None;
-            self.http.asking_all = false;
-        }
-        if let Some(selected) = picked {
-            self.http.asking = None;
-            self.http.asking_all = false;
-            if all {
-                self.run_all_http_in(selected.as_deref(), ctx);
+            t!(
+                "http.ask.line",
+                request = request,
+                file = file,
+                line = line + 1
+            )
+        };
+        let mut dialog = Choose::new("http-environment", t!("http.ask.title"))
+            .about(about)
+            .always(t!("http.ask.always"));
+        let last = self.http.last_asked.get(&relative);
+        for offer in &offers {
+            let label = offer.name.clone();
+            let label = label.unwrap_or_else(|| t!("http.env.none").into_owned());
+            let mark = if last == Some(&offer.name) {
+                t!("http.ask.last").into_owned()
             } else {
-                self.start_http(line, selected.as_deref(), ctx);
-            }
+                String::new()
+            };
+            dialog = dialog.option(label, &offer.about, mark);
         }
+        let Some(picked) = dialog.show(ctx) else {
+            self.http.offers = Some(offers);
+            return;
+        };
+        self.http.asking = None;
+        self.http.asking_all = false;
+        let Picked::Option { index, always } = picked else {
+            return;
+        };
+        let selected = offers[index].name.clone();
+        self.http
+            .last_asked
+            .insert(relative.clone(), selected.clone());
+        if always {
+            let choice = selected.clone().map_or(Choice::None, Choice::Named);
+            self.choose_http_environment(relative, choice);
+        }
+        if all {
+            self.run_all_http_in(selected.as_deref(), ctx);
+        } else {
+            self.start_http(line, selected.as_deref(), ctx);
+        }
+    }
+
+    /// What there is to choose from for a file: the environment used last, the others, and none.
+    fn http_offers(&self, relative: &std::path::Path) -> Vec<Offer> {
+        let Some(root) = self.workspace.as_ref().map(crate::Workspace::root) else {
+            return Vec::new();
+        };
+        let directory = root.join(relative);
+        let directory = directory.parent().unwrap_or(root);
+        let project = self.variables();
+        // Without the secrets: the credential store can ask the person to unlock it.
+        let load = |name: Option<&str>| Environment::load(directory, root, name, &project);
+        let none = load(None);
+        let names = none.names.iter().cloned().map(Some);
+        let mut offers: Vec<_> = names
+            .chain([None])
+            .map(|name| Offer {
+                about: match name.as_deref() {
+                    Some(selected) => load(Some(selected)).summary(),
+                    None => none.summary(),
+                },
+                name,
+            })
+            .collect();
+        if let Some(last) = self.http.last_asked.get(relative) {
+            offers.sort_by_key(|offer| offer.name != *last);
+        }
+        offers
     }
 
     pub(super) fn apply_vars(&mut self, action: Option<Vars>, environment: Option<&str>) {
@@ -894,14 +997,6 @@ impl App {
                 if saved.is_ok() {
                     // The secret now holds the value; the in-memory copy would hide it.
                     self.http.captured.remove(&name);
-                }
-                saved
-            }
-            Some(Vars::Save(name, value)) => {
-                let saved = self.save_http_secret(environment, &name, &value);
-                if saved.is_ok() {
-                    self.http.secret_draft = (String::new(), String::new());
-                    self.status = t!("http.secret.saved", name = name).into_owned();
                 }
                 saved
             }
@@ -973,6 +1068,7 @@ pub(super) fn failure(
         meta,
         effects,
         refused: false,
+        sent: Some(Arc::new(Sent::new(request, None, &[]))),
         history: None,
         body: None,
     }
@@ -993,6 +1089,9 @@ pub(super) fn run(
     limit: super::har::Retention,
     mut stage: Stage,
 ) -> Outcome {
+    if let Some(link) = &stage.live {
+        link.emit(live::Up::Sent(Arc::new(Sent::new(request, None, &[]))));
+    }
     if request.protocol == super::Protocol::WebSocket {
         return super::ws_session::run(request, root, transport, limit, stage);
     }
@@ -1050,6 +1149,7 @@ pub(super) fn run(
     captured.retain(|(name, _)| !from_scripts.iter().any(|(set, _)| set == name));
     captured.extend(from_scripts);
     let hidden: Vec<String> = captured.iter().map(|(_, text)| text.clone()).collect();
+    let sent = Sent::new(request, response.sent_cookie.as_deref(), &hidden);
     let marked;
     let kept = if streamed.is_some() {
         marked = Request {
@@ -1075,6 +1175,7 @@ pub(super) fn run(
         meta,
         effects: stage.effects,
         refused: false,
+        sent: Some(Arc::new(sent)),
         history,
         body,
     }
@@ -1169,7 +1270,6 @@ fn notes(
                 file = har::body_path(&path)
                     .map(|body| body.strip_prefix(root).unwrap_or(&body).to_path_buf());
                 let path = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-                lines.push(t!("http.history.saved", path = path.display()).into_owned());
                 kept = Some(path);
             }
             Err(error) => lines.push(t!("http.history.failed", error = error).into_owned()),
@@ -1392,7 +1492,6 @@ pub(super) enum Vars {
     /// Move a variable's current value into the credential store.
     Make(String, String),
     Forget(String),
-    Save(String, String),
 }
 
 /// What the bar can ask for.
@@ -1418,28 +1517,34 @@ fn request_controls(
 ) -> Option<Bar> {
     ui.spacing_mut().item_spacing.x = 12.0;
     ui.spacing_mut().interact_size.y = 26.0;
-    ui.label(
-        RichText::new(t!("http.bar.environment"))
-            .size(12.5)
-            .color(pal().muted),
-    );
+    // The texts beside the controls leave first, then those of the less common buttons.
+    let room = ui.available_width();
+    let (wide, icons) = (room >= 640.0, room < 500.0);
+    if wide {
+        ui.label(
+            RichText::new(t!("http.bar.environment"))
+                .size(text::SMALL)
+                .color(pal().muted),
+        );
+    }
     let mut action = environment_selector(ui, names, choice, open).map(Bar::Pick);
     let send = ui
         .add_enabled(
             !busy,
-            crate::theme::primary(
-                egui::Button::new(RichText::new(format!("▶  {}", t!("editor.http.send"))).strong())
-                    .corner_radius(6)
-                    .min_size(egui::vec2(104.0, 26.0)),
-            ),
+            ActionButton::primary(t!("editor.http.send"))
+                .toolbar()
+                .icon(MenuIcon::Play)
+                .min_width(if wide { 104.0 } else { 0.0 }),
         )
         .on_hover_text(t!("editor.http.send.tooltip"));
     if send.clicked() {
         action = Some(Bar::Send);
     }
     if streaming {
-        let stop = crate::theme::compact(format!("■  {}", t!("http.stream.stop")))
-            .min_size(egui::vec2(0.0, 26.0));
+        let stop = ActionButton::secondary(t!("http.stream.stop"))
+            .name(t!("http.stream.stop.access"))
+            .toolbar()
+            .icon(MenuIcon::Stop);
         if ui
             .add(stop)
             .on_hover_text(t!("http.stream.stop.tooltip"))
@@ -1453,28 +1558,34 @@ fn request_controls(
     } else {
         "Ctrl ↵"
     };
-    if !streaming {
-        ui.label(RichText::new(shortcut).size(12.0).color(pal().muted));
+    if !streaming && wide {
+        ui.label(RichText::new(shortcut).size(text::SMALL).color(pal().muted));
     }
-    let run_all = ui
-        .add_enabled(
-            !busy,
-            crate::theme::compact(format!("⏭  {}", t!("http.bar.run_all")))
-                .min_size(egui::vec2(0.0, 26.0)),
-        )
-        .on_hover_text(t!("http.bar.run_all.tooltip"));
+    let run_all = if icons {
+        let all = IconButton::new(MenuIcon::PlayInBackground, t!("http.bar.run_all"));
+        ui.add_enabled(!busy, all.hint(t!("http.bar.run_all.tooltip")))
+    } else {
+        let all = ActionButton::secondary(t!("http.bar.run_all")).toolbar();
+        ui.add_enabled(!busy, all.icon(MenuIcon::PlayInBackground))
+            .on_hover_text(t!("http.bar.run_all.tooltip"))
+    };
     if run_all.clicked() {
         action = Some(Bar::RunAll);
     }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let panel = crate::theme::compact(format!("◧  {}", t!("http.bar.panel")))
-            .selected(panel_open)
-            .min_size(egui::vec2(0.0, 26.0));
-        if ui
-            .add(panel)
-            .on_hover_text(t!("http.bar.panel.tooltip"))
-            .clicked()
-        {
+        let panel = if icons {
+            let panel = IconButton::new(MenuIcon::PanelRight, t!("http.bar.panel"));
+            ui.add(
+                panel
+                    .hint(t!("http.bar.panel.tooltip"))
+                    .selected(panel_open),
+            )
+        } else {
+            let panel = ActionButton::toggle(t!("http.bar.panel"), panel_open).toolbar();
+            ui.add(panel.icon(MenuIcon::PanelRight))
+                .on_hover_text(t!("http.bar.panel.tooltip"))
+        };
+        if panel.clicked() {
             action = Some(Bar::Panel);
         }
     });
@@ -1488,40 +1599,38 @@ fn environment_selector(
     choice: &Choice,
     open: bool,
 ) -> Option<Choice> {
-    let label = match choice {
-        Choice::None => t!("http.env.none").into_owned(),
-        Choice::Ask => t!("http.env.ask").into_owned(),
-        Choice::Named(name) => name.clone(),
+    let named = names.iter();
+    let named = named.map(|name| (Choice::Named(name.clone()), name.clone()));
+    let options = std::iter::once((Choice::None, t!("http.env.none").into_owned()))
+        .chain(named)
+        .chain([(Choice::Ask, t!("http.env.ask").into_owned())]);
+    let list = DropDown::new(t!("http.env.choose"), options).width(150.0);
+    let list = if let Choice::Named(name) = choice {
+        list.shown(name)
+    } else {
+        list
     };
-    let mut picked = choice.clone();
-    let combo = egui::ComboBox::from_id_salt("http-environment")
-        .width(150.0)
-        .selected_text(RichText::new(label).strong())
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut picked, Choice::None, t!("http.env.none"));
-            for name in names {
-                ui.selectable_value(&mut picked, Choice::Named(name.clone()), name);
-            }
-            ui.selectable_value(&mut picked, Choice::Ask, t!("http.env.ask"));
-        });
-    if open {
-        egui::Popup::open_id(ui.ctx(), combo.response.id.with("popup"));
-    }
-    (picked != *choice).then_some(picked)
+    let picked = list.toolbar().open(open).draw(ui, choice).picked;
+    picked.filter(|picked| picked != choice)
 }
 
 /// The question under the bar before the private files are added to `.gitignore`.
 fn ignore_question(ui: &mut Ui, lines: &[&'static str]) -> Option<Bar> {
     let mut action = None;
-    ui.spacing_mut().interact_size.y = 22.0;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(t!("http.ignore.ask", lines = lines.join(", "))).size(11.5));
-        if ui.small_button(t!("http.ignore.add")).clicked() {
-            action = Some(Bar::AddIgnore);
-        }
-        if ui.small_button(t!("http.ignore.cancel")).clicked() {
-            action = Some(Bar::CancelIgnore);
-        }
+    ui.add_space(6.0);
+    let question = t!("http.ignore.ask", lines = lines.join(", "));
+    Message::info(question).show_with(ui, |ui| {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let add = ActionButton::secondary(t!("http.ignore.add")).toolbar();
+            if ui.add(add).clicked() {
+                action = Some(Bar::AddIgnore);
+            }
+            let cancel = ActionButton::secondary(t!("http.ignore.cancel")).toolbar();
+            if ui.add(cancel).clicked() {
+                action = Some(Bar::CancelIgnore);
+            }
+        });
     });
     action
 }

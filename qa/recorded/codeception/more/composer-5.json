@@ -1,0 +1,10 @@
+{
+    "require-dev": {
+        "codeception/codeception": "^5",
+        "codeception/module-asserts": "^3",
+        "codeception/module-phpbrowser": "*"
+    },
+    "config": {
+        "allow-plugins": true
+    }
+}

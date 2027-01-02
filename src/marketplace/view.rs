@@ -1,43 +1,53 @@
-use super::catalog::{Format, Source, SourceKind};
-use super::sdk::ActiveSdk;
-use super::store::{Installation, Package, Snapshot};
+//! What the page with plugins shows of the Marketplace: the plugins installed from catalogs, the
+//! catalogs, and their sources.
+
+use super::catalog::{Field, Format, Release, Source, SourceKind};
+use super::store::{Installation, Package, Permit, Snapshot, Subscription};
 use super::worker::Task;
+use super::{Activity, Marketplace, Request};
+use crate::button::ActionButton;
+use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
+use crate::message::Message;
+use crate::number_field::NumberField;
+use crate::plugins::parts::{self, Head, Picked, Row, Switch, Tone};
+use crate::plugins::{Action, Chosen, State, consent, failed, search, title};
+use crate::preferences::widgets::{Hint, hint_row};
+use crate::text_field::TextField;
+use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use egui::Ui;
+use neruvik_plugin_api::{debuggers, targets, ui as plugin_ui};
+use neruvik_plugin_host::Status;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub(super) enum Action {
-    Task(Task),
-    Activate(std::path::PathBuf, Box<Package>),
-    Stop(String),
-    Change(Task, String),
-}
+/// The width of the fields of a source.
+const FIELD: f32 = 240.0;
 
-pub(super) struct ActivePlugins<'a> {
-    pub vsix: Option<&'a str>,
-    pub bundled: BTreeMap<&'a str, &'a str>,
-    pub sdk: &'a mut BTreeMap<String, ActiveSdk>,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Filter {
-    #[default]
-    All,
-    Installed,
-    Updates,
-}
+/// A plugin of one of the sources.
+type Key = (i64, String);
 
 #[derive(Default)]
 pub(super) struct View {
     search: String,
-    filter: Filter,
-    page: usize,
-    draft: Source,
-    token: String,
-    token_for: Option<i64>,
+    chosen: Option<Key>,
+    /// The name of the source with the details. Names are unique.
+    source: Option<String>,
+    /// The new source, while the person describes it.
+    draft: Option<Draft>,
+    /// The new token of a source.
+    token: Option<String>,
 }
 
-const PAGE_SIZE: usize = 24;
+#[derive(Default)]
+struct Draft {
+    source: Source,
+    token: String,
+    /// The person tried to add it, so what is wrong shows beside the fields.
+    checked: bool,
+}
+
 const SOURCE_KINDS: [SourceKind; 5] = [
     SourceKind::Registry,
     SourceKind::Local,
@@ -46,195 +56,561 @@ const SOURCE_KINDS: [SourceKind; 5] = [
     SourceKind::GitHubRepository,
 ];
 
-impl View {
-    pub fn show(
+fn market(task: Task) -> Action {
+    Action::Market(Request(task))
+}
+
+impl Marketplace {
+    /// The rows of the installed plugins.
+    pub(crate) fn installed_rows(&self, project: Option<&Path>) -> Vec<Row<Chosen>> {
+        let rows = self.snapshot.installed.iter().map(|entry| {
+            let release = &entry.package.release;
+            let version = &release.version;
+            let activity = self.activity(entry, project);
+            let (detail, tone) = match activity {
+                Activity::Waiting => (t!("plugins.state.waiting").into_owned(), Tone::Asks),
+                _ if self.trouble(entry, project).is_some() => {
+                    (t!("plugins.state.failed").into_owned(), Tone::Wrong)
+                }
+                _ => match (self.updates.get(&release.id), activity) {
+                    (Some(update), _) => (format!("{version} → {update}"), Tone::News),
+                    (None, Activity::Running) => {
+                        let state = t!("plugins.state.running");
+                        (format!("{version} · {state}"), Tone::Quiet)
+                    }
+                    (None, _) => (version.to_string(), Tone::Quiet),
+                },
+            };
+            Row {
+                key: Chosen::Catalog(release.id.clone()),
+                name: release.name.clone(),
+                detail,
+                tone,
+                switch: Some(Switch::of(entry.permit() == Permit::On)),
+                note: String::new(),
+                dim: false,
+            }
+        });
+        rows.collect()
+    }
+
+    /// Why an installed plugin that should run does not.
+    fn trouble(&self, entry: &Installation, project: Option<&Path>) -> Option<String> {
+        match self.activity(entry, project) {
+            Activity::Failed(message) => Some(message.to_owned()),
+            Activity::Running => match self.sdk.get(&entry.package.release.id)?.status() {
+                Status::Failed(error) => Some(super::transfer::native_error(&error)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The details of an installed plugin.
+    pub(crate) fn installed_details(
         &mut self,
         ui: &mut Ui,
-        state: &Snapshot,
-        installed: &[Installation],
+        id: &str,
         project: Option<&Path>,
-        active: &mut ActivePlugins<'_>,
     ) -> Option<Action> {
-        let action = self.sources(ui, state);
-        if project.is_none() {
-            ui.label(t!("marketplace.open_project"));
+        let entry = self.installed(id)?.clone();
+        let release = &entry.package.release;
+        let key = || Chosen::Catalog(id.to_owned());
+        let update = self.newer_release(&entry).cloned();
+        let label = update
+            .as_ref()
+            .map(|update| t!("marketplace.update", version = update.release.version));
+        let mut action = None;
+        let head = Head {
+            name: &release.name,
+            meta: &meta(release),
+            about: &release.summary,
+            button: label.as_deref(),
+        };
+        if head.show(ui)
+            && let Some(update) = update
+        {
+            action = Some(market(Task::Install(Box::new(update))));
         }
-        ui.push_id("marketplace-catalog", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text(t!("marketplace.search"))
-                        .char_limit(180),
-                );
-                egui::ComboBox::from_id_salt("filter")
-                    .selected_text(self.filter.label())
-                    .show_ui(ui, |ui| {
-                        for filter in [Filter::All, Filter::Installed, Filter::Updates] {
-                            ui.selectable_value(&mut self.filter, filter, filter.label());
-                        }
-                    });
+        if entry.permit() == Permit::Waiting && consent(ui) {
+            action = Some(Action::Allow(key()));
+        }
+        let trouble = self.trouble(&entry, project);
+        if let Some(trouble) = &trouble
+            && failed(ui, trouble)
+        {
+            action = Some(Action::Start(key()));
+        }
+        let hint = match (entry.permit(), release.format) {
+            (Permit::Waiting, _) => t!("plugins.enabled.consent"),
+            (_, Format::Vsix) => t!("plugins.enabled.vsix"),
+            (_, Format::Native) => t!("plugins.enabled.hint"),
+        };
+        let switch = Switch::of(entry.permit() == Permit::On);
+        if let Some(on) = parts::switch_row(ui, switch, &hint) {
+            action = Some(if on {
+                Action::Allow(key())
+            } else {
+                Action::Disable(key())
             });
-            let listings = listings(state, installed, &self.search, self.filter);
-            let paged = self.pages(ui, &listings);
-            let mut chosen = action;
-            for (id, listing) in paged {
-                let card = ui
-                    .push_id(id, |ui| {
-                        listing.show(
-                            ui,
-                            project,
-                            active.vsix,
-                            active.bundled.get(id.1).copied(),
-                            active.sdk.get_mut(id.1),
-                        )
-                    })
-                    .inner;
-                chosen = chosen.or(card);
+        }
+        if trouble.is_none()
+            && let Some(state) = self.state(&entry, project)
+        {
+            action = state.row(ui, key()).or(action);
+        }
+        if let Some(active) = self.sdk.get_mut(id) {
+            active.show(ui);
+        }
+        self.package_rows(ui, &entry.package);
+        if let Some(previous) = &entry.previous {
+            let version = previous.release.version.to_string();
+            let label = t!("plugins.previous");
+            let hint = Hint::quiet(&version);
+            if parts::action(ui, &label, hint, &t!("marketplace.rollback")) {
+                action = Some(market(Task::Rollback(id.to_owned())));
             }
-            chosen
-        })
-        .inner
-    }
-
-    fn pages<'a, K, T>(&mut self, ui: &mut Ui, rows: &'a [(K, T)]) -> &'a [(K, T)] {
-        let count = rows.len().div_ceil(PAGE_SIZE);
-        if count == 0 {
-            self.page = 0;
-            ui.label(t!("marketplace.no_results"));
-            return rows;
         }
-        self.page = self.page.min(count - 1);
-        if count > 1 {
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(self.page > 0, egui::Button::new("←"))
-                    .clicked()
-                {
-                    self.page -= 1;
-                }
-                ui.label(format!("{}/{}", self.page + 1, count));
-                if ui
-                    .add_enabled(self.page + 1 < count, egui::Button::new("→"))
-                    .clicked()
-                {
-                    self.page += 1;
-                }
-            });
+        let name = t!("plugins.remove.named", name = release.name);
+        if parts::removal(
+            ui,
+            &t!("plugins.remove.label"),
+            &t!("plugins.remove.hint"),
+            &name,
+        ) {
+            action = Some(Action::Remove(key()));
         }
-        &rows[self.page * PAGE_SIZE..((self.page + 1) * PAGE_SIZE).min(rows.len())]
+        action
     }
 
-    fn sources(&mut self, ui: &mut Ui, state: &Snapshot) -> Option<Action> {
-        ui.collapsing(t!("marketplace.sources"), |ui| {
-            let mut task = None;
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(t!("marketplace.refresh")).clicked() {
-                    task = Some(Task::Refresh);
-                }
-                let mut hours = state.hours;
-                ui.label(t!("marketplace.hours"));
-                let change = ui.add(egui::DragValue::new(&mut hours).range(1..=168));
-                if change.changed()
-                    && (change.drag_stopped() || change.lost_focus() || !change.dragged())
-                {
-                    task = Some(Task::Hours(hours));
-                }
-            });
-            for sub in &state.sources {
-                ui.push_id(sub.id, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong(&sub.source.name);
-                        if ui.button(t!("marketplace.unsubscribe")).clicked() {
-                            task = Some(Task::Unsubscribe(sub.id));
-                        }
-                        if sub.source.authenticated
-                            && ui.button(t!("marketplace.change_token")).clicked()
-                        {
-                            self.token_for = Some(sub.id);
-                            self.token.clear();
-                        }
-                    });
-                    ui.label(source_kind(sub.source.kind));
-                    ui.add(egui::Label::new(&sub.source.catalog).selectable(true));
-                    if let Some(error) = &sub.error {
-                        ui.label(error);
-                    }
-                    if self.token_for == Some(sub.id) {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.token)
-                                .password(true)
-                                .hint_text(t!("marketplace.token")),
-                        );
-                        if ui.button(t!("marketplace.save_token")).clicked()
-                            && !self.token.is_empty()
-                        {
-                            self.token_for = None;
-                            task = Some(Task::ChangeToken(
-                                sub.id,
-                                sub.source.clone(),
-                                std::mem::take(&mut self.token),
-                            ));
-                        }
-                    }
-                });
-            }
-            task.or_else(|| self.add_source(ui)).map(Action::Task)
+    fn state(&self, entry: &Installation, project: Option<&Path>) -> Option<State> {
+        Some(match self.activity(entry, project) {
+            Activity::NoProject => State::NoProject,
+            Activity::Starting => State::Starting,
+            Activity::Stopped => State::Stopped,
+            Activity::Running => match self.sdk.get(&entry.package.release.id) {
+                None => State::Running(None),
+                Some(active) => match active.status() {
+                    Status::Running { pid, .. } => State::Running(Some(pid)),
+                    _ => State::Starting,
+                },
+            },
+            Activity::Off | Activity::Waiting | Activity::Failed(_) => return None,
         })
-        .body_returned
-        .flatten()
     }
 
-    fn add_source(&mut self, ui: &mut Ui) -> Option<Task> {
-        ui.separator();
-        ui.add(
-            egui::TextEdit::singleline(&mut self.draft.name)
-                .hint_text(t!("marketplace.source_name")),
-        );
-        egui::ComboBox::from_id_salt("source-kind")
-            .selected_text(source_kind(self.draft.kind))
-            .show_ui(ui, |ui| {
-                for kind in SOURCE_KINDS {
-                    ui.selectable_value(&mut self.draft.kind, kind, source_kind(kind));
-                }
-            });
-        ui.add(
-            egui::TextEdit::singleline(&mut self.draft.catalog)
-                .hint_text(t!("marketplace.catalog_location")),
-        );
-        ui.add(
-            egui::TextEdit::singleline(&mut self.draft.public_key)
-                .hint_text(t!("marketplace.public_key")),
-        );
-        if self.draft.kind == SourceKind::Local {
-            self.draft.authenticated = false;
+    /// What is known about a package before it runs.
+    fn package_rows(&self, ui: &mut Ui, package: &Package) {
+        let release = &package.release;
+        parts::value(ui, &t!("plugins.adds"), None, &adds(release), false);
+        let mut sources = self.snapshot.sources.iter();
+        let hint = if sources.any(|source| source.id == package.subscription) {
+            t!("plugins.source.verified")
         } else {
-            ui.checkbox(&mut self.draft.authenticated, t!("marketplace.private"));
-            if self.draft.authenticated && self.token_for.is_none() {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.token)
-                        .password(true)
-                        .hint_text(t!("marketplace.token")),
-                );
-            }
+            t!("plugins.source.gone")
+        };
+        let source = &package.source.name;
+        parts::value(ui, &t!("plugins.source"), Some(&hint), source, false);
+        parts::value(ui, &t!("plugins.id"), None, &release.id, true);
+    }
+
+    /// The newest release that an installed plugin can be updated to.
+    fn newer_release(&self, entry: &Installation) -> Option<&Package> {
+        let id = &entry.package.release.id;
+        let version = self.updates.get(id)?;
+        self.snapshot.releases.iter().find(|package| {
+            package.same_source(&entry.package)
+                && package.release.version == *version
+                && package.release.compatibility().is_ok()
+        })
+    }
+
+    /// Whether the catalogs can be shown. Says why not.
+    fn catalogs_ready(&self, ui: &mut Ui) -> bool {
+        if self.submit.is_none() {
+            ui.label(t!("marketplace.unavailable"));
+            return false;
         }
-        if !ui.button(t!("marketplace.subscribe")).clicked() {
+        if !self.ready {
+            EmptyState::loading(t!("marketplace.loading")).show(ui);
+        }
+        self.ready
+    }
+
+    pub(crate) fn catalog_view(&mut self, ui: &mut Ui, height: f32) -> Option<Action> {
+        if !self.catalogs_ready(ui) {
             return None;
         }
-        let token = if self.token_for.is_none() {
-            std::mem::take(&mut self.token)
-        } else {
-            String::new()
+        if self.snapshot.sources.is_empty() {
+            return self.without_sources(ui, height);
+        }
+        let listings = listings(&self.snapshot, &self.view.search);
+        let groups = catalog_groups(&listings);
+        let mut rows = groups.iter().flat_map(|(_, rows)| rows);
+        let chosen = rows
+            .clone()
+            .find(|row| Some(&row.key) == self.view.chosen.as_ref())
+            .or_else(|| rows.next())
+            .map(|row| row.key.clone());
+        let checked = self.snapshot.sources.iter().map(|source| source.checked);
+        let checked = checked.max().filter(|time| *time > 0);
+        let (left, right) = parts::panes(ui, height);
+        let mut action = None;
+        let search_text = &mut self.view.search;
+        let empty = t!("marketplace.no_results");
+        let picked = parts::pane(ui, left, "catalog", |ui| {
+            search(ui, search_text, &t!("marketplace.search"));
+            parts::list(ui, &groups, chosen.as_ref(), &empty, 1, |ui| {
+                parts::footer(ui, |ui| {
+                    if let Some(time) = checked {
+                        let ago = crate::git::ago(time);
+                        parts::quiet(ui, &t!("plugins.refreshed", ago = ago));
+                    }
+                    if parts::footer_action(ui, &t!("marketplace.refresh"), true) {
+                        action = Some(market(Task::Refresh));
+                    }
+                });
+            })
+        });
+        let listing = chosen
+            .as_ref()
+            .and_then(|key| listings.iter().find(|(id, _)| id == key));
+        if let Some((_, listing)) = listing {
+            let details = parts::details(ui, right, |ui| self.catalog_details(ui, listing));
+            action = action.or(details);
+        }
+        if let Some(Picked::Row(key)) = picked {
+            self.view.chosen = Some(key);
+        } else if chosen.is_some() {
+            self.view.chosen = chosen;
+        }
+        action
+    }
+
+    /// What a new user sees in place of the catalog.
+    fn without_sources(&mut self, ui: &mut Ui, height: f32) -> Option<Action> {
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::hover(),
+        );
+        let subscribe = ActionButton::primary(t!("marketplace.subscribe"));
+        let empty = EmptyState::new(MenuIcon::Layers, t!("plugins.no_sources"))
+            .about(t!("plugins.no_sources.text"))
+            .action(subscribe);
+        let pressed = parts::pane(ui, rect, "no-sources", |ui| empty.show(ui));
+        pressed.then(|| {
+            self.view.draft = Some(Draft::default());
+            Action::Open(crate::plugins::Tab::Sources)
+        })
+    }
+
+    fn catalog_details(&self, ui: &mut Ui, listing: &Listing<'_>) -> Option<Action> {
+        let package = listing.package;
+        let release = &package.release;
+        let conflict = listing.installed.is_none() && self.has_installed(&release.id);
+        let wrong = release.compatibility().err();
+        let wrong =
+            wrong.or_else(|| conflict.then(|| t!("marketplace.error.conflict").into_owned()));
+        let update = listing
+            .installed
+            .and_then(|entry| self.newer_release(entry))
+            .map(|update| t!("marketplace.update", version = update.release.version));
+        let label = match listing.installed {
+            _ if wrong.is_some() => None,
+            None => Some(t!("marketplace.install")),
+            Some(_) => update,
         };
-        Some(Task::Add(self.draft.clone(), token))
+        let head = Head {
+            name: &release.name,
+            meta: &meta(release),
+            about: &release.summary,
+            button: label.as_deref(),
+        };
+        let install = head.show(ui);
+        if let Some(wrong) = wrong {
+            let message = Message::warning(wrong).title(t!("plugins.unsupported"));
+            parts::message(ui, message);
+        }
+        let mut action = install.then(|| market(Task::Install(Box::new(package.clone()))));
+        if let Some(entry) = listing.installed {
+            let version = &entry.package.release.version;
+            let hint = t!("marketplace.version_installed", version = version);
+            let label = t!("plugins.installation");
+            if parts::action(ui, &label, Hint::quiet(&hint), &t!("plugins.show")) {
+                let chosen = Chosen::Catalog(release.id.clone());
+                action = Some(Action::Choose(chosen));
+            }
+        }
+        let kind = match release.format {
+            Format::Vsix => t!("plugins.kind.vsix"),
+            Format::Native => t!("plugins.kind.native"),
+        };
+        parts::value(ui, &t!("plugins.kind"), None, &kind, false);
+        parts::value(ui, &t!("plugins.works_on"), None, &works_on(release), false);
+        self.package_rows(ui, package);
+        parts::value(ui, "SHA-256", None, &release.sha256, true);
+        ui.add_space(16.0);
+        parts::quiet(ui, &t!("plugins.install.hint"));
+        action
+    }
+
+    pub(crate) fn sources_view(&mut self, ui: &mut Ui, height: f32) -> Option<Action> {
+        if !self.catalogs_ready(ui) {
+            return None;
+        }
+        let rows = self.snapshot.sources.iter().map(|sub| self.source_row(sub));
+        let groups = [(t!("marketplace.sources").into_owned(), rows.collect())];
+        let chosen = if self.view.draft.is_some() || self.snapshot.sources.is_empty() {
+            None
+        } else {
+            let mut sources = self.snapshot.sources.iter();
+            sources
+                .clone()
+                .find(|sub| Some(&sub.source.name) == self.view.source.as_ref())
+                .or_else(|| sources.next())
+                .cloned()
+        };
+        let name = chosen.as_ref().map(|sub| sub.source.name.clone());
+        let (left, right) = parts::panes(ui, height);
+        let mut hours = self.snapshot.hours;
+        let mut action = None;
+        let empty = t!("plugins.no_sources");
+        let picked = parts::pane(ui, left, "sources", |ui| {
+            parts::list(ui, &groups, name.as_ref(), &empty, 2, |ui| {
+                parts::footer(ui, |ui| {
+                    let label = t!("marketplace.hours");
+                    ui.label(egui::RichText::new(&*label).size(text::BODY));
+                    let field = NumberField::new(&*label, 1..=168, 1).unit("h");
+                    if field.toolbar().show(ui, &mut hours) {
+                        action = Some(market(Task::Hours(hours)));
+                    }
+                });
+                parts::footer(ui, |ui| {
+                    if parts::footer_action(
+                        ui,
+                        &t!("plugins.new_source"),
+                        self.view.draft.is_none(),
+                    ) {
+                        self.view.draft = Some(Draft::default());
+                    }
+                });
+            })
+        });
+        if let Some(Picked::Row(name)) = picked {
+            self.view.source = Some(name);
+            self.view.draft = None;
+            self.view.token = None;
+        }
+        let details = match chosen {
+            Some(sub) => parts::details(ui, right, |ui| self.source_details(ui, &sub)),
+            None => parts::details(ui, right, |ui| self.new_source(ui)),
+        };
+        action.or(details)
+    }
+
+    fn source_row(&self, sub: &Subscription) -> Row<String> {
+        let releases = self.snapshot.releases.iter();
+        let ids: std::collections::BTreeSet<_> = releases
+            .filter(|package| package.subscription == sub.id)
+            .map(|package| &package.release.id)
+            .collect();
+        let count = crate::i18n::plural("plugins.count", ids.len());
+        let (detail, tone) = if sub.error.is_some() {
+            (t!("plugins.source.failed").into_owned(), Tone::Wrong)
+        } else {
+            (
+                format!("{} · {count}", source_kind(sub.source.kind)),
+                Tone::Quiet,
+            )
+        };
+        Row {
+            key: sub.source.name.clone(),
+            name: sub.source.name.clone(),
+            detail,
+            tone,
+            switch: None,
+            note: String::new(),
+            dim: false,
+        }
+    }
+
+    fn source_details(&mut self, ui: &mut Ui, sub: &Subscription) -> Option<Action> {
+        let source = &sub.source;
+        let mut meta = source_kind(source.kind).into_owned();
+        if sub.checked > 0 {
+            let ago = crate::git::ago(sub.checked);
+            meta = format!("{meta} · {}", t!("plugins.refreshed", ago = ago));
+        }
+        Head {
+            name: &source.name,
+            meta: &meta,
+            about: "",
+            button: None,
+        }
+        .show(ui);
+        let mut action = None;
+        if let Some(error) = &sub.error {
+            let text = if sub.has_catalog {
+                format!("{error} {}", t!("plugins.source.old"))
+            } else {
+                error.clone()
+            };
+            let message = Message::error(text)
+                .title(t!("plugins.source.failed"))
+                .action(ActionButton::secondary(t!("plugins.check_again")));
+            if parts::message(ui, message) {
+                action = Some(market(Task::Refresh));
+            }
+        }
+        parts::value(ui, &t!("plugins.address"), None, &source.catalog, true);
+        parts::value(ui, &t!("plugins.key"), None, &source.public_key, true);
+        if source.authenticated {
+            action = self.token_row(ui, sub).or(action);
+        }
+        let name = t!("plugins.remove.named", name = source.name);
+        let label = t!("plugins.remove_source");
+        if parts::removal(ui, &label, &t!("plugins.remove_source.hint"), &name) {
+            action = Some(market(Task::Unsubscribe(sub.id)));
+        }
+        action
+    }
+
+    /// The token of a private source: only a new one can be entered, the old one never shows.
+    fn token_row(&mut self, ui: &mut Ui, sub: &Subscription) -> Option<Action> {
+        let label = t!("marketplace.token");
+        let hint = t!("plugins.token.hint");
+        let Some(token) = &mut self.view.token else {
+            let change = t!("marketplace.change_token");
+            if parts::action(ui, &label, Hint::quiet(&hint), &change) {
+                self.view.token = Some(String::new());
+            }
+            return None;
+        };
+        let mut save = false;
+        hint_row(ui, &label, None, 32.0, |ui| {
+            save = ui
+                .add(ActionButton::secondary(t!("marketplace.save_token")))
+                .clicked();
+            ui.add(TextField::new(token).width(160.0).secret(true).hint(&label));
+        });
+        if !save || token.is_empty() {
+            return None;
+        }
+        let token = self.view.token.take()?;
+        Some(market(Task::ChangeToken(sub.id, sub.source.clone(), token)))
+    }
+
+    /// The form of a new source.
+    fn new_source(&mut self, ui: &mut Ui) -> Option<Action> {
+        title(ui, &t!("plugins.new_source"));
+        ui.add_space(6.0);
+        parts::quiet(ui, &t!("plugins.new_source.hint"));
+        ui.add_space(12.0);
+        let draft = self.view.draft.get_or_insert_with(Draft::default);
+        let taken = |name: &str| {
+            let mut sources = self.snapshot.sources.iter();
+            sources.any(|sub| sub.source.name == name)
+        };
+        let mut problem = draft.source.problem();
+        if problem.is_none() && taken(&draft.source.name) {
+            let message = t!("marketplace.error.source_name").into_owned();
+            problem = Some((Field::Name, message));
+        }
+        let shown = problem.clone().filter(|_| draft.checked);
+        draft.fields(ui, shown.as_ref());
+        ui.add_space(16.0);
+        let (mut add, mut cancel) = (false, false);
+        ui.horizontal(|ui| {
+            add = ui
+                .add(ActionButton::primary(t!("marketplace.subscribe")))
+                .clicked();
+            // Without another source there is nothing to go back to.
+            if !self.snapshot.sources.is_empty() {
+                cancel = ui
+                    .add(ActionButton::secondary(t!("plugins.cancel")))
+                    .clicked();
+            }
+        });
+        if cancel {
+            self.view.draft = None;
+            return None;
+        }
+        if !add {
+            return None;
+        }
+        if problem.is_some() {
+            draft.checked = true;
+            return None;
+        }
+        let draft = self.view.draft.take()?;
+        self.view.source = Some(draft.source.name.clone());
+        Some(market(Task::Add(draft.source, draft.token)))
     }
 }
 
-impl Filter {
-    fn label(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::All => t!("marketplace.all"),
-            Self::Installed => t!("marketplace.installed"),
-            Self::Updates => t!("marketplace.updates"),
+impl Draft {
+    fn fields(&mut self, ui: &mut Ui, problem: Option<&(Field, String)>) {
+        let source = &mut self.source;
+        // The messages are longer than the room beside a field.
+        let explain = |ui: &mut Ui, field: Field| {
+            if let Some((_, message)) = problem.filter(|(place, _)| *place == field) {
+                ui.add_space(8.0);
+                let text = egui::RichText::new(message).size(text::SMALL);
+                ui.add(egui::Label::new(text.color(crate::pal().error)).wrap());
+                ui.add_space(4.0);
+            }
+        };
+        let label = t!("marketplace.source_name");
+        hint_row(ui, &label, None, 32.0, |ui| {
+            ui.add(TextField::new(&mut source.name).width(FIELD).hint(&label));
+        });
+        explain(ui, Field::Name);
+        hint_row(ui, &t!("plugins.source.kind"), None, 32.0, |ui| {
+            DropDown::new(
+                t!("plugins.source.kind"),
+                SOURCE_KINDS.map(|kind| (kind, source_kind(kind))),
+            )
+            .width(FIELD)
+            .show(ui, &mut source.kind);
+        });
+        let local = source.kind == SourceKind::Local;
+        let hint = if local {
+            t!("plugins.address.local")
+        } else {
+            t!("plugins.address.https")
+        };
+        hint_row(ui, &t!("plugins.address"), None, 32.0, |ui| {
+            ui.add(TextField::new(&mut source.catalog).width(FIELD).hint(&hint));
+        });
+        let label = t!("plugins.key");
+        hint_row(ui, &label, None, 32.0, |ui| {
+            ui.add(
+                TextField::new(&mut source.public_key)
+                    .width(FIELD)
+                    .hint(&t!("plugins.key.hint")),
+            );
+        });
+        explain(ui, Field::Key);
+        explain(ui, Field::Location);
+        if local {
+            source.authenticated = false;
+            return;
+        }
+        let label = t!("marketplace.private");
+        hint_row(ui, &label, None, 22.0, |ui| {
+            crate::checkbox::switch(ui, &mut source.authenticated, &label);
+        });
+        if source.authenticated {
+            let label = t!("marketplace.token");
+            let hint = t!("plugins.token.hint");
+            hint_row(ui, &label, Some(Hint::quiet(&hint)), 32.0, |ui| {
+                ui.add(
+                    TextField::new(&mut self.token)
+                        .width(FIELD)
+                        .secret(true)
+                        .hint(&label),
+                );
+            });
         }
     }
 }
@@ -249,220 +625,179 @@ fn source_kind(kind: SourceKind) -> std::borrow::Cow<'static, str> {
     }
 }
 
-#[derive(Default)]
+/// The publisher and the version, under the name.
+fn meta(release: &Release) -> String {
+    let version = t!("plugins.version", version = release.version);
+    format!("{} · {version}", release.publisher)
+}
+
+/// What a plugin adds to Neruvik, by what its signed release declares.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Adds {
+    Targets,
+    Debuggers,
+    Diagnostics,
+    Panel,
+    Engine,
+    Other,
+}
+
+impl Adds {
+    const ALL: [Self; 6] = [
+        Self::Targets,
+        Self::Debuggers,
+        Self::Diagnostics,
+        Self::Panel,
+        Self::Engine,
+        Self::Other,
+    ];
+
+    /// The one that decides where the plugin is in the catalog.
+    fn first(release: &Release) -> Self {
+        let declares = |capability: &str| {
+            let mut capabilities = release.capabilities.iter();
+            capabilities.any(|name| name == capability)
+        };
+        if release.format == Format::Vsix {
+            Self::Diagnostics
+        } else if neruvik_database::Kind::from_plugin(&release.id).is_some() {
+            Self::Engine
+        } else if declares(targets::CAPABILITY) {
+            Self::Targets
+        } else if declares(debuggers::CAPABILITY) {
+            Self::Debuggers
+        } else if declares(plugin_ui::CAPABILITY) {
+            Self::Panel
+        } else {
+            Self::Other
+        }
+    }
+
+    fn text(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Targets => t!("plugins.adds.targets"),
+            Self::Debuggers => t!("plugins.adds.debuggers"),
+            Self::Diagnostics => t!("plugins.adds.diagnostics"),
+            Self::Panel => t!("plugins.adds.panel"),
+            Self::Engine => t!("plugins.adds.engine"),
+            Self::Other => t!("plugins.adds.other"),
+        }
+    }
+}
+
+fn adds(release: &Release) -> std::borrow::Cow<'static, str> {
+    let first = Adds::first(release);
+    let mut capabilities = release.capabilities.iter();
+    if first == Adds::Targets && capabilities.any(|name| name == plugin_ui::CAPABILITY) {
+        format!("{}, {}", first.text(), Adds::Panel.text().to_lowercase()).into()
+    } else {
+        first.text()
+    }
+}
+
+fn system(platform: &str) -> &str {
+    match platform {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        other => other,
+    }
+}
+
+fn works_on(release: &Release) -> String {
+    let Some(platform) = &release.platform else {
+        return t!("plugins.works_on.all").into_owned();
+    };
+    let arch = match release.arch.as_deref() {
+        Some("aarch64") if platform == "macos" => "Apple Silicon",
+        Some("aarch64") => "ARM64",
+        Some("x86_64") => "x86-64",
+        Some(other) => other,
+        None => return system(platform).to_owned(),
+    };
+    format!("{}, {arch}", system(platform))
+}
+
+/// A plugin of one source.
 struct Listing<'a> {
-    latest: Option<&'a Package>,
+    /// The newest release for this computer, or the newest one when there is none.
+    package: &'a Package,
+    /// The same plugin, when it is installed from this source.
     installed: Option<&'a Installation>,
-    pin_conflict: bool,
 }
 
-impl Listing<'_> {
-    fn package(&self) -> Option<&Package> {
-        self.latest
-            .or_else(|| self.installed.map(|entry| &entry.package))
-    }
-
-    fn update(&self) -> Option<&Package> {
-        let latest = self.latest?;
-        let installed = self.installed?;
-        (!self.pin_conflict
-            && latest.same_source(&installed.package)
-            && latest.newer_than(&installed.package)
-            && latest.release.compatibility().is_ok())
-        .then_some(latest)
-    }
-
-    fn show(
-        &self,
-        ui: &mut Ui,
-        project: Option<&Path>,
-        vsix: Option<&str>,
-        bundled: Option<&str>,
-        sdk: Option<&mut ActiveSdk>,
-    ) -> Option<Action> {
-        let package = self.package()?;
-        let release = &package.release;
-        ui.separator();
-        ui.strong(&release.name);
-        let source = &package.source.name;
-        ui.label(t!(
-            "marketplace.entry_source",
-            id = release.id,
-            source = source,
-            publisher = release.publisher
-        ));
-        if !release.summary.is_empty() {
-            ui.label(&release.summary);
-        }
-        let format = match release.format {
-            Format::Vsix => "VSIX",
-            Format::Native => "Native",
-        };
-        ui.label(format!("{format} · v{}", release.version));
-        let incompatibility = release.compatibility().err();
-        if let Some(reason) = &incompatibility {
-            ui.label(reason);
-        }
-        if self.pin_conflict {
-            ui.label(t!("marketplace.error.conflict"));
-        }
-        let root = project?;
-        if let Some(installation) = self.installed {
-            let installed = &installation.package.release;
-            let sdk = sdk.filter(|worker| worker.package.release.sha256 == installed.sha256);
-            let hash = match installed.format {
-                Format::Vsix => vsix,
-                Format::Native => sdk
-                    .as_ref()
-                    .map(|worker| worker.package.release.sha256.as_str())
-                    .or(bundled),
-            };
-            let action = self.installed_actions(ui, root, installation, hash);
-            if let Some(worker) = sdk {
-                worker.show(ui);
-            }
-            return action;
-        }
-        if incompatibility.is_none()
-            && !self.pin_conflict
-            && ui.button(t!("marketplace.install")).clicked()
-        {
-            return Some(Action::Task(Task::Install(
-                root.to_owned(),
-                Box::new(package.clone()),
-            )));
-        }
-        None
-    }
-
-    fn installed_actions(
-        &self,
-        ui: &mut Ui,
-        root: &Path,
-        installation: &Installation,
-        active: Option<&str>,
-    ) -> Option<Action> {
-        let installed = &installation.package.release;
-        let id = &installed.id;
-        ui.label(t!(
-            "marketplace.version_installed",
-            version = installed.version
-        ));
-        let mut action = None;
-        ui.horizontal_wrapped(|ui| {
-            if active == Some(installed.sha256.as_str()) {
-                if ui.button(t!("marketplace.stop")).clicked() {
-                    action = Some(Action::Stop(id.clone()));
-                }
-            } else if ui
-                .add_enabled(
-                    !installation.disabled,
-                    egui::Button::new(t!("marketplace.allow_run")),
-                )
-                .on_hover_text(t!("marketplace.execution_trust"))
-                .clicked()
-            {
-                action = Some(Action::Activate(
-                    root.to_owned(),
-                    Box::new(installation.package.clone()),
-                ));
-            }
-            if let Some(update) = self.update()
-                && ui
-                    .button(t!("marketplace.update", version = update.release.version))
-                    .clicked()
-            {
-                action = Some(Action::Change(
-                    Task::Install(root.to_owned(), Box::new(update.clone())),
-                    id.clone(),
-                ));
-            }
-            if installation.previous.is_some() && ui.button(t!("marketplace.rollback")).clicked() {
-                action = Some(Action::Change(
-                    Task::Rollback(root.to_owned(), id.clone()),
-                    id.clone(),
-                ));
-            }
-            if ui.button(t!("marketplace.remove")).clicked() {
-                action = Some(Action::Change(
-                    Task::Remove(root.to_owned(), id.clone()),
-                    id.clone(),
-                ));
-            }
-        });
-        let mut enabled = !installation.disabled;
-        if ui
-            .checkbox(&mut enabled, t!("marketplace.allow_project"))
-            .changed()
-        {
-            action = Some(Action::Change(
-                Task::SetDisabled(root.to_owned(), id.clone(), !enabled),
-                id.clone(),
-            ));
-        }
-        action
-    }
-}
-
-fn listings<'a>(
-    state: &'a Snapshot,
-    installed: &'a [Installation],
-    search: &str,
-    filter: Filter,
-) -> Vec<((i64, &'a str), Listing<'a>)> {
-    let mut listings = BTreeMap::<_, Listing<'_>>::new();
+/// The plugins of the sources that match the search.
+fn listings<'a>(state: &'a Snapshot, search: &str) -> Vec<(Key, Listing<'a>)> {
+    let mut newest = BTreeMap::<(i64, &str), &Package>::new();
     for package in &state.releases {
-        let id = package.release.id.as_str();
-        let entry = listings.entry((package.subscription, id)).or_default();
-        let prefer = match entry.latest {
-            Some(current) => {
-                let (available, current_available) = (
-                    package.release.compatibility().is_ok(),
-                    current.release.compatibility().is_ok(),
-                );
-                available && !current_available
-                    || (available == current_available
-                        && package.release.version > current.release.version)
-            }
-            None => true,
-        };
-        if prefer {
-            entry.latest = Some(package);
+        let key = (package.subscription, package.release.id.as_str());
+        let current = newest.entry(key).or_insert(package);
+        let rank = |package: &Package| package.release.compatibility().is_ok();
+        let (new, old) = (rank(package), rank(current));
+        if new && !old || new == old && package.newer_than(current) {
+            *current = package;
         }
-        entry.pin_conflict = installed.iter().any(|entry| {
-            entry.package.release.id == id && entry.package.subscription != package.subscription
-        });
     }
-    for value in installed {
-        let package = &value.package;
-        listings
-            .entry((package.subscription, package.release.id.as_str()))
-            .or_default()
-            .installed = Some(value);
-    }
-    let search = search.to_lowercase();
-    listings
+    let search = search.trim().to_lowercase();
+    newest
         .into_iter()
-        .filter(|(_, listing)| {
-            let allowed = match filter {
-                Filter::All => true,
-                Filter::Installed => listing.installed.is_some(),
-                Filter::Updates => listing.update().is_some(),
-            };
-            allowed
-                && listing.package().is_some_and(|package| {
-                    let release = &package.release;
-                    search.is_empty()
-                        || [
-                            &release.id,
-                            &release.name,
-                            &release.summary,
-                            &release.publisher,
-                            &package.source.name,
-                        ]
-                        .iter()
-                        .any(|value| value.to_lowercase().contains(&search))
-                })
+        .filter(|(_, package)| {
+            let release = &package.release;
+            [
+                &release.id,
+                &release.name,
+                &release.summary,
+                &release.publisher,
+                &package.source.name,
+            ]
+            .iter()
+            .any(|text| text.to_lowercase().contains(&search))
+        })
+        .map(|((source, id), package)| {
+            let installed = state.installed.iter().find(|entry| {
+                let owner = &entry.package;
+                owner.release.id == id && owner.subscription == source
+            });
+            ((source, id.to_owned()), Listing { package, installed })
+        })
+        .collect()
+}
+
+fn catalog_groups(listings: &[(Key, Listing<'_>)]) -> Vec<(String, Vec<Row<Key>>)> {
+    let row = |key: &Key, listing: &Listing<'_>| {
+        let release = &listing.package.release;
+        let unsupported = release.compatibility().is_err();
+        let foreign = release
+            .platform
+            .as_deref()
+            .filter(|platform| *platform != std::env::consts::OS);
+        let note = if listing.installed.is_some() {
+            t!("plugins.tab.installed").into_owned()
+        } else if let Some(platform) = foreign {
+            t!("plugins.only_on", system = system(platform)).into_owned()
+        } else if unsupported {
+            t!("plugins.unsupported.short").into_owned()
+        } else {
+            String::new()
+        };
+        Row {
+            key: key.clone(),
+            name: release.name.clone(),
+            detail: format!("{} · {}", release.publisher, release.version),
+            tone: Tone::Quiet,
+            switch: None,
+            note,
+            dim: unsupported,
+        }
+    };
+    Adds::ALL
+        .into_iter()
+        .map(|adds| {
+            let rows = listings
+                .iter()
+                .filter(|(_, listing)| Adds::first(&listing.package.release) == adds)
+                .map(|(key, listing)| row(key, listing));
+            (adds.text().into_owned(), rows.collect())
         })
         .collect()
 }

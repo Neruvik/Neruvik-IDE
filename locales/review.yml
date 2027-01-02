@@ -12,7 +12,7 @@ fixes.bar.failed:
   en: "\"%{command}\" failed."
   pl: "„%{command}” zakończyło się błędem."
 fixes.bar.fix:
-  en: "Fix with Agent"
+  en: "Fix with agent"
   pl: "Napraw z agentem"
 fixes.bar.fix.tooltip:
   en: "The agent looks for the cause in the code and fixes it; you can review and undo the changes"
@@ -48,10 +48,13 @@ commit.parent.tooltip:
   en: "Show parent commit"
   pl: "Pokaż commit nadrzędny"
 commit.open_file:
-  en: "Open File"
+  en: "Open file"
   pl: "Otwórz plik"
+commit.view:
+  en: "Diff layout"
+  pl: "Układ różnic"
 commit.view.split:
-  en: "Side by Side"
+  en: "Side by side"
   pl: "Obok siebie"
 commit.view.unified:
   en: "Unified"
@@ -75,13 +78,13 @@ proposal.card.stale:
   en: "The code changed since the proposal was prepared."
   pl: "Kod zmienił się od przygotowania propozycji."
 proposal.card.show:
-  en: "Show Changes"
+  en: "Show changes"
   pl: "Pokaż zmiany"
 proposal.apply:
   en: "Apply"
   pl: "Zastosuj"
 proposal.card.again:
-  en: "Prepare Again"
+  en: "Prepare again"
   pl: "Przygotuj ponownie"
 proposal.card.reject:
   en: "Discard"
@@ -108,29 +111,17 @@ assist.error.unreadable:
   en: "Could not read the agent's answer: %{error}"
   pl: "Nie można odczytać odpowiedzi agenta: %{error}"
 assist.busy:
-  en: "Reviewing changes… Drafts will appear here."
-  pl: "Agent przegląda zmiany… Tutaj pojawią się szkice."
+  en: "The agent is reading…"
+  pl: "Agent czyta…"
 assist.start:
-  en: "✦ Review with Agent"
-  pl: "✦ Przejrzyj z agentem"
-assist.needs_diff:
-  en: "The agent needs a loaded diff to start a review."
-  pl: "Aby rozpocząć przegląd, agent potrzebuje wczytanych zmian."
-assist.show:
-  en: "Show agent review · Draft comments (%{count})"
-  pl: "Pokaż przegląd agenta · Szkice komentarzy (%{count})"
-assist.hide:
-  en: "Hide agent review · Draft comments (%{count})"
-  pl: "Ukryj przegląd agenta · Szkice komentarzy (%{count})"
+  en: "Review with agent"
+  pl: "Przejrzyj z agentem"
 assist.start.tooltip:
-  en: "The agent writes comments as a draft; you send only the ones you keep"
-  pl: "Agent pisze komentarze jako szkic; wysyłasz tylko te, które zostawisz"
-assist.send:
-  en: "Send Selected (%{count})"
-  pl: "Wyślij zaznaczone (%{count})"
+  en: "The agent writes comments as drafts; only the ones you add go out"
+  pl: "Agent pisze komentarze jako szkice; wyjdą tylko te, które dodasz"
 assist.discard:
-  en: "Discard Draft"
-  pl: "Odrzuć szkic"
+  en: "Discard"
+  pl: "Odrzuć"
 assist.turn_label:
   en: "Review of PR #%{number}"
   pl: "Przegląd PR #%{number}"
@@ -155,36 +146,15 @@ assist.error.unfinished:
 assist.error.no_answer:
   en: "The agent did not answer (%{result})."
   pl: "Agent nie odpowiedział (%{result})."
-assist.posted.one:
-  en: "Added %{n} comment from the agent's review."
-  pl: "Dodano %{n} komentarz z przeglądu agenta."
-assist.posted.few:
-  en: "Added %{n} comments from the agent's review."
-  pl: "Dodano %{n} komentarze z przeglądu agenta."
-assist.posted.many:
-  en: "Added %{n} comments from the agent's review."
-  pl: "Dodano %{n} komentarzy z przeglądu agenta."
-assist.comments_of.one:
-  en: "%{n} comment"
-  pl: "%{n} komentarza"
-assist.comments_of.few:
-  en: "%{n} comments"
-  pl: "%{n} komentarzy"
-assist.comments_of.many:
-  en: "%{n} comments"
-  pl: "%{n} komentarzy"
-assist.error.failed:
-  en: "Failed to send %{failed} of %{total}: %{errors}"
-  pl: "Nie wysłano %{failed} z %{total}: %{errors}"
 review.ci.passed:
   en: "Checks passed"
   pl: "Kontrole przeszły"
 review.ci.failed:
-  en: "CI: failed"
-  pl: "CI: błąd"
+  en: "Checks failed"
+  pl: "Kontrole nie przeszły"
 review.ci.running:
-  en: "CI: running"
-  pl: "CI: w toku"
+  en: "Checks running"
+  pl: "Kontrole trwają"
 review.ci.none:
   en: "No checks"
   pl: "Bez kontroli"
@@ -206,18 +176,12 @@ review.error.gh:
 review.error.list:
   en: "PR list: %{error}"
   pl: "Lista PR: %{error}"
-review.panel.open:
-  en: "%{forge} · open"
-  pl: "%{forge} · otwarte"
 review.panel.refresh:
   en: "Refresh"
   pl: "Odśwież"
 review.panel.empty:
-  en: "No open PRs / MRs."
-  pl: "Brak otwartych PR / MR."
-review.panel.draft:
-  en: "Draft"
-  pl: "Szkic"
+  en: "No open PRs / MRs"
+  pl: "Brak otwartych PR / MR"
 review.status.missing_file:
   en: "%{path} does not exist in the project. Switch to the %{branch} branch."
   pl: "%{path} nie istnieje w projekcie. Przełącz się na gałąź %{branch}."
@@ -231,8 +195,11 @@ review.page.changes:
   en: "Changes"
   pl: "Zmiany"
 review.page.comments:
-  en: "Comments · %{count}"
-  pl: "Komentarze · %{count}"
+  en: "Conversation"
+  pl: "Rozmowa"
+review.pages:
+  en: "Review"
+  pl: "Recenzja"
 review.thread.resolved:
   en: "Thread resolved."
   pl: "Wątek rozwiązany."
@@ -245,12 +212,9 @@ review.comment.on_line:
 review.comment.reply:
   en: "Reply in thread"
   pl: "Odpowiedź w wątku"
-review.comment.send:
-  en: "Send Comment"
-  pl: "Wyślij komentarz"
 review.comment.added:
-  en: "Comment added."
-  pl: "Komentarz dodany."
+  en: "Reply sent."
+  pl: "Wysłano odpowiedź."
 review.error.no_diff_refs:
   en: "GitLab has not returned the diff version (diff_refs) yet. Try again in a moment."
   pl: "GitLab nie zwrócił jeszcze wersji diffu (diff_refs). Spróbuj ponownie za chwilę."
@@ -258,68 +222,44 @@ review.error.no_thread:
   en: "Could not find the thread of this reply. Refresh the review and try again."
   pl: "Nie znaleziono wątku tej odpowiedzi. Odśwież przegląd i spróbuj ponownie."
 review.summary.title:
-  en: "Review Summary"
+  en: "Review summary"
   pl: "Podsumowanie przeglądu"
 review.summary.hint:
-  en: "Required when requesting changes or leaving comments"
-  pl: "Wymagane przy prośbie o zmiany i uwagach"
+  en: "What do you think of the whole?"
+  pl: "Co sądzisz o całości?"
 review.verdict.approve:
   en: "Approve"
   pl: "Zatwierdź"
 review.verdict.request_changes:
-  en: "Request Changes"
+  en: "Request changes"
   pl: "Poproś o zmiany"
 review.verdict.comment:
-  en: "Submit Comments"
-  pl: "Prześlij uwagi"
-review.verdict.mr_approved:
-  en: "MR approved."
-  pl: "MR zatwierdzony."
-review.verdict.notes_unapproved:
-  en: "Comments submitted, approval withdrawn."
-  pl: "Uwagi przesłane, zatwierdzenie wycofane."
-review.verdict.notes_sent:
-  en: "Comments submitted."
-  pl: "Uwagi przesłane."
-review.verdict.pr_approved:
-  en: "PR approved."
-  pl: "PR zatwierdzony."
-review.verdict.changes_sent:
-  en: "Changes requested."
-  pl: "Wysłano prośbę o zmiany."
-review.diff.line.tooltip:
-  en: "Click to comment; right-click: editor, trace, agent"
-  pl: "Kliknij, aby skomentować; prawy przycisk: edytor, ślad, agent"
+  en: "Comments"
+  pl: "Komentarze"
 review.diff.menu.comment:
-  en: "Comment on Line"
+  en: "Comment on line"
   pl: "Skomentuj wiersz"
 review.diff.menu.open:
-  en: "Open in Editor"
+  en: "Open in editor"
   pl: "Otwórz w edytorze"
 review.diff.menu.trace:
-  en: "Execution Trace"
+  en: "Execution trace"
   pl: "Ślad wykonania"
 review.diff.menu.propose:
-  en: "Propose Change with Agent"
+  en: "Propose change with agent"
   pl: "Zaproponuj zmianę z agentem"
 review.comments.empty:
-  en: "No comments. Click a line in the Changes tab to add one."
-  pl: "Brak komentarzy. Kliknij wiersz w zakładce Zmiany, aby dodać komentarz."
+  en: "No comments yet"
+  pl: "Nie ma jeszcze komentarzy"
 review.comments.outdated:
-  en: "Outdated: the code changed since the comment"
-  pl: "Nieaktualny: kod zmienił się od komentarza"
-review.comments.reply:
-  en: "Reply"
-  pl: "Odpowiedz"
+  en: "The changes no longer have this line"
+  pl: "Zmiany nie mają już tego wiersza"
 review.comments.fix:
-  en: "Fix with Agent"
+  en: "Fix with agent"
   pl: "Popraw z agentem"
 review.comments.fix.tooltip:
   en: "The agent prepares a change proposal that takes this thread into account"
   pl: "Agent przygotuje propozycję zmiany, która uwzględnia ten wątek"
-review.comments.trace:
-  en: "Trace"
-  pl: "Ślad"
 review.comments.resolved:
   en: "Resolved"
   pl: "Rozwiązany"
@@ -329,15 +269,282 @@ review.comments.reopen:
 review.comments.resolve:
   en: "Resolve"
   pl: "Rozwiąż"
-review.diff.comments.one:
-  en: "%{n} comment"
-  pl: "%{n} kom."
-review.diff.comments.few:
-  en: "%{n} comments"
-  pl: "%{n} kom."
-review.diff.comments.many:
-  en: "%{n} comments"
-  pl: "%{n} kom."
 proposal.new_file:
   en: "(new file)"
   pl: "(nowy plik)"
+review.panel.loading:
+  en: "Reading the requests…"
+  pl: "Odczytywanie listy…"
+review.panel.failed:
+  en: "Could not read the list"
+  pl: "Nie udało się odczytać listy"
+review.panel.retry:
+  en: "Try again"
+  pl: "Spróbuj ponownie"
+review.changes.loading:
+  en: "Reading the changes…"
+  pl: "Odczytywanie zmian…"
+assist.stop:
+  en: "Stop the review by the agent"
+  pl: "Zatrzymaj przegląd agenta"
+assist.draft:
+  en: "Draft by the agent"
+  pl: "Szkic agenta"
+assist.draft.about:
+  en: "only you see it"
+  pl: "widzisz go tylko ty"
+assist.drafts.one:
+  en: "Agent: %{n} draft"
+  pl: "Agent: %{n} szkic"
+assist.drafts.few:
+  en: "Agent: %{n} drafts"
+  pl: "Agent: %{n} szkice"
+assist.drafts.many:
+  en: "Agent: %{n} drafts"
+  pl: "Agent: %{n} szkiców"
+assist.next:
+  en: "Go to the next draft"
+  pl: "Przejdź do następnego szkicu"
+assist.take_all:
+  en: "Add all to the review"
+  pl: "Dodaj wszystkie do przeglądu"
+assist.again:
+  en: "Review again"
+  pl: "Przejrzyj ponownie"
+assist.discard_all:
+  en: "Discard the drafts"
+  pl: "Odrzuć szkice"
+assist.problem:
+  en: "The review by the agent"
+  pl: "Przegląd agenta"
+assist.summary:
+  en: "What the agent thinks"
+  pl: "Ocena agenta"
+assist.summary.take:
+  en: "Use in the review"
+  pl: "Użyj w przeglądzie"
+assist.summary.take.tooltip:
+  en: "Puts the text into the summary, where you can change it"
+  pl: "Wstawia tekst do podsumowania, gdzie możesz go zmienić"
+assist.summary.hide:
+  en: "Hide"
+  pl: "Ukryj"
+review.group.drafts:
+  en: "Drafts"
+  pl: "Szkice"
+review.panel.title:
+  en: "Pull requests"
+  pl: "Pull requesty"
+review.panel.search:
+  en: "Search…"
+  pl: "Szukaj…"
+review.panel.no_match:
+  en: "Nothing matches"
+  pl: "Nic nie pasuje"
+review.panel.clear:
+  en: "Clear the search"
+  pl: "Wyczyść wyszukiwanie"
+review.status.elsewhere:
+  en: "This change is on the branch %{branch}; another one is checked out"
+  pl: "Ta zmiana jest na gałęzi %{branch}; teraz otwarta jest inna"
+review.header.wants:
+  en: "%{author} wants to merge"
+  pl: "%{author} chce scalić"
+review.header.branches:
+  en: "From %{head} to %{base}"
+  pl: "Z %{head} do %{base}"
+review.header.more:
+  en: "More for this pull request"
+  pl: "Więcej dla tego pull requesta"
+review.header.refresh:
+  en: "Refresh the review"
+  pl: "Odśwież przegląd"
+review.header.copy_link:
+  en: "Copy the link"
+  pl: "Kopiuj link"
+review.layout:
+  en: "How the changes are shown"
+  pl: "Sposób pokazania zmian"
+review.layout.inline:
+  en: "Inline"
+  pl: "W jednej kolumnie"
+review.layout.split:
+  en: "Side by side"
+  pl: "Obok siebie"
+review.next_change:
+  en: "Next change in the review"
+  pl: "Następna zmiana w przeglądzie"
+review.previous_change:
+  en: "Previous change in the review"
+  pl: "Poprzednia zmiana w przeglądzie"
+review.newer:
+  en: "New commits"
+  pl: "Nowe commity"
+review.newer.about:
+  en: "The pull request changed since you opened it. The comments that wait stay."
+  pl: "Pull request zmienił się, odkąd go otwarto. Czekające komentarze zostaną."
+review.files:
+  en: "Files"
+  pl: "Pliki"
+review.files.viewed:
+  en: "%{n} of %{all}"
+  pl: "%{n} z %{all}"
+review.file.fold:
+  en: "Fold %{path}"
+  pl: "Zwiń %{path}"
+review.file.unfold:
+  en: "Unfold %{path}"
+  pl: "Rozwiń %{path}"
+review.viewed:
+  en: "Viewed"
+  pl: "Obejrzany"
+review.viewed.name:
+  en: "%{path} was viewed"
+  pl: "%{path} obejrzany"
+review.viewed.card:
+  en: "%{path}, viewed"
+  pl: "%{path}, obejrzany"
+review.changes.failed:
+  en: "Could not read the changes"
+  pl: "Nie udało się odczytać zmian"
+review.changes.empty:
+  en: "No changes"
+  pl: "Brak zmian"
+review.comments.empty.about:
+  en: "Click a line of the changes to write one."
+  pl: "Kliknij wiersz zmian, aby napisać pierwszy."
+review.comment.hint:
+  en: "Write a comment. It goes out with the verdict."
+  pl: "Napisz komentarz. Wyjdzie razem z werdyktem."
+review.comment.reply.hint:
+  en: "Reply…"
+  pl: "Odpowiedz…"
+review.comment.reply.send:
+  en: "Send reply"
+  pl: "Wyślij odpowiedź"
+review.comment.reply.about:
+  en: "A reply goes out at once."
+  pl: "Odpowiedź wychodzi od razu."
+review.thread.show:
+  en: "Show"
+  pl: "Pokaż"
+review.thread.show.name:
+  en: "Show the thread of %{name}"
+  pl: "Pokaż wątek, który zaczyna %{name}"
+review.thread.hide:
+  en: "Hide"
+  pl: "Ukryj"
+review.pending.title:
+  en: "Your comment"
+  pl: "Twój komentarz"
+review.pending.about:
+  en: "waits for the verdict"
+  pl: "czeka na werdykt"
+review.pending.add:
+  en: "Add to review"
+  pl: "Dodaj do przeglądu"
+review.pending.edit:
+  en: "Edit"
+  pl: "Edytuj"
+review.pending.remove:
+  en: "Remove"
+  pl: "Usuń"
+review.pending.lost:
+  en: "The changes no longer have %{place}. Copy or remove this comment: it cannot be sent."
+  pl: "Zmiany nie mają już %{place}. Skopiuj lub usuń ten komentarz: nie da się go wysłać."
+review.diff.menu.gone:
+  en: "This line is not in the new version"
+  pl: "Tego wiersza nie ma w nowej wersji"
+review.finish:
+  en: "Finish review"
+  pl: "Zakończ przegląd"
+review.finish.count:
+  en: "Finish review (%{count})"
+  pl: "Zakończ przegląd (%{count})"
+review.finish.more:
+  en: "Other ways to finish"
+  pl: "Inne sposoby zakończenia"
+review.finish.approve:
+  en: "Approve…"
+  pl: "Zatwierdź…"
+review.finish.request_changes:
+  en: "Request changes…"
+  pl: "Poproś o zmiany…"
+review.finish.clear:
+  en: "Remove my comments…"
+  pl: "Usuń moje komentarze…"
+review.finish.title:
+  en: "Finish the review"
+  pl: "Zakończenie przeglądu"
+review.finish.no_comments:
+  en: "No comments wait."
+  pl: "Żaden komentarz nie czeka."
+review.finish.comments.one:
+  en: "%{n} comment goes out together with the verdict."
+  pl: "%{n} komentarz wyjdzie razem z werdyktem."
+review.finish.comments.few:
+  en: "%{n} comments go out together with the verdict."
+  pl: "%{n} komentarze wyjdą razem z werdyktem."
+review.finish.comments.many:
+  en: "%{n} comments go out together with the verdict."
+  pl: "%{n} komentarzy wyjdzie razem z werdyktem."
+review.finish.lost.one:
+  en: "%{n} comment is on a line that the changes no longer have. Remove it first."
+  pl: "%{n} komentarz jest przy wierszu, którego zmiany już nie mają. Najpierw go usuń."
+review.finish.lost.few:
+  en: "%{n} comments are on lines that the changes no longer have. Remove them first."
+  pl: "%{n} komentarze są przy wierszach, których zmiany już nie mają. Najpierw je usuń."
+review.finish.lost.many:
+  en: "%{n} comments are on lines that the changes no longer have. Remove them first."
+  pl: "%{n} komentarzy jest przy wierszach, których zmiany już nie mają. Najpierw je usuń."
+review.finish.needs_text:
+  en: "Write a few words first"
+  pl: "Najpierw napisz kilka słów"
+review.finish.failed:
+  en: "The review was not sent"
+  pl: "Przegląd nie został wysłany"
+review.finish.keys:
+  en: "%{keys} sends"
+  pl: "%{keys} wysyła"
+review.finish.send:
+  en: "Send review"
+  pl: "Wyślij przegląd"
+review.finish.sent:
+  en: "Review sent."
+  pl: "Przegląd wysłany."
+review.verdict:
+  en: "Verdict"
+  pl: "Werdykt"
+review.verdict.comment.about:
+  en: "No verdict. The author gets the comments."
+  pl: "Bez werdyktu. Autor dostaje komentarze."
+review.verdict.request_changes.about:
+  en: "The merge waits for the fixes."
+  pl: "Scalenie czeka na poprawki."
+review.verdict.approve.about:
+  en: "It can be merged."
+  pl: "Można scalić."
+review.clear.title:
+  en: "Remove your comments?"
+  pl: "Usunąć swoje komentarze?"
+review.clear.action:
+  en: "Remove"
+  pl: "Usuń"
+review.clear.about.one:
+  en: "%{n} comment was not sent and will be gone."
+  pl: "%{n} komentarz nie został wysłany i przepadnie."
+review.clear.about.few:
+  en: "%{n} comments were not sent and will be gone."
+  pl: "%{n} komentarze nie zostały wysłane i przepadną."
+review.clear.about.many:
+  en: "%{n} comments were not sent and will be gone."
+  pl: "%{n} komentarzy nie zostało wysłanych i przepadnie."
+assist.draft.add:
+  en: "Add the draft to the review"
+  pl: "Dodaj szkic do przeglądu"
+review.header.comment:
+  en: "Comment on the current change"
+  pl: "Skomentuj bieżącą zmianę"
+review.header.comment.none:
+  en: "Go to a change first"
+  pl: "Najpierw przejdź do zmiany"

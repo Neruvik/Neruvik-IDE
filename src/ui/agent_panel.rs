@@ -1,10 +1,26 @@
 use super::editor::{editor_selection, view_id};
-use crate::chrome::paint_icon;
+use crate::button::{ActionButton, IconButton};
+use crate::chip::Chip;
+use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
+use crate::menu;
+use crate::message::Message;
+use crate::panel_header::PanelHeader;
+use crate::theme::control;
+use crate::theme::text;
 use crate::tool_windows::Panel;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{
-    AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stream, Stroke, Ui, agent, byte_at,
-    chrome, language, name, pal, proposal, recipes, usage,
+    AgentTurn, App, Attachment, Context, Frame, Key, RichText, Stroke, Ui, agent, byte_at,
+    language, name, pal, proposal, recipes, usage,
 };
+
+/// How wide the choice of the agent is beside the title: without this much room it is left out.
+const LEAST_PICKER: f32 = 75.0;
+const MOST_PICKER: f32 = 150.0;
+/// The mode beside the message: with the other buttons it stays in one row of a panel of the
+/// usual width.
+const MODE_WIDTH: f32 = 108.0;
 
 /// What the Plan mode adds to the request.
 fn plan_request() -> String {
@@ -14,6 +30,12 @@ fn plan_request() -> String {
     )
 }
 
+enum RecipeAction {
+    /// Puts the call in the message.
+    Call(String),
+    New,
+}
+
 impl App {
     pub(super) fn agent_panel(&mut self, ui: &mut Ui, ctx: &Context) {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -21,6 +43,7 @@ impl App {
         if !self.agent_activity {
             self.agent_composer(ui, ctx);
         }
+        self.permission_panel(ui);
         Frame::new().inner_margin(14.0).show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt(if self.agent_activity {
@@ -39,69 +62,35 @@ impl App {
         });
     }
 
-    /// Title, agent picker, new conversation and hide, then the Chat and Activity tabs.
+    /// Title, agent picker, all runs of the agent, new conversation and hide.
     fn agent_header(&mut self, ui: &mut Ui) {
-        // A cheap handle clone, so the closures below can borrow self mutably.
-        let atlas = self.icon_atlas.clone();
-        let atlas = atlas.as_ref();
-        let header = Frame::new()
-            .inner_margin(egui::Margin::symmetric(15, 9))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (icon, _) =
-                        ui.allocate_exact_size(egui::vec2(27.0, 27.0), egui::Sense::hover());
-                    ui.painter().rect_filled(icon, 11.0, pal().active);
-                    paint_icon(ui, atlas, 7, icon.center(), 16.0, pal().accent);
-                    ui.label(RichText::new("Agent").strong().size(15.0));
-                    ui.add_space(6.0);
-                    let picker_width = (ui.available_width() - 96.0).clamp(75.0, 150.0);
-                    self.agent_picker(ui, picker_width);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        if !self.preferences.agent_in_tab {
-                            self.panel_buttons(ui, Panel::Agent, &t!("agent_panel.hide"));
-                        }
-                        if chrome::icon_button(ui, atlas, 9, &t!("agent_panel.new_chat"), false)
-                            .clicked()
-                        {
-                            self.agent_session += 1;
-                            self.agent_chips.clear();
-                            self.attachment = None;
-                            self.agent_activity = false;
-                        }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    if chrome::tab(
-                        ui,
-                        None,
-                        None,
-                        &t!("agent_panel.tab_chat"),
-                        !self.agent_activity,
-                        None,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        self.agent_activity = false;
-                    }
-                    if chrome::tab(
-                        ui,
-                        None,
-                        None,
-                        &t!("agent_panel.tab_activity"),
-                        self.agent_activity,
-                        None,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        self.agent_activity = true;
-                    }
-                });
-            });
-        chrome::bottom_border(ui, header.response.rect, pal().line);
+        let mut new = false;
+        let ((), beside) = PanelHeader::new("Agent").show(ui, |ui| {
+            if !self.preferences.agent_in_tab {
+                self.panel_buttons(ui, Panel::Agent, &t!("agent_panel.hide"));
+            }
+            let activity = IconButton::new(MenuIcon::History, t!("agent_panel.tab_activity"))
+                .hint(t!("agent_panel.tab_activity.tooltip"))
+                .selected(self.agent_activity);
+            if ui.add(activity).clicked() {
+                self.agent_activity = !self.agent_activity;
+            }
+            let button = IconButton::new(MenuIcon::Plus, t!("agent_panel.new_chat"));
+            new = ui.add(button).clicked();
+        });
+        if beside.width() >= LEAST_PICKER {
+            let builder = egui::UiBuilder::new()
+                .max_rect(beside)
+                .layout(egui::Layout::left_to_right(egui::Align::Center));
+            let width = beside.width().min(MOST_PICKER);
+            self.agent_picker(&mut ui.new_child(builder), width);
+        }
+        if new {
+            self.agent_session += 1;
+            self.agent_chips.clear();
+            self.attachment = None;
+            self.agent_activity = false;
+        }
     }
 
     /// The turns of the current conversation, then the agent's work and proposal to review.
@@ -117,35 +106,17 @@ impl App {
                 if ui
                     .add_enabled(
                         self.agent_job.is_none(),
-                        egui::Button::new(t!("agent_panel.generate_map")),
+                        ActionButton::secondary(t!("agent_panel.generate_map")).toolbar(),
                     )
                     .on_hover_text(t!("agent_panel.generate_map.tooltip"))
                     .clicked()
                 {
-                    self.views.map_open = true;
+                    self.show_map();
                     self.generate_map(ctx);
                 }
             }
         }
-        let turns: Vec<_> = self
-            .agent_turns
-            .iter()
-            .filter(|turn| turn.session == session)
-            .collect();
-        let recent_from = turns.len().saturating_sub(RECENT_TURNS);
-        for (at, turn) in turns.into_iter().enumerate() {
-            if at < recent_from {
-                // Older turns are only laid out when opened.
-                let title = turn.prompt.lines().next().unwrap_or_default();
-                let title: String = title.chars().take(90).collect();
-                egui::CollapsingHeader::new(RichText::new(title).color(pal().muted))
-                    .id_salt(("older-turn", session, at))
-                    .default_open(false)
-                    .show(ui, |ui| chat_turn(ui, turn));
-            } else {
-                chat_turn(ui, turn);
-            }
-        }
+        self.conversation(ui, ctx);
         self.work_card(ui);
         self.proposal_card(ui, ctx);
     }
@@ -159,12 +130,11 @@ impl App {
             return;
         }
         ui.add_space(10.0);
-        ui.label(RichText::new(t!("agent_panel.trust_notice")).color(pal().muted));
-        if ui
-            .button(t!("agent_panel.trust_button"))
-            .on_hover_text(t!("agent_panel.trust_button.tooltip"))
-            .clicked()
-        {
+        let trust = Message::info(t!("agent_panel.trust_notice"))
+            .action(ActionButton::secondary(t!("agent_panel.trust_button")))
+            .draw(ui)
+            .map(|trust| trust.on_hover_text(t!("agent_panel.trust_button.tooltip")));
+        if trust.is_some_and(|trust| trust.clicked()) {
             if let Some(workspace) = &mut self.workspace {
                 workspace.trust.claude_settings = true;
             }
@@ -202,15 +172,18 @@ impl App {
                         self.send_agent(ctx);
                     }
                     self.recipe_suggestions(ui, prompt_id);
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.prompt)
-                            .id(prompt_id)
-                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
-                            .desired_rows(2)
-                            .min_size(egui::vec2(0.0, 46.0))
-                            .desired_width(f32::INFINITY)
-                            .hint_text(self.agent_mode.hint()),
-                    );
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "the frame of the message is around its buttons too"
+                    )]
+                    let edit = egui::TextEdit::multiline(&mut self.prompt)
+                        .id(prompt_id)
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
+                        .desired_rows(2)
+                        .min_size(egui::vec2(0.0, 46.0))
+                        .desired_width(f32::INFINITY)
+                        .hint_text(self.agent_mode.hint());
+                    ui.add(edit);
                     self.composer_actions(ui, ctx);
                 });
                 if ui.memory(|memory| memory.has_focus(prompt_id)) {
@@ -221,9 +194,9 @@ impl App {
                 ui.vertical_centered(|ui| {
                     ui.label(
                         RichText::new(format!(
-                            "{} · {}{}",
-                            self.engine_label,
+                            "{}{}{}",
                             self.agent_mode.footer(),
+                            self.last_tokens(),
                             if self.usage_today.runs > 0 {
                                 t!(
                                     "agent_panel.today_cost",
@@ -234,32 +207,47 @@ impl App {
                                 String::new()
                             }
                         ))
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                     );
                 });
             });
     }
 
+    /// What the last answer of this conversation took, for the line below the message.
+    fn last_tokens(&self) -> String {
+        let turns = self.agent_turns.iter().rev();
+        let last = turns
+            .take(1)
+            .find(|turn| turn.session == self.agent_session);
+        last.and_then(|turn| turn.usage)
+            .map(|usage| usage.input + usage.output)
+            .filter(|tokens| *tokens > 0)
+            .map_or_else(String::new, |tokens| {
+                format!(" · {}", usage::tokens(tokens))
+            })
+    }
+
     /// The attached fragment and the context chips above the prompt, each removable.
     fn composer_context(&mut self, ui: &mut Ui) {
         if let Some(attachment) = &self.attachment {
-            let summary = format!(
-                "{} · {}–{}",
-                name(&attachment.path),
-                attachment.first_line,
-                attachment.last_line
-            );
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(summary).color(pal().accent).size(12.0));
-                if ui
-                    .add(crate::theme::compact("×"))
-                    .on_hover_text(t!("agent_panel.detach"))
-                    .clicked()
-                {
-                    self.attachment = None;
-                }
-            });
+            let summary = if attachment.database {
+                attachment.path.display().to_string()
+            } else {
+                format!(
+                    "{} · {}–{}",
+                    name(&attachment.path),
+                    attachment.first_line,
+                    attachment.last_line
+                )
+            };
+            let mut chip = Chip::new(summary, t!("agent_panel.detach"));
+            if attachment.database {
+                chip = chip.hint(attachment.text.chars().take(350).collect::<String>());
+            }
+            if chip.show(ui) {
+                self.attachment = None;
+            }
         }
         let mut remove = None;
         if !self.agent_chips.is_empty() {
@@ -288,19 +276,15 @@ impl App {
         if matches.is_empty() {
             ui.label(
                 RichText::new(t!("agent_panel.no_recipe"))
-                    .size(12.0)
+                    .size(text::SMALL)
                     .color(pal().muted),
             );
             return;
         }
         let mut chosen = None;
         for (name, title, mode) in &matches {
-            let response = ui.add(
-                egui::Button::new(
-                    RichText::new(format!("/{name}  {title}  · {}", mode.title())).size(12.0),
-                )
-                .frame(false),
-            );
+            let response =
+                ui.add(ActionButton::quiet(format!("/{name}  {title}  · {}", mode.title())).row());
             if response.clicked() {
                 chosen = Some(name.clone());
             }
@@ -317,40 +301,34 @@ impl App {
         }
     }
 
-    /// The recipes menu: call one, or write a new one.
-    fn recipe_menu(&mut self, ui: &mut Ui) {
-        let recipes: Vec<(String, String)> = self
-            .recipes()
-            .iter()
-            .map(|recipe| (recipe.name.clone(), recipe.title.clone()))
-            .collect();
-        let mut chosen = None;
-        let mut create = false;
-        ui.menu_button(t!("agent_panel.recipes"), |ui| {
-            for (name, title) in &recipes {
-                if ui.button(format!("/{name} · {title}")).clicked() {
-                    chosen = Some(name.clone());
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui
-                .button(t!("agent_panel.new_recipe"))
-                .on_hover_text(t!("agent_panel.new_recipe.tooltip"))
-                .clicked()
-            {
-                create = true;
+    /// The entries for the recipes: call one, or write a new one.
+    fn recipe_entries(&mut self, ui: &mut Ui) -> Option<RecipeAction> {
+        let mut picked = None;
+        for recipe in self.recipes() {
+            if menu::item(ui, format!("/{} · {}", recipe.name, recipe.title)).clicked() {
+                picked = Some(RecipeAction::Call(recipe.name.clone()));
                 ui.close();
             }
-        })
-        .response
-        .on_hover_text(t!("agent_panel.recipes.tooltip"));
-        if let Some(name) = chosen {
-            self.prompt = format!("/{name} ");
-            ui.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
         }
-        if create {
-            self.new_recipe();
+        menu::separator(ui);
+        if menu::item(ui, t!("agent_panel.new_recipe"))
+            .on_hover_text(t!("agent_panel.new_recipe.tooltip"))
+            .clicked()
+        {
+            picked = Some(RecipeAction::New);
+            ui.close();
+        }
+        picked
+    }
+
+    fn use_recipe(&mut self, ui: &Ui, action: Option<RecipeAction>) {
+        match action {
+            Some(RecipeAction::Call(name)) => {
+                self.prompt = format!("/{name} ");
+                ui.memory_mut(|memory| memory.request_focus(egui::Id::unique("agent-prompt")));
+            }
+            Some(RecipeAction::New) => self.new_recipe(),
+            None => {}
         }
     }
 
@@ -358,91 +336,116 @@ impl App {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
             self.composer_submit(ui, ctx);
-            ui.horizontal_wrapped(|ui| {
-                self.composer_context_menu(ui, ctx);
-                egui::ComboBox::from_id_salt("agent-mode")
-                    .width(100.0)
-                    .truncate()
-                    .selected_text(self.agent_mode.title())
-                    .show_ui(ui, |ui| {
-                        for mode in agent::Mode::ALL {
-                            ui.selectable_value(&mut self.agent_mode, mode, mode.title());
-                        }
-                    });
-                if self.workspace.is_some() {
-                    self.recipe_menu(ui);
+            let row = egui::vec2(ui.available_width(), control::TOOLBAR);
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(row, layout, |ui| {
+                let recipes = ActionButton::quiet(t!("agent_panel.recipes"))
+                    .icon(MenuIcon::Slash)
+                    .toolbar();
+                let gaps = 2.0 * ui.spacing().item_spacing.x;
+                let taken = control::TOOLBAR + MODE_WIDTH + gaps + recipes.width(ui);
+                // Without room for the button, the recipes are in the menu of the "+".
+                let beside = taken <= ui.available_width();
+                self.composer_context_menu(ui, ctx, !beside);
+                let modes = agent::Mode::ALL.map(|mode| (mode, mode.title()));
+                DropDown::new(t!("agent.mode"), modes)
+                    .toolbar()
+                    .width(MODE_WIDTH)
+                    .show(ui, &mut self.agent_mode);
+                if beside && self.workspace.is_some() {
+                    let mut picked = None;
+                    let opener = recipes.menu(ui, |ui| picked = self.recipe_entries(ui));
+                    opener.on_hover_text(t!("agent_panel.recipes.tooltip"));
+                    self.use_recipe(ui, picked);
                 }
             });
         });
     }
 
-    fn composer_context_menu(&mut self, ui: &mut Ui, ctx: &Context) {
-        let output = !self.execution.log(Stream::Output).trim().is_empty()
-            && !self.agent_chips.contains(&agent::Chip::Output);
+    fn composer_context_menu(&mut self, ui: &mut Ui, ctx: &Context, recipes: bool) {
+        let mut recipe = None;
+        let attached = |id| self.agent_chips.iter().any(|chip| chip.is_output_of(id));
+        let tabs = self.execution.runs.tabs().iter();
+        let outputs: Vec<_> = tabs
+            .filter(|tab| !tab.console.log().trim().is_empty() && !attached(tab.id))
+            .map(|tab| (tab.id, tab.title()))
+            .collect();
         ui.add_enabled_ui(self.workspace.is_some(), |ui| {
-            ui.menu_button(t!("agent_panel.context"), |ui| {
-                if ui
-                    .button(t!("agent_panel.paste_image"))
+            let opener = ui.add(IconButton::new(MenuIcon::Plus, t!("agent_panel.context")));
+            menu::below(&opener).show(|ui| {
+                if menu::item(ui, t!("agent_panel.paste_image"))
                     .on_hover_text(t!("agent_panel.paste_image.tooltip"))
                     .clicked()
                 {
                     self.paste_image();
                     ui.close();
                 }
-                if ui.button(t!("agent_panel.attach_image")).clicked() {
+                if menu::item(ui, t!("agent_panel.attach_image")).clicked() {
                     self.pick_images();
                     ui.close();
                 }
                 if let Some(index) = self.active {
-                    if ui.button(t!("agent_panel.attach_selection")).clicked() {
+                    if menu::item(ui, t!("agent_panel.attach_selection")).clicked() {
                         self.attach_editor(ctx, index);
                         ui.close();
                     }
                     let file = agent::Chip::File(self.tabs[index].relative.clone());
                     if !self.agent_chips.contains(&file)
-                        && ui.button(t!("agent_panel.attach_file")).clicked()
+                        && menu::item(ui, t!("agent_panel.attach_file")).clicked()
                     {
                         self.agent_chips.push(file);
                         ui.close();
                     }
                 }
-                if output && ui.button(t!("agent_panel.attach_output")).clicked() {
-                    self.agent_chips.push(agent::Chip::Output);
-                    ui.close();
+                for (run, name) in outputs {
+                    let label = t!("agent_panel.attach_output", name = name);
+                    if menu::item(ui, label).clicked() {
+                        self.agent_chips.push(agent::Chip::Output {
+                            run,
+                            name,
+                            kept: None,
+                        });
+                        ui.close();
+                    }
+                }
+                if recipes {
+                    menu::separator(ui);
+                    let entries = |ui: &mut Ui| self.recipe_entries(ui);
+                    let shown = menu::submenu(ui, t!("agent_panel.recipes"), entries);
+                    recipe = shown.inner.flatten();
                 }
             });
         });
+        self.use_recipe(ui, recipe);
     }
 
     fn composer_submit(&mut self, ui: &mut Ui, ctx: &Context) {
         if self.agent_job.is_some() {
-            if ui.button(t!("agent_panel.stop")).clicked() {
+            if ui
+                .add(IconButton::stop(t!("agent_panel.stop")).outlined())
+                .clicked()
+            {
                 self.stop_agent(ctx);
             }
             if ui
                 .add_enabled(
                     !self.prompt.trim().is_empty(),
-                    egui::Button::new(t!("agent_panel.queue")),
+                    ActionButton::secondary(t!("agent_panel.queue")).toolbar(),
                 )
                 .on_hover_text(t!("agent_panel.queue.tooltip"))
                 .clicked()
             {
                 self.send_agent(ctx);
             }
-        } else if ui
-            .add_enabled(
-                !self.prompt.trim().is_empty() && self.workspace.is_some(),
-                crate::theme::primary(
-                    egui::Button::new(RichText::new("↑").size(17.0))
-                        .small()
-                        .corner_radius(7)
-                        .min_size(egui::vec2(29.0, 29.0)),
-                ),
-            )
-            .on_hover_text(t!("agent_panel.send.tooltip"))
-            .clicked()
-        {
-            self.send_agent(ctx);
+        } else {
+            let ready = !self.prompt.trim().is_empty() && self.workspace.is_some();
+            let send = IconButton::new(MenuIcon::ArrowUp, t!("agent_panel.send"))
+                .hint(t!("agent_panel.send.tooltip"))
+                .primary()
+                .enabled(ready);
+            if ui.add(send).clicked() {
+                self.send_agent(ctx);
+            }
         }
     }
 
@@ -452,6 +455,7 @@ impl App {
         self.permission = None;
         self.queue_paused = !self.agent_queue.is_empty();
         if let Some(turn) = self.agent_turns.last_mut() {
+            turn.asks.clear();
             turn.result = Some(crate::workspace::JobResult::Failed(
                 t!("job.stopped_sentence").into_owned(),
             ));
@@ -481,6 +485,7 @@ impl App {
             text,
             first_line,
             last_line,
+            database: false,
         });
         self.panels.show(crate::tool_windows::Panel::Agent);
         self.agent_activity = false;
@@ -573,7 +578,9 @@ impl App {
                 return Err(Box::new(item));
             }
         };
-        let context = agent::context(&self.agent_chips, self.execution.log(Stream::Output));
+        let context = agent::context(&self.agent_chips, |run| {
+            Some(self.execution.runs.tab(run)?.console.log())
+        });
         let engine = self
             .workspace
             .as_ref()
@@ -583,13 +590,21 @@ impl App {
         let request = item.attachment.as_ref().map_or_else(
             || body.clone(),
             |attachment| {
-                format!(
-                    "{body}\n\nSelection from {} (lines {}-{}):\n{}",
-                    attachment.path.display(),
-                    attachment.first_line,
-                    attachment.last_line,
-                    attachment.text
-                )
+                if attachment.database {
+                    format!(
+                        "{body}\n\nFrom the database, {}:\n{}",
+                        attachment.path.display(),
+                        attachment.text
+                    )
+                } else {
+                    format!(
+                        "{body}\n\nSelection from {} (lines {}-{}):\n{}",
+                        attachment.path.display(),
+                        attachment.first_line,
+                        attachment.last_line,
+                        attachment.text
+                    )
+                }
             },
         );
         let request = format!("{history}{request}{context}");
@@ -665,7 +680,7 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
         ui.add_space(10.0);
     }
     if turns.is_empty() {
-        ui.label(RichText::new(t!("agent_panel.no_runs")).color(pal().muted));
+        EmptyState::new(MenuIcon::Agent, t!("agent_panel.no_runs")).show(ui);
     }
     for turn in turns.iter().rev() {
         ui.label(RichText::new(&turn.prompt).strong());
@@ -679,7 +694,7 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
             .map_or_else(String::new, |usage| format!(" · {}", usage.label()));
         ui.label(
             RichText::new(format!("{} · {access}{cost}", turn.engine))
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         let outcome = turn.result.as_ref().map_or_else(
@@ -704,136 +719,16 @@ fn activity(ui: &mut Ui, turns: &[AgentTurn], today: &usage::Usage) {
     }
 }
 
-/// One question and the agent's answer, with its steps and any failure.
-/// Turns of a conversation drawn in full; earlier ones start collapsed.
-const RECENT_TURNS: usize = 20;
-
-fn chat_turn(ui: &mut Ui, turn: &AgentTurn) {
-    let proposal = matches!(
-        turn.purpose,
-        agent::Purpose::Propose(_) | agent::Purpose::Annotate
-    );
-    ui.add_space(7.0);
-    Frame::new()
-        .fill(pal().card)
-        .corner_radius(10.0)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .inner_margin(10.0)
-        .show(ui, |ui| {
-            ui.add(egui::Label::new(&turn.prompt).selectable(true).wrap());
-            if turn.images > 0 {
-                ui.label(
-                    RichText::new(t!("agent_panel.images", n = turn.images))
-                        .size(11.5)
-                        .color(pal().muted),
-                );
-            }
-        });
-    ui.add_space(15.0);
-    ui.label(RichText::new(turn.engine).strong());
-    ui.add_space(5.0);
-    if !turn.steps.is_empty() {
-        steps(ui, turn);
-        ui.add_space(5.0);
-    }
-    if proposal {
-        // The proposal card below shows the result.
-        if turn.result.is_none() {
-            let text = if turn.purpose == agent::Purpose::Annotate {
-                t!("agent_panel.annotating")
-            } else {
-                t!("agent_panel.proposing")
-            };
-            ui.label(RichText::new(text).color(pal().muted));
-        } else if turn.purpose == agent::Purpose::Annotate {
-            ui.label(RichText::new(t!("agent_panel.descriptions_in_review")).color(pal().muted));
-        }
-    } else if !turn.answer.is_empty() {
-        ui.add(egui::Label::new(turn.answer.trim()).selectable(true).wrap());
-    }
-    if turn.result.is_none() {
-        ui.spinner();
-    }
-    if let Some(usage) = turn.usage {
-        ui.add_space(4.0);
-        ui.label(RichText::new(usage.label()).size(11.0).color(pal().muted))
-            .on_hover_text(t!(
-                "agent_panel.tokens_in_out",
-                input = usage.input,
-                output = usage.output
-            ));
-    }
-    if let Some(status) = turn.result.as_ref().filter(|status| !status.success()) {
-        ui.label(RichText::new(status.to_string()).color(pal().amber));
-        if turn.answer.contains("Not logged in") {
-            let help = if turn.engine == "Codex" {
-                t!("agent_panel.codex_login").into_owned()
-            } else {
-                t!("agent_panel.claude_login", engine = turn.engine).into_owned()
-            };
-            ui.label(RichText::new(help).size(12.0).color(pal().muted));
-        }
-    }
-    ui.add_space(14.0);
-}
-
-/// The files the agent read and changed and the commands it ran: the latest six while it
-/// works, all of them, collapsed, once it is done.
-fn steps(ui: &mut Ui, turn: &AgentTurn) {
-    let running = turn.result.is_none();
-    let shown = if running {
-        &turn.steps[turn.steps.len().saturating_sub(6)..]
-    } else {
-        &turn.steps[..]
-    };
-    let id = ui.make_persistent_id(("agent-steps", turn.prompt.as_str(), turn.steps.len().min(1)));
-    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, running)
-        .show_header(ui, |ui| {
-            ui.label(
-                RichText::new(t!("agent_panel.steps", n = turn.steps.len()))
-                    .size(12.0)
-                    .color(pal().muted),
-            );
-        })
-        .body(|ui| {
-            for step in shown {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(step)
-                            .monospace()
-                            .size(11.5)
-                            .color(pal().muted),
-                    )
-                    .truncate(),
-                );
-            }
-        });
-}
-
-/// A file or output chip in the agent's context; true when its × was clicked.
+/// A file or output in the agent's context; true when it was removed.
 fn context_chip(ui: &mut Ui, chip: &agent::Chip) -> bool {
     let label = match chip {
         agent::Chip::File(path) => name(path),
-        agent::Chip::Output => t!("agent_panel.last_output").into_owned(),
+        agent::Chip::Output { name, .. } => t!("agent_panel.output", name = name).into_owned(),
     };
-    let mut remove = false;
-    Frame::new()
-        .fill(pal().side)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .corner_radius(5)
-        .inner_margin(egui::Margin::symmetric(7, 2))
-        .show(ui, |ui| {
-            ui.label(RichText::new(label).size(12.0).color(pal().ink));
-            remove = ui
-                .add(
-                    egui::Button::new(RichText::new("×").size(12.0))
-                        .small()
-                        .frame(false),
-                )
-                .on_hover_text(t!("agent_panel.remove_context"))
-                .clicked();
-        });
-    remove
+    let remove = t!("agent_panel.remove_context.name", name = label).into_owned();
+    Chip::new(label, remove)
+        .hint(t!("agent_panel.remove_context"))
+        .show(ui)
 }
 
 #[cfg(test)]

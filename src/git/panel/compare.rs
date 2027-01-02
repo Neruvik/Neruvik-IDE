@@ -1,12 +1,21 @@
 //! The Compare tab: the two sides to compare, the files that differ and the diff of each.
 
 use super::{
-    Action, App, Change, Click, Context, FontId, Glyph, Look, Path, RichText, Side, Status, Stroke,
-    Ui, ago, caption, file_list, mpsc, paint_folder, paint_glyph, pal, stash,
+    Action, App, Change, Click, Context, FontId, Look, Path, RichText, Side, Status, Stroke, Ui,
+    ago, caption, file_list, mpsc, paint_folder, pal, stash,
 };
-use crate::diff_view::bars::menu_row;
+use crate::button::{ActionButton, IconButton};
+use crate::card::Card;
+use crate::checkbox::Checkbox;
+use crate::empty_state::EmptyState;
 use crate::git::Diff;
 use crate::history;
+use crate::menu;
+use crate::message::Message;
+use crate::text_field::TextField;
+use crate::theme::control;
+use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use stash::Rev;
 
 /// Height of the card that shows one side of the comparison.
@@ -83,7 +92,10 @@ impl App {
         }
         if (from == Rev::Work || to == Rev::Work)
             && ui
-                .checkbox(&mut self.git.compare_untracked, t!("git.compare.untracked"))
+                .add(Checkbox::new(
+                    &mut self.git.compare_untracked,
+                    t!("git.compare.untracked"),
+                ))
                 .changed()
         {
             changed = true;
@@ -107,11 +119,11 @@ impl App {
         let listing = match &self.git.compare_files {
             Some(Ok(listing)) => listing.clone(),
             Some(Err(error)) => {
-                ui.add(egui::Label::new(RichText::new(error).color(pal().error).size(12.0)).wrap());
+                Message::error(error).show(ui);
                 return;
             }
             None => {
-                ui.spinner();
+                EmptyState::loading(t!("git.compare.reading")).show(ui);
                 return;
             }
         };
@@ -122,15 +134,12 @@ impl App {
         self.list_toolbar(ui, &[], Some(&summary), None);
         if listing.files.is_empty() {
             let (from, to) = self.compare_pair();
-            ui.label(
-                RichText::new(t!(
-                    "git.compare.empty",
-                    from = rev_name(&from).as_str(),
-                    to = rev_name(&to).as_str()
-                ))
-                .color(pal().muted)
-                .size(12.0),
+            let title = t!(
+                "git.compare.empty",
+                from = rev_name(&from).as_str(),
+                to = rev_name(&to).as_str()
             );
+            EmptyState::new(MenuIcon::GitCompare, title).show(ui);
             return;
         }
         let selected = self.git.diff.as_ref().and_then(|diff| diff.path.clone());
@@ -237,13 +246,13 @@ impl App {
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "i",
-                FontId::proportional(9.0),
+                FontId::proportional(text::CAPTION),
                 pal().muted,
             );
             ui.add(
                 egui::Label::new(
                     RichText::new(t!("git.compare.hint"))
-                        .size(11.5)
+                        .size(text::SMALL)
                         .color(pal().muted),
                 )
                 .wrap(),
@@ -252,20 +261,21 @@ impl App {
         ui.add_space(4.0);
         let mut export = None;
         ui.horizontal(|ui| {
-            ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
-            let wide = (ui.available_width() - 34.0 - ui.spacing().item_spacing.x - 1.0).max(80.0);
-            let button = ui.add_sized([wide, 30.0], egui::Button::new(t!("git.compare.export")));
-            egui::Popup::menu(&button).show(|ui| {
-                if ui.button(t!("git.compare.copy_patch")).clicked() {
+            let beside = control::HEIGHT + ui.spacing().item_spacing.x + 1.0;
+            let wide = (ui.available_width() - beside).max(80.0);
+            let button = ActionButton::secondary(t!("git.compare.export")).min_width(wide);
+            button.menu(ui, |ui| {
+                if menu::item(ui, t!("git.compare.copy_patch")).clicked() {
                     export = Some(false);
                     ui.close();
                 }
-                if ui.button(t!("git.compare.save_patch")).clicked() {
+                if menu::item(ui, t!("git.compare.save_patch")).clicked() {
                     export = Some(true);
                     ui.close();
                 }
             });
-            if copy_button(ui).clicked() {
+            let copy = IconButton::new(MenuIcon::Copy, t!("git.compare.copy_patch")).normal();
+            if ui.add(copy).clicked() {
                 export = Some(false);
             }
         });
@@ -318,6 +328,8 @@ impl App {
             .id(popup)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .width(response.rect.width())
+            .gap(crate::theme::menu::GAP)
+            .style(menu::style)
             .show(|ui| {
                 picked = rev_menu(
                     ui,
@@ -490,19 +502,12 @@ fn card(ui: &mut Ui, id: &str, rev: &Rev, title: &str, subtitle: &str) -> egui::
         ui.allocate_exact_size(egui::vec2(ui.available_width(), CARD), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, title));
     let open = egui::Popup::is_id_open(ui.ctx(), ui.make_persistent_id(("git-compare-menu", id)));
-    let border = if open || response.hovered() {
-        pal().accent_line
+    let look = if open {
+        Card::new().selected(true)
     } else {
-        pal().line
+        Card::new()
     };
-    let fill = if open { pal().active } else { pal().side };
-    ui.painter().rect(
-        rect,
-        9.0,
-        fill,
-        Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
-    );
+    look.paint(ui, &response);
     let icon = egui::pos2(rect.left() + 20.0, rect.center().y);
     match rev {
         Rev::Work => paint_folder(ui, icon),
@@ -519,7 +524,7 @@ fn card(ui: &mut Ui, id: &str, rev: &Rev, title: &str, subtitle: &str) -> egui::
         egui::pos2(left, rect.center().y - if two_lines { 8.0 } else { 0.0 }),
         egui::Align2::LEFT_CENTER,
         title,
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         pal().ink,
     );
     if two_lines {
@@ -527,7 +532,7 @@ fn card(ui: &mut Ui, id: &str, rev: &Rev, title: &str, subtitle: &str) -> egui::
             egui::pos2(left, rect.center().y + 9.0),
             egui::Align2::LEFT_CENTER,
             subtitle,
-            FontId::proportional(11.5),
+            FontId::proportional(text::SMALL),
             pal().muted,
         );
     }
@@ -541,27 +546,6 @@ fn card(ui: &mut Ui, id: &str, rev: &Rev, title: &str, subtitle: &str) -> egui::
         Stroke::new(1.0_f32, pal().muted),
     ));
     response
-}
-
-/// The square button that copies the patch.
-fn copy_button(ui: &mut Ui) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(34.0, 30.0), egui::Sense::click());
-    let label = t!("git.compare.copy_patch");
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
-    let line = if response.hovered() {
-        pal().accent_line
-    } else {
-        pal().line
-    };
-    ui.painter().rect(
-        rect,
-        8.0,
-        pal().side,
-        Stroke::new(1.0_f32, line),
-        egui::StrokeKind::Inside,
-    );
-    paint_glyph(ui, Glyph::Copy, rect.center(), pal().muted);
-    response.on_hover_text(label)
 }
 
 /// A commit: a ring with a short line through it.
@@ -579,18 +563,12 @@ fn paint_commit(ui: &Ui, center: egui::Pos2) {
     }
 }
 
-/// The round button between the two cards, with a rule on each side.
+/// The button between the two cards, with a rule on each side.
 fn swap_button(ui: &mut Ui) -> egui::Response {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
-    let button = egui::Rect::from_center_size(rect.center(), egui::vec2(26.0, 26.0));
-    let response = ui.interact(
-        button,
-        ui.scope_id().with("git-compare-swap"),
-        egui::Sense::click(),
-    );
-    let label = t!("git.compare.swap");
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
+    let size = egui::Vec2::splat(control::TOOLBAR);
+    let button = egui::Rect::from_center_size(rect.center(), size);
     let rule = Stroke::new(1.0_f32, pal().line);
     for (from, to) in [
         (rect.left() + 4.0, button.left() - 12.0),
@@ -604,33 +582,8 @@ fn swap_button(ui: &mut Ui) -> egui::Response {
             rule,
         );
     }
-    let hovered = response.hovered();
-    ui.painter().circle(
-        button.center(),
-        13.0,
-        if hovered { pal().hover } else { pal().side },
-        Stroke::new(
-            1.0_f32,
-            if hovered {
-                pal().accent_line
-            } else {
-                pal().line
-            },
-        ),
-    );
-    let ink = Stroke::new(1.3_f32, if hovered { pal().accent } else { pal().muted });
-    for (x, up) in [(-3.0_f32, true), (3.0, false)] {
-        let at = button.center() + egui::vec2(x, 0.0);
-        let sign = if up { -1.0 } else { 1.0 };
-        let tip = at + egui::vec2(0.0, sign * 5.0);
-        let tail = at - egui::vec2(0.0, sign * 5.0);
-        ui.painter().line_segment([tail, tip], ink);
-        ui.painter()
-            .line_segment([tip, tip + egui::vec2(-2.5, -sign * 2.5)], ink);
-        ui.painter()
-            .line_segment([tip, tip + egui::vec2(2.5, -sign * 2.5)], ink);
-    }
-    response.on_hover_text(label)
+    let id = ui.scope_id().with("git-compare-swap");
+    IconButton::new(MenuIcon::SwapVertical, t!("git.compare.swap")).show_at(ui, id, button)
 }
 
 /// The menu of a picker: the working directory, HEAD, branches and tags, and recent commits,
@@ -643,11 +596,7 @@ fn rev_menu(
     current: &Rev,
 ) -> Option<Rev> {
     ui.set_min_width(260.0);
-    let field = ui.add(
-        crate::theme::input(filter)
-            .hint_text(t!("git.compare.filter"))
-            .desired_width(f32::INFINITY),
-    );
+    let field = ui.add(TextField::search(filter).hint(t!("git.compare.filter")));
     if !field.has_focus() && filter.is_empty() {
         field.request_focus();
     }
@@ -658,7 +607,7 @@ fn rev_menu(
         .show(ui, |ui| {
             let working = t!("git.compare.working");
             if working.to_lowercase().contains(&needle)
-                && menu_row(
+                && menu::explained(
                     ui,
                     &working,
                     &t!("git.compare.working_hint"),
@@ -668,7 +617,7 @@ fn rev_menu(
                 picked = Some(Rev::Work);
             }
             if "head".contains(&needle)
-                && menu_row(
+                && menu::explained(
                     ui,
                     "HEAD",
                     &t!("git.compare.head_hint"),
@@ -682,11 +631,11 @@ fn rev_menu(
                 .filter(|name| name.to_lowercase().contains(&needle))
                 .collect();
             if !refs.is_empty() {
-                caption(ui, &t!("git.compare.refs").to_uppercase());
+                menu::caption(ui, &t!("git.compare.refs"));
             }
             for name in refs {
                 let here = *current == Rev::Ref(name.clone());
-                if ui.selectable_label(here, name).clicked() {
+                if menu::choice(ui, here, name).clicked() {
                     picked = Some(Rev::Ref(name.clone()));
                 }
             }
@@ -697,14 +646,14 @@ fn rev_menu(
                 .take(COMMITS)
                 .collect();
             if !commits.is_empty() {
-                caption(ui, &t!("git.compare.commits").to_uppercase());
+                menu::caption(ui, &t!("git.compare.commits"));
             }
             for commit in &commits {
                 let short = commit.hash.get(..7).unwrap_or(&commit.hash);
                 let hint = format!("{short} \u{b7} {}", ago(commit.time));
                 let subject: String = commit.subject.chars().take(48).collect();
                 let here = *current == Rev::Ref(commit.hash.clone());
-                if menu_row(ui, &subject, &hint, here) {
+                if menu::explained(ui, &subject, &hint, here) {
                     picked = Some(Rev::Ref(commit.hash.clone()));
                 }
             }
@@ -712,7 +661,7 @@ fn rev_menu(
             if commits.is_empty()
                 && typed.len() >= 4
                 && typed.chars().all(|c| c.is_ascii_hexdigit())
-                && menu_row(ui, &t!("git.compare.use", rev = typed), "", false)
+                && menu::explained(ui, &t!("git.compare.use", rev = typed), "", false)
             {
                 picked = Some(Rev::Ref(typed.to_owned()));
             }

@@ -1,81 +1,165 @@
 //! Work in the Execute mode: the snapshot before it, and the review and undo after it.
 
 use super::{
-    Access, App, Context, Followup, Frame, Path, PendingStart, Purpose, RichText, Stroke, Ui, Work,
-    WorkJob, execute_prompt, git, guard, hunks, pal, tools,
+    Access, App, Context, Followup, Path, PendingStart, Purpose, RichText, Ui, Work, WorkJob,
+    execute_prompt, git, guard, hunks, pal, tools,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::card::Card;
+use crate::language;
+use crate::list_row::ListRow;
+use crate::message::Message;
+use crate::section::SectionHeader;
+use crate::theme::{row, text};
+use crate::ui::menu_icons::MenuIcon;
+use crate::ui::parts;
+use egui::{Sense, vec2};
 
 enum WorkAction {
     Keep,
     Diff,
     Review,
     Undo,
+    Open(std::path::PathBuf),
 }
+
+/// The most files that the card lists.
+const MOST_FILES: usize = 12;
 
 /// The files the agent changed, what the guard found in them, and what to do next.
 fn work_summary(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
     if let Some(error) = &work.error {
-        ui.label(RichText::new(error).color(pal().error));
+        Message::error(error).show(ui);
     }
     if work.changes.is_empty() {
         ui.label(RichText::new(t!("agent.work.no_changes")).color(pal().muted));
         return ui
-            .add(crate::theme::compact("OK"))
+            .add(ActionButton::secondary("OK").row())
             .clicked()
             .then_some(WorkAction::Keep);
     }
-    ui.label(RichText::new(crate::i18n::plural("agent.work.title", work.changes.len())).strong());
-    for change in work.changes.iter().take(12) {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(change.mark.to_string())
-                    .monospace()
-                    .color(git::mark_color(change.mark)),
-            );
-            ui.label(RichText::new(change.path.display().to_string()).monospace());
-        });
+    ui.spacing_mut().item_spacing.y = 0.0;
+    work_title(ui, work);
+    let mut action = None;
+    for change in work.changes.iter().take(MOST_FILES) {
+        if work_file(ui, change, &lines_of(&work.hunks, Some(&change.path))) {
+            action = Some(WorkAction::Open(change.path.clone()));
+        }
     }
-    if work.changes.len() > 12 {
-        ui.label(
-            RichText::new(t!("agent.work.more", n = work.changes.len() - 12)).color(pal().muted),
-        );
+    if work.changes.len() > MOST_FILES {
+        let more = t!("agent.work.more", n = work.changes.len() - MOST_FILES);
+        ui.label(RichText::new(more).color(pal().muted));
     }
     if !work.findings.is_empty() {
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(
-            RichText::new(t!("agent.work.guard", n = work.findings.len())).color(pal().amber),
-        )
-        .id_salt("work-guard")
-        .default_open(true)
-        .show(ui, |ui| guard::list(ui, &work.findings));
+        let header = SectionHeader::new(t!("agent.work.guard", n = work.findings.len()));
+        header.fold(ui, "work-guard", true, |ui| guard::list(ui, &work.findings));
     }
+    ui.add_space(6.0);
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(line, 0, pal().line);
+    ui.add_space(8.0);
+    action.or(work_actions(ui, work))
+}
+
+/// How many lines the hunks add and remove, in one file or in all.
+fn lines_of(hunks: &[hunks::Hunk], path: Option<&Path>) -> String {
+    let lines = hunks
+        .iter()
+        .filter(|hunk| path.is_none_or(|path| hunk.path == path))
+        .flat_map(|hunk| &hunk.lines);
+    let (mut added, mut removed) = (0, 0);
+    for line in lines {
+        added += usize::from(line.starts_with('+'));
+        removed += usize::from(line.starts_with('-'));
+    }
+    match (added, removed) {
+        (0, 0) => String::new(),
+        (added, 0) => format!("+{added}"),
+        (0, removed) => format!("−{removed}"),
+        (added, removed) => format!("+{added} −{removed}"),
+    }
+}
+
+fn work_title(ui: &mut Ui, work: &Work) {
+    let title = crate::i18n::plural("agent.work.title", work.changes.len());
+    ui.horizontal(|ui| {
+        ui.set_height(row::DENSE);
+        let format = text::weighted(text::BODY, text::SEMIBOLD, pal().ink);
+        ui.label(egui::text::LayoutJob::single_section(title, format));
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.with_layout(layout, |ui| {
+            let lines = RichText::new(lines_of(&work.hunks, None)).size(text::SMALL);
+            ui.label(lines.color(pal().muted));
+        });
+    });
+}
+
+/// A changed file; true when it was pressed, to open it.
+fn work_file(ui: &mut Ui, change: &git::Change, lines: &str) -> bool {
+    let path = change.path.display().to_string();
+    let spoken = format!("{} {path}", change.mark);
+    let (rect, response) = ListRow::new().height(row::DENSE).show(ui, &spoken);
+    let y = rect.center().y;
+    let format = |ink| egui::TextFormat::simple(egui::FontId::monospace(text::SMALL), ink);
+    let mark = parts::text(
+        ui,
+        &change.mark.to_string(),
+        format(git::mark_color(change.mark)),
+        16.0,
+    );
+    parts::paint_text(ui, &mark, rect.left() + 8.0, y);
+    let muted = text::weighted(text::SMALL, text::NORMAL, pal().muted);
+    let lines = parts::text(ui, lines, muted, rect.width() / 3.0);
+    let end = rect.right() - 8.0 - lines.size().x;
+    parts::paint_text(ui, &lines, end, y);
+    let left = rect.left() + 26.0;
+    let path = parts::text(ui, &path, format(pal().ink), (end - left - 8.0).max(0.0));
+    parts::paint_text(ui, &path, left, y);
+    change.mark != 'D' && response.clicked()
+}
+
+/// To look through the changes is the main action; the others are beside it.
+fn work_actions(ui: &mut Ui, work: &Work) -> Option<WorkAction> {
     let mut action = None;
-    ui.horizontal_wrapped(|ui| {
-        if !work.hunks.is_empty()
-            && ui
-                .button(t!("agent.work.review_hunks", n = work.hunks.len()))
-                .on_hover_text(t!("agent.work.review_hunks.tooltip"))
-                .clicked()
-        {
-            action = Some(WorkAction::Review);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        // Without hunks, such as for a picture, only the diff says what changed.
+        let (label, hint, main) = if work.hunks.is_empty() {
+            let hint = t!("agent.work.show_diff.tooltip");
+            (t!("agent.work.show_diff"), hint, WorkAction::Diff)
+        } else {
+            let hint = t!("agent.work.review_hunks.tooltip");
+            (t!("agent.work.review_hunks"), hint, WorkAction::Review)
+        };
+        let button = ActionButton::primary(label).icon(MenuIcon::Eye).toolbar();
+        if ui.add(button).on_hover_text(hint).clicked() {
+            action = Some(main);
         }
-        if ui.button(t!("agent.work.show_diff")).clicked() {
-            action = Some(WorkAction::Diff);
-        }
-        if ui
-            .button(RichText::new(t!("agent.work.keep")).color(pal().green))
-            .on_hover_text(t!("agent.work.keep.tooltip"))
-            .clicked()
-        {
+        let keep = ActionButton::secondary(t!("agent.work.keep")).toolbar();
+        let keep = ui.add(keep).on_hover_text(t!("agent.work.keep.tooltip"));
+        if keep.clicked() {
             action = Some(WorkAction::Keep);
         }
-        if ui
-            .button(RichText::new(t!("agent.work.undo_all")).color(pal().error))
-            .on_hover_text(t!("agent.work.undo_all.tooltip"))
-            .clicked()
-        {
-            action = Some(WorkAction::Undo);
-        }
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.with_layout(layout, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let undo = ActionButton::quiet(t!("agent.work.undo_all")).icon(MenuIcon::Undo);
+            let undo = ui.add(undo.toolbar());
+            if undo
+                .on_hover_text(t!("agent.work.undo_all.tooltip"))
+                .clicked()
+            {
+                action = Some(WorkAction::Undo);
+            }
+            if !work.hunks.is_empty() {
+                let diff = IconButton::new(MenuIcon::FileDiff, t!("agent.work.show_diff"))
+                    .hint(t!("agent.work.show_diff.tooltip"));
+                if ui.add(diff).clicked() {
+                    action = Some(WorkAction::Diff);
+                }
+            }
+        });
     });
     action
 }
@@ -374,21 +458,19 @@ impl App {
             return;
         };
         let mut action = None;
-        Frame::new()
-            .fill(pal().card)
-            .corner_radius(10.0)
-            .stroke(Stroke::new(1.0_f32, pal().accent))
-            .inner_margin(10.0)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                action = work_summary(ui, work);
-            });
+        Card::new().dense().show(ui, |ui| {
+            action = work_summary(ui, work);
+        });
         ui.add_space(10.0);
         match action {
             Some(WorkAction::Keep) => self.work = None,
             Some(WorkAction::Diff) => self.show_work_diff(ctx),
             Some(WorkAction::Review) => self.show_tool(tools::Tool::Hunks),
             Some(WorkAction::Undo) => self.undo_work(ctx),
+            Some(WorkAction::Open(path)) => {
+                self.panels.maximized = false;
+                self.open_at(&path, language::Position::default());
+            }
             None => {}
         }
     }
@@ -501,8 +583,12 @@ mod tests {
             .unwrap();
         println!("{:?}\n{}\n{:?}", turn.steps, turn.answer, turn.result);
         assert!(turn.thread.is_some());
-        assert!(turn.steps.iter().any(|step| step.contains("calc.py")));
-        assert!(turn.steps.iter().any(|step| step.contains("make test")));
+        assert!(turn.steps.iter().any(|step| step.what.contains("calc.py")));
+        assert!(
+            turn.steps
+                .iter()
+                .any(|step| step.what.contains("make test"))
+        );
         assert!(!turn.answer.contains("odrzu"), "{}", turn.answer);
         let work = app.work.as_ref().expect("work to review");
         assert_eq!(

@@ -2,6 +2,7 @@
 //! from outside so that it stays opposite the others.
 
 use super::row_at;
+use crate::theme::text;
 use crate::ui::editor::{Edit, Look, Margin, TEXT_TOP};
 use crate::{App, FontId, Ui};
 use egui::{Pos2, Rect, ScrollArea, Vec2, pos2, vec2};
@@ -72,13 +73,14 @@ impl App {
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(part.area));
         ui.set_clip_rect(part.area.intersect(ui.clip_rect()));
         let look = Look {
-            font: FontId::monospace(13.0),
+            font: FontId::monospace(text::CODE),
             row_height: ROW,
             margin: Margin::Beside(part.columns, beside.intersect(ui.clip_rect())),
             current_line: false,
             wrap: false,
             decorations: part.decorations,
             blanks: part.blanks,
+            block: None,
         };
         let start = code.min - vec2(0.0, TEXT_TOP);
         let mut child =

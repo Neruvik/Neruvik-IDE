@@ -1,7 +1,14 @@
 use super::{
-    App, Context, Frame, HashMap, Location, Path, PathBuf, RichText, Ui, Value, dataflow, git,
-    json, language, pal, tools,
+    App, Context, HashMap, Location, Path, PathBuf, RichText, Ui, Value, dataflow, git, json,
+    language, pal, tools,
 };
+use crate::button::ActionButton;
+use crate::card::Card;
+use crate::link::Link;
+use crate::message::Message;
+use crate::segmented::{Choice, Segmented};
+use crate::tabs::{self, TabStrip};
+use crate::theme::text;
 
 const MAX_DEPTH: usize = 16;
 
@@ -196,16 +203,22 @@ fn line_link(ui: &mut Ui, path: &Path, clicks: &mut Vec<Click>, label: &str, lin
         return;
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(label).size(11.5).color(pal().muted));
+        ui.label(RichText::new(label).size(text::SMALL).color(pal().muted));
         for &line in lines {
             if ui
-                .add(crate::theme::compact((line + 1).to_string()))
+                .add(ActionButton::secondary((line + 1).to_string()).row())
                 .clicked()
             {
                 clicks.push(Click::Line(path.to_path_buf(), line));
             }
         }
     });
+}
+
+/// The button that reads what a page shows again.
+fn refresh_button(ui: &mut Ui) -> bool {
+    ui.add(ActionButton::secondary(t!("trace.refresh")).toolbar())
+        .clicked()
 }
 
 impl App {
@@ -227,59 +240,55 @@ impl App {
         let has_proposal = self.proposal.is_some();
         window.show(ctx, |ui| {
             ui.heading(title);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut page, Page::Calls, t!("trace.page.calls"));
-                ui.selectable_value(&mut page, Page::Data, t!("trace.page.data"));
-                ui.selectable_value(&mut page, Page::Compare, t!("trace.page.compare"));
-            });
-            ui.separator();
-            if page == Page::Data {
-                self.data_page(ui, &mut clicks);
-                return;
-            }
-            if page == Page::Compare {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut baseline, Baseline::Head, t!("trace.baseline.head"));
-                    ui.add_enabled_ui(has_proposal, |ui| {
-                        ui.selectable_value(
-                            &mut baseline,
-                            Baseline::Proposal,
-                            t!("trace.baseline.proposal"),
-                        )
+            let tabs = [
+                (Page::Calls, t!("trace.page.calls")),
+                (Page::Data, t!("trace.page.data")),
+                (Page::Compare, t!("trace.page.compare")),
+            ];
+            let tab = TabStrip::new(t!("trace.title"), tabs).show(ui, &mut page);
+            ui.add_space(6.0);
+            tabs::panel(ui, tab.selected, |ui| {
+                if page == Page::Data {
+                    self.data_page(ui, &mut clicks);
+                    return;
+                }
+                if page == Page::Compare {
+                    ui.horizontal(|ui| {
+                        let options = [
+                            Choice::new(Baseline::Head, t!("trace.baseline.head")),
+                            Choice::new(Baseline::Proposal, t!("trace.baseline.proposal"))
+                                .enabled(has_proposal),
+                        ];
+                        Segmented::new(t!("trace.baseline"), options).show(ui, &mut baseline);
+                        if refresh_button(ui) {
+                            clicks.push(Click::Refresh);
+                        }
                     });
-                    if ui.add(crate::theme::compact(t!("trace.refresh"))).clicked() {
-                        clicks.push(Click::Refresh);
-                    }
+                    ui.separator();
+                    self.compare_page(ui);
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    let options = [
+                        (Direction::Incoming, t!("trace.direction.incoming")),
+                        (Direction::Outgoing, t!("trace.direction.outgoing")),
+                    ];
+                    Segmented::new(t!("trace.direction"), options).show(ui, &mut direction);
+                    ui.label(RichText::new(format!("· {}", self.trace.server)).color(pal().muted));
                 });
                 ui.separator();
-                self.compare_page(ui);
-                return;
-            }
-            ui.horizontal(|ui| {
-                ui.selectable_value(
-                    &mut direction,
-                    Direction::Incoming,
-                    t!("trace.direction.incoming"),
-                );
-                ui.selectable_value(
-                    &mut direction,
-                    Direction::Outgoing,
-                    t!("trace.direction.outgoing"),
-                );
-                ui.label(RichText::new(format!("· {}", self.trace.server)).color(pal().muted));
+                if let Some(error) = &self.trace.error {
+                    Message::error(error).show(ui);
+                }
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
+                        for &index in &self.trace.roots {
+                            self.trace_node(ui, index, 0, root.as_deref(), &mut clicks);
+                        }
+                    });
             });
-            ui.separator();
-            if let Some(error) = &self.trace.error {
-                ui.label(RichText::new(error).color(pal().amber));
-            }
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let root = self.workspace.as_ref().map(|w| w.root().to_path_buf());
-                    for &index in &self.trace.roots {
-                        self.trace_node(ui, index, 0, root.as_deref(), &mut clicks);
-                    }
-                });
         });
         self.trace.set_direction(direction);
         if baseline != self.trace.baseline {
@@ -411,7 +420,7 @@ impl App {
     }
 
     fn data_page(&self, ui: &mut Ui, clicks: &mut Vec<Click>) {
-        if ui.add(crate::theme::compact(t!("trace.refresh"))).clicked() {
+        if refresh_button(ui) {
             clicks.push(Click::Refresh);
         }
         let (path, flow) = match &self.trace.data {
@@ -420,14 +429,14 @@ impl App {
                 return;
             }
             Some(Err(error)) => {
-                ui.label(RichText::new(error).color(pal().amber));
+                Message::error(error).show(ui);
                 return;
             }
             Some(Ok(data)) => data,
         };
         ui.label(
             RichText::new(t!("trace.data.intro"))
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         egui::ScrollArea::vertical()
@@ -446,60 +455,55 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(RichText::new(title).strong());
                     for variable in variables {
-                        Frame::new()
-                            .fill(pal().card)
-                            .corner_radius(6.0)
-                            .inner_margin(6.0)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                let written = variable.written();
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&variable.name).monospace());
-                                    if role == dataflow::Role::Field {
-                                        let (text, color) = if written {
-                                            (t!("trace.data.state_write"), pal().amber)
-                                        } else {
-                                            (t!("trace.data.state_read"), pal().accent)
-                                        };
-                                        ui.label(RichText::new(text).size(11.5).color(color));
-                                    }
-                                });
-                                line_link(
-                                    ui,
-                                    path,
-                                    clicks,
-                                    &t!("trace.data.writes"),
-                                    &variable.lines(|a| *a == dataflow::Access::Write),
-                                );
-                                line_link(
-                                    ui,
-                                    path,
-                                    clicks,
-                                    &t!("trace.data.reads"),
-                                    &variable.lines(|a| *a == dataflow::Access::Read),
-                                );
-                                let mut passed: Vec<String> = variable
-                                    .uses
-                                    .iter()
-                                    .filter_map(|u| match &u.access {
-                                        dataflow::Access::Passed(call) => {
-                                            Some(format!("{call} ({})", u.line + 1))
-                                        }
-                                        _ => None,
-                                    })
-                                    .collect();
-                                passed.dedup();
-                                if !passed.is_empty() {
-                                    ui.label(
-                                        RichText::new(t!(
-                                            "trace.data.passed_to",
-                                            calls = passed.join(", ")
-                                        ))
-                                        .size(11.5)
-                                        .color(pal().green),
-                                    );
+                        Card::new().dense().show(ui, |ui| {
+                            let written = variable.written();
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&variable.name).monospace());
+                                if role == dataflow::Role::Field {
+                                    let (text, color) = if written {
+                                        (t!("trace.data.state_write"), pal().amber)
+                                    } else {
+                                        (t!("trace.data.state_read"), pal().accent)
+                                    };
+                                    ui.label(RichText::new(text).size(text::SMALL).color(color));
                                 }
                             });
+                            line_link(
+                                ui,
+                                path,
+                                clicks,
+                                &t!("trace.data.writes"),
+                                &variable.lines(|a| *a == dataflow::Access::Write),
+                            );
+                            line_link(
+                                ui,
+                                path,
+                                clicks,
+                                &t!("trace.data.reads"),
+                                &variable.lines(|a| *a == dataflow::Access::Read),
+                            );
+                            let mut passed: Vec<String> = variable
+                                .uses
+                                .iter()
+                                .filter_map(|u| match &u.access {
+                                    dataflow::Access::Passed(call) => {
+                                        Some(format!("{call} ({})", u.line + 1))
+                                    }
+                                    _ => None,
+                                })
+                                .collect();
+                            passed.dedup();
+                            if !passed.is_empty() {
+                                ui.label(
+                                    RichText::new(t!(
+                                        "trace.data.passed_to",
+                                        calls = passed.join(", ")
+                                    ))
+                                    .size(text::SMALL)
+                                    .color(pal().green),
+                                );
+                            }
+                        });
                         ui.add_space(3.0);
                     }
                 }
@@ -508,7 +512,7 @@ impl App {
                 if flow.returns.is_empty() {
                     ui.label(
                         RichText::new(t!("trace.data.no_return"))
-                            .size(11.5)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     );
                 } else {
@@ -523,10 +527,8 @@ impl App {
                 ui.add_space(6.0);
                 ui.label(RichText::new(t!("trace.data.calls")).strong());
                 for (name, line) in &flow.calls {
-                    if ui
-                        .link(RichText::new(format!("{name} · {}", line + 1)).monospace())
-                        .clicked()
-                    {
+                    let call = Link::new(format!("{name} · {}", line + 1)).code();
+                    if ui.add(call).clicked() {
                         clicks.push(Click::Line(path.clone(), *line));
                     }
                 }
@@ -540,13 +542,13 @@ impl App {
                 return;
             }
             Some(Err(error)) => {
-                ui.label(RichText::new(error).color(pal().amber));
+                Message::error(error).show(ui);
                 return;
             }
             Some(Ok(comparison)) => comparison,
         };
         if comparison.unchanged() {
-            ui.label(RichText::new(t!("trace.compare.unchanged")).color(pal().green));
+            Message::success(t!("trace.compare.unchanged")).show(ui);
             return;
         }
         let row = |ui: &mut Ui, title: &str, added: &[String], removed: &[String]| {
@@ -638,7 +640,7 @@ impl App {
         state
             .show_header(ui, |ui| {
                 if ui
-                    .link(RichText::new(&node.name).monospace().color(pal().ink))
+                    .add(Link::new(&node.name).code())
                     .on_hover_text(t!("trace.node.definition.tooltip"))
                     .clicked()
                     && let Some(location) = &node.location
@@ -656,23 +658,27 @@ impl App {
                         );
                     ui.label(
                         RichText::new(format!("{shown}:{}", location.range.start.line + 1))
-                            .size(11.5)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     );
                 }
                 if !node.detail.is_empty() {
-                    ui.label(RichText::new(&node.detail).size(11.5).color(pal().muted));
+                    ui.label(
+                        RichText::new(&node.detail)
+                            .size(text::SMALL)
+                            .color(pal().muted),
+                    );
                 }
                 if node.calls.len() > 1 {
                     ui.label(
                         RichText::new(format!("{}×", node.calls.len()))
-                            .size(11.5)
+                            .size(text::SMALL)
                             .color(pal().accent),
                     );
                 }
                 if let Some(call) = node.calls.first()
                     && ui
-                        .add(crate::theme::compact(t!("trace.node.call_site")))
+                        .add(ActionButton::secondary(t!("trace.node.call_site")).row())
                         .on_hover_text(t!("trace.node.call_site.tooltip"))
                         .clicked()
                 {

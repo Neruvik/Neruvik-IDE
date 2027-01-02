@@ -1,14 +1,19 @@
 //! The panels around the editor on screen: the bars with their icons, the room they take or
 //! cover, and what is dragged and picked to arrange them.
 
-use super::panel_icons::{PanelIcon, panel_icon};
-use crate::tool_windows::{Edge, Fit, Panel, Slot, ToolWindows, strip};
-use crate::{App, Color32, Context, Dock, FontId, Frame, Sidebar, Stream, Stroke, Ui, chrome, pal};
-use egui::{Id, LayerId, Order, Pos2, Rect, Response, Sense, pos2, vec2};
+use super::panel_icons::panel_icon;
+use crate::bars::{self, BarButton, ButtonBar, Side, Used};
+use crate::button::IconButton;
+use crate::menu;
+use crate::panel_header::PanelHeader;
+use crate::tabs::{self, Tab, TabStrip};
+use crate::theme::bar;
+use crate::theme::text;
+use crate::tool_windows::{DATA, Edge, Fit, Panel, RESULTS, Slot, ToolWindows, strip, tabs_of};
+use crate::ui::menu_icons::MenuIcon;
+use crate::{App, Color32, Context, Dock, FontId, Frame, Sidebar, Stroke, Ui, i18n, pal};
+use egui::{Id, LayerId, Order, Pos2, Rect, Response, Sense, vec2};
 use std::borrow::Cow;
-
-/// How high the bar with the icons of the bottom panels is.
-const BAR: f32 = 26.0;
 
 /// How far the grab of an edge reaches into its panel.
 const GRAB: f32 = 5.0;
@@ -43,16 +48,16 @@ pub(crate) struct Places {
     asked: Vec<PanelAction>,
 }
 
-/// The name of a panel.
+/// The name of a panel. That of a group is not the name of its first tab.
 pub(super) fn title(panel: Panel) -> Cow<'static, str> {
     match panel {
         Panel::Side(Sidebar::Project) => t!("rail.project"),
         Panel::Side(Sidebar::Git) => Cow::Borrowed("Git"),
         Panel::Side(Sidebar::Reviews) => Cow::Borrowed("PR"),
         Panel::Side(Sidebar::Specs) => t!("rail.tasks"),
-        Panel::Side(Sidebar::Databases) => t!("rail.databases"),
+        DATA => t!("rail.data"),
+        RESULTS => t!("dock.tab.results"),
         Panel::Side(Sidebar::Scratches) => t!("rail.scratches"),
-        Panel::Side(Sidebar::Plugins) => t!("rail.plugins"),
         Panel::Agent => Cow::Borrowed("Agent"),
         Panel::Http => Cow::Borrowed("HTTP"),
         Panel::Dock(dock) => super::dock::dock_title(dock),
@@ -71,37 +76,42 @@ fn slot_name(slot: Slot) -> Cow<'static, str> {
 }
 
 /// The entries that arrange a panel, for its icon's context menu and its own menu.
-fn arrange_menu(ui: &mut Ui, windows: &ToolWindows, panel: Panel) -> Option<PanelAction> {
+fn arrange_menu(
+    ui: &mut Ui,
+    windows: &ToolWindows,
+    panel: Panel,
+    focus: bool,
+) -> Option<PanelAction> {
     let setup = windows.setup(panel);
     let mut action = None;
-    ui.menu_button(t!("panels.move_to"), |ui| {
+    let first = menu::submenu(ui, t!("panels.move_to"), |ui| {
         for slot in Slot::ALL {
-            if ui.radio(setup.slot == slot, slot_name(slot)).clicked() {
+            if menu::choice(ui, setup.slot == slot, slot_name(slot)).clicked() {
                 action = Some(PanelAction::Move(panel, slot));
             }
         }
     });
-    ui.separator();
+    if focus {
+        first.response.request_focus();
+    }
+    menu::separator(ui);
     for (fit, label) in [
         (Fit::Push, t!("panels.push")),
         (Fit::Cover, t!("panels.cover")),
     ] {
-        if ui.radio(setup.fit == fit, label).clicked() {
+        if menu::choice(ui, setup.fit == fit, label).clicked() {
             action = Some(PanelAction::Fit(panel, fit));
         }
     }
     let mut auto_hide = setup.auto_hide;
-    if ui
-        .checkbox(&mut auto_hide, t!("panels.auto_hide"))
-        .clicked()
-    {
+    if menu::option(ui, &mut auto_hide, t!("panels.auto_hide")) {
         action = Some(PanelAction::AutoHide(panel, auto_hide));
     }
-    ui.separator();
-    if ui.button(t!("panels.reset")).clicked() {
+    menu::separator(ui);
+    if menu::item(ui, t!("panels.reset")).clicked() {
         action = Some(PanelAction::Reset);
     }
-    if windows.shows(panel) && ui.button(t!("panels.hide")).clicked() {
+    if windows.is_there(panel) && menu::item(ui, t!("panels.hide")).clicked() {
         action = Some(PanelAction::Hide(panel));
     }
     if action.is_some() {
@@ -117,104 +127,65 @@ fn menu_button(
     panel: Panel,
     own: impl FnOnce(&mut Ui),
 ) -> Option<PanelAction> {
-    let (rect, response) = ui.allocate_exact_size(vec2(24.0, 31.0), Sense::click());
     let label = t!("panels.options", name = title(panel));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    let hovered = response.hovered();
-    if hovered {
-        ui.painter().rect_filled(rect, 6.0, pal().hover);
-    }
-    let ink = if hovered { pal().ink } else { pal().muted };
-    for step in [-4.5, 0.0, 4.5] {
-        let dot = rect.center() + vec2(0.0, step);
-        ui.painter().circle_filled(dot, 1.4, ink);
-    }
-    let response = response.on_hover_text(label);
-    egui::Popup::menu(&response)
+    let response = ui.add(IconButton::new(MenuIcon::Dots, label));
+    menu::below(&response)
         .show(|ui| {
             own(ui);
-            arrange_menu(ui, windows, panel)
+            arrange_menu(ui, windows, panel, false)
         })
         .and_then(|menu| menu.inner)
 }
 
-/// The icon of a panel in one of the bars at the sides.
-fn side_icon(ui: &mut Ui, app: &App, panel: Panel, icons_only: bool) -> Response {
-    let dot = panel == Panel::Side(Sidebar::Git) && app.git.count() > 0;
-    super::rail::rail_button(
-        ui,
-        app.icon_atlas.as_ref(),
-        &super::rail::Look {
-            icon: panel_icon(panel),
-            label: &title(panel),
-            selected: app.panels.shows(panel),
-            dot,
-            icons_only,
-        },
-    )
+/// What a button of a bar opens.
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
+pub(super) enum BarItem {
+    Panel(Panel),
+    Search,
+    Settings,
 }
 
-/// The icon of a panel in the bar at the bottom, with its name and a count.
-fn bottom_icon(ui: &mut Ui, app: &App, panel: Panel) -> Response {
-    let atlas = app.icon_atlas.as_ref();
-    let selected = app.panels.shows(panel);
-    let name = title(panel);
-    let icons_only = app.preferences.navigation_icons_only && atlas.is_some();
-    let ink = if selected { pal().accent } else { pal().muted };
-    let text = if icons_only { "" } else { &*name };
-    let label = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), ink);
-    let count = (panel == Panel::Dock(Dock::Problems))
-        .then(|| app.problem_counts())
-        .map(|(errors, warnings)| errors + warnings)
-        .filter(|count| *count > 0)
-        .map(|count| {
-            let ink = if pal().is_light() {
-                Color32::WHITE
-            } else {
-                pal().base
-            };
-            ui.painter()
-                .layout_no_wrap(count.to_string(), FontId::proportional(10.0), ink)
+/// The part of the window that shows a panel, for the button that opens it.
+fn panel_id(panel: Panel) -> Id {
+    Id::unique(("panel", panel))
+}
+
+/// The context menu of the button of a panel. The keyboard opens it beside the button, and then
+/// the focus goes to its first entry, and back once it is closed.
+fn bar_menu(
+    used: &Used<BarItem>,
+    side: Side,
+    windows: &ToolWindows,
+    panel: Panel,
+) -> Option<PanelAction> {
+    let response = &used.response;
+    let ctx = &response.ctx;
+    let key = response.id.with("menu-by-keys");
+    if used.menu {
+        egui::Popup::open_id(ctx, egui::Popup::default_response_id(response));
+        ctx.data_mut(|data| data.insert_temp(key, true));
+    } else if response.secondary_clicked() {
+        ctx.data_mut(|data| data.remove::<bool>(key));
+    }
+    let by_keys = ctx.data(|data| data.get_temp::<bool>(key)).is_some();
+    let mut popup = menu::context(response);
+    if by_keys {
+        popup = popup.anchor(response.rect).align(match side {
+            Side::Left => egui::RectAlign::RIGHT_START,
+            Side::Right => egui::RectAlign::LEFT_START,
+            Side::Bottom => egui::RectAlign::TOP_START,
         });
-    let gap = if icons_only { 0.0 } else { 5.0 };
-    let badge = count.as_ref().map_or(0.0, |count| count.size().x + 14.0);
-    let width = 30.0 + gap + label.size().x + badge;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, BAR - 2.0), Sense::click_and_drag());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &*name)
-    });
-    if selected || response.hovered() {
-        let (tint, alpha) = if selected {
-            (pal().accent, 44)
-        } else {
-            (pal().ink, 18)
-        };
-        let fill = Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), alpha);
-        ui.painter().rect_filled(rect, 5.0, fill);
     }
-    let center = pos2(rect.left() + 15.0, rect.center().y);
-    panel_icon(panel).paint(ui, atlas, center, 14.0, ink);
-    let at = pos2(
-        rect.left() + 24.0 + gap,
-        rect.center().y - label.size().y / 2.0,
-    );
-    let end = at.x + label.size().x;
-    ui.painter().galley(at, label, ink);
-    if let Some(count) = count {
-        let size = vec2(count.size().x + 8.0, 14.0);
-        let badge = Rect::from_min_size(pos2(end + 4.0, rect.center().y - 7.0), size);
-        ui.painter().rect_filled(badge, 7.0, pal().amber);
-        let ink = pal().ink;
-        ui.painter()
-            .galley(badge.center() - count.size() / 2.0, count, ink);
+    let mut picked = None;
+    popup.show(|ui| picked = arrange_menu(ui, windows, panel, used.menu));
+    let open = egui::Popup::is_id_open(ctx, egui::Popup::default_response_id(response));
+    if by_keys && !open {
+        ctx.data_mut(|data| data.remove::<bool>(key));
+        if !ctx.input(|input| input.pointer.any_released()) {
+            ctx.memory_mut(|memory| memory.request_focus(response.id));
+        }
     }
-    if icons_only {
-        response.on_hover_text(name)
-    } else {
-        response
-    }
+    picked
 }
 
 /// A line by which an edge is resized; it lies inside `area`, the panel's own room.
@@ -226,63 +197,151 @@ fn grab(area: Rect, edge: Edge) -> Rect {
     }
 }
 
+/// Hides the panels at the bottom.
+const HIDE_BOTTOM: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::J);
+
 impl App {
-    /// The icons of the panels at one place, in the bar at a side.
-    pub(super) fn slot_icons(&mut self, ui: &mut Ui, slot: Slot, icons_only: bool) {
-        for panel in self.panels.icons(slot) {
-            if self.has_icon(panel) {
-                let response = side_icon(ui, self, panel, icons_only);
-                self.icon_used(&response, panel);
+    /// The buttons of the panels at one place, for the bar of its edge.
+    pub(super) fn slot_buttons(&self, slot: Slot) -> Vec<BarButton<BarItem>> {
+        let panels = self.panels.icons(slot).into_iter();
+        let panels = panels.filter(|panel| self.has_icon(*panel));
+        panels.map(|panel| self.panel_button(panel)).collect()
+    }
+
+    fn panel_button(&self, panel: Panel) -> BarButton<BarItem> {
+        let name = title(panel);
+        let open = self.panels.is_there(panel);
+        let button = BarButton::new(BarItem::Panel(panel), panel_icon(panel), &*name);
+        let button = button.panel(open, panel_id(panel));
+        match panel {
+            Panel::Side(Sidebar::Git) if self.git.count() > 0 => {
+                button.news(t!("bars.git.changes", name = name))
+            }
+            Panel::Dock(Dock::Problems) => {
+                let (errors, warnings) = self.problem_counts();
+                if errors + warnings == 0 {
+                    return button;
+                }
+                let mut spoken = vec![name.into_owned()];
+                if errors > 0 {
+                    spoken.push(i18n::plural("bars.errors", errors));
+                }
+                if warnings > 0 {
+                    spoken.push(i18n::plural("bars.warnings", warnings));
+                }
+                button.count(errors + warnings, errors > 0, spoken.join(", "))
+            }
+            Panel::Dock(Dock::Run) => match self.runs_news() {
+                Some(crate::execution::State::Running) => {
+                    button.runs(false, t!("run_panel.news.running", name = name))
+                }
+                Some(_) => button.runs(true, t!("run_panel.news.failed", name = name)),
+                None => button,
+            },
+            _ => button,
+        }
+    }
+
+    /// A click on a button opens or closes its panel, a drag moves it, and its menu lists what
+    /// else can be done with it.
+    pub(super) fn bar_used(&mut self, used: Vec<Used<BarItem>>, side: Side, ctx: &Context) {
+        for used in used {
+            let BarItem::Panel(panel) = used.value else {
+                if used.response.clicked() {
+                    self.open_from_bar(used.value, ctx);
+                }
+                continue;
+            };
+            self.places.drawing.push((panel, used.response.rect));
+            let picked = bar_menu(&used, side, &self.panels, panel);
+            let clicked = used.response.clicked();
+            let clicked = clicked.then_some(PanelAction::Toggle(panel));
+            self.places.asked.extend(picked.or(clicked));
+            if used.response.drag_started() {
+                self.places.held = Some(panel);
             }
         }
     }
 
-    /// Whether a panel has anything to show in this project. An open one always has its icon.
+    /// The results that there are, as the tabs of their panel.
+    pub(super) fn result_docks(&self) -> Vec<Dock> {
+        let there = |dock: Dock| match dock {
+            Dock::Tests => self.tests.runner.is_some(),
+            Dock::Http => self.http.has_result(),
+            Dock::Elasticsearch => !self.elastic.result.is_empty(),
+            Dock::Sql => self.db.has_result(),
+            _ => false,
+        };
+        let docks = tabs_of(RESULTS).iter().filter_map(|panel| match panel {
+            Panel::Dock(dock) => Some(*dock),
+            _ => None,
+        });
+        docks.filter(|dock| there(*dock)).collect()
+    }
+
+    /// Opens a panel from its button, or closes it. The results open at one that there is.
+    fn toggle_panel(&mut self, panel: Panel) {
+        if self.panels.is_there(panel) {
+            self.panels.close(panel);
+            return;
+        }
+        if panel == RESULTS {
+            let there = self.result_docks();
+            let front = self.panels.front(panel);
+            if let Some(first) = there.first()
+                && !there.iter().any(|dock| Panel::Dock(*dock) == front)
+            {
+                self.panels.bring((*first).into());
+            }
+        }
+        self.show_panel(self.panels.front(panel));
+    }
+
+    /// Shows a panel that the person asked for, with what it needs to have read.
+    pub(crate) fn show_panel(&mut self, panel: Panel) {
+        self.panels.show(panel);
+        match panel {
+            Panel::Dock(Dock::Terminal) => self.shell.focus = true,
+            Panel::Dock(Dock::Tests) => self.tests.enter(),
+            Panel::Dock(Dock::Search) => self.search.focus = true,
+            Panel::Side(Sidebar::Git) | Panel::Dock(Dock::History | Dock::Branches) => {
+                self.git.wanted = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a panel has anything to show in this project. An open one always has its icon,
+    /// except the agent: its button is in the title bar.
     fn has_icon(&self, panel: Panel) -> bool {
-        if panel == Panel::Agent && self.tools.contains(&crate::tools::Tool::Agent) {
+        if panel == Panel::Agent {
             return false;
         }
-        let make = || {
-            let targets = self.make.as_ref();
-            targets.is_some_and(|targets| !targets.is_empty())
-        };
-        self.panels.shows(panel)
+        self.panels.is_there(panel)
             || match panel {
-                Panel::Dock(Dock::Make) => make(),
-                Panel::Dock(Dock::Elasticsearch) => self.preferences.elasticsearch_enabled,
+                RESULTS => !self.result_docks().is_empty(),
+                Panel::Dock(Dock::Search) => self.preferences.search_pinned,
+                Panel::Dock(Dock::Usages) => !self.usages.is_empty(),
+                Panel::Dock(Dock::Debug) => {
+                    let debugger = &self.debugger;
+                    debugger.session.is_some()
+                        || debugger.is_preparing()
+                        || debugger.error.is_some()
+                }
+                Panel::Dock(Dock::Run) => self.workspace.is_some(),
                 _ => true,
             }
-    }
-
-    /// A click on an icon opens or closes its panel, a drag moves it, and a right click lists
-    /// what else can be done with it.
-    fn icon_used(&mut self, response: &Response, panel: Panel) {
-        self.places.drawing.push((panel, response.rect));
-        let mut picked = None;
-        response.context_menu(|ui| picked = arrange_menu(ui, &self.panels, panel));
-        let clicked = response.clicked().then_some(PanelAction::Toggle(panel));
-        self.places.asked.extend(picked.or(clicked));
-        if response.drag_started() {
-            self.places.held = Some(panel);
-        }
     }
 
     fn arrange_panel(&mut self, action: PanelAction) {
         match action {
             PanelAction::Toggle(panel) => {
-                let open = self.panels.toggle(panel);
-                if panel == Dock::Process(Stream::Terminal).into() {
-                    self.shell.focus = open;
-                }
-                self.git.wanted |= open
-                    && matches!(
-                        panel,
-                        Panel::Side(Sidebar::Git) | Panel::Dock(Dock::History | Dock::Branches)
-                    );
+                self.toggle_panel(panel);
                 return;
             }
             PanelAction::Hide(panel) => {
-                self.panels.hide(panel);
+                self.panels.close(panel);
                 return;
             }
             PanelAction::Move(panel, slot) => self.panels.move_to(panel, slot, None),
@@ -312,58 +371,33 @@ impl App {
         hide: &str,
         own: impl FnOnce(&mut Ui),
     ) {
-        let atlas = self.icon_atlas.as_ref();
-        let mut action = chrome::icon_button(ui, atlas, 11, hide, false)
-            .clicked()
-            .then_some(PanelAction::Hide(panel));
+        let mut close = IconButton::close(hide);
+        if self.panels.setup(panel).slot.edge() == Edge::Bottom {
+            close = close.shortcut(HIDE_BOTTOM);
+        }
+        let mut action = ui.add(close).clicked().then_some(PanelAction::Hide(panel));
         action = menu_button(ui, &self.panels, panel, own).or(action);
         self.places.asked.extend(action);
     }
 
-    /// The bar above the status bar with the icons of the bottom panels.
+    /// The bar above the status bar with the buttons of the bottom panels.
     pub(crate) fn bottom_bar(&mut self, root: &mut Ui) {
         self.places.icons = std::mem::take(&mut self.places.drawing);
-        egui::Panel::bottom("panel-icons")
-            .exact_size(BAR)
+        let ctx = &root.ctx().clone();
+        let labels = !self.preferences.navigation_icons_only || self.icon_atlas.is_none();
+        let buttons = ButtonBar::new(t!("bars.bottom"), Side::Bottom)
+            .labels(labels)
+            .group(self.slot_buttons(Slot::BottomLeft))
+            .end(self.slot_buttons(Slot::BottomRight));
+        let [side, _, above] = bar::MARGIN;
+        let frame = Frame::new().fill(pal().rail);
+        let used = egui::Panel::bottom("panel-icons")
+            .exact_size(bar::HEIGHT)
             .resizable(false)
-            .frame(Frame::new().fill(pal().rail).inner_margin(1.0))
-            .show(root, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    ui.add_space(4.0);
-                    // Laid out from the right, so the last one comes first.
-                    for panel in self.panels.icons(Slot::BottomRight).into_iter().rev() {
-                        self.bottom_icon_used(ui, panel);
-                    }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                        egui::ScrollArea::horizontal()
-                            .id_salt("panel-icons-left")
-                            .auto_shrink([false, true])
-                            .scroll_bar_visibility(
-                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                            )
-                            // Dragging moves the icons.
-                            .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL)
-                            .show(ui, |ui| {
-                                // A row is no higher than its icons.
-                                ui.spacing_mut().interact_size.y = 0.0;
-                                ui.horizontal(|ui| {
-                                    ui.add_space(4.0);
-                                    for panel in self.panels.icons(Slot::BottomLeft) {
-                                        self.bottom_icon_used(ui, panel);
-                                    }
-                                });
-                            });
-                    });
-                });
-            });
-    }
-
-    fn bottom_icon_used(&mut self, ui: &mut Ui, panel: Panel) {
-        if self.has_icon(panel) {
-            let response = bottom_icon(ui, self, panel);
-            self.icon_used(&response, panel);
-        }
+            .frame(frame.inner_margin(egui::Margin::symmetric(side, above)))
+            .show(root, |ui| buttons.show(ui, self.icon_atlas.as_ref()))
+            .inner;
+        self.bar_used(used, Side::Bottom, ctx);
     }
 
     /// Closes the panels that hide on their own when something else was clicked.
@@ -390,13 +424,11 @@ impl App {
             .places
             .panels
             .iter()
-            .filter(|(panel, rect)| {
-                self.panels.setup(*panel).auto_hide && !rect.expand(GRAB).contains(at)
-            })
+            .filter(|(panel, rect)| self.panels.hides(*panel) && !rect.expand(GRAB).contains(at))
             .map(|(panel, _)| *panel)
             .collect();
         for panel in left {
-            self.panels.hide(panel);
+            self.panels.close(panel);
         }
     }
 
@@ -412,6 +444,7 @@ impl App {
             self.panels.show(Panel::Agent);
             self.close_tool(crate::tools::Tool::Agent);
         }
+        self.panels.set_window(root.ctx().content_rect().width());
         self.places.content = Some(root.available_rect_before_wrap());
         self.places.panels.clear();
         let ctx = root.ctx().clone();
@@ -538,6 +571,13 @@ impl App {
         }
         self.drag_icon(ctx, content, (sides, below));
         for action in std::mem::take(&mut self.places.asked) {
+            if let PanelAction::Hide(panel) = action
+                && !ctx.input(|input| input.pointer.any_released())
+            {
+                // The button that hid it is gone, and the keyboard goes on where it opens.
+                let button = bars::button_id(BarItem::Panel(panel));
+                ctx.memory_mut(|memory| memory.request_focus(button));
+            }
             self.arrange_panel(action);
             ctx.request_repaint();
         }
@@ -547,29 +587,66 @@ impl App {
     fn panel_in(&mut self, ui: &mut Ui, rect: Rect, panel: Panel) {
         self.places.panels.push((panel, rect));
         let builder = egui::UiBuilder::new()
-            .id_salt(("panel", panel))
+            .scope_id(panel_id(panel))
             .max_rect(rect)
-            .layout(egui::Layout::top_down(egui::Align::Min));
+            .layout(egui::Layout::top_down(egui::Align::Min))
+            .accessibility_role(egui::accesskit::Role::Pane);
         let mut part = ui.new_child(builder);
+        ui.ctx()
+            .accesskit_node_builder(part.unique_id(), |node| node.set_label(title(panel)));
         part.set_clip_rect(rect.intersect(ui.clip_rect()));
         let ctx = &ui.ctx().clone();
         match panel {
+            DATA => {
+                part.painter().rect_filled(rect, 0.0, pal().side);
+                self.data_panel(&mut part, ctx);
+            }
             Panel::Side(page) => {
                 Frame::new()
                     .fill(pal().side)
-                    .inner_margin(9.0)
+                    .inner_margin(egui::Margin {
+                        top: 0,
+                        ..egui::Margin::same(crate::theme::panel::SIDE)
+                    })
                     .show(&mut part, |ui| self.sidebar_page(ui, ctx, page));
             }
             Panel::Agent => {
                 part.painter().rect_filled(rect, 0.0, pal().agent);
                 self.agent_panel(&mut part, ctx);
             }
-            Panel::Http => self.http_side_panel(&mut part),
-            Panel::Dock(dock) => {
+            Panel::Dock(_) => {
                 part.painter().rect_filled(rect, 0.0, pal().terminal);
-                self.dock_panel(&mut part, ctx, dock);
+                if let Panel::Dock(dock) = self.panels.front(panel) {
+                    self.dock_panel(&mut part, ctx, dock);
+                }
             }
+            // A tab of the data.
+            Panel::Http => {}
         }
+    }
+
+    /// The data sources, and what the project has for HTTP requests.
+    fn data_panel(&mut self, ui: &mut Ui, ctx: &Context) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        PanelHeader::new(&title(DATA)).show(ui, |ui| {
+            self.panel_buttons(ui, DATA, &t!("sidebar.hide"));
+        });
+        let mut front = self.panels.front(DATA);
+        let tabs = [
+            Tab::new(DATA, t!("rail.databases")),
+            Tab::new(Panel::Http, "HTTP"),
+        ];
+        let strip = TabStrip::new(title(DATA), tabs).show(ui, &mut front);
+        if strip.pressed {
+            self.panels.bring(front);
+        }
+        tabs::panel(ui, strip.selected, |ui| {
+            if front == Panel::Http {
+                self.http_side_panel(ui);
+            } else {
+                self.database_panel(ui, ctx);
+            }
+        });
     }
 
     /// The inner side of an edge, by which its size is changed.
@@ -597,6 +674,10 @@ impl App {
             };
             self.panels.set_size(edge, size);
             ui.ctx().request_repaint();
+        }
+        if response.double_clicked() {
+            self.panels.reset_size(edge);
+            self.keep_panels();
         }
         if response.drag_stopped() {
             // What it was let go at may be more than there is room for.
@@ -688,7 +769,7 @@ impl App {
             );
             let at = area.center();
             let name = format!("{} \u{b7} {}", title(panel), slot_name(slot));
-            let label = painter.layout_no_wrap(name, FontId::proportional(13.0), pal().ink);
+            let label = painter.layout_no_wrap(name, FontId::proportional(text::BODY), pal().ink);
             let back = Rect::from_center_size(at, label.size() + vec2(20.0, 12.0));
             painter.rect_filled(back, 6.0, pal().card);
             painter.galley(at - label.size() / 2.0, label, pal().ink);
@@ -743,8 +824,14 @@ impl App {
 }
 
 /// A line that is dragged, lit up while it is held. It is upright or level.
-fn line(ui: &Ui, id: Id, place: Rect, upright: bool, cursor: egui::CursorIcon) -> Response {
-    let response = ui.interact(place, id, Sense::drag());
+pub(crate) fn line(
+    ui: &Ui,
+    id: Id,
+    place: Rect,
+    upright: bool,
+    cursor: egui::CursorIcon,
+) -> Response {
+    let response = ui.interact(place, id, Sense::DRAG | Sense::CLICK);
     if response.hovered() || response.dragged() {
         let stroke = Stroke::new(2.0_f32, pal().accent);
         if upright {
@@ -801,19 +888,16 @@ fn cover_id(panel: Panel) -> Id {
     Id::unique(("panel-cover", panel))
 }
 
-/// The icon that opens the settings, which are not a panel.
-pub(super) const GEAR: PanelIcon = PanelIcon::Gear;
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::RunUiQuiet as _;
-    use egui::{Event, Modifiers, PointerButton};
+    use crate::tool_windows::HISTORY;
+    use egui::{Event, Modifiers, PointerButton, pos2};
     use std::{fs, io};
 
-    const TERMINAL: Panel = Panel::Dock(Dock::Process(Stream::Terminal));
+    const TERMINAL: Panel = Panel::Dock(Dock::Terminal);
     const PROBLEMS: Panel = Panel::Dock(Dock::Problems);
-    const BRANCHES: Panel = Panel::Dock(Dock::Branches);
     const PROJECT: Panel = Panel::Side(Sidebar::Project);
 
     struct Harness {
@@ -890,6 +974,35 @@ mod tests {
             self.rest();
         }
 
+        fn key(&mut self, modifiers: Modifiers, key: egui::Key) {
+            for pressed in [true, false] {
+                self.frame(vec![
+                    Event::ModifiersChanged(modifiers),
+                    Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    },
+                ]);
+            }
+            self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+            self.rest();
+        }
+
+        /// Puts the keyboard focus on the button of a panel.
+        fn focus(&mut self, panel: Panel) {
+            let id = bars::button_id(BarItem::Panel(panel));
+            self.ctx.memory_mut(|memory| memory.request_focus(id));
+            self.rest();
+        }
+
+        fn focused(&self, panel: Panel) -> bool {
+            let id = bars::button_id(BarItem::Panel(panel));
+            self.ctx.memory(egui::Memory::focused) == Some(id)
+        }
+
         fn icon(&self, panel: Panel) -> Pos2 {
             self.app.icon_rect(panel).expect("an icon").center()
         }
@@ -908,7 +1021,7 @@ mod tests {
     #[test]
     fn an_icon_opens_and_closes_its_panel() -> io::Result<()> {
         let mut harness = Harness::new()?;
-        for panel in [BRANCHES, PROBLEMS, Panel::Http, Panel::Side(Sidebar::Git)] {
+        for panel in [HISTORY, PROBLEMS, DATA, Panel::Side(Sidebar::Git)] {
             harness.click(harness.icon(panel));
             assert!(harness.app.panels.shows(panel), "{panel:?}");
         }
@@ -926,16 +1039,60 @@ mod tests {
     }
 
     #[test]
+    fn the_keyboard_opens_a_panel_and_its_menu() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        harness.focus(PROBLEMS);
+        harness.key(Modifiers::NONE, egui::Key::Enter);
+        assert!(harness.app.panels.shows(PROBLEMS) && harness.focused(PROBLEMS));
+        // Elsewhere this key runs the chosen configuration.
+        harness.key(Modifiers::SHIFT, egui::Key::F10);
+        assert!(egui::Popup::is_any_open(&harness.ctx));
+        assert!(harness.app.execution.runs.tabs().is_empty());
+        assert!(!harness.focused(PROBLEMS), "the menu has the focus");
+        harness.key(Modifiers::NONE, egui::Key::Escape);
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
+        assert!(harness.focused(PROBLEMS));
+        harness.key(Modifiers::NONE, egui::Key::Space);
+        assert!(!harness.app.panels.shows(PROBLEMS));
+        Ok(())
+    }
+
+    #[test]
+    fn a_panel_hidden_with_the_keyboard_gives_the_focus_to_its_button() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        for by_mouse in [false, true] {
+            harness.app.panels.show(PROBLEMS);
+            harness.rest();
+            harness.app.places.asked.push(PanelAction::Hide(PROBLEMS));
+            if by_mouse {
+                harness.ctx.memory_mut(egui::Memory::stop_text_input);
+                harness.button(pos2(700.0, 300.0), true);
+                harness.app.panels.show(PROBLEMS);
+                harness.app.places.asked.push(PanelAction::Hide(PROBLEMS));
+                harness.button(pos2(700.0, 300.0), false);
+            } else {
+                harness.frame(vec![]);
+            }
+            harness.rest();
+            assert!(!harness.app.panels.shows(PROBLEMS));
+            assert_eq!(harness.focused(PROBLEMS), !by_mouse);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_icons_at_the_bottom_are_in_one_line_below_the_panels() -> io::Result<()> {
         let mut harness = Harness::new()?;
         harness
             .app
-            .arrange_panel(PanelAction::Move(BRANCHES, Slot::BottomRight));
+            .arrange_panel(PanelAction::Move(HISTORY, Slot::BottomRight));
         harness.app.panels.show(PROBLEMS);
         harness.rest();
         let icon = |panel| harness.app.icon_rect(panel).expect("an icon");
-        let (left, right) = (icon(PROBLEMS), icon(BRANCHES));
+        let (left, right) = (icon(PROBLEMS), icon(HISTORY));
         assert_eq!(left.y_range(), right.y_range());
+        harness.app.panels.show(Panel::Agent);
+        harness.rest();
         for panel in [PROJECT, PROBLEMS, Panel::Agent] {
             assert!(harness.rect(panel).bottom() <= left.top(), "{panel:?}");
         }
@@ -956,10 +1113,10 @@ mod tests {
         assert!((above.bottom() - below.top()).abs() < 1.0);
         assert!(harness.icon(PROBLEMS).x < 80.0, "the icon is at the left");
         // Dropped on another icon it goes before it.
-        harness.drag(harness.icon(PROBLEMS), harness.icon(BRANCHES));
+        harness.drag(harness.icon(PROBLEMS), harness.icon(HISTORY));
         let icons = harness.app.panels.icons(Slot::BottomLeft);
         let at = |panel| icons.iter().position(|other| *other == panel);
-        assert_eq!(at(PROBLEMS).map(|at| at + 1), at(BRANCHES));
+        assert_eq!(at(PROBLEMS).map(|at| at + 1), at(HISTORY));
         assert_eq!(harness.rect(PROJECT), whole);
         // In the middle of the window nothing changes.
         harness.drag(harness.icon(PROBLEMS), pos2(700.0, 300.0));
@@ -1028,15 +1185,104 @@ mod tests {
         assert!((after - before.width() - 90.0).abs() < 4.0, "{after}");
         harness
             .app
-            .arrange_panel(PanelAction::Move(BRANCHES, Slot::BottomRight));
-        harness.app.panels.show(BRANCHES);
+            .arrange_panel(PanelAction::Move(HISTORY, Slot::BottomRight));
+        harness.app.panels.show(HISTORY);
         harness.app.panels.show(PROBLEMS);
         harness.rest();
         let line = harness.rect(PROBLEMS).right_center();
         harness.drag(line, line - vec2(150.0, 0.0));
         let left = harness.rect(PROBLEMS);
         assert!((line.x - left.right() - 150.0).abs() < 4.0, "{left}");
-        assert_eq!(left.right(), harness.rect(BRANCHES).left());
+        assert_eq!(left.right(), harness.rect(HISTORY).left());
+        Ok(())
+    }
+
+    #[test]
+    fn the_panels_of_a_group_are_tabs_of_one() -> io::Result<()> {
+        let mut harness = Harness::new()?;
+        // No result yet, and nothing to stop at.
+        let hidden = [RESULTS, Panel::Dock(Dock::Usages), Panel::Dock(Dock::Debug)];
+        for panel in hidden.into_iter().chain([Panel::Agent]) {
+            assert!(harness.app.icon_rect(panel).is_none(), "{panel:?}");
+        }
+        harness.app.http.result = "HTTP/1.1 200 OK\n\n{}".into();
+        harness.rest();
+        harness.click(harness.icon(RESULTS));
+        assert!(
+            harness.app.panels.shows(Dock::Http),
+            "the one that there is"
+        );
+        assert_eq!(harness.app.result_docks(), [Dock::Http]);
+        harness.app.panels.show(Dock::Sql);
+        harness.rest();
+        assert!(harness.app.panels.is_there(RESULTS) && !harness.app.panels.shows(Dock::Http));
+        harness.app.panels.hide(Dock::Http);
+        assert!(
+            harness.app.panels.shows(Dock::Sql),
+            "another one is in front"
+        );
+        harness.click(harness.icon(RESULTS));
+        assert!(!harness.app.panels.is_there(RESULTS));
+
+        // The button opens the tab that was in front.
+        harness.app.panels.show(Panel::Http);
+        harness.rest();
+        assert!(
+            harness.rect(DATA).left() < 100.0,
+            "with the panels at the left"
+        );
+        harness.click(harness.icon(DATA));
+        harness.click(harness.icon(DATA));
+        assert!(harness.app.panels.shows(Panel::Http));
+        Ok(())
+    }
+
+    #[test]
+    fn a_panel_with_tests_that_was_open_before_the_project_runs_nothing() -> io::Result<()> {
+        const TESTS: Panel = Panel::Dock(Dock::Tests);
+        let mut harness = Harness::new()?;
+        // Each of these has a list that would run a program of the project.
+        let next = tempfile::tempdir()?;
+        for file in [
+            "Cargo.toml",
+            "go.mod",
+            "pytest.ini",
+            "phpunit.xml",
+            "codeception.yml",
+        ] {
+            fs::write(next.path().join(file), "")?;
+        }
+        // No program here is a real one.
+        crate::workspace::set_tools_dir(Some(next.path().into()));
+        let settle = |harness: &mut Harness| {
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            harness.rest();
+            while harness.app.tests.busy() {
+                assert!(std::time::Instant::now() < limit);
+                harness.app.poll_tests(&harness.ctx);
+            }
+            harness.rest();
+        };
+        let listed = |harness: &Harness| {
+            let lists = harness.app.tests.lists.values();
+            lists.filter(|list| list.loaded).count()
+        };
+        // The bottom is closed with its project, and a side stays open.
+        harness.app.panels.move_to(TESTS, Slot::RightTop, None);
+        harness.app.show_panel(TESTS);
+        harness.rest();
+        settle(&mut harness);
+        harness.app.open_project(next.path(), &harness.ctx);
+        settle(&mut harness);
+        assert!(harness.app.panels.shows(TESTS));
+        assert_eq!(harness.app.tests.runners.len(), 5);
+        assert_eq!(listed(&harness), 0);
+
+        harness.click(harness.icon(TESTS));
+        assert_eq!(listed(&harness), 0, "closed");
+        harness.click(harness.icon(TESTS));
+        settle(&mut harness);
+        assert_eq!(listed(&harness), 1, "the person opened it");
         Ok(())
     }
 
@@ -1053,7 +1299,7 @@ mod tests {
         let (side, bottom) = (harness.rect(PROJECT), harness.rect(PROBLEMS));
         assert!(side.bottom() <= bottom.top() + 1.0);
         assert!(bottom.left() <= side.left());
-        assert!(bottom.right() >= harness.rect(Panel::Agent).right());
+        assert!(bottom.right() >= 1399.0);
         assert!(harness.editor().bottom() <= bottom.top());
         // Covering, it lies over the sides and leaves them their room.
         harness.app.panels.set_fit(PROBLEMS, Fit::Cover);

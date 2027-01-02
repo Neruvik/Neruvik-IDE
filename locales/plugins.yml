@@ -1,0 +1,328 @@
+_version: 2
+plugins.subtitle:
+  en: "The plugins that come with Neruvik and the ones you added"
+  pl: "Wtyczki dołączone do Neruvika i dodane przez Ciebie"
+plugins.tab.installed:
+  en: "Installed"
+  pl: "Zainstalowane"
+plugins.tab.catalog:
+  en: "Catalog"
+  pl: "Katalog"
+plugins.tab.sources:
+  en: "Sources"
+  pl: "Źródła"
+plugins.search:
+  en: "Search plugins"
+  pl: "Szukaj wtyczek"
+plugins.group.catalog:
+  en: "From catalogs"
+  pl: "Z katalogu"
+plugins.group.bundled:
+  en: "Bundled with Neruvik"
+  pl: "Dołączone do Neruvika"
+plugins.bundled:
+  en: "Bundled with Neruvik"
+  pl: "Dołączona do Neruvika"
+plugins.version:
+  en: "version %{version}"
+  pl: "wersja %{version}"
+plugins.switch:
+  en: "Enable %{name}"
+  pl: "Włącz: %{name}"
+plugins.enabled:
+  en: "Enabled"
+  pl: "Włączona"
+plugins.enabled.hint:
+  en: "In all projects."
+  pl: "We wszystkich projektach."
+plugins.enabled.consent:
+  en: "Turning it on allows it to run."
+  pl: "Włączenie jest zgodą na uruchomienie."
+plugins.enabled.vsix:
+  en: "In all projects. One VS Code extension runs at a time."
+  pl: "We wszystkich projektach. Naraz działa jedno rozszerzenie VS Code."
+plugins.always_on:
+  en: "Always on"
+  pl: "Zawsze włączona"
+plugins.always_on.hint:
+  en: "Neruvik needs it, so it cannot be turned off."
+  pl: "Neruvik jej potrzebuje, więc nie można jej wyłączyć."
+plugins.only_windows:
+  en: "Only on Windows"
+  pl: "Tylko Windows"
+plugins.only_on:
+  en: "Only %{system}"
+  pl: "Tylko %{system}"
+plugins.consent:
+  en: "Allow this plugin to run?"
+  pl: "Zezwolić tej wtyczce na uruchamianie?"
+plugins.consent.text:
+  en: "It is a program that runs with the permissions of your account: it can read and change your files and use the network. Allow it only if you trust its publisher."
+  pl: "To program, który działa z uprawnieniami Twojego konta: może czytać i zmieniać Twoje pliki oraz łączyć się z siecią. Zezwól tylko, jeśli ufasz wydawcy."
+plugins.failed:
+  en: "The plugin does not work"
+  pl: "Wtyczka nie działa"
+plugins.worker_ended:
+  en: "Its process ended or did not start."
+  pl: "Jej proces zakończył działanie lub się nie uruchomił."
+plugins.state:
+  en: "State"
+  pl: "Stan"
+plugins.state.waiting:
+  en: "Waits for your permission"
+  pl: "Czeka na zgodę"
+plugins.state.failed:
+  en: "Does not work"
+  pl: "Nie działa"
+plugins.state.running:
+  en: "Running"
+  pl: "Działa"
+plugins.state.idle:
+  en: "Idle"
+  pl: "Bezczynna"
+plugins.state.starting:
+  en: "Starting…"
+  pl: "Uruchamianie…"
+plugins.state.stopping:
+  en: "Stopping…"
+  pl: "Zatrzymywanie…"
+plugins.state.stopped:
+  en: "Stopped"
+  pl: "Zatrzymana"
+plugins.state.no_project:
+  en: "Starts when you open a project"
+  pl: "Uruchomi się po otwarciu projektu"
+plugins.start:
+  en: "Start"
+  pl: "Uruchom"
+plugins.panel:
+  en: "Plugin panel"
+  pl: "Panel wtyczki"
+plugins.panel.hint:
+  en: "A view from the plugin."
+  pl: "Widok od wtyczki."
+plugins.adds:
+  en: "Adds"
+  pl: "Dodaje"
+plugins.adds.targets:
+  en: "Run targets"
+  pl: "Miejsca uruchomienia"
+plugins.adds.diagnostics:
+  en: "Code diagnostics"
+  pl: "Diagnostyka kodu"
+plugins.adds.panel:
+  en: "Panels"
+  pl: "Panele"
+plugins.adds.engine:
+  en: "Database engines"
+  pl: "Silniki baz danych"
+plugins.adds.other:
+  en: "Other"
+  pl: "Inne"
+plugins.adds.elastic:
+  en: "Elastic panel"
+  pl: "Panel Elastic"
+plugins.adds.http:
+  en: "Requests from .http files"
+  pl: "Żądania z plików .http"
+plugins.adds.language:
+  en: "Editing"
+  pl: "Edycja"
+plugins.adds.framework:
+  en: "Project tasks"
+  pl: "Zadania projektu"
+plugins.adds.watch:
+  en: "Changes from other programs"
+  pl: "Zmiany z innych programów"
+plugins.adds.debugger_core:
+  en: "Debugging sessions"
+  pl: "Sesje debugowania"
+plugins.adds.discovery:
+  en: "Detected frameworks"
+  pl: "Wykryte frameworki"
+plugins.about.elastic:
+  en: "Shows clusters and indices, and sends queries to Elasticsearch."
+  pl: "Pokazuje klastry i indeksy oraz wysyła zapytania do Elasticsearch."
+plugins.about.http:
+  en: "Sends the requests of .http files and shows the responses."
+  pl: "Wysyła żądania z plików .http i pokazuje odpowiedzi."
+plugins.about.language:
+  en: "Comments lines of a Dockerfile with a shortcut."
+  pl: "Komentuje wiersze pliku Dockerfile skrótem."
+plugins.about.framework:
+  en: "Adds the commands of the framework to the run configurations."
+  pl: "Dodaje polecenia frameworka do konfiguracji uruchamiania."
+plugins.about.target:
+  en: "Runs programs of the project in another place."
+  pl: "Uruchamia programy projektu w innym miejscu."
+plugins.about.watch:
+  en: "Shows changes made by other programs in the editor and the project tree."
+  pl: "Pokazuje w edytorze i drzewie zmiany zrobione przez inne programy."
+plugins.about.debugger_core:
+  en: "Runs the debuggers of languages and the programs in them, outside of the editor."
+  pl: "Uruchamia debuggery języków i programy w nich, poza edytorem."
+plugins.about.discovery:
+  en: "Finds the frameworks that the project uses."
+  pl: "Znajduje frameworki, których używa projekt."
+plugins.about.engine:
+  en: "Connects to databases of this kind and runs queries."
+  pl: "Łączy się z bazami tego rodzaju i wykonuje zapytania."
+plugins.debugger:
+  en: "Debugging"
+  pl: "Debugowanie"
+plugins.discovery:
+  en: "Framework detection"
+  pl: "Wykrywanie frameworków"
+plugins.framework.found:
+  en: "Detected in this project"
+  pl: "Wykryto w tym projekcie"
+plugins.framework.missing:
+  en: "Not detected in this project"
+  pl: "Nie wykryto w tym projekcie"
+plugins.permissions:
+  en: "Permissions"
+  pl: "Uprawnienia"
+plugins.permission.network:
+  en: "Network"
+  pl: "Sieć"
+plugins.permission.read:
+  en: "Reading project files"
+  pl: "Odczyt plików projektu"
+plugins.permission.write:
+  en: "Writing project files"
+  pl: "Zapis plików projektu"
+plugins.permission.credentials:
+  en: "Saved passwords"
+  pl: "Zapisane hasła"
+plugins.updates:
+  en: "Updates"
+  pl: "Aktualizacje"
+plugins.updates.bundled:
+  en: "Together with Neruvik"
+  pl: "Razem z Neruvikiem"
+plugins.previous:
+  en: "Previous version"
+  pl: "Poprzednia wersja"
+plugins.remove:
+  en: "Remove"
+  pl: "Usuń"
+plugins.remove.named:
+  en: "Remove %{name}"
+  pl: "Usuń: %{name}"
+plugins.remove.label:
+  en: "Remove plugin"
+  pl: "Usuń wtyczkę"
+plugins.remove.hint:
+  en: "From all projects."
+  pl: "Ze wszystkich projektów."
+plugins.source:
+  en: "Source"
+  pl: "Źródło"
+plugins.source.verified:
+  en: "The signature of the catalog and the hash of the package match."
+  pl: "Podpis katalogu i skrót paczki są zgodne."
+plugins.source.gone:
+  en: "You removed this source, so there are no updates."
+  pl: "To źródło zostało usunięte, więc nie ma aktualizacji."
+plugins.source.failed:
+  en: "The catalog could not be refreshed"
+  pl: "Nie udało się odświeżyć katalogu"
+plugins.source.old:
+  en: "The plugins are from the last verified copy."
+  pl: "Widać wtyczki z ostatniej sprawdzonej kopii."
+plugins.source.kind:
+  en: "Kind"
+  pl: "Rodzaj"
+plugins.id:
+  en: "Identifier"
+  pl: "Identyfikator"
+plugins.kind:
+  en: "Kind"
+  pl: "Rodzaj"
+plugins.kind.vsix:
+  en: "VS Code extension"
+  pl: "Rozszerzenie VS Code"
+plugins.kind.native:
+  en: "Native plugin"
+  pl: "Wtyczka natywna"
+plugins.works_on:
+  en: "Works on"
+  pl: "Działa na"
+plugins.works_on.all:
+  en: "All systems"
+  pl: "Wszystkich systemach"
+plugins.installation:
+  en: "Installed"
+  pl: "Zainstalowana"
+plugins.show:
+  en: "Show"
+  pl: "Pokaż"
+plugins.unsupported:
+  en: "This plugin cannot be installed here"
+  pl: "Tej wtyczki nie można tu zainstalować"
+plugins.unsupported.short:
+  en: "Not supported"
+  pl: "Nieobsługiwana"
+plugins.install.hint:
+  en: "Installing only downloads and checks the package. The plugin runs once you allow it to."
+  pl: "Instalacja tylko pobiera i sprawdza paczkę. Wtyczka uruchomi się dopiero, gdy na to zezwolisz."
+plugins.refreshed:
+  en: "Refreshed %{ago}"
+  pl: "Odświeżono %{ago}"
+plugins.no_sources:
+  en: "You have no plugin sources yet"
+  pl: "Nie masz jeszcze żadnego źródła wtyczek"
+plugins.no_sources.text:
+  en: "A source is a signed catalog: a registry, a GitHub account or repository, or a file on this computer. The bundled plugins work without one."
+  pl: "Źródło to podpisany katalog: rejestr, konto lub repozytorium GitHub albo plik na dysku. Wtyczki dołączone do Neruvika działają bez niego."
+plugins.new_source:
+  en: "New source"
+  pl: "Nowe źródło"
+plugins.new_source.hint:
+  en: "Neruvik accepts only catalogs signed with the key that you enter here."
+  pl: "Neruvik przyjmuje tylko katalogi podpisane kluczem, który tu podasz."
+plugins.address:
+  en: "Address"
+  pl: "Adres"
+plugins.address.https:
+  en: "HTTPS address of the catalog"
+  pl: "Adres HTTPS katalogu"
+plugins.address.local:
+  en: "Absolute path of the catalog"
+  pl: "Bezwzględna ścieżka katalogu"
+plugins.key:
+  en: "Trusted key"
+  pl: "Zaufany klucz"
+plugins.key.hint:
+  en: "Ed25519 public key (Base64)"
+  pl: "Klucz publiczny Ed25519 (Base64)"
+plugins.token.hint:
+  en: "Kept in the system's password store."
+  pl: "W magazynie haseł systemu."
+plugins.check_again:
+  en: "Check again"
+  pl: "Sprawdź ponownie"
+plugins.remove_source:
+  en: "Remove source"
+  pl: "Usuń źródło"
+plugins.remove_source.hint:
+  en: "Installed plugins stay."
+  pl: "Zainstalowane wtyczki zostają."
+plugins.cancel:
+  en: "Cancel"
+  pl: "Anuluj"
+plugins.count.one:
+  en: "%{n} plugin"
+  pl: "%{n} wtyczka"
+plugins.count.few:
+  en: "%{n} plugins"
+  pl: "%{n} wtyczki"
+plugins.count.many:
+  en: "%{n} plugins"
+  pl: "%{n} wtyczek"
+plugins.adds.debuggers:
+  en: "Debugger"
+  pl: "Debuger"
+plugins.about.debugger:
+  en: "Starts programs of a language under its debugger."
+  pl: "Uruchamia programy w danym języku pod jego debugerem."

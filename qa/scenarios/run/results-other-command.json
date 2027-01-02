@@ -1,0 +1,36 @@
+{
+  "name": "A command that Neruvik cannot follow keeps its plain output, although it runs tests",
+  "feature": "run.test-results",
+  "fixture": "unicode",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"Everything\", \"program\": \"checks\", \"args\": \"test\"}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "commands": {
+    "checks": [
+      {
+        "args": [
+          "test"
+        ],
+        "stdout": "test calc::adds ... ok\nall done\n"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "click": "Everything"
+    },
+    {
+      "click": "Run Everything once"
+    },
+    {
+      "expect": {
+        "visible": "all done",
+        "hidden": "Console page",
+        "timeout_ms": 20000
+      }
+    }
+  ]
+}

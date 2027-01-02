@@ -13,10 +13,16 @@ mod widgets;
 
 use super::{
     App, Color32, Context, Frame, Instant, Receiver, RichText, Stroke, TryRecvError, Ui, Value,
-    Workspace, chrome, json, mpsc, pal, tools,
+    Workspace, json, mpsc, pal, tools,
 };
+use crate::button::ActionButton;
+use crate::drop_down::DropDown;
 use crate::elasticsearch::{self, Auth};
+use crate::message::Message;
 use crate::plugin_ui::panel as plugin_view;
+use crate::section::SectionHeader;
+use crate::tabs::{self, TabStrip};
+use crate::theme::text;
 
 use edit::DocumentEdit;
 use neruvik_plugin_api::{
@@ -30,9 +36,18 @@ use search::SearchSource;
 use shards::{shard_state_colors, shard_state_index, shards_view};
 use std::borrow::Cow;
 use widgets::{
-    card, copyable_text, field, health_color, index_target, primary, section_title, show_data,
-    table, table_value, text_cell,
+    card, copyable_text, field, health_color, health_tone, index_target, primary, section_title,
+    show_data,
 };
+
+/// How wide the drop-down with the environments is.
+const ENVIRONMENT: f32 = 110.0;
+
+/// The least room for the name of the cluster beside it.
+const CLUSTER: f32 = 70.0;
+
+/// The selected tab, and the room beside the tabs.
+type Strip = (egui::Id, egui::Rect);
 
 type RequestResult = Result<(elasticsearch::HttpResponse, u128, indices::Supplement), String>;
 
@@ -84,6 +99,8 @@ pub struct Panel {
     document_id: String,
     document_routing: String,
     document_edit: Option<DocumentEdit>,
+    /// The ID of a document that the search is for, which opens when it is found.
+    wanted_document: Option<String>,
     selected_index: String,
     seq: Option<(i64, i64)>,
     selected_source_complete: bool,
@@ -139,6 +156,7 @@ impl Default for Panel {
             document_id: String::new(),
             document_routing: String::new(),
             document_edit: None,
+            wanted_document: None,
             selected_index: String::new(),
             seq: None,
             selected_source_complete: false,
@@ -156,6 +174,13 @@ impl Default for Panel {
 impl Panel {
     pub(super) fn is_open(&self) -> bool {
         !self.environment.is_empty()
+    }
+
+    /// The keys that run what the caret is in were pressed.
+    pub(super) fn run_by_keys(&mut self, ctx: &Context) {
+        if self.page == Page::Queries {
+            self.queries.run_by_keys(ctx);
+        }
     }
 
     fn apply_response(
@@ -220,31 +245,47 @@ impl Panel {
                 {
                     self.columns = fields.keys().take(4).cloned().collect();
                 }
+                let found = self.wanted_document.take().and_then(|id| {
+                    let mut hits = queries::hits(&value).iter();
+                    hits.find(|hit| hit["_id"] == id)
+                });
+                if let Some(hit) = found {
+                    self.select_document(hit);
+                }
                 self.data = value;
             }
             _ => self.data = value,
         }
     }
 
-    fn header(&self, ui: &mut Ui, environments: &[String]) -> Option<String> {
+    /// The environment, at the right of `place`. Its tooltip has the cluster behind it.
+    fn environments(&self, ui: &mut Ui, place: egui::Rect, names: &[String]) -> Option<String> {
         let mut selected = self.environment.clone();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(t!("es.environment")).color(pal().muted));
+        let place = egui::UiBuilder::new()
+            .id_salt("es-environment")
+            .max_rect(place.shrink2(egui::vec2(8.0, 0.0)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center));
+        ui.scope_builder(place, |ui| {
             ui.add_enabled_ui(self.job.is_none(), |ui| {
-                egui::ComboBox::from_id_salt("elastic-environment")
-                    .width(100.0)
-                    .selected_text(&selected)
-                    .show_ui(ui, |ui| {
-                        for name in environments {
-                            ui.selectable_value(&mut selected, name.clone(), name);
-                        }
-                    });
+                let names = names.iter().map(|name| (name.clone(), name));
+                let list = DropDown::new(t!("es.environment"), names)
+                    .toolbar()
+                    .width(ENVIRONMENT)
+                    .draw(ui, &selected);
+                if let Some(picked) = list.picked {
+                    selected = picked;
+                }
             });
-            if let Some(version) = &self.dashboard.version {
+            // The cluster behind it, when it answers and there is room for its name.
+            if let Some(version) = &self.dashboard.version
+                && ui.available_width() >= CLUSTER
+            {
+                ui.add_space(4.0);
+                let name = RichText::new(self.dashboard.name()).color(pal().muted);
+                ui.add(egui::Label::new(name).truncate())
+                    .on_hover_text(format!("Elasticsearch {version}"));
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                 ui.painter().circle_filled(dot.center(), 3.0, pal().green);
-                ui.label(RichText::new(format!("Elasticsearch {version}")).color(pal().muted));
-                ui.add(egui::Label::new(self.dashboard.name()).truncate());
             }
         });
         (selected != self.environment).then_some(selected)
@@ -253,7 +294,7 @@ impl Panel {
 
 impl App {
     pub(super) fn open_elastic_workspace(&mut self, ctx: &Context) {
-        if !self.preferences.elasticsearch_enabled {
+        if !self.elastic_available() {
             return;
         }
         if !self.elastic_workspace.is_open() {
@@ -263,7 +304,7 @@ impl App {
     }
 
     pub(super) fn configure_elastic_environment(&mut self, ctx: &Context) {
-        if !self.preferences.elasticsearch_enabled {
+        if !self.elastic_available() {
             return;
         }
         self.select_elastic_environment(self.environment.clone(), ctx);
@@ -309,10 +350,10 @@ impl App {
         mode: &'static str,
         followup: indices::Followup,
     ) {
-        let window = &mut self.elastic_workspace;
-        if !self.preferences.elasticsearch_enabled || window.job.is_some() {
+        if !self.elastic_available() || self.elastic_workspace.job.is_some() {
             return;
         }
+        let window = &mut self.elastic_workspace;
         let Some(workspace) = &self.workspace else {
             return;
         };
@@ -401,14 +442,15 @@ impl App {
                         .or_else(|| error["reason"].as_str())
                         .or_else(|| error.as_str())
                         .unwrap_or(&w.status);
-                    w.queries
-                        .fail(t!("es.queries.error", reason = reason).into_owned());
+                    let message = t!("es.queries.error", reason = reason).into_owned();
+                    w.queries.fail(message, w.response.clone());
                 } else if w.mode == "index-detail" {
                     w.queries.remember_mapping(&w.index, &Value::Null);
                     w.indices.set_detail(&Value::Null, supplement);
                 }
             }
             Err(error) if w.mode == "rest" => w.rest.status = error,
+            Err(error) if w.mode == "query" => w.queries.fail(error, String::new()),
             Err(error) => w.status = error,
         }
     }
@@ -419,22 +461,40 @@ impl App {
         };
         let environments = workspace.settings.environment_names();
         layout::compact(ui);
-        let environment = Frame::new()
-            .fill(pal().panel)
-            .inner_margin(egui::Margin::symmetric(12, 4))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                self.elastic_workspace.header(ui, &environments)
-            })
-            .inner;
-        if let Some(environment) = environment {
-            self.select_elastic_environment(environment, ctx);
+        if self.elastic_workspace.page == Page::Queries {
+            // Its parts go up to the line of the tabs.
+            ui.spacing_mut().item_spacing.y = 0.0;
         }
-
-        if let Some(page) = self.elastic_navigation(ui) {
+        let (page, strip) = self.elastic_navigation(ui);
+        // Without the plugin there are no tabs to put it beside.
+        let place = strip.as_ref().map_or_else(
+            || {
+                let size = egui::vec2(ui.available_width(), crate::theme::tab::HEIGHT);
+                ui.allocate_exact_size(size, egui::Sense::hover()).0
+            },
+            |strip| strip.1,
+        );
+        let panel = &self.elastic_workspace;
+        if let Some(environment) = panel.environments(ui, place, &environments) {
+            self.select_elastic_environment(environment, ctx);
+            return;
+        }
+        if let Some(page) = page {
             self.select_elastic_page(page, ctx);
         }
+        match strip {
+            Some((tab, _)) => tabs::panel(ui, tab, |ui| self.elastic_page(ui, ctx)),
+            None => self.elastic_page(ui, ctx),
+        }
+    }
 
+    /// The page that the tabs chose.
+    fn elastic_page(&mut self, ui: &mut Ui, ctx: &Context) {
+        // It uses the whole height and scrolls its parts.
+        if self.elastic_workspace.page == Page::Queries {
+            self.elastic_queries_ui(ui, ctx);
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt((
                 "elastic-content",
@@ -457,8 +517,8 @@ impl App {
                             Page::Diagnostics => t!("es.page.diagnostics"),
                             Page::Settings => t!("es.page.settings"),
                         };
-                        if !matches!(panel.page, Page::Overview | Page::Queries | Page::Indices) {
-                            ui.label(RichText::new(title).strong().size(19.0));
+                        if !matches!(panel.page, Page::Overview | Page::Indices) {
+                            ui.label(RichText::new(title).strong().size(text::TITLE));
                         }
                         if panel.page != Page::Rest
                             && !(panel.page == Page::Indices && panel.status.starts_with("HTTP 2"))
@@ -468,11 +528,14 @@ impl App {
                             if panel.status.starts_with("HTTP 4")
                                 || panel.status.starts_with("HTTP 5")
                             {
-                                egui::CollapsingHeader::new(t!("es.error_details"))
-                                    .id_salt("es_error_details")
-                                    .show(ui, |ui| {
+                                SectionHeader::new(t!("es.error_details")).fold(
+                                    ui,
+                                    "es_error_details",
+                                    false,
+                                    |ui| {
                                         ui.add(egui::Label::new(&panel.response).selectable(true));
-                                    });
+                                    },
+                                );
                             }
                         }
                         match panel.page {
@@ -480,7 +543,7 @@ impl App {
                             Page::Overview => self.elastic_overview_ui(ui, ctx),
                             Page::Indices => self.elastic_indices_ui(ui, ctx),
                             Page::Documents => self.elastic_documents_ui(ui, ctx),
-                            Page::Queries => self.elastic_queries_ui(ui, ctx),
+                            Page::Queries => {}
                             Page::Analysis => self.elastic_analysis_ui(ui, ctx),
                             Page::Rest => self.elastic_rest_ui(ui, ctx),
                             Page::Diagnostics => self.elastic_diagnostics_ui(ui, ctx),
@@ -489,45 +552,49 @@ impl App {
             });
     }
 
-    fn elastic_navigation(&mut self, ui: &mut Ui) -> Option<Page> {
+    /// The tabs of the pages: what was chosen anew, and the strip.
+    fn elastic_navigation(&mut self, ui: &mut Ui) -> (Option<Page>, Option<Strip>) {
+        let mut tab = None;
         let client = self.elastic_host.client();
         let status = self.elastic_host.status();
         let panel = &mut self.elastic_workspace;
-        let nav = Frame::new()
-            .inner_margin(egui::Margin::symmetric(8, 2))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                let page = panel.page;
-                let running = matches!(status, neruvik_plugin_host::Status::Running { .. });
-                let picked_tab = &mut panel.picked_tab;
-                if !running {
-                    *picked_tab = None;
-                }
-                let action = panel.navigation.show_with(
-                    ui,
-                    &client,
-                    &status,
-                    panel.job.is_some(),
-                    |_, ui, view, ready| {
-                        navigation_event(ui, view, page, (running, ready), picked_tab)
-                    },
-                );
-                if let Some(PluginAction::OpenElasticsearchPage { page: picked }) = action {
-                    return (picked != page).then_some(picked);
-                }
-                // Connection settings stay reachable when the worker cannot mount a view.
-                if matches!(
-                    status,
-                    neruvik_plugin_host::Status::Failed(_) | neruvik_plugin_host::Status::Stopped
-                ) && page != Page::Settings
-                    && layout::tab(ui, &t!("es.nav.connection"), false).clicked()
-                {
-                    return Some(Page::Settings);
-                }
-                None
-            });
-        chrome::bottom_border(ui, nav.response.rect, pal().line);
-        nav.inner
+        let nav = Frame::new().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let page = panel.page;
+            let running = matches!(status, neruvik_plugin_host::Status::Running { .. });
+            let picked_tab = &mut panel.picked_tab;
+            if !running {
+                *picked_tab = None;
+            }
+            let action = panel.navigation.show_with(
+                ui,
+                &client,
+                &status,
+                panel.job.is_some(),
+                |_, ui, view, ready| {
+                    let (event, selected) =
+                        navigation_event(ui, view, page, (running, ready), picked_tab);
+                    tab = selected;
+                    event
+                },
+            );
+            if let Some(PluginAction::OpenElasticsearchPage { page: picked }) = action {
+                return (picked != page).then_some(picked);
+            }
+            // Connection settings stay reachable when the worker cannot mount a view.
+            if matches!(
+                status,
+                neruvik_plugin_host::Status::Failed(_) | neruvik_plugin_host::Status::Stopped
+            ) && page != Page::Settings
+                && ui
+                    .add(ActionButton::quiet(t!("es.nav.connection")).toolbar())
+                    .clicked()
+            {
+                return Some(Page::Settings);
+            }
+            None
+        });
+        (nav.inner, tab)
     }
 
     fn select_elastic_page(&mut self, page: Page, ctx: &Context) {
@@ -561,7 +628,7 @@ impl App {
     }
 
     fn start_elastic_dashboard(&mut self, ctx: &Context) {
-        if !self.preferences.elasticsearch_enabled {
+        if !self.elastic_available() {
             return;
         }
         let panel = &mut self.elastic_workspace;
@@ -712,7 +779,7 @@ impl App {
                     ui.strong(t!("es.diagnostics.queue_size", count = tasks.len()));
                 }
                 if let Some(reason) = panel.data["allocate_explanation"].as_str() {
-                    ui.colored_label(pal().amber, reason);
+                    Message::warning(reason).show(ui);
                 }
                 show_data(ui, &panel.data);
             });
@@ -764,35 +831,36 @@ fn navigation_event(
     page: Page,
     (running, ready): (bool, bool),
     picked: &mut Option<String>,
-) -> Option<Event> {
+) -> (Option<Event>, Option<Strip>) {
     let active = if page == Page::Diagnostics {
         Page::Overview
     } else {
         page
     };
-    ui.horizontal_wrapped(|ui| {
-        for control in view.sections.iter().flat_map(|section| &section.controls) {
-            let ControlKind::Button { label } = &control.kind else {
-                continue;
-            };
-            if ui
-                .add_enabled_ui(running, |ui| {
-                    layout::tab(ui, label, active.id() == control.id)
-                })
-                .inner
-                .clicked()
-            {
-                *picked = Some(control.id.clone());
-            }
-        }
+    let controls = view.sections.iter().flat_map(|section| &section.controls);
+    let tabs = controls.filter_map(|control| match &control.kind {
+        ControlKind::Button { label } => Some((control.id.as_str(), label)),
+        _ => None,
     });
-    let action = picked.take_if(|_| ready)?;
-    Some(Event {
+    let mut chosen = active.id();
+    let strip = TabStrip::new("Elasticsearch", tabs)
+        .inset(8.0)
+        .room(ENVIRONMENT + 16.0);
+    let shown = ui
+        .add_enabled_ui(running, |ui| strip.show(ui, &mut chosen))
+        .inner;
+    // Diagnostics are below the overview, which takes the person back to it.
+    if shown.pressed {
+        *picked = Some(chosen.to_owned());
+    }
+    let action = picked.take_if(|_| ready);
+    let event = action.map(|action| Event {
         view: view.id.clone(),
         revision: view.revision,
         action,
         fields: std::collections::BTreeMap::new(),
-    })
+    });
+    (event, Some((shown.selected, shown.rest)))
 }
 
 fn diagnostic_title(diagnostic: Diagnostic) -> Cow<'static, str> {
@@ -834,6 +902,8 @@ mod tests {
         let active_file = app.active;
 
         app.open_elastic_workspace(&ctx);
+        assert_eq!(app.tools, [] as [tools::Tool; 0]);
+        app.elastic_fixture = true;
         app.open_elastic_workspace(&ctx);
         assert_eq!(app.tools, [tools::Tool::Elasticsearch]);
         assert_eq!(app.tool, Some(tools::Tool::Elasticsearch));
@@ -965,17 +1035,18 @@ mod tests {
                 controls: vec![neruvik_plugin_api::ui::Control {
                     id: "analysis".into(),
                     kind: ControlKind::Button {
-                        label: "Query Analysis".into(),
+                        label: "Query analysis".into(),
                     },
                 }],
             }],
             outputs: Vec::new(),
+            set: std::collections::BTreeMap::new(),
         };
         // Whether the worker is ready, the tab that waits, and the action that was sent.
         let state = (true, None, None::<String>);
         let mut harness = egui_kittest::Harness::new_ui_state(
             |ui, (ready, picked, sent): &mut (bool, Option<String>, Option<String>)| {
-                if let Some(event) =
+                if let (Some(event), _) =
                     navigation_event(ui, &view, Page::Indices, (true, *ready), picked)
                 {
                     *sent = Some(event.action);
@@ -983,7 +1054,7 @@ mod tests {
             },
             state,
         );
-        let at = harness.get_by_label("Query Analysis").rect().center();
+        let at = harness.get_by_label("Query analysis").rect().center();
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,

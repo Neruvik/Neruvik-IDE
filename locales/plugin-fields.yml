@@ -1,0 +1,23 @@
+_version: 2
+# Fields of the settings forms that plugins describe.
+fields.loading:
+  en: "Reading the list…"
+  pl: "Odczytywanie listy…"
+fields.unavailable:
+  en: "The list is not available."
+  pl: "Lista jest niedostępna."
+fields.unavailable.kept:
+  en: "Chosen last. The list will be available once connected."
+  pl: "Ostatnio wybrany. Lista będzie dostępna po połączeniu."
+fields.none:
+  en: "The list is empty"
+  pl: "Lista jest pusta"
+fields.pick:
+  en: "Choose…"
+  pl: "Wybierz…"
+fields.pick_named:
+  en: "Choose: %{field}"
+  pl: "Wybierz: %{field}"
+fields.open_list:
+  en: "Open the list: %{field}"
+  pl: "Otwórz listę: %{field}"

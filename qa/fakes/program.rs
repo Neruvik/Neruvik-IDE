@@ -11,7 +11,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let result = run();
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("qa fake: {error}");
             ExitCode::FAILURE
@@ -19,16 +19,89 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> io::Result<()> {
+fn run() -> io::Result<ExitCode> {
     let executable = std::env::current_exe()?;
     if executable.file_stem().and_then(|name| name.to_str()) == Some("neruvik-sdk-plugin") {
-        return native_plugin();
+        return native_plugin().map(|()| ExitCode::SUCCESS);
     }
     let dir = executable.with_extension("d");
+    if dir.join("command").is_file() {
+        return command(&dir);
+    }
     if dir.join("agent").is_file() {
         agent(&dir)
     } else {
         language_server(&dir)
+    }
+    .map(|()| ExitCode::SUCCESS)
+}
+
+/// Answers with the first reply whose arguments are all given in their order.
+fn command(dir: &Path) -> io::Result<ExitCode> {
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    let mut read: Option<String> = None;
+    for reply in 0.. {
+        let part = |name: &str| dir.join(format!("{reply}.{name}"));
+        let Ok(wanted) = fs::read_to_string(part("args")) else {
+            break;
+        };
+        let mut rest = given.iter();
+        let early = fs::read_to_string(part("after"))
+            .is_ok_and(|mark| !dir.join(mark + ".mark").exists());
+        if early || !wanted.lines().all(|word| rest.any(|arg| fits(arg, word))) {
+            continue;
+        }
+        let set = |pair: &str| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            std::env::var(name).is_ok_and(|given| given == value)
+        };
+        if !fs::read_to_string(part("env"))?.lines().all(set) {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(part("input")) {
+            let input = match read.take() {
+                Some(input) => input,
+                None => io::read_to_string(io::stdin().lock())?,
+            };
+            let fits = input.contains(&text);
+            read = Some(input);
+            if !fits {
+                continue;
+            }
+        }
+        let mut output = io::stdout().lock();
+        output.write_all(&fs::read(part("stdout"))?)?;
+        output.flush()?;
+        io::stderr().write_all(&fs::read(part("stderr"))?)?;
+        if let Ok(mark) = fs::read_to_string(part("marks")) {
+            fs::write(dir.join(mark + ".mark"), "")?;
+        }
+        if let Ok(mark) = fs::read_to_string(part("waits_for")) {
+            let mark = dir.join(mark + ".mark");
+            // The folder goes away with the scenario, also when nothing left the mark.
+            while !mark.exists() && dir.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        let code = fs::read_to_string(part("code"))?;
+        return Ok(ExitCode::from(code.parse().unwrap_or(1)));
+    }
+    Err(io::Error::other(format!("no reply to {given:?} {read:?}")))
+}
+
+/// Whether an argument is the word, or has the texts between the `*` of the word in their order.
+fn fits(arg: &str, word: &str) -> bool {
+    match word.strip_prefix('*').and_then(|word| word.strip_suffix('*')) {
+        Some(parts) if !parts.is_empty() => {
+            let after = |rest: &'_ str, part: &str| rest.find(part).map(|at| at + part.len());
+            let mut start = 0;
+            parts.split('*').all(|part| {
+                let end = after(&arg[start..], part);
+                start += end.unwrap_or_default();
+                end.is_some()
+            })
+        }
+        _ => arg == word,
     }
 }
 
@@ -150,6 +223,9 @@ fn turn(dir: &Path, input: &mut impl BufRead, prompt: &str) -> io::Result<()> {
         }
     }
 
+    if let Ok(uses) = fs::read_to_string(part("uses")) {
+        say(uses.trim_end())?;
+    }
     let mut allowed = true;
     if let Ok(question) = fs::read_to_string(part("ask")) {
         say(&question)?;

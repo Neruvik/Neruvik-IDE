@@ -55,6 +55,25 @@
           ]
         }
       }
+    },
+    "POST /products/_search": {
+      "body": {
+        "hits": {
+          "total": 1,
+          "hits": [
+            {
+              "_index": "products",
+              "_id": "p-1",
+              "_source": {
+                "title": "Camera",
+                "stock": 5
+              },
+              "_seq_no": 7,
+              "_primary_term": 1
+            }
+          ]
+        }
+      }
     }
   },
   "modes": [
@@ -65,7 +84,10 @@
       "keys": "Mod+J"
     },
     {
-      "click": "Elastic"
+      "click": "Data"
+    },
+    {
+      "click": "Open Elasticsearch"
     },
     {
       "expect": {
@@ -76,11 +98,14 @@
       "click": "Queries"
     },
     {
-      "click": "Run"
+      "click": "Query DSL"
+    },
+    {
+      "keys": "Mod+Enter"
     },
     {
       "expect": {
-        "visible": "Partial Results"
+        "visible": "Partial results"
       }
     },
     {
@@ -97,8 +122,16 @@
       }
     },
     {
+      "click": "Open the document"
+    },
+    {
       "expect": {
-        "visible": "stock  5"
+        "visible": "Document source"
+      }
+    },
+    {
+      "expect": {
+        "visible": "Edit document"
       }
     }
   ]

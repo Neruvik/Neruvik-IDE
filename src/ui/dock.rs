@@ -1,27 +1,45 @@
+use crate::button::{ActionButton, IconButton};
+use crate::empty_state::EmptyState;
+use crate::menu;
+use crate::panel_header::PanelHeader;
+use crate::ui::menu_icons::MenuIcon;
 use std::borrow::Cow;
 
 use super::problem_rows;
-use crate::chrome::paint_icon;
-use crate::tool_windows::{Edge, Panel};
+use crate::output_links::{Link, Links};
+use crate::tabs;
+use crate::theme;
+use crate::tool_windows::{Edge, Panel, tabs_of};
 use crate::{
-    App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Stream, Ui,
-    chrome, fixes, language, make, pal, workspace,
+    App, CCursor, CCursorRange, Context, Dock, Frame, Key, Location, Path, RichText, Ui, chrome,
+    fixes, language, pal, workspace,
 };
+
+/// Lets a panel at the bottom cover the window, or takes it back.
+fn maximize_button(maximized: bool) -> IconButton {
+    if maximized {
+        IconButton::new(MenuIcon::Restore, t!("chrome.panel.restore"))
+    } else {
+        IconButton::new(MenuIcon::Maximize, t!("chrome.panel.maximize"))
+    }
+}
 
 impl App {
     /// A result panel: its title and what it shows.
     pub(super) fn dock_panel(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) {
-        if self.make.is_none() {
-            self.make = self
-                .workspace
-                .as_ref()
-                .map(|workspace| make::targets(workspace.root()));
+        if dock == Dock::Run {
+            self.run_panel(ui, ctx);
+            return;
         }
-        self.dock_header(ui, dock);
+        if dock == Dock::Debug {
+            self.debug_panel(ui, ctx);
+            return;
+        }
+        let selected = self.dock_header(ui, dock);
         // The response draws its own rows and rules, edge to edge.
         let margin = if matches!(
             dock,
-            Dock::Http | Dock::Problems | Dock::History | Dock::Branches
+            Dock::Http | Dock::Problems | Dock::History | Dock::Branches | Dock::Tests
         ) {
             egui::Margin::ZERO
         } else {
@@ -29,7 +47,10 @@ impl App {
         };
         let click = Frame::new()
             .inner_margin(margin)
-            .show(ui, |ui| self.dock_body(ui, ctx, dock))
+            .show(ui, |ui| match selected {
+                Some(selected) => tabs::panel(ui, selected, |ui| self.dock_body(ui, ctx, dock)),
+                None => self.dock_body(ui, ctx, dock),
+            })
             .inner;
         match click {
             Some(DockClick::Open(location)) => self.navigate(&location),
@@ -38,56 +59,99 @@ impl App {
             }
             Some(DockClick::Module(fix)) => (fix.run)(self, &fix.argument),
             Some(DockClick::FixAll) => self.fix_problems(ctx),
-            Some(DockClick::Make(MakeAction::Run(target))) => self.run_make(&target, ctx),
-            Some(DockClick::Make(MakeAction::Open(line))) => {
-                self.open_at(
-                    Path::new("Makefile"),
-                    language::Position { line, character: 0 },
-                );
-            }
             None => {}
         }
     }
 
-    /// The title of a result panel, then its menu, maximize and hide on the right.
-    fn dock_header(&mut self, ui: &mut Ui, dock: Dock) {
+    /// Opens the file of a link at its line, if it is still there.
+    pub(super) fn open_link(&mut self, link: &Link, there: bool) {
+        if !there {
+            self.status = t!("dock.output.gone", file = link.file).into_owned();
+            return;
+        }
+        let position = language::Position {
+            line: link.line.saturating_sub(1),
+            character: link.column.saturating_sub(1),
+        };
+        // A panel over the whole window would hide the file.
+        self.panels.maximized = false;
+        self.open_at(Path::new(&link.file), position);
+    }
+
+    /// The title of a result panel, then its menu, maximize and hide on the right. Panels that share
+    /// a place, and the terminal, have tabs instead of the title; this gives the selected one.
+    fn dock_header(&mut self, ui: &mut Ui, dock: Dock) -> Option<egui::Id> {
         let panel = Panel::Dock(dock);
+        let terminal = dock == Dock::Terminal;
+        if tabs_of(panel).is_empty() && !terminal {
+            PanelHeader::new(&dock_title(dock)).show(ui, |ui| self.dock_buttons(ui, panel));
+            return None;
+        }
+        let mut selected = None;
         let header = Frame::new().fill(pal().panel).show(ui, |ui| {
-            let size = egui::vec2(ui.available_width(), 32.0);
+            let size = egui::vec2(ui.available_width(), theme::tab::HEIGHT);
             ui.allocate_ui_with_layout(
                 size,
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.add_space(5.0);
-                    self.panel_buttons(ui, panel, &t!("dock.hide_tooltip"));
-                    if self.panels.setup(panel).slot.edge() == Edge::Bottom
-                        && chrome::maximize_button(ui, self.panels.maximized).clicked()
-                    {
-                        self.panels.maximized = !self.panels.maximized;
-                    }
-                    // Painted, because the panel's icon has the same name for screen readers.
-                    let (rect, _) =
-                        ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
-                    chrome::paint_clipped(
-                        ui,
-                        rect,
-                        14.0,
-                        &dock_title(dock),
-                        egui::FontId::proportional(12.5),
-                        pal().ink,
-                    );
+                    selected = Some(if terminal {
+                        self.terminal_buttons(ui);
+                        self.terminal_tabs(ui)
+                    } else {
+                        self.dock_buttons(ui, panel);
+                        let tabs = self.dock_tabs(ui, dock);
+                        if dock == Dock::Http {
+                            self.http_facts_in_header(ui, tabs.rest);
+                        }
+                        tabs.selected
+                    });
                 },
             );
         });
         chrome::bottom_border(ui, header.response.rect, pal().line);
+        selected
     }
 
-    /// The content of a result panel; a location or Make target the user clicked.
+    /// From the right: hide, the menu, and at the bottom maximize.
+    fn dock_buttons(&mut self, ui: &mut Ui, panel: Panel) {
+        if panel == Dock::Http.into() {
+            self.http_buttons(ui);
+            return;
+        }
+        self.panel_buttons(ui, panel, &t!("dock.hide_tooltip"));
+        self.maximize_at_bottom(ui, panel);
+        if panel == Dock::Search.into() {
+            self.unpin_button(ui);
+        }
+    }
+
+    /// Only a panel at the bottom can cover the window.
+    pub(crate) fn maximize_at_bottom(&mut self, ui: &mut Ui, panel: Panel) {
+        if self.panels.setup(panel).slot.edge() == Edge::Bottom {
+            self.maximize_button(ui);
+        }
+    }
+
+    pub(super) fn maximize_button(&mut self, ui: &mut Ui) {
+        if ui.add(maximize_button(self.panels.maximized)).clicked() {
+            self.panels.maximized = !self.panels.maximized;
+        }
+    }
+
+    /// Takes the search back to its window.
+    fn unpin_button(&mut self, ui: &mut Ui) {
+        let button = IconButton::new(MenuIcon::Pin, t!("search.unpin")).selected(true);
+        if ui.add(button).clicked() {
+            self.pin_search(false);
+        }
+    }
+
+    /// The content of a result panel; a location the user clicked.
     fn dock_body(&mut self, ui: &mut Ui, ctx: &Context, dock: Dock) -> Option<DockClick> {
         match dock {
-            Dock::Process(Stream::Terminal) => {
-                self.terminal_modes(ui);
+            Dock::Terminal => {
                 if self.shell.interactive {
                     self.shell_view(ui, ctx);
                     return None;
@@ -95,7 +159,6 @@ impl App {
                 self.failed_command_bar(ui, ctx);
                 self.terminal_input(ui, ctx);
             }
-            Dock::Process(Stream::Output) => self.fix_bar(ui, ctx),
             Dock::History => {
                 self.history_view(ui, ctx);
                 return None;
@@ -109,12 +172,13 @@ impl App {
                 self.sql_view(ui);
                 return None;
             }
+            Dock::Usages => return self.usages_view(ui).map(DockClick::Open),
             Dock::Tests => {
                 self.tests_view(ui, ctx);
                 return None;
             }
-            Dock::Debug => {
-                self.debug_view(ui, ctx);
+            Dock::Search => {
+                self.search_view(ui, ctx);
                 return None;
             }
             Dock::Http => {
@@ -123,120 +187,102 @@ impl App {
             }
             _ => {}
         }
+        if matches!(dock, Dock::Terminal | Dock::Elasticsearch) {
+            return self.dock_text(ui, dock);
+        }
         let mut click = None;
         egui::ScrollArea::vertical()
             .id_salt("dock-content")
-            .stick_to_bottom(matches!(dock, Dock::Process(_)))
+            .auto_shrink([false, true])
             .show(ui, |ui| click = self.dock_content(ui, dock));
         click
     }
 
-    /// Interactive shell or single commands, with the shell's copy and restart buttons.
-    fn terminal_modes(&mut self, ui: &mut Ui) {
-        let mut fix = None;
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(self.shell.interactive, t!("dock.terminal.shell"))
-                .on_hover_text(t!("dock.terminal.shell_tooltip"))
+    /// The text of a program or an answer. It scrolls both ways, and the button that copies it
+    /// stays in place.
+    fn dock_text(&mut self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
+        let text = match dock {
+            Dock::Terminal => self.execution.terminal.log(),
+            _ => &self.elastic.result,
+        };
+        // The menu of the terminal has it.
+        if dock == Dock::Elasticsearch
+            && ui
+                .add(ActionButton::secondary(t!("common.copy")).toolbar())
                 .clicked()
-            {
-                self.shell.interactive = true;
-                self.shell.focus = true;
-            }
-            if ui
-                .selectable_label(!self.shell.interactive, t!("dock.terminal.commands"))
-                .on_hover_text(t!("dock.terminal.commands_tooltip"))
-                .clicked()
-            {
-                self.shell.interactive = false;
-            }
-            if !self.shell.interactive {
-                return;
-            }
-            if let Some(shell) = &self.shell.terminal {
-                if ui
-                    .add(crate::theme::compact(t!("dock.terminal.copy_screen")))
-                    .on_hover_text(t!("dock.terminal.copy_screen_tooltip"))
-                    .clicked()
-                {
-                    ui.ctx().copy_text(shell.contents());
-                }
-                if ui
-                    .add_enabled(
-                        self.agent_job.is_none(),
-                        egui::Button::new(t!("dock.fix_with_agent")).small(),
-                    )
-                    .on_hover_text(t!("dock.terminal.fix_tooltip"))
-                    .clicked()
-                {
-                    fix = Some(shell.contents());
-                }
-                if ui
-                    .add(crate::theme::compact(t!("dock.terminal.new_shell")))
-                    .clicked()
-                {
-                    self.shell.terminal = None;
-                    self.shell.error = None;
-                    self.shell.focus = true;
-                }
-            }
-        });
-        if let Some(screen) = fix {
-            let ctx = ui.ctx().clone();
-            self.fix_error(&fixes::Source::Shell, &screen, &ctx);
+        {
+            ui.ctx().copy_text(text.to_owned());
         }
+        let mut click = None;
+        egui::ScrollArea::both()
+            .id_salt("dock-content")
+            .auto_shrink([false, false])
+            .stick_to_bottom(dock != Dock::Elasticsearch)
+            .show(ui, |ui| click = self.dock_content(ui, dock));
+        click
     }
 
-    fn dock_content(&self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
+    /// What the shown run wrote, in all the room that is left. A copy button lies over its corner,
+    /// except for a run of tests, whose bar has one. Returns the link that was clicked.
+    pub(super) fn run_text(&mut self, ui: &mut Ui) -> Option<Link> {
+        let tab = self.execution.runs.shown_mut()?;
+        let (id, tests) = (tab.id, tab.tests.is_some());
+        let (log, links) = tab.console.linked();
+        let area = ui.available_rect_before_wrap();
+        // Outputs of the same length and with the same ends are not the same.
+        let tint = if tests { test_line } else { run_line };
+        let shown = egui::ScrollArea::both()
+            .id_salt(("run-output", id))
+            .auto_shrink([false, false])
+            .min_scrolled_height(0.0)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if log.is_empty() {
+                    return None;
+                }
+                ui.push_id(id, |ui| text_rows(ui, ("dock-log", id), log, links, tint))
+                    .inner
+            });
+        if !tests && !log.is_empty() && ui.rect_contains_pointer(area) {
+            let size = egui::Vec2::splat(theme::control::ROW);
+            let corner = area.right_top() - egui::vec2(size.x + 8.0, 0.0);
+            let place = egui::Rect::from_min_size(corner, size);
+            let id = ui.scope_id().with("copy-output");
+            let copy = IconButton::new(MenuIcon::Copy, t!("common.copy")).outlined();
+            if copy.show_at(ui, id, place).clicked() {
+                ui.ctx().copy_text(log.to_owned());
+            }
+        }
+        shown.inner
+    }
+
+    fn dock_content(&mut self, ui: &mut Ui, dock: Dock) -> Option<DockClick> {
         match dock {
-            Dock::Process(stream) => {
-                let log = self.execution.log(stream);
-                if log.is_empty() && stream == Stream::Output {
-                    ui.label(RichText::new(t!("dock.output.empty")).color(pal().muted));
+            Dock::Terminal => {
+                let terminal = &self.execution.terminal;
+                if !terminal.log().is_empty() {
+                    text_rows(ui, "dock-terminal", terminal.log(), None, |_| None);
                 }
-                if !log.is_empty() {
-                    text_rows(ui, "dock-log", log);
-                }
-                if self
-                    .execution
-                    .active
-                    .as_ref()
-                    .is_some_and(|(active, _)| *active == stream)
-                {
+                if terminal.is_active() {
                     ui.spinner();
                 }
                 None
             }
-            Dock::Usages => {
-                if self.usages.is_empty() {
-                    ui.label(t!("dock.usages.empty"));
-                }
-                let mut open = None;
-                for location in &self.usages {
-                    if self.location_row(ui, location, "").clicked() {
-                        open = Some(DockClick::Open(location.clone()));
-                    }
-                }
-                open
-            }
             Dock::Elasticsearch => {
-                text_rows(ui, "dock-elastic", &self.elastic.result);
+                text_rows(ui, "dock-elastic", &self.elastic.result, None, |_| None);
                 None
             }
             Dock::Problems => self.problem_list(ui),
-            Dock::Make => self.make_targets(ui).map(DockClick::Make),
-            Dock::History | Dock::Branches | Dock::Tests | Dock::Debug | Dock::Sql | Dock::Http => {
-                None
-            }
+            _ => None,
         }
     }
 
     fn problem_list(&self, ui: &mut Ui) -> Option<DockClick> {
         let entries: Vec<_> = self.diagnostic_entries().collect();
         if entries.is_empty() {
-            Frame::new()
-                .inner_margin(egui::Margin::symmetric(16, 10))
-                .show(ui, |ui| ui.label(t!("dock.problems.empty")));
+            EmptyState::new(MenuIcon::CircleCheck, t!("dock.problems.none"))
+                .about(t!("dock.problems.empty"))
+                .show(ui);
             return None;
         }
         let (errors, warnings) = self.problem_counts();
@@ -281,8 +327,8 @@ impl App {
             } else if clicked.title.clicked() {
                 open = Some(DockClick::Open(location));
             }
-            clicked.title.context_menu(|ui| {
-                if ui.button(t!("dock.fix_with_agent")).clicked() {
+            menu::context(&clicked.title).show(|ui| {
+                if menu::item(ui, t!("dock.fix_with_agent")).clicked() {
                     if let Some(workspace) = &self.workspace {
                         open = Some(DockClick::Fix(fixes::problem_line(
                             workspace.root(),
@@ -315,39 +361,6 @@ impl App {
         )
     }
 
-    /// Makefile targets with a run button and a link to their line.
-    fn make_targets(&self, ui: &mut Ui) -> Option<MakeAction> {
-        let busy = self.execution.active.is_some();
-        let mut action = None;
-        for target in self.make.iter().flatten() {
-            ui.horizontal(|ui| {
-                let (rect, run) =
-                    ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
-                if run.hovered() && !busy {
-                    ui.painter().rect_filled(rect, 5.0, pal().hover);
-                }
-                let color = if busy { pal().muted } else { pal().green };
-                paint_icon(ui, self.icon_atlas.as_ref(), 10, rect.center(), 12.0, color);
-                if run.on_hover_text(format!("make {}", target.name)).clicked() && !busy {
-                    action = Some(MakeAction::Run(target.name.clone()));
-                }
-                ui.label(RichText::new(&target.name).monospace().color(pal().ink));
-                if !target.description.is_empty() {
-                    ui.label(RichText::new(&target.description).color(pal().muted));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let link = RichText::new(format!("Makefile:{}", target.line + 1))
-                        .monospace()
-                        .size(11.5);
-                    if ui.link(link).clicked() {
-                        action = Some(MakeAction::Open(target.line));
-                    }
-                });
-            });
-        }
-        action
-    }
-
     fn terminal_input(&mut self, ui: &mut Ui, ctx: &Context) {
         let Some(workspace) = &self.workspace else {
             return;
@@ -357,9 +370,11 @@ impl App {
             .show_separator_line(false)
             .frame(Frame::new())
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                let size = egui::vec2(ui.available_width(), theme::control::TOOLBAR);
+                let row = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(size, row, |ui| {
                     ui.label(RichText::new("›").monospace().color(pal().accent));
-                    let busy = self.execution.active.is_some();
+                    let busy = self.execution.terminal.is_active();
                     let id = egui::Id::unique("terminal-input");
                     if ui.memory(|memory| memory.has_focus(id)) {
                         let (up, down) = ui.input_mut(|input| {
@@ -387,34 +402,39 @@ impl App {
                             state.store(ui.ctx(), id);
                         }
                     }
-                    let input = ui.add_enabled(
-                        !busy,
-                        egui::TextEdit::singleline(&mut self.command_line)
-                            .id(id)
-                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(3, 0)))
-                            .font(egui::TextStyle::Monospace)
-                            .hint_text(t!("dock.terminal.input_hint"))
-                            .desired_width((ui.available_width() - 90.0).max(24.0)),
-                    );
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "the line of a terminal has no frame"
+                    )]
+                    let edit = egui::TextEdit::singleline(&mut self.command_line)
+                        .id(id)
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(3, 0)))
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text(t!("dock.terminal.input_hint"))
+                        .align(egui::Align2::LEFT_CENTER)
+                        .desired_width((ui.available_width() - 90.0).max(24.0));
+                    let input = ui.add_enabled(!busy, edit);
                     let enter =
                         input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                     if busy {
-                        if ui.add(crate::theme::compact(t!("common.stop"))).clicked() {
-                            self.execution.stop();
+                        if ui
+                            .add(ActionButton::secondary(t!("common.stop")).row())
+                            .clicked()
+                        {
+                            self.execution.terminal.stop();
                         }
                     } else {
                         let clean = self.command_line.trim().is_empty();
                         if !clean
                             && (ui
-                                .add(crate::theme::compact(t!("dock.terminal.run")))
+                                .add(ActionButton::secondary(t!("dock.terminal.run")).row())
                                 .clicked()
                                 || enter)
                         {
                             let line = std::mem::take(&mut self.command_line);
                             self.command_history.push(&line);
                             remember = true;
-                            self.execution.start(
-                                Stream::Terminal,
+                            self.execution.terminal.start(
                                 workspace::terminal(
                                     workspace.root(),
                                     &line,
@@ -424,12 +444,6 @@ impl App {
                                 &line,
                             );
                             input.request_focus();
-                        } else if clean
-                            && ui
-                                .add(crate::theme::compact(t!("dock.terminal.clear")))
-                                .clicked()
-                        {
-                            self.execution.clear(Stream::Terminal);
                         }
                     }
                 });
@@ -438,31 +452,6 @@ impl App {
             self.persist_session();
         }
     }
-
-    fn location_row(&self, ui: &mut Ui, location: &Location, detail: &str) -> egui::Response {
-        let Ok(path) = location.uri.to_file_path() else {
-            return ui.label(detail);
-        };
-        let display = self
-            .workspace
-            .as_ref()
-            .and_then(|workspace| path.strip_prefix(workspace.root()).ok())
-            .unwrap_or(&path);
-        ui.selectable_label(
-            false,
-            format!(
-                "{}:{}:{}  {detail}",
-                display.display(),
-                location.range.start.line + 1,
-                location.range.start.character + 1
-            ),
-        )
-    }
-}
-
-enum MakeAction {
-    Run(String),
-    Open(usize),
 }
 
 /// What a click in the dock asks for, handled once the panel is drawn.
@@ -474,23 +463,22 @@ enum DockClick {
     Module(crate::problems::Fix),
     /// Hand every error to the agent.
     FixAll,
-    Make(MakeAction),
 }
 
 /// The title of a result panel.
 pub(super) fn dock_title(dock: Dock) -> Cow<'static, str> {
     match dock {
-        Dock::Process(Stream::Terminal) => t!("rail.terminal"),
+        Dock::Terminal => t!("rail.terminal"),
         Dock::Problems => t!("dock.tab.problems"),
         Dock::Tests => t!("dock.tab.tests"),
         Dock::Debug => t!("dock.tab.debug"),
         Dock::History => t!("dock.tab.history"),
         Dock::Branches => t!("dock.tab.branches"),
-        Dock::Process(Stream::Output) => t!("dock.tab.output"),
-        Dock::Make => Cow::Borrowed("Make"),
-        Dock::Elasticsearch => t!("dock.tab.elastic"),
-        Dock::Http => t!("dock.tab.http"),
-        Dock::Sql => t!("dock.tab.sql"),
+        Dock::Run => t!("run_panel.title"),
+        Dock::Elasticsearch => Cow::Borrowed("Elasticsearch"),
+        Dock::Http => Cow::Borrowed("HTTP"),
+        Dock::Sql => Cow::Borrowed("SQL"),
+        Dock::Search => t!("rail.search"),
         Dock::Usages => t!("dock.tab.usages"),
     }
 }
@@ -499,6 +487,8 @@ pub(super) fn dock_title(dock: Dock) -> Cow<'static, str> {
 #[derive(Clone)]
 struct LineIndex {
     key: (usize, u64),
+    /// The widest line that was drawn. The rows in view alone would move the horizontal bar.
+    width: f32,
     starts: std::sync::Arc<[usize]>,
 }
 
@@ -513,15 +503,19 @@ fn text_key(text: &str) -> (usize, u64) {
     (bytes.len(), hasher.finish())
 }
 
-/// Long output as one monospace label per line, drawing only the lines in view, with a
-/// button that copies all of it. Lines are split once per change of the text.
-fn text_rows(ui: &mut Ui, id: &str, text: &str) {
-    if ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
-        ui.ctx().copy_text(text.to_owned());
-    }
+/// Long output as one monospace label per line, drawing only the lines in view. Lines are split
+/// once per change of the text. Returns the link that was clicked.
+pub(super) fn text_rows(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    text: &str,
+    mut links: Option<&mut Links>,
+    tint: impl Fn(&str) -> Option<egui::Color32>,
+) -> Option<Link> {
     let key = text_key(text);
     let slot = egui::Id::unique(id);
     let cached = ui.data(|data| data.get_temp::<LineIndex>(slot));
+    let width = cached.as_ref().map_or(0.0, |index| index.width);
     let starts = match cached {
         Some(index) if index.key == key => index.starts,
         _ => {
@@ -533,6 +527,7 @@ fn text_rows(ui: &mut Ui, id: &str, text: &str) {
             let starts: std::sync::Arc<[usize]> = starts.into();
             let index = LineIndex {
                 key,
+                width,
                 starts: std::sync::Arc::clone(&starts),
             };
             ui.data_mut(|data| data.insert_temp(slot, index));
@@ -546,14 +541,108 @@ fn text_rows(ui: &mut Ui, id: &str, text: &str) {
     let first = crate::chrome::whole(((clip.min.y - top) / row_height).floor()).min(total);
     let last = (crate::chrome::whole(((clip.max.y - top) / row_height).ceil()) + 1).min(total);
     ui.spacing_mut().item_spacing.y = 0.0;
+    ui.set_min_width(width);
     ui.add_space(row_height * first as f32);
+    let mut clicked = None;
     for line in first..last {
         let end = starts.get(line + 1).copied().unwrap_or(text.len());
         let row = text[starts[line]..end].trim_end_matches(['\n', '\r']);
         let row = if row.is_empty() { " " } else { row };
-        ui.add(
-            egui::Label::new(RichText::new(row).monospace()).wrap_mode(egui::TextWrapMode::Extend),
-        );
+        let found = links.as_mut().and_then(|links| links.of(row));
+        if let Some(found) = found.filter(|found| !found.is_empty()) {
+            clicked = linked_row(ui, (line, row), &found).or(clicked);
+            continue;
+        }
+        let mut shown = RichText::new(row).monospace();
+        if let Some(color) = tint(row) {
+            shown = shown.color(color);
+        }
+        ui.add(egui::Label::new(shown).wrap_mode(egui::TextWrapMode::Extend));
     }
     ui.add_space(row_height * total.saturating_sub(last) as f32);
+    let drawn = ui.min_rect().width();
+    if drawn > width {
+        ui.data_mut(|data| {
+            if let Some(mut index) = data.get_temp::<LineIndex>(slot) {
+                index.width = drawn;
+                data.insert_temp(slot, index);
+            }
+        });
+    }
+    clicked
 }
+
+/// The color of a line that a program wrote: errors, warnings and what went well.
+fn run_line(line: &str) -> Option<egui::Color32> {
+    let text = line.trim_start().to_ascii_lowercase();
+    let begins = |signs: &[&str]| signs.iter().any(|sign| text.starts_with(sign));
+    if line.starts_with("› ") {
+        Some(pal().muted)
+    } else if begins(&["error:", "error[", "fatal:"]) || text.contains("*** [") {
+        Some(pal().error)
+    } else if begins(&["warning:"]) {
+        Some(pal().amber)
+    } else {
+        None
+    }
+}
+
+/// The color of a line in the console of a run with tests: its command, and errors of a compiler.
+fn test_line(line: &str) -> Option<egui::Color32> {
+    if line.starts_with("› ") {
+        Some(pal().muted)
+    } else {
+        (line.starts_with("error:") || line.starts_with("error[")).then(|| pal().error)
+    }
+}
+
+/// A row with links. It stays one label, so that its text is selected and copied as in the other
+/// rows, and the links lie over it.
+pub(super) fn linked_row(ui: &mut Ui, (line, row): (usize, &str), links: &[Link]) -> Option<Link> {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    let mut add = |text: &str, color| {
+        job.append(text, 0.0, egui::TextFormat::simple(font.clone(), color));
+    };
+    let mut end = 0;
+    for link in links {
+        add(&row[end..link.range.start], egui::Color32::PLACEHOLDER);
+        add(&row[link.range.clone()], pal().accent);
+        end = link.range.end;
+    }
+    add(&row[end..], egui::Color32::PLACEHOLDER);
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let shown = std::sync::Arc::clone(&galley);
+    let label = ui.add(egui::Label::new(galley).wrap_mode(egui::TextWrapMode::Extend));
+    let x = |at: usize| {
+        let cursor = CCursor::new(row[..at].chars().count());
+        label.rect.left() + shown.pos_from_cursor(cursor).left()
+    };
+    let mut clicked = None;
+    for (index, link) in links.iter().enumerate() {
+        let rect = egui::Rect::from_x_y_ranges(
+            x(link.range.start)..=x(link.range.end),
+            label.rect.y_range(),
+        );
+        // Only a click: a drag that starts here selects the text of the label below.
+        let id = ui.scope_id().with(("link", line, index));
+        let response = ui.interact(rect, id, egui::Sense::click());
+        let name = t!("dock.output.open", file = link.file, line = link.line);
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), &*name));
+        if response.hovered() || response.has_focus() {
+            let stroke = egui::Stroke::new(1.0_f32, pal().accent);
+            ui.painter()
+                .hline(rect.x_range(), rect.bottom() - 1.0, stroke);
+        }
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.on_hover_text(&*name).clicked() {
+            clicked = Some(link.clone());
+        }
+    }
+    clicked
+}
+
+#[cfg(test)]
+mod tests;

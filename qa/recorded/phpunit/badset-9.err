@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="BadSetTest" file="/app/BadSetTest.php" tests="2" assertions="1" errors="1" warnings="0" failures="0" skipped="0" time="0.001284">
+    <testcase name="testGood" class="BadSetTest" classname="BadSetTest" file="/app/BadSetTest.php" line="4" assertions="1" time="0.001018"/>
+    <testsuite name="BadSetTest::testBad" tests="1" assertions="0" errors="1" warnings="0" failures="0" skipped="0" time="0.000266">
+      <testcase name="Error" assertions="0" time="0.000266">
+        <error type="PHPUnit\Framework\Error">Error
+The data provider specified for BadSetTest::testBad is invalid.
+RuntimeException: provider broke
+/app/BadSetTest.php:8</error>
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>

@@ -201,6 +201,7 @@ pub(super) fn build(
         line,
         name: built.clone(),
         environment: selected,
+        template: std::mem::take(&mut request.origin.template),
     };
     Ok(Built {
         name: built,

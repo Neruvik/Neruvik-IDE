@@ -62,13 +62,17 @@ fn response_cookies(headers: &[(String, String)]) -> Vec<Value> {
 /// ignore custom fields that start with an underscore.
 fn origin_field(request: &Request) -> Value {
     let origin = &request.origin;
-    json!({
+    let mut field = json!({
         "file": origin.file,
         "line": origin.line,
         "name": origin.name,
         "environment": origin.environment,
         "kind": request.protocol.name(),
-    })
+    });
+    if !origin.template.is_empty() {
+        field["template"] = json!(origin.template);
+    }
+    field
 }
 
 /// The HAR document for one exchange.
@@ -174,10 +178,8 @@ const MIN_MASKED: usize = 4;
 fn mask(value: &mut Value, secrets: &[&str]) {
     match value {
         Value::String(text) => {
-            for secret in secrets {
-                if text.contains(secret) {
-                    *text = text.replace(secret, MASK);
-                }
+            if secrets.iter().any(|secret| text.contains(secret)) {
+                *text = mask_text(text, secrets);
             }
         }
         Value::Array(items) => items.iter_mut().for_each(|item| mask(item, secrets)),
@@ -186,9 +188,16 @@ fn mask(value: &mut Value, secrets: &[&str]) {
     }
 }
 
+/// `text` with every one of `secrets` replaced by [`MASK`].
+pub(super) fn mask_text(text: &str, secrets: &[&str]) -> String {
+    secrets
+        .iter()
+        .fold(text.to_owned(), |text, secret| text.replace(secret, MASK))
+}
+
 /// The private values to hide, the longest first, so that a value which contains another is
 /// hidden whole.
-fn secrets_of<'a>(request: &'a Request, also: &'a [String]) -> Vec<&'a str> {
+pub(super) fn secrets_of<'a>(request: &'a Request, also: &'a [String]) -> Vec<&'a str> {
     let mut secrets: Vec<&str> = request
         .masked
         .iter()

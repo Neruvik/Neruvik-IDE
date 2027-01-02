@@ -6,8 +6,15 @@ use super::{
     script::{Assertion, Failure, Level, Phase, Run, Stop, protocol::TestResult},
     tabs::Tab,
 };
+use crate::button::ActionButton;
+use crate::empty_state::EmptyState;
+use crate::message::Message;
+use crate::tabs::{self, TabStrip};
+use crate::theme::tab;
+use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, RichText, Ui, language, pal};
-use egui::{FontId, Rect, Sense, Stroke, vec2};
+use egui::{FontId, Sense, Stroke, vec2};
 use std::path::PathBuf;
 
 /// How far the content is set in from the dock's edge, as in the design.
@@ -44,7 +51,7 @@ pub(super) fn failed_tab(runs: &[Run]) -> Option<Tab> {
 pub(super) fn heading(ui: &mut Ui, text: impl Into<String>) {
     ui.label(
         RichText::new(text.into())
-            .size(11.0)
+            .size(text::CAPTION)
             .strong()
             .color(pal().muted),
     );
@@ -52,7 +59,7 @@ pub(super) fn heading(ui: &mut Ui, text: impl Into<String>) {
 
 pub(super) fn mono(text: impl Into<String>, color: Color32) -> RichText {
     RichText::new(text.into())
-        .font(FontId::monospace(12.0))
+        .font(FontId::monospace(text::SMALL))
         .color(color)
 }
 
@@ -98,74 +105,77 @@ fn failure_text(test: &TestResult) -> String {
 }
 
 impl App {
-    /// The strip of tabs under the status line.
-    pub(super) fn tab_strip(&mut self, ui: &mut Ui) {
-        let badge = test_badge(&self.http.scripts);
-        let items = [
-            (Tab::Response, t!("http.tab.response").into_owned(), None),
-            (Tab::Tests, t!("http.tab.tests").into_owned(), badge),
-            (Tab::Pre, t!("http.tab.pre").into_owned(), None),
-            (Tab::Post, t!("http.tab.post").into_owned(), None),
-            (Tab::Auth, t!("http.tab.auth").into_owned(), None),
-        ];
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 31.0), Sense::hover());
-        let line = Stroke::new(1.0_f32, pal().soft_line);
-        ui.painter().hline(rect.x_range(), rect.top(), line);
-        ui.painter()
-            .hline(rect.x_range(), rect.bottom() - 1.0, line);
-        let mut x = rect.left() + f32::from(SIDE);
-        for (index, (tab, label, badge)) in items.into_iter().enumerate() {
-            let active = self.http.tab == tab;
-            let color = if active { pal().ink } else { pal().muted };
-            let label_text = t!("http.tab.access", name = label).into_owned();
-            let galley = ui
-                .painter()
-                .layout_no_wrap(label, FontId::proportional(13.0), color);
-            let width = galley.size().x;
-            let mut total = width;
-            let badge_galley = badge.map(|(text, passed)| {
-                let color = if passed { pal().green } else { pal().error };
-                let galley = ui
-                    .painter()
-                    .layout_no_wrap(text, FontId::proportional(11.0), color);
-                total += 5.0 + galley.size().x;
-                galley
-            });
-            let item = Rect::from_min_size(egui::pos2(x, rect.top()), vec2(total, 30.0));
-            let response = ui.interact(
-                item,
-                ui.scope_id().with(("http-tab", index)),
-                Sense::click(),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, label_text.as_str())
-            });
-            if response.clicked() {
-                self.http.tab = tab;
-            }
-            let top = rect.top() + 8.0;
-            ui.painter().galley(egui::pos2(x, top), galley, color);
-            if let Some(galley) = badge_galley {
-                ui.painter()
-                    .galley(egui::pos2(x + width + 5.0, top + 1.0), galley, color);
-            }
-            if active {
-                let underline =
-                    Rect::from_min_size(egui::pos2(x, rect.bottom() - 5.0), vec2(total, 2.0));
-                ui.painter().rect_filled(underline, 1.0, pal().accent);
-            }
-            x += total + 24.0;
+    /// The tabs of the pages, and the room between them and the buttons at the right, which take
+    /// `taken`. `headers` is how many headers came, and `scripts` adds the pages of the scripts.
+    pub(super) fn http_page_tabs(
+        &mut self,
+        ui: &mut Ui,
+        headers: usize,
+        scripts: bool,
+        taken: f32,
+    ) -> (tabs::Shown<Tab>, egui::Rect) {
+        // Other panels have a "History" and "Tests" too.
+        let new = |tab, title: std::borrow::Cow<'_, str>| {
+            let name = t!("http.tab.access", name = title);
+            tabs::Tab::new(tab, title).name(name)
+        };
+        let mut items = vec![new(Tab::Response, t!("http.tab.response"))];
+        if headers > 0 {
+            let name = t!("http.tab.headers.access", count = headers);
+            let tab = new(Tab::Headers, t!("http.tab.headers")).count(headers);
+            items.push(tab.name(name));
         }
+        if self.http.sent.is_some() {
+            items.push(new(Tab::Request, t!("http.tab.request")));
+            items.push(new(Tab::History, t!("http.tab.history")));
+        }
+        if scripts && self.http.has_script_tabs() {
+            let title = t!("http.tab.tests");
+            let badge = test_badge(&self.http.scripts);
+            items.push(match badge {
+                Some((text, passed)) => {
+                    let name = t!("http.tab.tests.access", passed = text);
+                    new(Tab::Tests, title).badge(text, !passed).name(name)
+                }
+                None => new(Tab::Tests, title),
+            });
+            items.push(new(Tab::Pre, t!("http.tab.pre")));
+            items.push(new(Tab::Post, t!("http.tab.post")));
+            items.push(new(Tab::Auth, t!("http.tab.auth")));
+        }
+        let there: Vec<Tab> = items.iter().map(tabs::Tab::value).collect();
+        self.settle_page(&there);
+        let strip = TabStrip::new(t!("http.tabs"), items).room(taken);
+        let shown = strip.show(ui, &mut self.http.tab);
+        if shown.changed {
+            // Other windows and tools can add to the history too.
+            self.http.past.expire();
+        }
+        let rest = shown.rest;
+        let room = rest.with_max_x(rest.right() - taken);
+        (shown, room.with_min_x(rest.left() + 2.0 * tab::PADDING))
     }
 
     /// The tab that `self.http.tab` names, below the strip.
-    pub(super) fn http_tab_content(&mut self, ui: &mut Ui) {
+    pub(super) fn http_tab_content(&mut self, ui: &mut Ui, headers: &[(String, String)]) {
         let goto = match self.http.tab {
             Tab::Tests => self.tests_tab(ui),
             Tab::Pre => self.script_tab(ui, Phase::Pre),
             Tab::Post => self.script_tab(ui, Phase::Post),
             Tab::Auth => {
                 self.auth_tab(ui);
+                None
+            }
+            Tab::Request => {
+                self.request_tab(ui);
+                None
+            }
+            Tab::History => {
+                self.past_tab(ui);
+                None
+            }
+            Tab::Headers => {
+                Self::headers_tab(ui, headers);
                 None
             }
             Tab::Response => None,
@@ -191,7 +201,9 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let all = tests(&runs);
                 if all.is_empty() && runs.iter().all(|run| run.report.error.is_none()) {
-                    note(ui, &t!("http.tests.none"));
+                    EmptyState::new(MenuIcon::List, t!("http.tests.none"))
+                        .about(t!("http.tests.none.about"))
+                        .show(ui);
                     return;
                 }
                 if !all.is_empty() {
@@ -210,7 +222,7 @@ impl App {
                             right: SIDE,
                         })
                         .show(ui, |ui| {
-                            ui.label(RichText::new(summary).size(12.0).color(pal().muted));
+                            ui.label(RichText::new(summary).size(text::SMALL).color(pal().muted));
                         });
                     for (index, test) in all.iter().enumerate() {
                         test_row(ui, test, index == 0);
@@ -292,7 +304,7 @@ impl App {
                                 ui.label(RichText::new("✓").color(pal().green));
                                 ui.label(
                                     RichText::new(t!(key, ms = ms))
-                                        .size(12.0)
+                                        .size(text::SMALL)
                                         .color(pal().muted),
                                 );
                             });
@@ -311,7 +323,7 @@ impl App {
         let mut goto = None;
         for run in &failed {
             if let Some(failure) = &run.report.error {
-                goto = error_card(ui, run, failure).or(goto.take());
+                goto = error_message(ui, run, failure).or(goto.take());
             }
         }
         if !failed.is_empty() {
@@ -325,7 +337,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(t!("http.script.errors_note"))
-                            .size(12.0)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     );
                 });
@@ -343,7 +355,7 @@ pub(super) fn note(ui: &mut Ui, text: &str) {
             right: SIDE,
         })
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(12.0).color(pal().muted));
+            ui.label(RichText::new(text).size(text::SMALL).color(pal().muted));
         });
 }
 
@@ -456,11 +468,11 @@ fn test_row(ui: &mut Ui, test: &TestResult, first: bool) {
                 };
                 ui.label(RichText::new(icon).color(color));
                 ui.add_space(8.0);
-                let name = RichText::new(&test.name).size(13.0).color(pal().ink);
+                let name = RichText::new(&test.name).size(text::BODY).color(pal().ink);
                 ui.label(if failed { name.strong() } else { name });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let time = format!("{} ms", test.elapsed_ms);
-                    ui.label(RichText::new(time).size(12.0).color(pal().muted));
+                    ui.label(RichText::new(time).size(text::SMALL).color(pal().muted));
                 });
             });
             if failed {
@@ -468,7 +480,7 @@ fn test_row(ui: &mut Ui, test: &TestResult, first: bool) {
                     ui.add_space(22.0);
                     ui.label(
                         RichText::new(failure_text(test))
-                            .size(12.0)
+                            .size(text::SMALL)
                             .color(pal().error),
                     );
                 });
@@ -477,7 +489,7 @@ fn test_row(ui: &mut Ui, test: &TestResult, first: bool) {
 }
 
 /// The card for one script that did not finish; whether "Go to line" was clicked.
-fn error_card(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
+fn error_message(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
     let mut goto = None;
     // Where the engine was when it stopped a script is not known, so the script's start stands
     // in for it.
@@ -500,30 +512,23 @@ fn error_card(ui: &mut Ui, run: &Run, failure: &Failure) -> Option<Goto> {
             right: SIDE,
         })
         .show(ui, |ui| {
-            Frame::new()
-                .fill(pal().card)
-                .stroke(Stroke::new(1.0_f32, pal().line))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(14, 12))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal_top(|ui| {
-                        ui.label(RichText::new("✕").color(pal().error));
-                        ui.add_space(8.0);
-                        ui.vertical(|ui| {
-                            card_text(ui, run, failure, &file, line);
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                            let go = ui.add(crate::theme::compact(t!("http.script.goto")));
-                            if go.clicked() {
-                                goto = Some(Goto {
-                                    file: PathBuf::from(&file),
-                                    line: line.max(1),
-                                });
-                            }
-                        });
-                    });
+            let (title, place, code) = stopped_by(run, failure, &file, line);
+            let message = Message::error(place)
+                .title(title)
+                .action(ActionButton::secondary(t!("http.script.goto")));
+            let code = |ui: &mut Ui| {
+                if let Some(code) = code {
+                    ui.add_space(6.0);
+                    code_line(ui, line, code, failure.column);
+                }
+            };
+            let go = message.show_with(ui, code).1;
+            if go.is_some_and(|go| go.clicked()) {
+                goto = Some(Goto {
+                    file: PathBuf::from(&file),
+                    line: line.max(1),
                 });
+            }
         });
     goto
 }
@@ -536,7 +541,13 @@ fn run_line(run: &Run) -> usize {
         .map_or(1, |at| at + 1)
 }
 
-fn card_text(ui: &mut Ui, run: &Run, failure: &Failure, file: &str, line: usize) {
+/// What stopped a script, where, and the line of code there.
+fn stopped_by<'a>(
+    run: &'a Run,
+    failure: &Failure,
+    file: &str,
+    line: usize,
+) -> (String, String, Option<&'a str>) {
     if failure.stop.is_some() {
         let title = describe(failure, std::path::Path::new(&run.name));
         let title = title.split(" (").next().unwrap_or(&title).to_owned();
@@ -548,7 +559,6 @@ fn card_text(ui: &mut Ui, run: &Run, failure: &Failure, file: &str, line: usize)
             .into_owned(),
             _ => title,
         };
-        ui.label(RichText::new(title).size(13.0).strong().color(pal().ink));
         let phase = match run.phase {
             Phase::Pre => t!("http.tab.pre"),
             Phase::Post => t!("http.tab.post"),
@@ -558,35 +568,21 @@ fn card_text(ui: &mut Ui, run: &Run, failure: &Failure, file: &str, line: usize)
         } else {
             phase.into_owned()
         };
-        ui.label(RichText::new(place).size(12.0).color(pal().muted));
-        return;
+        return (title, place, None);
     }
     let title = if failure.message.is_empty() {
         failure.kind.clone()
     } else {
         format!("{}: {}", failure.kind, failure.message)
     };
-    ui.label(
-        RichText::new(title)
-            .font(FontId::monospace(13.0))
-            .strong()
-            .color(pal().ink),
-    );
-    if line > 0 {
-        let place = match failure.column {
-            Some(column) => format!("{file}:{line}:{column}"),
-            None => format!("{file}:{line}"),
-        };
-        ui.label(
-            RichText::new(place)
-                .font(FontId::monospace(11.0))
-                .color(pal().muted),
-        );
-        if let Some(code) = run.code_at(file, line) {
-            ui.add_space(6.0);
-            code_line(ui, line, code, failure.column);
-        }
+    if line == 0 {
+        return (title, String::new(), None);
     }
+    let place = match failure.column {
+        Some(column) => format!("{file}:{line}:{column}"),
+        None => format!("{file}:{line}"),
+    };
+    (title, place, run.code_at(file, line))
 }
 
 /// The line of code with the failing word in red and carets under it.

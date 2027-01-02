@@ -70,17 +70,7 @@ fn system_locale(tag: Option<&str>) -> &'static str {
     }
 }
 
-/// The plural form a count takes in a locale. Polish has three: 1 plik, 2 pliki,
-/// 5 plików; English uses `one` and `many`.
-fn plural_form(locale: &str, n: u64) -> &'static str {
-    if n == 1 {
-        return "one";
-    }
-    if locale == "pl" && matches!(n % 10, 2..=4) && !matches!(n % 100, 12..=14) {
-        return "few";
-    }
-    "many"
-}
+pub(crate) use neruvik_locales::plural_in;
 
 /// The text for `n` things: looks up `key.one`, `key.few` or `key.many` and fills
 /// `%{n}` in it.
@@ -88,17 +78,10 @@ pub fn plural(key: &str, n: impl TryInto<u64> + std::fmt::Display + Copy) -> Str
     plural_in(&rust_i18n::locale(), key, n)
 }
 
-pub(crate) fn plural_in(
-    locale: &str,
-    key: &str,
-    n: impl TryInto<u64> + std::fmt::Display + Copy,
-) -> String {
-    let form = plural_form(locale, n.try_into().unwrap_or(u64::MAX));
-    t!(format!("{key}.{form}"), locale = locale, n = n).into_owned()
-}
-
 #[cfg(test)]
 mod tests {
+    use neruvik_locales::plural_form;
+
     #[test]
     fn the_answer_language_follows_the_locale() {
         assert_eq!(answer_language_in("en"), "English");
@@ -183,6 +166,76 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Labels have a capital letter at the start and in names, such as "Open file".
+    #[test]
+    fn english_labels_are_in_sentence_case() {
+        const NAMES: [&str; 39] = [
+            "Agent",
+            "Cargo",
+            "Claude",
+            "Client",
+            "Code",
+            "Codex",
+            "Compose",
+            "Container",
+            "Default",
+            "Digest",
+            "Docker",
+            "Elasticsearch",
+            "Enter",
+            "Explorer",
+            "Git",
+            "GitHub",
+            "GitLab",
+            "Go",
+            "Graphite",
+            "Linux",
+            "Make",
+            "Makefile",
+            "Markdown",
+            "Neruvik",
+            "Node",
+            "Postman",
+            "Python",
+            "Query",
+            "Request",
+            "Response",
+            "Run",
+            "Rust",
+            "Settings",
+            "Studio",
+            "Symfony",
+            "Target",
+            "Usages",
+            "Windows",
+            "Xdebug",
+        ];
+        // The keys of a keyboard, and names that programs give.
+        let other =
+            |key: &str| key.starts_with("prefs.shortcut_keys.") || key.starts_with("workspace.");
+        let mut found = Vec::new();
+        for (key, texts) in entries() {
+            let text = &texts["en"];
+            let words: Vec<&str> = text.split(' ').collect();
+            if other(&key) || text.ends_with('.') || words.len() > 7 {
+                continue;
+            }
+            for pair in words.windows(2) {
+                let word = pair[1].trim_end_matches(|c: char| !c.is_alphanumeric());
+                let mut letters = word.chars();
+                let capital = letters.next().is_some_and(char::is_uppercase)
+                    && word.len() > 1
+                    && letters.all(char::is_lowercase);
+                // A new part starts after a sign, as in "Trace · Calls".
+                let starts = pair[0].ends_with(|c: char| !c.is_alphanumeric() && c != ')');
+                if capital && !starts && !NAMES.contains(&word) {
+                    found.push(format!("{key}: {text}"));
+                }
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
     }
 
     /// Every literal key passed to `t!` or `plural` in the source exists.

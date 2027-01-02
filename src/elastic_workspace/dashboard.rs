@@ -1,9 +1,22 @@
+use super::layout;
 use super::{
-    card, copyable_text, field, health_color, indices,
-    layout::{ROW_HEIGHT, TableColumn, badge, cell, column, grid, tab},
+    card, copyable_text, field, health_color, health_tone, indices,
+    layout::{ROW_HEIGHT, TableColumn, cell, column, grid},
     plugin_view::Region,
     section_title, shards_view,
 };
+use crate::badge::Badge;
+use crate::button::{ActionButton, IconButton};
+use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
+use crate::link::Link;
+use crate::message::Message;
+use crate::section::SectionHeader;
+use crate::segmented::Segmented;
+use crate::table;
+use crate::tabs::{self, TabStrip};
+use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{elasticsearch, pal};
 use egui::{Align2, Color32, Context, FontId, Pos2, RichText, Sense, Shape, Stroke, Ui};
 use neruvik_plugin_api::elastic::{OVERVIEW_PLAN, OverviewPlan};
@@ -307,16 +320,11 @@ impl Dashboard {
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(t!("es_dashboard.cluster"))
-                    .size(19.0)
+                    .size(text::TITLE)
                     .strong(),
             );
             if let Some(status) = self.health["status"].as_str() {
-                let color = health_color(status);
-                badge(
-                    ui,
-                    RichText::new(cluster_status(status)).color(color).strong(),
-                    color,
-                );
+                ui.add(Badge::new(cluster_status(status), health_tone(status)));
             }
             if self.job.is_some() {
                 ui.spinner();
@@ -333,7 +341,10 @@ impl Dashboard {
             for (id, label) in region.buttons() {
                 let available = id != "refresh" || self.job.is_none();
                 if ui
-                    .add_enabled(available && region.enabled, crate::theme::compact(label))
+                    .add_enabled(
+                        available && region.enabled,
+                        ActionButton::secondary(label).toolbar(),
+                    )
                     .clicked()
                 {
                     return region.event(id, []);
@@ -357,21 +368,12 @@ impl Dashboard {
                     &t!("es_dashboard.index_filter"),
                     135.0,
                 ));
-                egui::ComboBox::from_id_salt("overview-index-status")
-                    .width(75.0)
-                    .selected_text(index_status(self.index_status))
-                    .show_ui(ui, |ui| {
-                        for status in [None, Some("open"), Some("close")] {
-                            ui.selectable_value(
-                                &mut self.index_status,
-                                status,
-                                index_status(status),
-                            );
-                        }
-                    });
+                let options = [None, Some("open"), Some("close")];
+                let options = options.map(|status| (status, index_status(status)));
+                DropDown::new(t!("es.indices.col_state"), options).show(ui, &mut self.index_status);
             });
             if let Some(error) = &self.index_error {
-                ui.colored_label(pal().error, error);
+                Message::error(error).show(ui);
             }
             let filter = self.index_filter.trim().to_lowercase();
             let matches = |row: &&Value| {
@@ -400,9 +402,7 @@ impl Dashboard {
                 )
                 .inner;
             if let Some(label) = region.label("indices")
-                && ui
-                    .add_enabled(region.enabled, egui::Link::new(label))
-                    .clicked()
+                && ui.add_enabled(region.enabled, Link::new(label)).clicked()
             {
                 return region.event("indices", []);
             }
@@ -438,7 +438,7 @@ impl Dashboard {
                 });
             }
             OverviewTab::Nodes => {
-                ui.horizontal_wrapped(|ui| self.shard_tabs(ui, region));
+                self.shard_tabs(ui, region);
             }
             _ => {
                 self.shard_card(ui, region);
@@ -449,7 +449,7 @@ impl Dashboard {
         }
     }
 
-    fn shard_tabs(&mut self, ui: &mut Ui, region: &Region<'_>) {
+    fn shard_tabs(&mut self, ui: &mut Ui, region: &Region<'_>) -> egui::Id {
         let declared = region.tabs();
         let legacy = declared.is_empty().then(|| {
             [
@@ -458,7 +458,7 @@ impl Dashboard {
                 (OverviewTab::Nodes, t!("es_dashboard.nodes")),
             ]
         });
-        for (page, label) in declared
+        let tabs = declared
             .iter()
             .filter_map(|tab| Some((OverviewTab::from_id(&tab.id)?, tab.label.as_str())))
             .chain(
@@ -466,28 +466,26 @@ impl Dashboard {
                     .iter()
                     .flatten()
                     .map(|(page, label)| (*page, label.as_ref())),
-            )
-        {
-            if tab(ui, label, self.overview_tab == page).clicked() {
-                self.overview_tab = page;
-            }
-        }
+            );
+        TabStrip::new(t!("es.indices.allocation"), tabs)
+            .show(ui, &mut self.overview_tab)
+            .selected
     }
 
     fn shard_card(&mut self, ui: &mut Ui, region: &Region<'_>) {
         card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(t!("es.indices.allocation")).strong());
-                self.shard_tabs(ui, region);
+            ui.label(RichText::new(t!("es.indices.allocation")).strong());
+            let tab = self.shard_tabs(ui, region);
+            tabs::panel(ui, tab, |ui| {
+                if let Some(error) = &self.shard_error {
+                    Message::error(error).show(ui);
+                }
+                match self.overview_tab {
+                    OverviewTab::Matrix => self.shard_matrix(ui),
+                    OverviewTab::List => shards_view(ui, &self.shards, &mut self.shard_filter),
+                    OverviewTab::Nodes => {}
+                }
             });
-            if let Some(error) = &self.shard_error {
-                ui.colored_label(pal().error, error);
-            }
-            match self.overview_tab {
-                OverviewTab::Matrix => self.shard_matrix(ui),
-                OverviewTab::List => shards_view(ui, &self.shards, &mut self.shard_filter),
-                OverviewTab::Nodes => {}
-            }
         });
     }
 
@@ -516,22 +514,24 @@ impl Dashboard {
             };
             self.response_curl = first;
         }
-        egui::CollapsingHeader::new(t!("es_dashboard.raw_response")).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (curl, label) in tabs() {
-                    ui.selectable_value(&mut self.response_curl, curl, label);
+        SectionHeader::new(t!("es_dashboard.raw_response")).fold(
+            ui,
+            "es_dashboard.raw_response",
+            false,
+            |ui| {
+                Segmented::new(t!("es_dashboard.raw_response"), tabs())
+                    .show(ui, &mut self.response_curl);
+                if self.response_curl {
+                    if let Ok(command) =
+                        elasticsearch::curl(config, &reqwest::Method::GET, &self.health_path, "")
+                    {
+                        copyable_text(ui, "es-health-curl", &command);
+                    }
+                } else if !self.health.is_null() {
+                    copyable_text(ui, "es-health-json", &super::queries::pretty(&self.health));
                 }
-            });
-            if self.response_curl {
-                if let Ok(command) =
-                    elasticsearch::curl(config, &reqwest::Method::GET, &self.health_path, "")
-                {
-                    copyable_text(ui, "es-health-curl", &command);
-                }
-            } else if !self.health.is_null() {
-                copyable_text(ui, "es-health-json", &super::queries::pretty(&self.health));
-            }
-        });
+            },
+        );
     }
 
     fn shard_matrix(&mut self, ui: &mut Ui) {
@@ -551,7 +551,7 @@ impl Dashboard {
         }
         let matrix = shard_matrix(shards, &self.shard_filter);
         if matrix.is_empty() {
-            ui.label(t!("es.shards.no_match"));
+            EmptyState::new(MenuIcon::Search, t!("es.shards.no_match")).show(ui);
             return;
         }
         let nodes: BTreeSet<_> = matrix
@@ -567,7 +567,7 @@ impl Dashboard {
                 1.0,
             )
         }));
-        columns.push(TableColumn::new(t!("es_dashboard.total"), 48.0, 0.0));
+        columns.push(TableColumn::new(t!("es_dashboard.total"), 48.0, 0.0).numbers());
         grid(ui, "es-shard-matrix", &columns, 0, |mut body| {
             for (index, row) in matrix
                 .iter()
@@ -582,14 +582,20 @@ impl Dashboard {
                     for node in &nodes {
                         cells.col(|ui| shard_cell(ui, row.get(node).map(Vec::as_slice)));
                     }
-                    cells.col(|ui| cell(ui, row.values().map(Vec::len).sum::<usize>().to_string()));
+                    cells.col(|ui| {
+                        let total = row.values().map(Vec::len).sum::<usize>();
+                        table::number(ui, total.to_string());
+                    });
                 });
             }
         });
         if matrix.len() > PAGE_SIZE {
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(self.matrix_page > 0, crate::theme::compact("←"))
+                    .add(
+                        IconButton::new(MenuIcon::ArrowLeft, t!("es.indices.previous"))
+                            .enabled(self.matrix_page > 0),
+                    )
                     .clicked()
                 {
                     self.matrix_page -= 1;
@@ -598,7 +604,7 @@ impl Dashboard {
                 if ui
                     .add_enabled(
                         (self.matrix_page + 1) * PAGE_SIZE < matrix.len(),
-                        crate::theme::compact("→"),
+                        IconButton::new(MenuIcon::ArrowRight, t!("es.indices.next")),
                     )
                     .clicked()
                 {
@@ -616,22 +622,17 @@ impl Dashboard {
                     if self.health_error.is_none()
                         && let Some(status) = self.health["status"].as_str()
                     {
-                        let color = health_color(status);
-                        badge(
-                            ui,
-                            RichText::new(cluster_status(status)).color(color).strong(),
-                            color,
-                        );
+                        ui.add(Badge::new(cluster_status(status), health_tone(status)));
                     }
                     ui.add_enabled(
                         self.job.is_none(),
-                        crate::theme::compact(t!("es_dashboard.refresh")),
+                        ActionButton::secondary(t!("es_dashboard.refresh")).toolbar(),
                     )
                     .clicked()
                 })
                 .inner;
             if let Some(error) = &self.health_error {
-                ui.colored_label(pal().error, t!("es_dashboard.health_error", error = error));
+                Message::error(t!("es_dashboard.health_error", error = error)).show(ui);
             } else if self.health.is_null() {
                 ui.label(t!("es_dashboard.fetching"));
             } else {
@@ -651,7 +652,7 @@ impl Dashboard {
                     }
                 });
                 if self.health["timed_out"] == true {
-                    ui.colored_label(pal().amber, t!("es.diagnostics.timeout"));
+                    Message::warning(t!("es.diagnostics.timeout")).show(ui);
                 }
             }
             for (label, error) in [
@@ -660,11 +661,11 @@ impl Dashboard {
                 (t!("es_dashboard.nodes"), &self.stats_error),
             ] {
                 if let Some(error) = error {
-                    ui.colored_label(pal().amber, format!("{label}: {error}"));
+                    Message::warning(format!("{label}: {error}")).show(ui);
                 }
             }
             if let Some(warning) = &self.stats_warning {
-                ui.colored_label(pal().amber, warning);
+                Message::warning(warning).show(ui);
             }
             refresh
         })
@@ -772,7 +773,7 @@ impl Dashboard {
             });
         }
         if let Some(error) = &self.health_error {
-            ui.colored_label(pal().error, t!("es_dashboard.health_error", error = error));
+            Message::error(t!("es_dashboard.health_error", error = error)).show(ui);
         }
     }
 
@@ -784,26 +785,17 @@ impl Dashboard {
                 let refresh = ui
                     .add_enabled(
                         self.job.is_none(),
-                        egui::Button::new(t!("es_dashboard.refresh")),
+                        ActionButton::secondary(t!("es_dashboard.refresh")).toolbar(),
                     )
                     .clicked();
                 if self.window_minutes == 0 {
                     self.window_minutes = 30;
                 }
-                egui::ComboBox::from_id_salt("elastic-trends-range")
-                    .selected_text(t!(
-                        "es_dashboard.last_minutes",
-                        minutes = self.window_minutes
-                    ))
-                    .show_ui(ui, |ui| {
-                        for minutes in [5, 15, 30] {
-                            ui.selectable_value(
-                                &mut self.window_minutes,
-                                minutes,
-                                t!("es_dashboard.last_minutes", minutes = minutes).into_owned(),
-                            );
-                        }
-                    });
+                let options = [5, 15, 30]
+                    .map(|minutes| (minutes, t!("es_dashboard.last_minutes", minutes = minutes)));
+                DropDown::new(t!("es_dashboard.range"), options)
+                    .toolbar()
+                    .show(ui, &mut self.window_minutes);
                 refresh
             })
             .inner
@@ -813,10 +805,10 @@ impl Dashboard {
 
     fn trends(&self, ui: &mut Ui) {
         if let Some(error) = &self.stats_error {
-            ui.colored_label(pal().error, t!("es_dashboard.stats_error", error = error));
+            Message::error(t!("es_dashboard.stats_error", error = error)).show(ui);
         }
         if let Some(warning) = &self.stats_warning {
-            ui.colored_label(pal().amber, warning);
+            Message::warning(warning).show(ui);
         }
         let series = self.series();
         let now = Instant::now();
@@ -876,7 +868,7 @@ impl Dashboard {
         range: Duration,
     ) {
         card(ui, |ui| {
-            ui.label(RichText::new(measure.title()).strong().size(16.0));
+            ui.label(RichText::new(measure.title()).strong().size(text::HEADING));
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(ui.available_width(), 141.0), Sense::hover());
             let plot = egui::Rect::from_min_max(
@@ -934,7 +926,7 @@ impl Dashboard {
                     ui.label(RichText::new(t!("es_dashboard.no_measurements")).color(pal().muted));
                 }
                 for &(_, name, color) in series {
-                    ui.label(RichText::new(name).color(color).size(12.0));
+                    ui.label(RichText::new(name).color(color).size(text::SMALL));
                 }
             });
         });
@@ -953,7 +945,7 @@ impl Dashboard {
                 } else {
                     t!("es_dashboard.node_details")
                 };
-                if ui.link(label).clicked() {
+                if ui.add(Link::new(label)).clicked() {
                     self.overview_tab = if details {
                         OverviewTab::Matrix
                     } else {
@@ -962,10 +954,10 @@ impl Dashboard {
                 }
             });
             if let Some(error) = &self.stats_error {
-                ui.colored_label(pal().error, t!("es_dashboard.stats_error", error = error));
+                Message::error(t!("es_dashboard.stats_error", error = error)).show(ui);
             }
             if let Some(warning) = &self.stats_warning {
-                ui.colored_label(pal().amber, warning);
+                Message::warning(warning).show(ui);
             }
             let Some(sample) = self.history.back() else {
                 return;
@@ -973,12 +965,13 @@ impl Dashboard {
             let columns = [
                 TableColumn::new(t!("es_dashboard.col_node"), 87.0, 3.0),
                 TableColumn::new(t!("es_dashboard.col_roles"), 60.0, 2.0),
-                TableColumn::new("JVM", 36.0, 0.0),
-                TableColumn::new("CPU", 36.0, 0.0),
-                TableColumn::new(t!("es_dashboard.disk"), 36.0, 0.0),
-                TableColumn::new("RAM", 36.0, 0.0),
-                TableColumn::new(t!("es_dashboard.col_shards"), 42.0, 0.0),
+                TableColumn::new("JVM", 44.0, 0.0).numbers(),
+                TableColumn::new("CPU", 44.0, 0.0).numbers(),
+                TableColumn::new(t!("es_dashboard.disk"), 44.0, 0.0).numbers(),
+                TableColumn::new("RAM", 44.0, 0.0).numbers(),
+                TableColumn::new(t!("es_dashboard.col_shards"), 50.0, 0.0).numbers(),
             ];
+            let (ctx, rows) = (ui.ctx().clone(), ui.scope_id().with("nodes"));
             grid(
                 ui,
                 "elastic-dashboard-nodes",
@@ -987,30 +980,22 @@ impl Dashboard {
                 |mut body| {
                     let limit = if details { count } else { 5 };
                     for (id, node) in sample.nodes.iter().take(limit) {
+                        let selected = self.selected_node.as_ref() == Some(id);
                         body.row(ROW_HEIGHT, |mut row| {
-                            row.col(|ui| {
-                                let selected = self.selected_node.as_ref() == Some(id);
-                                if ui
-                                    .add(
-                                        egui::Button::new(&node.name)
-                                            .selected(selected)
-                                            .frame(false)
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(&node.name)
-                                    .clicked()
-                                {
-                                    self.selected_node = (!selected).then(|| id.clone());
+                            let chosen = table::pick(&ctx, rows, selected, &mut row, |row| {
+                                let title = table::name(row, &node.name, selected, true);
+                                row.col(|ui| layout::long_cell(ui, &node.roles));
+                                for value in [node.heap, node.cpu, node.disk, node.ram] {
+                                    row.col(|ui| percent_cell(ui, value));
                                 }
+                                row.col(|ui| {
+                                    table::number(ui, indices::display_number(node.shards));
+                                });
+                                title
                             });
-                            row.col(|ui| {
-                                ui.add(egui::Label::new(&node.roles).truncate())
-                                    .on_hover_text(&node.roles);
-                            });
-                            for value in [node.heap, node.cpu, node.disk, node.ram] {
-                                row.col(|ui| percent_cell(ui, value));
+                            if chosen {
+                                self.selected_node = (!selected).then(|| id.clone());
                             }
-                            row.col(|ui| cell(ui, indices::display_number(node.shards)));
                         });
                     }
                 },
@@ -1053,45 +1038,33 @@ fn usage(used: Option<u64>, total: Option<u64>) -> Option<u8> {
 fn index_preview(ui: &mut Ui, preview: &[&Value]) -> Option<String> {
     let columns = [
         TableColumn::new(t!("es.indices.col_index"), 105.0, 4.0),
-        TableColumn::new(t!("es.indices.col_documents"), 62.0, 1.0),
-        TableColumn::new(t!("es.indices.col_size"), 59.0, 1.0),
-        TableColumn::new(t!("es.indices.shards"), 44.0, 0.0),
-        TableColumn::new(t!("es.indices.col_replicas"), 40.0, 0.0),
+        TableColumn::new(t!("es.indices.col_documents"), 72.0, 1.0).numbers(),
+        TableColumn::new(t!("es.indices.col_size"), 62.0, 1.0).numbers(),
+        TableColumn::new(t!("es.indices.shards"), 46.0, 0.0).numbers(),
+        TableColumn::new(t!("es.indices.col_replicas"), 46.0, 0.0).numbers(),
         TableColumn::new(t!("es.indices.col_health"), 63.0, 1.0),
     ];
     let mut index = None;
+    let (ctx, id) = (ui.ctx().clone(), ui.scope_id().with("indices"));
     grid(ui, "es-dashboard-indices", &columns, 0, |mut body| {
         for row in preview {
+            let name = row["index"].as_str().unwrap_or_default();
             body.row(ROW_HEIGHT, |mut cells| {
-                cells.col(|ui| {
-                    let name = row["index"].as_str().unwrap_or_default();
-                    if ui
-                        .add(egui::Button::new(name).frame(false).truncate())
-                        .on_hover_text(name)
-                        .clicked()
-                    {
-                        index = Some(name.to_owned());
+                let picked = table::pick(&ctx, id, false, &mut cells, |cells| {
+                    let title = table::name(cells, name, false, true);
+                    let count = |key: &str| indices::display_number(indices::number(&row[key]));
+                    let size = indices::display_size(indices::number(&row["store.size"]));
+                    for value in [count("docs.count"), size, count("pri"), count("rep")] {
+                        cells.col(|ui| {
+                            table::number(ui, value);
+                        });
                     }
+                    cells.col(|ui| indices::health_cell(ui, &row["health"]));
+                    title
                 });
-                cells.col(|ui| {
-                    cell(
-                        ui,
-                        indices::display_number(indices::number(&row["docs.count"])),
-                    );
-                });
-                cells.col(|ui| {
-                    cell(
-                        ui,
-                        indices::display_size(indices::number(&row["store.size"])),
-                    );
-                });
-                for key in ["pri", "rep"] {
-                    cells.col(|ui| cell(ui, indices::display_number(indices::number(&row[key]))));
+                if picked {
+                    index = Some(name.to_owned());
                 }
-                cells.col(|ui| {
-                    let health = row["health"].as_str().unwrap_or("—");
-                    cell(ui, RichText::new(health).color(health_color(health)));
-                });
             });
         }
     });
@@ -1122,7 +1095,7 @@ fn shard_cell(ui: &mut Ui, copies: Option<&[(&str, &str, usize)]>) {
                 .color(color)
                 .strong()
                 .monospace()
-                .size(11.0),
+                .size(text::CAPTION),
         )
         .truncate(),
     )
@@ -1130,18 +1103,13 @@ fn shard_cell(ui: &mut Ui, copies: Option<&[(&str, &str, usize)]>) {
 }
 
 fn percent_cell(ui: &mut Ui, value: Option<u8>) {
-    if let Some(value) = value {
-        let color = if value >= 90 {
-            pal().error
-        } else if value >= 75 {
-            pal().amber
-        } else {
-            pal().ink
-        };
-        cell(ui, RichText::new(format!("{value}%")).color(color));
-    } else {
-        cell(ui, "—");
-    }
+    ui.visuals_mut().override_text_color = match value {
+        Some(90..) => Some(pal().error),
+        Some(75..) => Some(pal().amber),
+        _ => None,
+    };
+    let value = value.map_or_else(|| "—".to_owned(), |value| format!("{value}%"));
+    table::number(ui, value);
 }
 
 fn shard_distribution(ui: &mut Ui, data: &Value) {
@@ -1164,7 +1132,7 @@ fn shard_distribution(ui: &mut Ui, data: &Value) {
                     let percent = count * 100 / shards.len();
                     ui.label(
                         RichText::new(format!("{label} · {count} ({percent}%)"))
-                            .size(11.0)
+                            .size(text::CAPTION)
                             .color(color),
                     );
                 }
@@ -1199,7 +1167,7 @@ fn shard_ring(ui: &mut Ui, total: usize, primary: usize, replica: usize) {
         center,
         Align2::CENTER_CENTER,
         total.to_string(),
-        FontId::proportional(20.0),
+        FontId::proportional(text::TITLE),
         pal().ink,
     );
 }
@@ -1248,7 +1216,7 @@ fn shard_matrix<'a>(shards: &'a [Value], filter: &str) -> ShardMatrix<'a> {
 
 fn draw_grid(painter: &egui::Painter, plot: egui::Rect, minutes: u16) {
     let line = Stroke::new(1.0_f32, pal().line);
-    let font = FontId::monospace(10.0);
+    let font = FontId::monospace(text::CAPTION);
     for percent in [0_u8, 25, 50, 75, 100] {
         let y = plot.bottom() - f32::from(percent) / 100.0 * plot.height();
         painter.hline(plot.x_range(), y, line);

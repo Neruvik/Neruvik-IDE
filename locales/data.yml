@@ -45,8 +45,8 @@ database.sql.no_source:
   en: "No source"
   pl: "Brak źródła"
 database.sql.run:
-  en: "Run ⌘/Ctrl+Enter"
-  pl: "Wykonaj ⌘/Ctrl+Enter"
+  en: "Run"
+  pl: "Uruchom"
 database.sql.run.tooltip:
   en: "Runs the selection or the statement under the cursor"
   pl: "Wykonuje zaznaczenie albo instrukcję, w której stoi kursor"
@@ -60,53 +60,41 @@ database.panel.title:
   en: "Databases"
   pl: "Bazy danych"
 database.panel.environment:
-  en: "Environment %{environment}"
-  pl: "Środowisko %{environment}"
+  en: "Environment"
+  pl: "Środowisko"
 database.panel.no_sources:
-  en: "No data sources."
-  pl: "Brak źródeł danych."
+  en: "No data sources"
+  pl: "Brak źródeł danych"
 database.panel.new_file:
-  en: "New .sql File"
+  en: "New .sql file"
   pl: "Nowy plik .sql"
-database.panel.source_caption:
-  en: "DATA SOURCE"
-  pl: "ŹRÓDŁO DANYCH"
 database.panel.save_source:
-  en: "Save Source"
-  pl: "Zapisz źródło"
+  en: "Save"
+  pl: "Zapisz"
 database.panel.remove:
-  en: "Delete"
+  en: "Remove"
   pl: "Usuń"
-database.panel.note:
-  en: "Neruvik connects to the database directly, without psql, mysql or sqlite3, and keeps the connection open until the source settings change. ~/.pgpass, ~/.my.cnf and libpq environment variables such as PGHOST or PGSSLROOTCERT are not read; only a source saved without an encryption setting follows PGSSLMODE. Passwords go to the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux)."
-  pl: "Neruvik łączy się z bazą bezpośrednio, bez psql, mysql ani sqlite3, i trzyma połączenie otwarte do zmiany ustawień źródła. Pliki ~/.pgpass i ~/.my.cnf oraz zmienne środowiskowe libpq, takie jak PGHOST czy PGSSLROOTCERT, nie są czytane; tylko źródło zapisane bez ustawienia szyfrowania kieruje się PGSSLMODE. Hasła trafiają do pęku kluczy systemu (Pęk kluczy macOS, Menedżer poświadczeń Windows, Secret Service na Linuksie)."
 database.message.removed:
   en: "Source removed."
   pl: "Usunięto źródło."
 database.message.saved:
   en: "Source saved."
   pl: "Zapisano źródło."
-database.source.tables.tooltip:
-  en: "Show tables"
-  pl: "Pokaż tabele"
 database.source.preview.tooltip:
   en: "SELECT * FROM … — rows load in pages"
   pl: "SELECT * FROM … — wiersze wczytywane stronami"
 database.source.edit:
-  en: "Edit"
-  pl: "Edytuj"
+  en: "Edit…"
+  pl: "Edytuj…"
 database.form.name:
   en: "Name"
   pl: "Nazwa"
-database.form.kind:
-  en: "Type"
-  pl: "Rodzaj"
 database.form.file:
   en: "File"
   pl: "Plik"
 database.form.user:
   en: "User"
-  pl: "Login"
+  pl: "Użytkownik"
 database.form.database:
   en: "Database"
   pl: "Baza"
@@ -170,9 +158,6 @@ http.error.save:
 http.saved_response:
   en: "Response saved to %{path}"
   pl: "Odpowiedź zapisana w %{path}"
-http.history.saved:
-  en: "History: %{path}"
-  pl: "Historia: %{path}"
 http.history.failed:
   en: "History was not saved: %{error}"
   pl: "Nie zapisano historii: %{error}"
@@ -182,17 +167,14 @@ http.run.tooltip:
 http.sending:
   en: "Sending…"
   pl: "Wysyłanie…"
-http.response.headers:
-  en: "Headers"
-  pl: "Nagłówki"
 http.panel.intro:
   en: "Requests from .http files · project variables %{environment}"
   pl: "Żądania z plików .http · zmienne projektu %{environment}"
 http.panel.empty:
-  en: "No .http files in the project."
-  pl: "Brak plików .http w projekcie."
+  en: "No .http files in the project"
+  pl: "Brak plików .http w projekcie"
 http.panel.new_file:
-  en: "New Request File"
+  en: "New request file"
   pl: "Nowy plik żądań"
 http.panel.hint:
   en: "Open a request and send it with the button above the editor or ⌘/Ctrl+Enter."
@@ -291,22 +273,22 @@ database.result.exported:
   en: "Saved %{rows} to %{path}"
   pl: "Zapisano %{rows} do %{path}"
 database.result.more:
-  en: "Load Next %{count}"
+  en: "Load next %{count}"
   pl: "Wczytaj kolejne %{count}"
 database.result.all:
-  en: "Load All"
+  en: "Load all"
   pl: "Wczytaj wszystkie"
 database.result.all.tooltip:
   en: "The preview holds at most %{max} rows"
   pl: "Podgląd mieści najwyżej %{max} wierszy"
 database.result.export_loaded:
-  en: "Export Loaded (%{count}) to CSV…"
+  en: "Export loaded (%{count}) to CSV…"
   pl: "Eksportuj wczytane (%{count}) do CSV…"
 database.result.export_loaded.tooltip:
   en: "The rest of the result is already closed: run the query again to save all of it"
   pl: "Reszta wyniku jest już zamknięta: wykonaj zapytanie ponownie, aby zapisać całość"
 database.result.export_all:
-  en: "Export All to CSV…"
+  en: "Export all to CSV…"
   pl: "Eksportuj całość do CSV…"
 database.result.export_all.tooltip:
   en: "Saves the loaded rows and reads the rest of the result from the server straight into the file"
@@ -398,6 +380,27 @@ http.env.none:
 http.env.ask:
   en: "Select environment before run"
   pl: "Wybierz środowisko przed wysłaniem"
+http.ask.all:
+  en: "%{file}, all requests"
+  pl: "%{file}, wszystkie żądania"
+http.ask.line:
+  en: "%{request} · %{file}, line %{line}"
+  pl: "%{request} · %{file}, wiersz %{line}"
+http.ask.always:
+  en: "Do not ask again for this file"
+  pl: "Nie pytaj więcej dla tego pliku"
+http.ask.last:
+  en: "last used"
+  pl: "ostatnio użyte"
+http.ask.variables.one:
+  en: "%{n} variable"
+  pl: "%{n} zmienna"
+http.ask.variables.few:
+  en: "%{n} variables"
+  pl: "%{n} zmienne"
+http.ask.variables.many:
+  en: "%{n} variables"
+  pl: "%{n} zmiennych"
 http.ask.title:
   en: "Send in which environment?"
   pl: "W którym środowisku wysłać?"
@@ -462,11 +465,11 @@ http.secret.add:
   en: "Add secret"
   pl: "Dodaj sekret"
 http.secret.name:
-  en: "name"
-  pl: "nazwa"
+  en: "Name"
+  pl: "Nazwa"
 http.secret.value:
-  en: "value"
-  pl: "wartość"
+  en: "Value"
+  pl: "Wartość"
 http.secret.save:
   en: "Save to keychain"
   pl: "Zapisz w magazynie kluczy"
@@ -501,3 +504,456 @@ database.error.plugin_unknown:
 database.error.plugin_io:
   en: "The connection to the database plugin was interrupted."
   pl: "Połączenie z wtyczką bazy danych zostało przerwane."
+database.sql.source:
+  en: "Data source"
+  pl: "Źródło danych"
+database.sql.none:
+  en: "No result yet"
+  pl: "Nie ma jeszcze wyniku"
+database.panel.elasticsearch:
+  en: "Open Elasticsearch"
+  pl: "Otwórz Elasticsearch"
+database.error.no_file:
+  en: "There is no file %{path} yet. The first query makes it."
+  pl: "Nie ma jeszcze pliku %{path}. Utworzy go pierwsze zapytanie."
+database.error.name_taken:
+  en: "There is already a source called %{name}"
+  pl: "Jest już źródło o nazwie %{name}"
+database.error.no_plan:
+  en: "Only one SELECT, INSERT, UPDATE or DELETE has a plan. Put the cursor in it."
+  pl: "Plan ma tylko jedno zapytanie SELECT, INSERT, UPDATE albo DELETE. Ustaw w nim kursor."
+database.sql.plan:
+  en: "Query plan"
+  pl: "Plan zapytania"
+database.sql.plan.tooltip:
+  en: "Asks the server how it would run the statement, without running it"
+  pl: "Pyta serwer, jak wykonałby instrukcję, bez wykonywania jej"
+database.panel.no_sources.about:
+  en: "Add a database to look at its tables and to run queries."
+  pl: "Dodaj bazę, aby przeglądać jej tabele i wykonywać zapytania."
+database.panel.search:
+  en: "Search tables…"
+  pl: "Szukaj tabeli…"
+database.panel.refresh:
+  en: "Refresh the sources"
+  pl: "Odśwież źródła"
+database.panel.reading:
+  en: "Reading the tables…"
+  pl: "Wczytywanie tabel…"
+database.panel.no_tables:
+  en: "No tables"
+  pl: "Brak tabel"
+database.tree.key:
+  en: "%{name}, %{kind}, primary key"
+  pl: "%{name}, %{kind}, klucz główny"
+database.tree.view:
+  en: "view"
+  pl: "widok"
+database.tree.connected:
+  en: "%{about}, connected"
+  pl: "%{about}, połączono"
+database.tree.connected_used:
+  en: "%{about}, connected, used for queries"
+  pl: "%{about}, połączono, używane do zapytań"
+database.tree.used:
+  en: "%{about}, used for queries"
+  pl: "%{about}, używane do zapytań"
+database.tree.not_set_up:
+  en: "not set up"
+  pl: "nieskonfigurowane"
+database.tree.about_rows:
+  en: "%{name}\nAbout %{rows}, as the server counts them"
+  pl: "%{name}\nOkoło: %{rows}, według licznika serwera"
+database.tree.preview:
+  en: "Show the rows"
+  pl: "Pokaż wiersze"
+database.tree.columns:
+  en: "Show or hide the columns"
+  pl: "Pokaż lub ukryj kolumny"
+database.tree.copy_name:
+  en: "Copy the name"
+  pl: "Kopiuj nazwę"
+database.source.use:
+  en: "Use for queries"
+  pl: "Używaj do zapytań"
+database.source.refresh:
+  en: "Refresh the tables"
+  pl: "Odśwież tabele"
+database.source.remove:
+  en: "Remove…"
+  pl: "Usuń…"
+database.source.more:
+  en: "More for %{name}"
+  pl: "Więcej dla: %{name}"
+database.remove.title:
+  en: "Remove %{name}?"
+  pl: "Usunąć źródło %{name}?"
+database.remove.about:
+  en: "Only its settings in the project are removed. The database stays as it is."
+  pl: "Znikną tylko jego ustawienia w projekcie. Baza pozostanie bez zmian."
+database.form.new:
+  en: "New data source"
+  pl: "Nowe źródło danych"
+database.form.edit:
+  en: "Settings of %{name}"
+  pl: "Ustawienia źródła %{name}"
+database.form.host:
+  en: "Host"
+  pl: "Host"
+database.form.port:
+  en: "Port"
+  pl: "Port"
+database.form.read_only:
+  en: "Read only in tables and in queries"
+  pl: "Tylko do odczytu w tabelach i w zapytaniach"
+database.form.file.note:
+  en: "The path is relative to the project. A file that is not there yet is made by the first query."
+  pl: "Ścieżka względem projektu. Pliku, którego jeszcze nie ma, utworzy pierwsze zapytanie."
+database.form.password.note:
+  en: "The password goes to the keychain of the system, not to a file of the project."
+  pl: "Hasło trafia do pęku kluczy systemu, a nie do pliku projektu."
+database.form.check:
+  en: "Check the connection"
+  pl: "Sprawdź połączenie"
+database.form.check_failed:
+  en: "No connection"
+  pl: "Brak połączenia"
+database.result.rows:
+  en: "Rows of the result"
+  pl: "Wiersze wyniku"
+database.result.row:
+  en: "Row %{number}"
+  pl: "Wiersz %{number}"
+database.result.next_row:
+  en: "Next row"
+  pl: "Następny wiersz"
+database.result.previous_row:
+  en: "Previous row"
+  pl: "Poprzedni wiersz"
+database.result.copy_row:
+  en: "Copy the row as JSON"
+  pl: "Kopiuj wiersz jako JSON"
+database.result.filter:
+  en: "Filter loaded rows…"
+  pl: "Filtruj wczytane…"
+database.result.no_match:
+  en: "No matching rows"
+  pl: "Brak pasujących wierszy"
+database.result.no_match.about:
+  en: "The filter looks only at the rows that are loaded."
+  pl: "Filtr przeszukuje tylko wczytane wiersze."
+database.result.keys:
+  en: "Arrows go from cell to cell · %{keys} copies the cell"
+  pl: "Strzałki zmieniają komórkę · %{keys} kopiuje komórkę"
+database.result.filtered:
+  en: "%{shown} of %{all} loaded rows"
+  pl: "%{shown} z %{all} wczytanych wierszy"
+database.result.whole:
+  en: "All rows are loaded"
+  pl: "Wszystkie wiersze wczytane"
+database.result.part:
+  en: "Only a part is loaded: the order and the filter are of that part"
+  pl: "Wczytano tylko część: kolejność i filtr dotyczą tej części"
+database.result.plan:
+  en: "Plan · %{query}"
+  pl: "Plan · %{query}"
+database.table.title:
+  en: "Table"
+  pl: "Tabela"
+database.table.parts:
+  en: "Parts of the table"
+  pl: "Części tabeli"
+database.table.rows:
+  en: "Data"
+  pl: "Dane"
+database.table.structure:
+  en: "Structure"
+  pl: "Struktura"
+database.table.reading:
+  en: "Reading the table…"
+  pl: "Odczytywanie tabeli…"
+database.table.read_only:
+  en: "Read only"
+  pl: "Tylko odczyt"
+database.table.read_only.about:
+  en: "The source is set to read only, so cells and indexes cannot be changed"
+  pl: "Źródło jest tylko do odczytu, więc nie można zmieniać komórek ani indeksów"
+database.table.old_engine:
+  en: "Update the MySQL engine in Plugins to open tables."
+  pl: "Zaktualizuj silnik MySQL we Wtyczkach, aby otwierać tabele."
+database.table.writing:
+  en: "The table is still being saved."
+  pl: "Zapisywanie tabeli jeszcze trwa."
+database.table.saved:
+  en: "Saved in the database."
+  pl: "Zapisano w bazie."
+database.table.filter_column:
+  en: "Column of the filter"
+  pl: "Kolumna filtra"
+database.table.value:
+  en: "Value"
+  pl: "Wartość"
+database.table.clear_filter:
+  en: "Clear the filter"
+  pl: "Wyczyść filtr"
+database.table.refresh:
+  en: "Read the table again"
+  pl: "Odczytaj tabelę ponownie"
+database.table.to_agent:
+  en: "Add to agent"
+  pl: "Dodaj do agenta"
+database.table.page_rows:
+  en: "Rows on this page"
+  pl: "Wiersze z tej strony"
+database.table.more:
+  en: "More for the table"
+  pl: "Więcej dla tabeli"
+database.table.copy_rows:
+  en: "Copy the page as %{format}"
+  pl: "Kopiuj stronę jako %{format}"
+database.table.copy_in:
+  en: "Copy %{column} as SQL IN"
+  pl: "Kopiuj %{column} jako SQL IN"
+database.table.export:
+  en: "Export the page to CSV…"
+  pl: "Eksportuj stronę do CSV…"
+database.table.empty:
+  en: "The table has no rows"
+  pl: "Tabela nie ma wierszy"
+database.table.cut:
+  en: "The values are large, so the server sent only a part of this page."
+  pl: "Wartości są duże, więc serwer wysłał tylko część tej strony."
+database.table.previous:
+  en: "Previous page"
+  pl: "Poprzednia strona"
+database.table.next:
+  en: "Next page"
+  pl: "Następna strona"
+database.table.range:
+  en: "%{first}–%{last} of %{all}"
+  pl: "%{first}–%{last} z %{all}"
+database.table.range_about:
+  en: "%{first}–%{last} of ~%{all}"
+  pl: "%{first}–%{last} z ~%{all}"
+database.table.range_more:
+  en: "%{first}–%{last}, more available"
+  pl: "%{first}–%{last}, są kolejne"
+database.table.keys_edit:
+  en: "Double-click changes a cell · %{keys} copies"
+  pl: "Dwuklik zmienia komórkę · %{keys} kopiuje"
+database.table.copy_cell:
+  en: "Copy the value"
+  pl: "Kopiuj wartość"
+database.table.change_cell:
+  en: "Change the cell"
+  pl: "Zmień komórkę"
+database.table.set_null:
+  en: "Set to NULL"
+  pl: "Ustaw NULL"
+database.table.undo_cell:
+  en: "Undo the change"
+  pl: "Cofnij zmianę"
+database.table.was:
+  en: "was: %{value}"
+  pl: "było: %{value}"
+database.table.changes.one:
+  en: "%{n} change"
+  pl: "%{n} zmiana"
+database.table.changes.few:
+  en: "%{n} changes"
+  pl: "%{n} zmiany"
+database.table.changes.many:
+  en: "%{n} changes"
+  pl: "%{n} zmian"
+database.table.in_rows.one:
+  en: "in %{n} row"
+  pl: "w %{n} wierszu"
+database.table.in_rows.few:
+  en: "in %{n} rows"
+  pl: "w %{n} wierszach"
+database.table.in_rows.many:
+  en: "in %{n} rows"
+  pl: "w %{n} wierszach"
+database.table.not_saved:
+  en: "not in the database yet"
+  pl: "jeszcze nie w bazie"
+database.table.save:
+  en: "Save changes"
+  pl: "Zapisz zmiany"
+database.table.discard:
+  en: "Discard"
+  pl: "Odrzuć"
+database.table.preview:
+  en: "SQL preview"
+  pl: "Podgląd SQL"
+database.table.preview.title:
+  en: "These changes will be made"
+  pl: "Te polecenia się wykonają"
+database.table.preview.copy:
+  en: "Copy the SQL"
+  pl: "Kopiuj SQL"
+database.table.preview.note:
+  en: "When someone changed a row before, saving asks what to keep."
+  pl: "Gdy ktoś zmienił wiersz wcześniej, zapis zapyta, co zostawić."
+database.table.row_gone:
+  en: "A changed row was deleted, or its primary key is different now. Discard the changes and read the table again."
+  pl: "Zmieniony wiersz usunięto albo ma teraz inny klucz główny. Odrzuć zmiany i odczytaj tabelę ponownie."
+database.table.close.title:
+  en: "Discard the changes?"
+  pl: "Odrzucić zmiany?"
+database.table.close.about:
+  en: "The changes in %{table} are not in the database yet."
+  pl: "Zmiany w %{table} nie są jeszcze w bazie."
+database.table.long.title:
+  en: "Change %{column}"
+  pl: "Zmień %{column}"
+database.table.long.keep:
+  en: "Keep"
+  pl: "Zachowaj"
+database.table.conflict.title:
+  en: "%{column} was changed in the database"
+  pl: "%{column} zmieniono w bazie"
+database.table.conflict.before:
+  en: "When the table was read:"
+  pl: "Przy odczycie tabeli:"
+database.table.conflict.now:
+  en: "In the database:"
+  pl: "W bazie:"
+database.table.conflict.mine:
+  en: "Your change:"
+  pl: "Twoja zmiana:"
+database.table.conflict.save:
+  en: "Save mine"
+  pl: "Zapisz moją"
+database.table.conflict.take:
+  en: "Take the one from the database"
+  pl: "Weź tę z bazy"
+database.table.no_structure:
+  en: "The structure could not be read"
+  pl: "Nie udało się odczytać struktury"
+database.table.name:
+  en: "Name"
+  pl: "Nazwa"
+database.table.type:
+  en: "Type"
+  pl: "Typ"
+database.table.nullable:
+  en: "Nullable"
+  pl: "Puste"
+database.table.default:
+  en: "Default"
+  pl: "Domyślnie"
+database.table.extra:
+  en: "Extra"
+  pl: "Dodatkowo"
+database.table.yes:
+  en: "yes"
+  pl: "tak"
+database.table.no:
+  en: "no"
+  pl: "nie"
+database.table.indexes:
+  en: "Indexes"
+  pl: "Indeksy"
+database.table.no_indexes:
+  en: "The table has no indexes."
+  pl: "Tabela nie ma indeksów."
+database.table.relations:
+  en: "Relations"
+  pl: "Relacje"
+database.table.no_relations:
+  en: "The table does not refer to other tables."
+  pl: "Tabela nie prowadzi do innych tabel."
+database.table.leads_to:
+  en: "Leads to"
+  pl: "Prowadzi do"
+database.table.used_by:
+  en: "Used by"
+  pl: "Używana przez"
+database.table.comes_from:
+  en: "Comes from"
+  pl: "Prowadzi z"
+database.table.rules:
+  en: "On update · delete"
+  pl: "Przy zmianie · usunięciu"
+database.table.checks:
+  en: "Checks"
+  pl: "Warunki"
+database.table.no_checks:
+  en: "The table has no checks."
+  pl: "Tabela nie ma warunków."
+database.table.condition:
+  en: "Condition"
+  pl: "Wyrażenie"
+database.table.copy_ddl:
+  en: "Copy the DDL"
+  pl: "Kopiuj DDL"
+database.table.index.new:
+  en: "New index"
+  pl: "Nowy indeks"
+database.table.index.change:
+  en: "Change the index"
+  pl: "Zmień indeks"
+database.table.index.save:
+  en: "Save the index"
+  pl: "Zapisz indeks"
+database.table.index.incomplete:
+  en: "Give it a name, and columns that are not the same."
+  pl: "Podaj nazwę i różne kolumny."
+database.table.index.name:
+  en: "Name of the index"
+  pl: "Nazwa indeksu"
+database.table.index.unique:
+  en: "Unique values"
+  pl: "Unikalne wartości"
+database.table.index.column:
+  en: "Column %{number}"
+  pl: "Kolumna %{number}"
+database.table.index.down:
+  en: "Descending"
+  pl: "Malejąco"
+database.table.index.sooner:
+  en: "Move up"
+  pl: "Przesuń wyżej"
+database.table.index.later:
+  en: "Move down"
+  pl: "Przesuń niżej"
+database.table.index.without:
+  en: "Remove %{name}"
+  pl: "Usuń %{name}"
+database.table.index.add:
+  en: "Add a column"
+  pl: "Dodaj kolumnę"
+database.table.index.kind:
+  en: "Kind"
+  pl: "Rodzaj"
+database.table.index.method:
+  en: "Method"
+  pl: "Metoda"
+database.table.index.plain:
+  en: "plain"
+  pl: "zwykły"
+database.table.index.unique_kind:
+  en: "unique"
+  pl: "unikalny"
+database.table.index.primary:
+  en: "primary key"
+  pl: "klucz główny"
+database.table.index.change_one:
+  en: "Change the index %{name}"
+  pl: "Zmień indeks %{name}"
+database.table.index.drop_one:
+  en: "Drop the index %{name}"
+  pl: "Usuń indeks %{name}"
+database.table.index.drop:
+  en: "Drop the index"
+  pl: "Usuń indeks"
+database.table.index.drop.title:
+  en: "Drop the index %{name}?"
+  pl: "Usunąć indeks %{name}?"
+database.tree.columns_title:
+  en: "Columns"
+  pl: "Kolumny"
+database.result.cut:
+  en: "The result is too large for a source that is read only: only its beginning is here."
+  pl: "Wynik jest za duży dla źródła tylko do odczytu: jest tu tylko jego początek."

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 mod exclusions;
 mod view;
-mod widgets;
+pub(crate) mod widgets;
 
 pub use view::Page;
 
@@ -55,8 +55,14 @@ pub struct Preferences {
     pub(crate) tool_windows: crate::tool_windows::Saved,
     /// The bottom panels go below those at the sides, instead of between them.
     pub(crate) wide_bottom_panel: bool,
+    /// The search in the project is a panel, not a window over the editor.
+    pub(crate) search_pinned: bool,
     pub language: crate::i18n::Language,
     pub elasticsearch_enabled: bool,
+    /// The bundled plugins that are off, by ID. Elasticsearch has a switch of its own.
+    pub disabled_plugins: Vec<String>,
+    /// The VS Code extension from a file that is on, by ID. One runs at a time.
+    pub extension: Option<String>,
     /// The proxy and the history of the HTTP client.
     pub http: crate::http::Settings,
 }
@@ -142,8 +148,11 @@ impl Default for Preferences {
             agent_in_tab: false,
             quick_agent: crate::agent::QuickSettings::default(),
             wide_bottom_panel: false,
+            search_pinned: false,
             language: crate::i18n::Language::System,
             elasticsearch_enabled: true,
+            disabled_plugins: Vec::new(),
+            extension: None,
             http: crate::http::Settings::default(),
         }
     }
@@ -269,6 +278,7 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("Enter", "prefs.shortcut.find_next"),
     ("Shift F10", "prefs.shortcut.run"),
     ("Mod J", "prefs.shortcut.toggle_panel"),
+    ("Mod Shift A", "prefs.shortcut.agent_question"),
     ("Mod Enter", "prefs.shortcut.execute"),
     (
         "prefs.shortcut_keys.arrows_in_terminal",

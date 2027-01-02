@@ -4,7 +4,7 @@
 //! Every edge has two places. A panel alone at its edge has all of it; with one in each place
 //! the edge is split between them.
 
-use crate::{Dock, Sidebar, Stream};
+use crate::{Dock, Sidebar};
 use egui::{Pos2, Rect};
 use serde::{Deserialize, Serialize};
 
@@ -111,45 +111,67 @@ pub(crate) enum Fit {
 }
 
 /// The width that the panels at the sides leave to the editor.
-const EDITOR: f32 = 320.0;
+/// Enough for 60 characters of code.
+const EDITOR: f32 = 560.0;
+/// In a narrower window the agent covers the editor.
+const AGENT_COVERS: f32 = 1200.0;
+/// In a narrower window the panels at the left cover it too, and hide after a click elsewhere.
+const LEFT_COVERS: f32 = 1000.0;
+/// How high the panels at the bottom are at first.
+const BOTTOM: f32 = 280.0;
 
 /// Every panel with its name in the preferences and the place it has at first, in the order of
 /// their icons.
-const PANELS: [(Panel, &str, Slot); 21] = [
+const PANELS: [(Panel, &str, Slot); 15] = [
     (Panel::Side(Sidebar::Project), "project", Slot::LeftTop),
     (Panel::Side(Sidebar::Git), "git", Slot::LeftTop),
     (Panel::Side(Sidebar::Reviews), "reviews", Slot::LeftTop),
     (Panel::Side(Sidebar::Specs), "tasks", Slot::LeftTop),
     (Panel::Side(Sidebar::Databases), "databases", Slot::LeftTop),
     (Panel::Side(Sidebar::Scratches), "scratches", Slot::LeftTop),
-    (Panel::Side(Sidebar::Plugins), "plugins", Slot::LeftTop),
-    (
-        Panel::Dock(Dock::Process(Stream::Terminal)),
-        "terminal",
-        Slot::BottomLeft,
-    ),
+    (Panel::Dock(Dock::Terminal), "terminal", Slot::BottomLeft),
     (Panel::Dock(Dock::Problems), "problems", Slot::BottomLeft),
     (Panel::Dock(Dock::History), "history", Slot::BottomLeft),
-    (Panel::Dock(Dock::Branches), "branches", Slot::BottomLeft),
     (Panel::Dock(Dock::Tests), "tests", Slot::BottomLeft),
     (Panel::Dock(Dock::Debug), "debug", Slot::BottomLeft),
-    (
-        Panel::Dock(Dock::Process(Stream::Output)),
-        "output",
-        Slot::BottomLeft,
-    ),
-    (Panel::Dock(Dock::Make), "make", Slot::BottomLeft),
-    (
-        Panel::Dock(Dock::Elasticsearch),
-        "elasticsearch_result",
-        Slot::BottomLeft,
-    ),
-    (Panel::Dock(Dock::Http), "http_result", Slot::BottomLeft),
-    (Panel::Dock(Dock::Sql), "sql_result", Slot::BottomLeft),
+    (Panel::Dock(Dock::Run), "run", Slot::BottomLeft),
+    (Panel::Dock(Dock::Search), "search", Slot::BottomLeft),
     (Panel::Dock(Dock::Usages), "usages", Slot::BottomLeft),
     (Panel::Agent, "agent", Slot::RightTop),
-    (Panel::Http, "http", Slot::RightTop),
 ];
+
+/// What tests, requests and queries gave.
+pub(crate) const RESULTS: Panel = Panel::Dock(Dock::Tests);
+/// The commits and the branches.
+pub(crate) const HISTORY: Panel = Panel::Dock(Dock::History);
+/// Databases, Elasticsearch and what the project has for HTTP requests.
+pub(crate) const DATA: Panel = Panel::Side(Sidebar::Databases);
+
+/// The panels that share one place, one button and one header, as the tabs of it. The first one
+/// stands for all of them: only it is in [`PANELS`].
+const GROUPS: [&[Panel]; 3] = [
+    &[
+        RESULTS,
+        Panel::Dock(Dock::Http),
+        Panel::Dock(Dock::Elasticsearch),
+        Panel::Dock(Dock::Sql),
+    ],
+    &[HISTORY, Panel::Dock(Dock::Branches)],
+    &[DATA, Panel::Http],
+];
+
+/// The panel that stands for the group this one is in, or the panel itself.
+fn home(panel: Panel) -> Panel {
+    let group = GROUPS.iter().find(|group| group.contains(&panel));
+    group.map_or(panel, |group| group[0])
+}
+
+/// The tabs of the panel that a group shares.
+pub(crate) fn tabs_of(panel: Panel) -> &'static [Panel] {
+    let home = home(panel);
+    let group = GROUPS.iter().find(|group| group[0] == home);
+    group.copied().unwrap_or_default()
+}
 
 /// What the person set for one panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,7 +200,7 @@ impl Default for Sizes {
         Self {
             left: None,
             right: None,
-            bottom: 216.0,
+            bottom: BOTTOM,
             splits: [0.5; 3],
         }
     }
@@ -209,11 +231,16 @@ pub(crate) struct ToolWindows {
     /// In the order of their icons.
     setups: Vec<Setup>,
     sizes: Sizes,
+    /// Of a group, the panel that stands for it.
     open: Vec<Panel>,
+    /// The tabs in front of the groups whose first tab is not.
+    fronts: Vec<Panel>,
     /// What was open at the bottom when it was last closed.
     last_bottom: Vec<Panel>,
     /// The bottom edge takes all the room of the editor.
     pub(crate) maximized: bool,
+    /// The width of the window.
+    window: f32,
 }
 
 impl Default for ToolWindows {
@@ -231,7 +258,12 @@ impl ToolWindows {
     pub(crate) fn restored(saved: &Saved) -> Self {
         let mut setups: Vec<Setup> = Vec::new();
         for entry in &saved.panels {
-            let known = PANELS.iter().find(|(_, name, _)| *name == entry.name);
+            // Its name before it had the output of what ran.
+            let name = match entry.name.as_str() {
+                "make" => "run",
+                name => name,
+            };
+            let known = PANELS.iter().find(|(_, known, _)| *known == name);
             if let Some((panel, ..)) = known
                 && !setups.iter().any(|setup| setup.panel == *panel)
             {
@@ -256,16 +288,17 @@ impl ToolWindows {
         let mut sizes = saved.sizes;
         sizes.left = sizes.left.filter(|size| size.is_finite());
         sizes.right = sizes.right.filter(|size| size.is_finite());
-        sizes.bottom = sane(sizes.bottom, 216.0);
+        sizes.bottom = sane(sizes.bottom, BOTTOM);
         sizes.splits = sizes.splits.map(|split| sane(split, 0.5).clamp(0.1, 0.9));
         let mut windows = Self {
             setups,
             sizes,
             open: Vec::new(),
+            fronts: Vec::new(),
             last_bottom: Vec::new(),
             maximized: false,
+            window: f32::INFINITY,
         };
-        windows.show(Panel::Agent);
         windows.show(Sidebar::Project);
         windows
     }
@@ -295,14 +328,17 @@ impl ToolWindows {
         let open = std::mem::take(&mut self.open);
         *self = Self {
             open: Vec::new(),
+            fronts: std::mem::take(&mut self.fronts),
+            window: self.window,
             ..Self::restored(&Saved::default())
         };
         for panel in open {
-            self.show(panel);
+            self.open(panel);
         }
     }
 
     pub(crate) fn setup(&self, panel: Panel) -> Setup {
+        let panel = home(panel);
         let found = self.setups.iter().find(|setup| setup.panel == panel);
         found.copied().unwrap_or(Setup {
             panel,
@@ -312,7 +348,29 @@ impl ToolWindows {
         })
     }
 
+    pub(crate) fn set_window(&mut self, width: f32) {
+        self.window = width;
+    }
+
+    /// How a panel gets its room now: as the person set it, unless the window is too narrow.
+    pub(crate) fn fit(&self, panel: Panel) -> Fit {
+        let setup = self.setup(panel);
+        let side = setup.slot.edge();
+        let agent = panel == Panel::Agent && side != Edge::Bottom && self.window < AGENT_COVERS;
+        if agent || (side == Edge::Left && self.window < LEFT_COVERS) {
+            return Fit::Cover;
+        }
+        setup.fit
+    }
+
+    /// Whether a click elsewhere closes a panel.
+    pub(crate) fn hides(&self, panel: Panel) -> bool {
+        let setup = self.setup(panel);
+        setup.auto_hide || (setup.slot.edge() == Edge::Left && self.window < LEFT_COVERS)
+    }
+
     fn setup_mut(&mut self, panel: Panel) -> Option<&mut Setup> {
+        let panel = home(panel);
         self.setups.iter_mut().find(|setup| setup.panel == panel)
     }
 
@@ -322,8 +380,31 @@ impl ToolWindows {
         here.map(|setup| setup.panel).collect()
     }
 
+    /// Whether a panel is on screen: of a group, also whether its tab is in front.
     pub(crate) fn shows(&self, panel: impl Into<Panel>) -> bool {
-        self.open.contains(&panel.into())
+        let panel = panel.into();
+        self.is_there(panel) && self.front(panel) == panel
+    }
+
+    /// Whether a panel, or the group that it is in, is open.
+    pub(crate) fn is_there(&self, panel: Panel) -> bool {
+        self.open.contains(&home(panel))
+    }
+
+    /// The tab in front of the group that a panel is in. Elsewhere the panel itself.
+    pub(crate) fn front(&self, panel: Panel) -> Panel {
+        let home = home(panel);
+        let mut fronts = self.fronts.iter().copied();
+        let front = fronts.find(|front| self::home(*front) == home);
+        front.unwrap_or(home)
+    }
+
+    /// Puts a tab in front of its group, which stays open or closed.
+    pub(crate) fn bring(&mut self, panel: Panel) {
+        self.fronts.retain(|front| home(*front) != home(panel));
+        if home(panel) != panel {
+            self.fronts.push(panel);
+        }
     }
 
     /// The panel that is open at a place.
@@ -337,18 +418,26 @@ impl ToolWindows {
         [true, false]
             .into_iter()
             .filter_map(|first| self.open_at(Slot::at(edge, first)))
-            .filter(|panel| self.setup(*panel).fit == fit)
+            .filter(|panel| self.fit(*panel) == fit)
             .collect()
     }
 
     /// Opens a panel at its place, instead of the one that is open there.
+    /// Of a group it opens the panel that they share, with this tab in front.
     pub(crate) fn show(&mut self, panel: impl Into<Panel>) {
         let panel = panel.into();
+        self.bring(panel);
+        self.open(panel);
+    }
+
+    /// The same without choosing the tab of a group.
+    pub(crate) fn open(&mut self, panel: Panel) {
+        let panel = home(panel);
         if self.open.contains(&panel) {
             return;
         }
         if let Some(other) = self.open_at(self.setup(panel).slot) {
-            self.hide(other);
+            self.close(other);
         }
         self.open.push(panel);
     }
@@ -361,9 +450,18 @@ impl ToolWindows {
         }
     }
 
+    /// Closes a panel. A tab of a group closes it only while it is in front.
     pub(crate) fn hide(&mut self, panel: impl Into<Panel>) {
         let panel = panel.into();
-        if self.shows(panel) && self.setup(panel).slot.edge() == Edge::Bottom {
+        if self.shows(panel) {
+            self.close(panel);
+        }
+    }
+
+    /// Closes a panel, or the group that it is in.
+    pub(crate) fn close(&mut self, panel: Panel) {
+        let panel = home(panel);
+        if self.is_there(panel) && self.setup(panel).slot.edge() == Edge::Bottom {
             self.last_bottom = vec![panel];
         }
         self.open.retain(|open| *open != panel);
@@ -403,24 +501,26 @@ impl ToolWindows {
         let mut last = std::mem::take(&mut self.last_bottom);
         last.retain(|panel| self.setup(*panel).slot.edge() == Edge::Bottom);
         if last.is_empty() {
-            last.push(Dock::Process(Stream::Terminal).into());
+            last.push(Dock::Terminal.into());
         }
         for panel in last {
-            self.show(panel);
+            self.open(panel);
         }
     }
 
     /// Gives a panel another place, with its icon before that of another one or as the last.
     /// An open panel stays open there.
     pub(crate) fn move_to(&mut self, panel: Panel, slot: Slot, before: Option<Panel>) {
+        // The panels that share a place move together.
+        let panel = home(panel);
         if before == Some(panel) {
             return;
         }
         let Some(at) = self.setups.iter().position(|setup| setup.panel == panel) else {
             return;
         };
-        let open = self.shows(panel);
-        self.hide(panel);
+        let open = self.is_there(panel);
+        self.close(panel);
         let mut setup = self.setups.remove(at);
         setup.slot = slot;
         let to = before
@@ -428,7 +528,7 @@ impl ToolWindows {
             .unwrap_or(self.setups.len());
         self.setups.insert(to, setup);
         if open {
-            self.show(panel);
+            self.open(panel);
         }
     }
 
@@ -498,6 +598,15 @@ impl ToolWindows {
         }
     }
 
+    /// Puts an edge back to its first size.
+    pub(crate) fn reset_size(&mut self, edge: Edge) {
+        match edge {
+            Edge::Left => self.sizes.left = None,
+            Edge::Right => self.sizes.right = None,
+            Edge::Bottom => self.sizes.bottom = BOTTOM,
+        }
+    }
+
     fn split_mut(&mut self, edge: Edge) -> &mut f32 {
         let [left, right, bottom] = &mut self.sizes.splits;
         match edge {
@@ -555,7 +664,8 @@ fn least_width(panel: Panel) -> f32 {
     match panel {
         Panel::Side(_) => 212.0,
         Panel::Agent => 285.0,
-        Panel::Http | Panel::Dock(_) => 244.0,
+        Panel::Http => 200.0,
+        Panel::Dock(_) => 244.0,
     }
 }
 
@@ -563,7 +673,7 @@ fn least_width(panel: Panel) -> f32 {
 fn usual_width(panel: Panel, room: f32) -> f32 {
     match panel {
         Panel::Side(_) => (room * 0.174).clamp(224.0, 260.0),
-        Panel::Agent => (room * 0.234).clamp(292.0, 360.0),
+        Panel::Agent => (room * 0.305).clamp(320.0, 420.0),
         Panel::Http => 244.0,
         Panel::Dock(_) => (room * 0.3).clamp(280.0, 480.0),
     }
@@ -583,7 +693,7 @@ mod tests {
     use super::*;
     use egui::{pos2, vec2};
 
-    const TERMINAL: Dock = Dock::Process(Stream::Terminal);
+    const TERMINAL: Dock = Dock::Terminal;
     const PROJECT: Panel = Panel::Side(Sidebar::Project);
     const GIT: Panel = Panel::Side(Sidebar::Git);
 
@@ -617,6 +727,19 @@ mod tests {
         assert_eq!(windows.icons(Slot::LeftTop), icons);
         windows.reset();
         assert!(windows.shows(TERMINAL) && windows.is_open(Edge::Bottom));
+    }
+
+    #[test]
+    fn the_panels_that_share_a_place_move_together() {
+        let mut windows = ToolWindows::default();
+        windows.show(Dock::Http);
+        windows.move_to(Dock::Http.into(), Slot::RightBottom, None);
+        windows.set_fit(Dock::Http.into(), Fit::Cover);
+        assert!(windows.shows(Dock::Http));
+        for dock in [Dock::Http, Dock::Sql, Dock::Tests] {
+            let setup = windows.setup(dock.into());
+            assert_eq!((setup.slot, setup.fit), (Slot::RightBottom, Fit::Cover));
+        }
     }
 
     #[test]
@@ -678,6 +801,7 @@ mod tests {
         assert_eq!(windows.size(Edge::Left, 1000.0), 600.0);
         windows.set_size(Edge::Left, 1.0);
         assert_eq!(windows.size(Edge::Left, 1000.0), 212.0);
+        windows.show(Panel::Agent);
         windows.set_size(Edge::Left, 700.0);
         windows.set_size(Edge::Right, 570.0);
         assert_eq!(windows.pushed_width(Edge::Left, 2000.0), 700.0);
@@ -689,5 +813,27 @@ mod tests {
         assert!(sides[0] > sides[1]);
         windows.set_size(Edge::Bottom, 5000.0);
         assert_eq!(windows.size(Edge::Bottom, 700.0), 580.0);
+    }
+
+    #[test]
+    fn in_a_narrow_window_panels_cover_the_editor() {
+        let mut windows = ToolWindows::default();
+        windows.show(Panel::Agent);
+        for (width, agent, project) in [
+            (1400.0, Fit::Push, Fit::Push),
+            (1100.0, Fit::Cover, Fit::Push),
+            (950.0, Fit::Cover, Fit::Cover),
+        ] {
+            windows.set_window(width);
+            assert_eq!(windows.fit(Panel::Agent), agent, "{width}");
+            assert_eq!(windows.fit(PROJECT), project, "{width}");
+            assert_eq!(windows.hides(PROJECT), project == Fit::Cover);
+            assert!(!windows.hides(Panel::Agent), "a draft may be in it");
+        }
+        // What the person set stays for a wide window.
+        assert_eq!(windows.setup(PROJECT).fit, Fit::Push);
+        windows.set_size(Edge::Left, 400.0);
+        windows.reset_size(Edge::Left);
+        assert!(windows.size(Edge::Left, 1400.0) < 300.0);
     }
 }

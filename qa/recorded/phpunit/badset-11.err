@@ -1,0 +1,29 @@
+PHPUnit Started (PHPUnit 11.5.58 using PHP 8.4.29 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/app/vendor/autoload.php)
+Event Facade Sealed
+Data Provider Method Called (BadSetTest::sets for test method BadSetTest::testBad)
+Data Provider Method Finished for BadSetTest::testBad:
+- BadSetTest::sets
+Test Triggered PHPUnit Error (BadSetTest::testBad)
+The data provider specified for BadSetTest::testBad is invalid
+provider broke
+Test Suite Loaded (1 test)
+Test Runner Started
+Test Suite Sorted
+Test Runner Execution Started (1 test)
+Test Suite Started (BadSetTest, 1 test)
+Test Preparation Started (BadSetTest::testGood)
+Test Prepared (BadSetTest::testGood)
+Test Passed (BadSetTest::testGood)
+Test Finished (BadSetTest::testGood)
+Test Suite Finished (BadSetTest, 1 test)
+Test Runner Execution Finished
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="BadSetTest" file="/app/BadSetTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.001403">
+    <testcase name="testGood" file="/app/BadSetTest.php" line="4" class="BadSetTest" classname="BadSetTest" assertions="1" time="0.001403"/>
+  </testsuite>
+</testsuites>
+Test Runner Finished
+PHPUnit Finished (Shell Exit Code: 2)

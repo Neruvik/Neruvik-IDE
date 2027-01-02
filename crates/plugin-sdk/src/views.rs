@@ -22,7 +22,7 @@ struct Mounted {
 pub enum EventError {
     /// The host should mount a fresh snapshot before dispatching another action.
     Stale,
-    /// The event identifies an action absent from the mounted snapshot.
+    /// The event names neither a button nor a field with `refresh` of the mounted snapshot.
     UnknownAction,
     /// The handler returned a patch for a different snapshot or an invalid replacement.
     InvalidPatch,
@@ -122,8 +122,8 @@ impl Views {
             .filter(|mounted| mounted.view.id == event.view)
             .ok_or(EventError::Stale)?;
         view.view
-            .button_label(&event.action)
-            .map(|_| view.locale.as_str())
+            .accepts_action(&event.action)
+            .then_some(view.locale.as_str())
             .ok_or(EventError::UnknownAction)
     }
 

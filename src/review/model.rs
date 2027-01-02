@@ -1,8 +1,9 @@
 //! Pull requests, checks, comments and diffs as the forges report them, and how their output is
 //! parsed.
 
-use super::{Color32, HashMap, Value, pal};
-use serde::Deserialize;
+use super::{HashMap, Value};
+use crate::badge::Tone;
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -27,6 +28,8 @@ pub struct PullRequest {
     pub author: Author,
     pub head_ref_name: String,
     pub head_ref_oid: String,
+    pub base_ref_name: String,
+    pub updated_at: String,
     pub is_draft: bool,
     pub review_decision: String,
     pub status_check_rollup: Vec<Check>,
@@ -36,6 +39,24 @@ pub struct PullRequest {
     pub diff_refs: Option<(String, String, String)>,
 }
 
+/// The version of a file that a line belongs to: the one before the change, or the one after it.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Side {
+    Left,
+    #[default]
+    Right,
+}
+
+impl Side {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "LEFT",
+            Self::Right => "RIGHT",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct LineComment {
@@ -43,17 +64,22 @@ pub struct LineComment {
     pub body: String,
     pub path: String,
     pub line: Option<u32>,
+    pub side: Option<Side>,
+    pub created_at: String,
     pub original_line: Option<u32>,
     pub user: Author,
     pub in_reply_to_id: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Note {
     pub author: Author,
     pub body: String,
     pub state: String,
+    /// When it was written; a review says when it was submitted.
+    #[serde(alias = "submittedAt")]
+    pub created_at: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -102,21 +128,55 @@ pub fn ci(checks: &[Check]) -> Ci {
 }
 
 impl Ci {
-    pub(super) fn label(self) -> (Cow<'static, str>, Color32) {
+    pub(super) fn label(self) -> (Cow<'static, str>, Tone) {
         match self {
-            Self::Passed => (t!("review.ci.passed"), pal().green),
-            Self::Failed => (t!("review.ci.failed"), pal().error),
-            Self::Running => (t!("review.ci.running"), pal().amber),
-            Self::None => (t!("review.ci.none"), pal().muted),
+            Self::Passed => (t!("review.ci.passed"), Tone::Success),
+            Self::Failed => (t!("review.ci.failed"), Tone::Error),
+            Self::Running => (t!("review.ci.running"), Tone::Warning),
+            Self::None => (t!("review.ci.none"), Tone::Neutral),
         }
     }
 }
 
-pub(super) fn decision(value: &str) -> Option<(Cow<'static, str>, Color32)> {
+/// `2026-12-31T18:21:40Z`, also with fractions of a second and another offset, in seconds since
+/// 1970.
+pub(super) fn seconds(time: &str) -> Option<i64> {
+    let (date, clock) = time.split_once('T')?;
+    let mut date = date.splitn(3, '-').map(str::parse::<i64>);
+    let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
+    let at = clock.find(['Z', '+', '-']).unwrap_or(clock.len());
+    let (clock, zone) = clock.split_at(at);
+    let mut clock = clock.splitn(3, ':');
+    let hour = clock.next()?.parse::<i64>().ok()?;
+    let minute = clock.next()?.parse::<i64>().ok()?;
+    let second = clock.next()?.split('.').next()?.parse::<i64>().ok()?;
+    let offset = match zone.get(..1) {
+        Some(sign @ ("+" | "-")) => {
+            let (hours, minutes) = zone[1..].split_once(':').unwrap_or((&zone[1..], "0"));
+            let ahead = hours.parse::<i64>().ok()? * 3600 + minutes.parse::<i64>().ok()? * 60;
+            if sign == "+" { ahead } else { -ahead }
+        }
+        _ => 0,
+    };
+    // The days of a year that begins in March, so that the leap day is its last.
+    let year = if month > 2 { year } else { year - 1 };
+    let in_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days =
+        365 * year + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + in_year
+            - 719_468;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset)
+}
+
+/// How long ago `time` was, or nothing when it cannot be read.
+pub(super) fn ago(time: &str) -> String {
+    seconds(time).map_or_default(|time| crate::history::ago(time, crate::history::now()))
+}
+
+/// The verdict of a review that has one.
+pub(super) fn decision(value: &str) -> Option<(Cow<'static, str>, Tone)> {
     match value {
-        "APPROVED" => Some((t!("review.decision.approved"), pal().green)),
-        "CHANGES_REQUESTED" => Some((t!("review.decision.changes_requested"), pal().error)),
-        "REVIEW_REQUIRED" => Some((t!("review.decision.required"), pal().amber)),
+        "APPROVED" => Some((t!("review.decision.approved"), Tone::Success)),
+        "CHANGES_REQUESTED" => Some((t!("review.decision.changes_requested"), Tone::Error)),
         _ => None,
     }
 }
@@ -238,6 +298,18 @@ mod tests {
             state: Some("PENDING".into()),
         };
         assert_eq!(ci(&[status]), Ci::Running);
+    }
+
+    #[test]
+    fn times_of_both_forges_are_read() {
+        assert_eq!(seconds("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(seconds("2024-02-29T12:30:05Z"), Some(1_709_209_805));
+        assert_eq!(
+            seconds("2024-02-29T14:30:05.123+02:00"),
+            Some(1_709_209_805)
+        );
+        assert_eq!(seconds("2024-02-29"), None);
+        assert_eq!(seconds(""), None);
     }
 
     #[test]

@@ -1,0 +1,60 @@
+
+running 4 tests
+test tests::slow ... ignored, slow one
+test tests::adds ... FAILED
+test tests::says ... ok
+test tests::panics - should panic ... ok
+
+failures:
+
+---- tests::adds stdout ----
+
+thread 'tests::adds' (3789) panicked at src/lib.rs:13:25:
+assertion `left == right` failed: sum
+  left: 4
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::adds
+
+test result: FAILED. 2 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test adds ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+custom output
+
+running 2 tests
+test adds ... ok
+test bad ... FAILED
+
+failures:
+
+---- bad stdout ----
+Error: "no"
+
+
+failures:
+    bad
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test src/lib.rs - add (line 1) ... ok
+test src/lib.rs - add (line 4) - should panic ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 1 test
+test src/lib.rs - add (line 7) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+all doctests ran in 0.79s; merged doctests compilation took 0.72s

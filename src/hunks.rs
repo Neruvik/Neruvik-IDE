@@ -1,7 +1,11 @@
 //! Reviewing the agent's work one hunk at a time: what each hunk changes, why the agent
 //! says it made it, and keeping or reverting it on its own.
 
-use crate::{App, Context, Frame, Path, PathBuf, RichText, Stroke, Ui, agent, git, pal, tools};
+use crate::badge::{Badge, Tone};
+use crate::button::ActionButton;
+use crate::card::Card;
+use crate::theme::text;
+use crate::{App, Context, Path, PathBuf, RichText, Ui, agent, git, pal, tools};
 use serde::Deserialize;
 
 /// One hunk of a patch, with the header of its file so it can be applied alone.
@@ -408,7 +412,11 @@ fn review_header(ui: &mut Ui, hunks: &[Hunk], noting: bool) -> Option<Click> {
     let open = count(State::Open);
     let mut click = None;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(t!("hunks.title")).strong().size(15.0));
+        ui.label(
+            RichText::new(t!("hunks.title"))
+                .strong()
+                .size(text::HEADING),
+        );
         ui.label(
             RichText::new(t!(
                 "hunks.summary",
@@ -425,7 +433,10 @@ fn review_header(ui: &mut Ui, hunks: &[Hunk], noting: bool) -> Option<Click> {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .add_enabled(open > 0, egui::Button::new(t!("hunks.keep_rest")))
+                .add_enabled(
+                    open > 0,
+                    ActionButton::secondary(t!("hunks.keep_rest")).row(),
+                )
                 .clicked()
             {
                 click = Some(Click::KeepRest);
@@ -440,62 +451,51 @@ const SHOWN_LINES: usize = 80;
 /// One hunk: the agent's note, the lines, and Keep or Revert while it is open.
 fn hunk_card(ui: &mut Ui, index: usize, hunk: &Hunk) -> Option<Click> {
     let mut click = None;
-    let border = match hunk.state {
-        State::Open => pal().line,
-        State::Kept => pal().green,
-        State::Reverted => pal().error,
-    };
-    Frame::new()
-        .fill(pal().card)
-        .corner_radius(8.0)
-        .stroke(Stroke::new(1.0_f32, border))
-        .inner_margin(10.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (added, removed) = hunk.counts();
-                ui.label(
-                    RichText::new(&hunk.header)
-                        .monospace()
-                        .size(11.5)
-                        .color(pal().accent),
-                );
-                ui.label(RichText::new(format!("+{added}")).color(pal().green));
-                ui.label(RichText::new(format!("−{removed}")).color(pal().error));
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| match hunk.state {
-                        State::Open => {
-                            if ui
-                                .button(RichText::new(t!("hunks.revert")).color(pal().error))
-                                .on_hover_text(t!("hunks.revert.tooltip"))
-                                .clicked()
-                            {
-                                click = Some(Click::Revert(index));
-                            }
-                            if ui
-                                .button(RichText::new(t!("hunks.keep")).color(pal().green))
-                                .clicked()
-                            {
-                                click = Some(Click::Keep(index));
-                            }
+    let card = Card::new().dense().problem(hunk.state == State::Reverted);
+    card.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            let (added, removed) = hunk.counts();
+            ui.label(
+                RichText::new(&hunk.header)
+                    .monospace()
+                    .size(text::SMALL)
+                    .color(pal().accent),
+            );
+            ui.label(RichText::new(format!("+{added}")).color(pal().green));
+            ui.label(RichText::new(format!("−{removed}")).color(pal().error));
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| match hunk.state {
+                    State::Open => {
+                        let revert = ActionButton::secondary(t!("hunks.revert"));
+                        if ui
+                            .add(revert.row())
+                            .on_hover_text(t!("hunks.revert.tooltip"))
+                            .clicked()
+                        {
+                            click = Some(Click::Revert(index));
                         }
-                        State::Kept => {
-                            ui.label(RichText::new(t!("hunks.kept")).color(pal().green));
+                        let keep = ActionButton::secondary(t!("hunks.keep")).row();
+                        if ui.add(keep).clicked() {
+                            click = Some(Click::Keep(index));
                         }
-                        State::Reverted => {
-                            ui.label(RichText::new(t!("hunks.reverted")).color(pal().error));
-                        }
-                    },
-                );
-            });
-            if let Some(note) = &hunk.note {
-                ui.add(egui::Label::new(RichText::new(note).italics()).wrap());
-            }
-            if hunk.state != State::Reverted {
-                hunk_lines(ui, hunk);
-            }
+                    }
+                    State::Kept => {
+                        ui.add(Badge::new(t!("hunks.kept"), Tone::Success));
+                    }
+                    State::Reverted => {
+                        ui.add(Badge::new(t!("hunks.reverted"), Tone::Error));
+                    }
+                },
+            );
         });
+        if let Some(note) = &hunk.note {
+            ui.add(egui::Label::new(RichText::new(note).italics()).wrap());
+        }
+        if hunk.state != State::Reverted {
+            hunk_lines(ui, hunk);
+        }
+    });
     ui.add_space(6.0);
     click
 }
@@ -515,8 +515,13 @@ fn hunk_lines(ui: &mut Ui, hunk: &Hunk) {
                     pal().muted
                 };
                 ui.add(
-                    egui::Label::new(RichText::new(line).monospace().size(12.0).color(color))
-                        .extend(),
+                    egui::Label::new(
+                        RichText::new(line)
+                            .monospace()
+                            .size(text::SMALL)
+                            .color(color),
+                    )
+                    .extend(),
                 );
             }
             if hunk.lines.len() > SHOWN_LINES {

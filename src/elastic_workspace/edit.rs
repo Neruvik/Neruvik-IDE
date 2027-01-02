@@ -1,6 +1,11 @@
 //! Selecting, creating, saving and deleting one document.
 
-use super::{Call, Panel, SearchSource, Ui, Value, card, document, field, primary, section_title};
+use super::{
+    Call, Context, Panel, SearchSource, Ui, Value, card, document, field, primary, section_title,
+};
+use crate::button::ActionButton;
+use crate::dialog::{Answer, Confirm};
+use crate::text_field::TextField;
 use neruvik_plugin_api::elastic::{concrete_index, encode_segment};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -55,17 +60,13 @@ impl Panel {
             } else {
                 ui.label(&self.document_id);
             }
-            ui.add(
-                crate::theme::textarea(&mut self.document)
-                    .font(egui::TextStyle::Monospace)
-                    .desired_rows(12)
-                    .desired_width(f32::INFINITY),
-            );
+            ui.add(TextField::new(&mut self.document).code().rows(12));
             let (save, cancel) = ui
                 .horizontal(|ui| {
                     (
                         primary(ui, &t!("common.save")).clicked(),
-                        ui.button(t!("common.cancel")).clicked(),
+                        ui.add(ActionButton::secondary(t!("common.cancel")))
+                            .clicked(),
                     )
                 })
                 .inner;
@@ -120,31 +121,33 @@ impl Panel {
         ))
     }
 
-    pub(super) fn document_confirmation(&mut self, ui: &mut Ui) -> Option<Call> {
+    /// Asks before the selected document is deleted.
+    pub(super) fn document_confirmation(&mut self, ctx: &Context) -> Option<Call> {
         if self.pending.as_deref() != Some("document") {
             return None;
         }
-        let mut action = None;
-        ui.label(t!(
+        let title = t!(
             "es.document.confirm_question",
             id = self.document_id,
             index = self.selected_index
-        ));
-        if ui.button(t!("es.document.confirm")).clicked() {
-            action = self.versioned_path().map(|path| {
-                (
-                    reqwest::Method::DELETE,
-                    format!("{path}&refresh=wait_for"),
-                    String::new(),
-                    "document-delete",
-                )
-            });
-            self.pending = None;
+        );
+        let answer = Confirm::new("elastic-document-confirm", title, t!("es.document.confirm"))
+            .danger()
+            .enabled(self.job.is_none())
+            .show(ctx, |ui| {
+                ui.label(t!("es.document.delete_details"));
+            })?;
+        self.pending = None;
+        if answer != Answer::Confirm {
+            return None;
         }
-        if ui.button(t!("common.cancel")).clicked() {
-            self.pending = None;
-        }
-        action
+        let path = self.versioned_path()?;
+        Some((
+            reqwest::Method::DELETE,
+            format!("{path}&refresh=wait_for"),
+            String::new(),
+            "document-delete",
+        ))
     }
 
     /// The selected document's path, conditional on the version it was read at.

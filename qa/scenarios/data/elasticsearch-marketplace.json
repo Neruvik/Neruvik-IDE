@@ -1,0 +1,95 @@
+{
+  "name": "Install, run and remove the external Elasticsearch plugin",
+  "feature": "extensions.elasticsearch-marketplace",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "files": {
+    ".neruvik/config.json": "{\n  \"elasticsearch\": {\n    \"Local\": {\n      \"url\": \"${HTTP}\",\n      \"username\": \"\",\n      \"auth\": \"none\"\n    }\n  }\n}\n"
+  },
+  "http": {
+    "GET /": {
+      "body": {
+        "cluster_name": "qa-cluster"
+      }
+    },
+    "GET /_cluster/health": {
+      "body": {
+        "status": "green",
+        "unassigned_shards": 0,
+        "number_of_nodes": 2,
+        "number_of_pending_tasks": 0
+      }
+    },
+    "GET /_cat/indices": {
+      "body": [
+        {
+          "index": "products",
+          "status": "open"
+        }
+      ]
+    },
+    "GET /_cat/shards": {
+      "body": []
+    },
+    "GET /_nodes/stats/os,jvm,fs,indices/shard_stats": {
+      "body": {
+        "nodes": {}
+      }
+    },
+    "GET /_cluster/pending_tasks": {
+      "body": {
+        "tasks": []
+      }
+    }
+  },
+  "steps": [
+    {"keys": "Mod+P"},
+    {"keys": "Mod+A"},
+    {"type": "Manage plugins"},
+    {"click": "Manage plugins"},
+    {"click": "Catalog"},
+    {"expect": {"visible": "You have no plugin sources yet"}},
+    {"click": "Add source"},
+    {"click": "Add source"},
+    {"expect": {"visible": "Enter a unique source name up to 80 characters."}},
+    {"click": "Source name"},
+    {"type": "Local Elasticsearch"},
+    {"click": "Registry"},
+    {"click": "Local file or directory"},
+    {"click": "Absolute path of the catalog"},
+    {"paste": "${ELASTIC_CATALOG}"},
+    {"expect": {"visible": "The trusted key must be a 32-byte Ed25519 public key encoded in Base64."}},
+    {"click": "Ed25519 public key (Base64)"},
+    {"paste": "${ELASTIC_PUBLIC_KEY}"},
+    {"click": "Add source"},
+    {"expect": {"visible": "Local Elasticsearch"}},
+    {"click": "Catalog"},
+    {"expect": {"visible": "Elasticsearch"}},
+    {"click": "Install"},
+    {"expect": {"visible": "Allow and run", "hidden": "Stop", "timeout_ms": 20000}},
+    {"click": "Allow and run"},
+    {"expect": {"visible": "Stop", "timeout_ms": 20000}},
+    {"keys": "Mod+J"},
+    {"click": "Data"},
+    {"click": "Open Elasticsearch"},
+    {"click": "REST"},
+    {"expect": {"visible": "Request"}},
+    {"click": "Run"},
+    {"expect": {"visible": "cURL"}},
+    {"expect": {"visible": "{\n  \"number_of_nodes\": 2,\n  \"number_of_pending_tasks\": 0,\n  \"status\": \"green\",\n  \"unassigned_shards\": 0\n}", "timeout_ms": 20000}},
+    {"keys": "Mod+P"},
+    {"keys": "Mod+A"},
+    {"type": "Manage plugins"},
+    {"click": "Manage plugins"},
+    {"click": "Stop"},
+    {"expect": {"visible": "Stopped", "hidden": "Stop", "timeout_ms": 20000}},
+    {"click": "Start"},
+    {"expect": {"visible": "Stop", "timeout_ms": 20000}},
+    {"click": "Enabled"},
+    {"expect": {"hidden": "Stop", "values": {"Enabled": "false"}, "timeout_ms": 20000}},
+    {"click": "Remove Elasticsearch"},
+    {"expect": {"hidden": "Remove Elasticsearch", "timeout_ms": 20000}}
+  ]
+}

@@ -1,7 +1,7 @@
 _version: 2
 testing.error.no_runner:
-  en: "Neruvik detects tests in Rust (Cargo.toml), Python (pytest) and Go (go.mod) projects; it found none here."
-  pl: "Neruvik rozpoznaje testy projektów Rust (Cargo.toml), Python (pytest) i Go (go.mod); tu żadnego nie znalazł."
+  en: "Neruvik detects tests in Rust (Cargo.toml), Python (pytest), Go (go.mod) and PHP (phpunit.xml, vendor/bin/phpunit or codeception.yml) projects; it found none here."
+  pl: "Neruvik rozpoznaje testy projektów Rust (Cargo.toml), Python (pytest), Go (go.mod) i PHP (phpunit.xml, vendor/bin/phpunit lub codeception.yml); tu żadnego nie znalazł."
 testing.already_running:
   en: "Tests are already running."
   pl: "Testy już działają."
@@ -14,27 +14,96 @@ testing.error.not_run:
 testing.summary:
   en: "Tests: %{passed} passed, %{failed} failed"
   pl: "Testy: %{passed} przeszło, %{failed} nie przeszło"
+testing.stopped:
+  en: "Tests stopped."
+  pl: "Testy zatrzymane."
 testing.unknown_test:
   en: "The test %{name} was not found in the test list."
   pl: "Nie znaleziono testu %{name} na liście testów."
-testing.function_not_found:
-  en: "Test function %{name} not found."
-  pl: "Nie znaleziono funkcji testu %{name}."
+testing.file_not_found:
+  en: "The file of this test was not found in the project."
+  pl: "Nie znaleziono w projekcie pliku tego testu."
+testing.file_outside:
+  en: "%{file} is not in a mapped directory of the project, so it cannot be opened. Add a pair of paths to the run target."
+  pl: "%{file} nie leży w zmapowanym katalogu projektu, więc nie można go otworzyć. Dodaj parę ścieżek w miejscu uruchomienia."
+testing.error.target:
+  en: "The tests did not run: %{problem}\nChoose another run target above, or change this one in Run configurations."
+  pl: "Testy nie działały: %{problem}\nWybierz wyżej inne miejsce uruchomienia albo zmień je w konfiguracjach uruchamiania."
+testing.phpunit.missing:
+  en: "%{program} does not exist where the tests run. Install the packages of the project there with `composer install`. If the project does not have PHPUnit yet, add it with `composer require --dev phpunit/phpunit`."
+  pl: "Tam, gdzie działają testy, nie ma pliku %{program}. Zainstaluj tam pakiety projektu poleceniem `composer install`. Jeśli projekt nie ma jeszcze PHPUnit, dodaj go poleceniem `composer require --dev phpunit/phpunit`."
+testing.phpunit.no_php:
+  en: "PHP was not found on this computer (%{error}). Install it, or choose a run target that has it."
+  pl: "Nie znaleziono PHP na tym komputerze (%{error}). Zainstaluj je albo wybierz miejsce uruchomienia, w którym jest."
+testing.phpunit.incomplete_list:
+  en: "PHPUnit could not list all tests:\n%{output}"
+  pl: "PHPUnit nie mógł podać wszystkich testów:\n%{output}"
+testing.phpunit.died_in:
+  en: "PHP ended during this test."
+  pl: "PHP zakończył działanie w trakcie tego testu."
+testing.phpunit.died:
+  en: "PHP ended before all tests had run: %{ran} of %{count} finished (%{status}). The others have no result.\n%{output}"
+  pl: "PHP zakończył działanie, zanim wykonały się wszystkie testy: ukończono %{ran} z %{count} (%{status}). Pozostałe nie mają wyniku.\n%{output}"
+testing.phpunit.short:
+  en: "PHPUnit stopped after %{ran} of %{count} tests, as the settings of the project can tell it to. The others have no result."
+  pl: "PHPUnit zakończył po %{ran} z %{count} testów, bo na przykład tak każą ustawienia projektu. Pozostałe nie mają wyniku."
+testing.phpunit.other:
+  en: "No test failed, but PHPUnit reported a problem (%{status}):\n%{output}"
+  pl: "Żaden test nie zawiódł, ale PHPUnit zgłosił problem (%{status}):\n%{output}"
+testing.codeception.missing:
+  en: "%{program} does not exist where the tests run. Install the packages of the project there with `composer install`. If the project does not have Codeception yet, add it with `composer require --dev codeception/codeception`."
+  pl: "Tam, gdzie działają testy, nie ma pliku %{program}. Zainstaluj tam pakiety projektu poleceniem `composer install`. Jeśli projekt nie ma jeszcze Codeception, dodaj go poleceniem `composer require --dev codeception/codeception`."
+testing.codeception.no_list:
+  en: "Codeception could not list the tests:\n%{output}"
+  pl: "Codeception nie mógł podać testów:\n%{output}"
+testing.codeception.broken:
+  en: "These files could not be loaded, so their tests are not listed:\n%{files}"
+  pl: "Tych plików nie udało się wczytać, więc ich testów nie ma na liście:\n%{files}"
+testing.codeception.unloaded:
+  en: "Codeception does not load these files, so their tests do not run:\n%{files}"
+  pl: "Codeception nie wczytuje tych plików, więc ich testy się nie uruchamiają:\n%{files}"
+testing.codeception.environments:
+  en: "These tests run only in an environment (--env), which the test panel does not choose. Run them with a run configuration:\n%{tests}"
+  pl: "Te testy działają tylko w środowisku (--env), którego panel testów nie wybiera. Uruchom je konfiguracją uruchamiania:\n%{tests}"
+testing.codeception.suites:
+  en: "These suites cannot be run here, because of a comma, colon or asterisk in their names:\n%{suites}"
+  pl: "Tych zestawów nie można tu uruchomić z powodu przecinka, dwukropka lub gwiazdki w nazwie:\n%{suites}"
+testing.codeception.includes:
+  en: "Tests of included configurations are not listed or run here:\n%{directories}"
+  pl: "Testów z dołączonych konfiguracji nie ma na liście i nie są tu uruchamiane:\n%{directories}"
+testing.codeception.old_sets:
+  en: "Codeception 4 cannot run one data set of a PHPUnit-style test alone: all sets of its method run."
+  pl: "Codeception 4 nie potrafi uruchomić jednego zestawu danych testu w stylu PHPUnit: uruchamiają się wszystkie zestawy tej metody."
+testing.codeception.died:
+  en: "PHP ended before all tests had run: %{ran} finished (%{status}). The others have no result.\n%{output}"
+  pl: "PHP zakończył działanie, zanim wykonały się wszystkie testy: ukończono %{ran} (%{status}). Pozostałe nie mają wyniku.\n%{output}"
+testing.codeception.unbuilt:
+  en: "Codeception has not generated the actions of the testers and could not do it, perhaps because the project cannot be written to. Run `%{program} build` there.\n%{output}"
+  pl: "Codeception nie wygenerował akcji testerów i nie mógł tego zrobić, być może dlatego, że nie można zapisywać w projekcie. Uruchom tam `%{program} build`.\n%{output}"
+testing.codeception.other:
+  en: "No test failed, but Codeception reported a problem (%{status}):\n%{output}"
+  pl: "Żaden test nie zawiódł, ale Codeception zgłosił problem (%{status}):\n%{output}"
+tests_panel.note:
+  en: "Not listed or not run"
+  pl: "Poza listą lub nieuruchamiane"
+tests_panel.run_suite:
+  en: "Run suite %{name}"
+  pl: "Uruchom zestaw %{name}"
 tests_panel.run_all:
-  en: "Run All"
+  en: "Run all"
   pl: "Uruchom wszystkie"
 tests_panel.run_failed:
-  en: "Run Failed (%{count})"
+  en: "Run failed (%{count})"
   pl: "Uruchom nieudane (%{count})"
 tests_panel.refresh:
-  en: "Refresh List"
+  en: "Refresh list"
   pl: "Odśwież listę"
 tests_panel.filter.hint:
-  en: "Filter tests"
-  pl: "Filtruj testy"
+  en: "Search tests"
+  pl: "Szukaj testu"
 tests_panel.empty:
-  en: "No tests."
-  pl: "Brak testów."
+  en: "No tests"
+  pl: "Brak testów"
 tests_panel.open.tooltip:
   en: "%{id}\nClick to open the test"
   pl: "%{id}\nKliknij, aby otworzyć test"
@@ -42,59 +111,323 @@ tests_panel.run_one.tooltip:
   en: "Run this test"
   pl: "Uruchom ten test"
 tests_panel.fix:
-  en: "Fix with Agent"
+  en: "Fix with agent"
   pl: "Napraw z agentem"
 tests_panel.fix.tooltip:
   en: "The agent fixes the code in Execute mode; you review the changes before keeping them"
   pl: "Agent poprawia kod w trybie Wykonaj; zmiany przejrzysz przed zachowaniem"
-tests_panel.output:
-  en: "Output"
-  pl: "Wynik"
+tests_panel.run_one:
+  en: "Run %{name}"
+  pl: "Uruchom %{name}"
+tests_panel.runner:
+  en: "Test runner"
+  pl: "Rodzaj testów"
+tests_panel.here:
+  en: "on this computer"
+  pl: "na tym komputerze"
+tests_panel.targets:
+  en: "Run configurations…"
+  pl: "Konfiguracje uruchamiania…"
+tests_panel.running:
+  en: "%{runner} is running"
+  pl: "Działa %{runner}"
+tests_panel.stopping:
+  en: "Stopping…"
+  pl: "Zatrzymywanie…"
+tests_panel.said:
+  en: "Output of %{runner}"
+  pl: "Wynik %{runner}"
+tests_panel.ask:
+  en: "Neruvik does not start anything in a run target by itself. Choose “%{button}” to list the tests."
+  pl: "Neruvik sam niczego nie uruchamia w miejscu uruchomienia. Wybierz „%{button}”, aby pobrać listę testów."
+tests_panel.ask_here:
+  en: "Listing tests runs code of the project. Choose “%{button}” to list them."
+  pl: "Pobranie listy testów uruchamia kod projektu. Wybierz „%{button}”, aby ją pobrać."
+tests_panel.status.passed:
+  en: "passed"
+  pl: "zaliczony"
+tests_panel.status.warned:
+  en: "warning"
+  pl: "ostrzeżenie"
+tests_panel.status.risky:
+  en: "risky"
+  pl: "ryzykowny"
+tests_panel.status.failed:
+  en: "failed"
+  pl: "nieudany"
+tests_panel.status.errored:
+  en: "error"
+  pl: "błąd"
+tests_panel.status.skipped:
+  en: "skipped"
+  pl: "pominięty"
+tests_panel.status.incomplete:
+  en: "incomplete"
+  pl: "nieukończony"
+tests_panel.status.running:
+  en: "running"
+  pl: "w trakcie"
+tests_panel.status.unknown:
+  en: "no result"
+  pl: "bez wyniku"
+testing.go.unbuilt:
+  en: "These packages cannot be built, so their tests did not run:\n%{output}"
+  pl: "Tych pakietów nie da się zbudować, więc ich testy się nie wykonały:\n%{output}"
+testing.pytest.uncollected:
+  en: "These files could not be read, so their tests did not run:\n%{output}"
+  pl: "Tych plików nie udało się wczytać, więc ich testy się nie wykonały:\n%{output}"
+results.pages:
+  en: "Pages of the run"
+  pl: "Strony uruchomienia"
+results.page.tests:
+  en: "Tests"
+  pl: "Testy"
+results.page.console:
+  en: "Console"
+  pl: "Konsola"
+results.waiting:
+  en: "Waiting for the first test…"
+  pl: "Czekam na pierwszy test…"
+results.none:
+  en: "No test has a result"
+  pl: "Żaden test nie ma wyniku"
+results.tree:
+  en: "Test results"
+  pl: "Wyniki testów"
+results.nothing_shown:
+  en: "No test fits the search and the filters."
+  pl: "Żaden test nie pasuje do wyszukiwania i filtrów."
+results.group:
+  en: "Group by"
+  pl: "Grupowanie"
+results.previous_failure:
+  en: "Previous failure"
+  pl: "Poprzedni błąd"
+results.next_failure:
+  en: "Next failure"
+  pl: "Następny błąd"
+results.run:
+  en: "Run"
+  pl: "Uruchom"
+results.open:
+  en: "Open"
+  pl: "Otwórz"
+results.run_group:
+  en: "Run all in %{name}"
+  pl: "Uruchom wszystko w %{name}"
+results.details.not_run:
+  en: "This test has not run."
+  pl: "Ten test nie był uruchomiony."
+results.details.running:
+  en: "This test is running."
+  pl: "Ten test działa."
+results.part.expected:
+  en: "Expected"
+  pl: "Oczekiwano"
+results.part.actual:
+  en: "Actual"
+  pl: "Otrzymano"
+results.part.left:
+  en: "Left"
+  pl: "Lewa strona"
+results.part.right:
+  en: "Right"
+  pl: "Prawa strona"
+results.part.trace:
+  en: "Trace"
+  pl: "Ślad"
+results.part.code:
+  en: "Code"
+  pl: "Kod"
+results.count.failed:
+  en: "%{count} failed"
+  pl: "%{count} nie przeszło"
+results.count.passed:
+  en: "%{count} passed"
+  pl: "%{count} przeszło"
+results.count.skipped:
+  en: "%{count} skipped"
+  pl: "%{count} pominięto"
+results.count.running:
+  en: "%{count} running"
+  pl: "%{count} działa"
+results.count.unknown:
+  en: "%{count} without a result"
+  pl: "%{count} bez wyniku"
+results.failures.one:
+  en: "%{n} failure"
+  pl: "%{n} błąd"
+results.failures.few:
+  en: "%{n} failures"
+  pl: "%{n} błędy"
+results.failures.many:
+  en: "%{n} failures"
+  pl: "%{n} błędów"
+results.filter:
+  en: "Show %{state}: %{count}"
+  pl: "Pokaż %{state}: %{count}"
+results.group.structure:
+  en: "Structure"
+  pl: "Struktura"
+results.group.directory:
+  en: "Directories"
+  pl: "Katalogi"
+results.page:
+  en: "%{page} page"
+  pl: "Strona: %{page}"
+results.stop:
+  en: "Stop tests"
+  pl: "Zatrzymaj testy"
+results.again:
+  en: "Run again"
+  pl: "Uruchom ponownie"
+results.done_of:
+  en: "%{done} of %{all}"
+  pl: "%{done} z %{all}"
+results.done:
+  en: "%{done} finished"
+  pl: "Ukończono %{done}"
+results.stopped:
+  en: "Stopped · %{done} of %{all}"
+  pl: "Zatrzymane · %{done} z %{all}"
+results.stopped_at:
+  en: "Stopped · %{done} finished"
+  pl: "Zatrzymane · ukończono %{done}"
+results.stopped_title:
+  en: "The tests were stopped"
+  pl: "Testy zostały zatrzymane"
+results.not_started:
+  en: "Tests did not start"
+  pl: "Testy nie wystartowały"
+results.code:
+  en: "code %{code}"
+  pl: "kod %{code}"
+results.failed_of:
+  en: "%{failed} of %{all} tests failed"
+  pl: "Nieudane testy: %{failed} z %{all}"
+results.errored_of:
+  en: "%{failed} of %{all} tests with an error"
+  pl: "Testy z błędem: %{failed} z %{all}"
+results.not_compiled:
+  en: "The project did not compile, so there are no test results."
+  pl: "Projekt się nie skompilował, więc nie ma wyników testów."
+results.ended_early:
+  en: "The program ended before any test ran, so there are no test results."
+  pl: "Program zakończył działanie, zanim wykonał się jakikolwiek test, więc nie ma wyników."
+results.missing.hint:
+  en: "The results of the tests that ended stay in the list."
+  pl: "Wyniki zakończonych testów zostają na liście."
+results.all_passed:
+  en: "All tests passed"
+  pl: "Wszystkie testy przeszły"
+results.details.choose:
+  en: "Choose a test to see its output."
+  pl: "Wybierz test, żeby zobaczyć jego wyjście."
+results.details.later_cargo:
+  en: "Cargo shows the details when the tests of this binary have ended."
+  pl: "Cargo pokaże szczegóły, gdy skończą się testy tej binarki."
+results.details.later:
+  en: "The details come when the tests have ended."
+  pl: "Szczegóły pojawią się, gdy skończą się testy."
+results.details.untold:
+  en: "The program ended before it said why this test failed."
+  pl: "Program zakończył działanie, zanim podał, dlaczego ten test się nie powiódł."
+results.run_chosen:
+  en: "Run this test"
+  pl: "Uruchom ten test"
+results.run_chosen_group:
+  en: "Run this group"
+  pl: "Uruchom tę grupę"
+results.open_group:
+  en: "Expand %{name}"
+  pl: "Rozwiń %{name}"
+results.close_group:
+  en: "Collapse %{name}"
+  pl: "Zwiń %{name}"
+results.part.output:
+  en: "Test output"
+  pl: "Wyjście testu"
+results.part.empty:
+  en: "empty"
+  pl: "puste"
+results.frames.one:
+  en: "packages · %{n} frame"
+  pl: "pakiety · %{n} ramka"
+results.frames.few:
+  en: "packages · %{n} frames"
+  pl: "pakiety · %{n} ramki"
+results.frames.many:
+  en: "packages · %{n} frames"
+  pl: "pakiety · %{n} ramek"
+results.missing.one:
+  en: "%{n} test did not run"
+  pl: "%{n} test nie został uruchomiony"
+results.missing.few:
+  en: "%{n} tests did not run"
+  pl: "%{n} testy nie zostały uruchomione"
+results.missing.many:
+  en: "%{n} tests did not run"
+  pl: "%{n} testów nie zostało uruchomionych"
+results.passed.one:
+  en: "%{n} test passed"
+  pl: "%{n} test przeszedł"
+results.passed.few:
+  en: "%{n} tests passed"
+  pl: "%{n} testy przeszły"
+results.passed.many:
+  en: "%{n} tests passed"
+  pl: "%{n} testów przeszło"
+results.skipped.one:
+  en: "%{n} skipped"
+  pl: "%{n} pominięty"
+results.skipped.few:
+  en: "%{n} skipped"
+  pl: "%{n} pominięte"
+results.skipped.many:
+  en: "%{n} skipped"
+  pl: "%{n} pominiętych"
 debug_panel.hint:
-  en: "Click the margin next to a line number to set a breakpoint, then press F5. Python: debugpy; Rust/C/C++: lldb-dap or gdb."
-  pl: "Kliknij margines obok numeru wiersza, żeby postawić pułapkę, potem F5. Python: debugpy; Rust/C/C++: lldb-dap albo gdb."
+  en: "Click beside the number of a line, and the program stops there. %{keys} starts it."
+  pl: "Kliknij obok numeru linii, żeby program tam stanął. %{keys} uruchamia."
 debug_panel.continue:
-  en: "▶ Continue (F5)"
-  pl: "▶ Dalej (F5)"
-debug_panel.debug:
-  en: "▶ Debug (F5)"
-  pl: "▶ Debuguj (F5)"
+  en: "Continue"
+  pl: "Dalej"
 debug_panel.step_over:
-  en: "Step Over"
+  en: "Step over"
   pl: "Przeskocz"
 debug_panel.step_into:
-  en: "Step Into"
+  en: "Step into"
   pl: "Wejdź"
 debug_panel.step_out:
-  en: "Step Out"
+  en: "Step out"
   pl: "Wyjdź"
 debug_panel.pause:
   en: "Pause"
-  pl: "Pauza"
+  pl: "Wstrzymaj"
 debug_panel.stop:
-  en: "■ Stop"
-  pl: "■ Zatrzymaj"
+  en: "Stop"
+  pl: "Zatrzymaj"
 debug_panel.status.building:
-  en: "Building the program…"
-  pl: "Buduje program…"
+  en: "Building"
+  pl: "Buduje"
 debug_panel.status.starting:
-  en: "Starting the adapter…"
-  pl: "Uruchamia adapter…"
+  en: "Starting"
+  pl: "Uruchamia"
 debug_panel.status.running:
-  en: "Program running"
-  pl: "Program działa"
+  en: "Running"
+  pl: "Działa"
 debug_panel.status.stopped:
-  en: "Stopped (%{reason})"
-  pl: "Zatrzymany (%{reason})"
+  en: "Stopped"
+  pl: "Zatrzymany"
 debug_panel.call_stack:
-  en: "CALL STACK"
-  pl: "STOS WYWOŁAŃ"
+  en: "Call stack"
+  pl: "Stos wywołań"
 debug_panel.variables:
-  en: "VARIABLES"
-  pl: "ZMIENNE"
+  en: "Variables"
+  pl: "Zmienne"
 debug_panel.output:
-  en: "OUTPUT · %{program}"
-  pl: "WYJŚCIE · %{program}"
+  en: "Output"
+  pl: "Wyjście"
 debugger.error.no_command:
   en: "No adapter command"
   pl: "Brak polecenia adaptera"
@@ -108,8 +441,14 @@ debugger.unsupported:
   en: "Neruvik does not support this"
   pl: "Neruvik tego nie obsługuje"
 debugger.error.no_adapter:
-  en: "To debug Rust/C/C++, install lldb-dap (from LLVM) or gdb 14+ (gdb -i dap), or set the adapter in .neruvik/config.json as \"debug_adapter\"."
-  pl: "Do debugowania Rust/C/C++ zainstaluj lldb-dap (z LLVM) albo gdb 14+ (gdb -i dap), albo wskaż adapter w .neruvik/config.json jako \"debug_adapter\"."
+  en: "To debug Rust, install lldb-dap (from LLVM) or gdb 14 or later, or name another adapter in .neruvik/config.json as \"debug_adapter\"."
+  pl: "Do debugowania Rusta zainstaluj lldb-dap (z LLVM) albo gdb 14 lub nowsze, albo wskaż inny adapter w .neruvik/config.json jako \"debug_adapter\"."
+debugger.error.no_cargo:
+  en: "cargo was not found. Install Rust from https://rustup.rs."
+  pl: "Nie znaleziono cargo. Zainstaluj Rust z https://rustup.rs."
+debugger.error.build_slow:
+  en: "The build took longer than an hour and was stopped. Run cargo build in the terminal first."
+  pl: "Budowanie trwało ponad godzinę i zostało zatrzymane. Uruchom najpierw cargo build w terminalu."
 debugger.error.no_description:
   en: "no description"
   pl: "bez opisu"
@@ -125,12 +464,72 @@ debugger.ended_code:
 debugger.adapter_ended:
   en: "The adapter ended"
   pl: "Adapter zakończył pracę"
-debugger.error.go:
-  en: "Go: Neruvik does not support Delve yet (dlv dap connects only over TCP)."
-  pl: "Go: Neruvik nie obsługuje jeszcze Delve (dlv dap łączy się tylko przez TCP)."
+debugger.error.no_delve:
+  en: "To debug Go, install Delve: go install github.com/go-delve/delve/cmd/dlv@latest"
+  pl: "Do debugowania Go zainstaluj Delve: go install github.com/go-delve/delve/cmd/dlv@latest"
+debugger.error.no_connection:
+  en: "The adapter does not answer on port %{port}. %{output}"
+  pl: "Adapter nie odpowiada na porcie %{port}. %{output}"
+debugger.error.nobody_listens:
+  en: "No debugger that waits for programs is for this project. Turn on a plugin with one in the settings."
+  pl: "Ten projekt nie ma debugera, który czeka na programy. Włącz w ustawieniach plugin, który go ma."
 debugger.error.unsupported_file:
-  en: "Open a Python file or a Rust project (Cargo.toml) to debug it."
-  pl: "Otwórz plik Pythona albo projekt Rust (Cargo.toml), żeby go debugować."
+  en: "No debugger is for this file or project. Turn on a plugin with one in the settings, or name an adapter in .neruvik/config.json as \"debuggers\"."
+  pl: "Ten plik ani projekt nie ma debugera. Włącz w ustawieniach plugin, który go ma, albo wskaż adapter w .neruvik/config.json jako \"debuggers\"."
+debugger.error.no_php:
+  en: "PHP is not installed, or it is not in PATH."
+  pl: "PHP nie jest zainstalowane albo nie ma go w PATH."
+debugger.error.php:
+  en: "PHP cannot be started: %{error}"
+  pl: "Nie można uruchomić PHP: %{error}"
+debugger.error.php_silent:
+  en: "PHP does not answer."
+  pl: "PHP nie odpowiada."
+debugger.error.no_xdebug:
+  en: "PHP has no Xdebug. Install it (pecl install xdebug, or the package php-xdebug)."
+  pl: "PHP nie ma Xdebug. Zainstaluj go (pecl install xdebug albo pakiet php-xdebug)."
+debugger.error.old_xdebug:
+  en: "Xdebug %{version} is too old. Neruvik needs version 3."
+  pl: "Xdebug %{version} jest za stary. Neruvik potrzebuje wersji 3."
+debugger.php.elements.one:
+  en: "%{n} element"
+  pl: "%{n} element"
+debugger.php.elements.few:
+  en: "%{n} elements"
+  pl: "%{n} elementy"
+debugger.php.elements.many:
+  en: "%{n} elements"
+  pl: "%{n} elementów"
+debugger.php.fields.one:
+  en: "%{n} property"
+  pl: "%{n} pole"
+debugger.php.fields.few:
+  en: "%{n} properties"
+  pl: "%{n} pola"
+debugger.php.fields.many:
+  en: "%{n} properties"
+  pl: "%{n} pól"
+debugger.php.more.one:
+  en: "%{n} more"
+  pl: "jeszcze %{n}"
+debugger.php.more.few:
+  en: "%{n} more"
+  pl: "jeszcze %{n}"
+debugger.php.more.many:
+  en: "%{n} more"
+  pl: "jeszcze %{n}"
+debugger.php.condition:
+  en: "%{place}: Xdebug cannot read the condition %{condition} (%{reason}), so the breakpoint never stops."
+  pl: "%{place}: Xdebug nie rozumie warunku %{condition} (%{reason}), więc program tu nie stanie."
+debugger.php.constant:
+  en: "This value cannot be changed."
+  pl: "Tej wartości nie można zmienić."
+debugger.php.far:
+  en: "In a function that waits for another one only a variable can get a number, a text or a bool."
+  pl: "W funkcji, która czeka na inną, zmienna może dostać tylko liczbę, tekst albo wartość logiczną."
+debugger.php.uninitialized:
+  en: "not initialized"
+  pl: "bez wartości"
 debugger.error.no_binary:
   en: "cargo build did not produce a program (bin) to run."
   pl: "cargo build nie zbudował programu (bin) do uruchomienia."
@@ -143,9 +542,12 @@ debugger.error.cargo:
 debugger.error.adapter:
   en: "Cannot start the adapter %{command}: %{error}"
   pl: "Nie można uruchomić adaptera %{command}: %{error}"
-debugger.error.adapter_python:
-  en: "Cannot start the adapter %{command}: %{error}. Install debugpy: pip install debugpy"
-  pl: "Nie można uruchomić adaptera %{command}: %{error}. Zainstaluj debugpy: pip install debugpy"
+debugger.error.no_python:
+  en: "Python 3 was not found: neither in .venv or venv of the project, nor as python3 or python."
+  pl: "Nie znaleziono Pythona 3: ani w .venv lub venv projektu, ani jako python3 lub python."
+debugger.error.no_debugpy:
+  en: "To debug Python, install debugpy: %{python} -m pip install debugpy"
+  pl: "Do debugowania Pythona zainstaluj debugpy: %{python} -m pip install debugpy"
 trace.error.no_symbol:
   en: "The server found no function or method under the cursor. Put the cursor on a name and try again."
   pl: "Serwer nie znalazł funkcji ani metody pod kursorem. Ustaw kursor na nazwie i spróbuj ponownie."
@@ -153,20 +555,23 @@ trace.error.server:
   en: "Server error"
   pl: "Błąd serwera"
 trace.title:
-  en: "Execution Trace"
+  en: "Execution trace"
   pl: "Ślad wykonania"
 trace.title_named:
-  en: "Execution Trace · %{name}"
+  en: "Execution trace · %{name}"
   pl: "Ślad wykonania · %{name}"
 trace.page.calls:
-  en: "Call Tree"
+  en: "Call tree"
   pl: "Drzewo wywołań"
 trace.page.data:
-  en: "Data Flow"
+  en: "Data flow"
   pl: "Przepływ danych"
 trace.page.compare:
-  en: "Before and After"
+  en: "Before and after"
   pl: "Przed i po zmianie"
+trace.baseline:
+  en: "Compare with"
+  pl: "Porównaj z"
 trace.baseline.head:
   en: "HEAD → current version"
   pl: "HEAD → bieżąca wersja"
@@ -176,6 +581,9 @@ trace.baseline.proposal:
 trace.refresh:
   en: "Refresh"
   pl: "Odśwież"
+trace.direction:
+  en: "Direction of calls"
+  pl: "Kierunek wywołań"
 trace.direction.incoming:
   en: "Callers"
   pl: "Kto wywołuje"
@@ -300,16 +708,16 @@ map.error.save:
   en: "Saving the map: %{error}"
   pl: "Zapis mapy: %{error}"
 map.title:
-  en: "Project Map"
+  en: "Project map"
   pl: "Mapa projektu"
 map.empty:
-  en: "There is no map yet. The agent will describe the project's modules and the dependencies between them; the result goes to .neruvik/map.json."
-  pl: "Mapy jeszcze nie ma. Agent opisze moduły projektu i zależności między nimi; wynik trafi do .neruvik/map.json."
+  en: "The agent will describe the project's modules and the dependencies between them; the result goes to .neruvik/map.json."
+  pl: "Agent opisze moduły projektu i zależności między nimi; wynik trafi do .neruvik/map.json."
 map.refresh:
-  en: "Refresh Map"
-  pl: "Odśwież mapę"
+  en: "Refresh"
+  pl: "Odśwież"
 map.generate:
-  en: "Generate Map"
+  en: "Generate map"
   pl: "Wygeneruj mapę"
 map.generate.tooltip:
   en: "The agent reads the project (read-only)"
@@ -317,6 +725,9 @@ map.generate.tooltip:
 map.busy:
   en: "The agent is reading the project…"
   pl: "Agent przegląda projekt…"
+map.view:
+  en: "Map view"
+  pl: "Widok mapy"
 map.view.list:
   en: "List"
   pl: "Lista"
@@ -324,7 +735,7 @@ map.view.graph:
   en: "Graph"
   pl: "Graf"
 map.ask:
-  en: "Ask Agent"
+  en: "Ask agent"
   pl: "Zapytaj agenta"
 map.ask.tooltip:
   en: "The answer appears in the Agent panel"
@@ -336,14 +747,35 @@ map.find.tooltip:
   en: "Places in the code that match the question, with links"
   pl: "Miejsca w kodzie, które pasują do pytania, z linkami"
 map.question.hint:
-  en: "Ask about the project, e.g. where is the login?"
-  pl: "Zapytaj o projekt, np. gdzie jest logowanie?"
+  en: "Find a module or ask…"
+  pl: "Znajdź moduł albo zapytaj…"
 map.is_directory:
   en: "%{path} is a directory. You can find it in the project tree."
   pl: "%{path} to katalog. Znajdziesz go w drzewie projektu."
-map.uses:
-  en: "uses: %{names}"
-  pl: "korzysta z: %{names}"
+map.options:
+  en: "Map options"
+  pl: "Opcje mapy"
+map.about:
+  en: "About the project"
+  pl: "O projekcie"
+map.modules.one:
+  en: "%{n} module"
+  pl: "%{n} moduł"
+map.modules.few:
+  en: "%{n} modules"
+  pl: "%{n} moduły"
+map.modules.many:
+  en: "%{n} modules"
+  pl: "%{n} modułów"
+map.groups.one:
+  en: "%{n} group"
+  pl: "%{n} grupa"
+map.groups.few:
+  en: "%{n} groups"
+  pl: "%{n} grupy"
+map.groups.many:
+  en: "%{n} groups"
+  pl: "%{n} grup"
 map_graph.group_around:
   en: "around %{name}"
   pl: "wokół %{name}"
@@ -351,13 +783,10 @@ map_graph.group_other:
   en: "Other"
   pl: "Inne"
 map_graph.empty:
-  en: "The map has no modules."
-  pl: "Mapa nie ma modułów."
-map_graph.search.hint:
-  en: "Search modules…"
-  pl: "Szukaj modułu…"
+  en: "The map has no modules"
+  pl: "Mapa nie ma modułów"
 map_graph.fit:
-  en: "Fit View"
+  en: "Fit view"
   pl: "Dopasuj widok"
 map_graph.relayout:
   en: "Re-layout"
@@ -401,3 +830,423 @@ map.behind.many:
 testing.fix_label:
   en: "Fix test: %{name}"
   pl: "Napraw test: %{name}"
+tests_panel.unlisted:
+  en: "The tests are not listed yet"
+  pl: "Lista testów nie jest jeszcze pobrana"
+results.none.about:
+  en: "The console has what the program wrote."
+  pl: "W konsoli jest to, co wypisał program."
+map.none:
+  en: "There is no map yet"
+  pl: "Mapy jeszcze nie ma"
+run_panel.title:
+  en: "Runs"
+  pl: "Uruchamianie"
+run_panel.new:
+  en: "Configuration"
+  pl: "Konfiguracja"
+run_panel.new.tooltip:
+  en: "Add a run configuration"
+  pl: "Dodaj konfigurację uruchamiania"
+run_panel.search:
+  en: "Find a command…"
+  pl: "Szukaj polecenia…"
+run_panel.empty:
+  en: "Nothing to run yet"
+  pl: "Nie ma jeszcze czego uruchomić"
+run_panel.empty.about:
+  en: "Neruvik shows the targets of a Makefile and your configurations here, such as a server or tests."
+  pl: "Neruvik pokazuje tu cele z pliku Makefile i Twoje konfiguracje, na przykład serwer albo testy."
+run_panel.add:
+  en: "Add a configuration"
+  pl: "Dodaj konfigurację"
+run_panel.list:
+  en: "What can be run"
+  pl: "Co można uruchomić"
+run_panel.pinned:
+  en: "Pinned"
+  pl: "Przypięte"
+run_panel.makefile:
+  en: "Makefile"
+  pl: "Makefile"
+run_panel.configurations:
+  en: "Configurations"
+  pl: "Konfiguracje"
+run_panel.others:
+  en: "Other runs"
+  pl: "Inne uruchomienia"
+run_panel.found:
+  en: "Matching “%{text}”"
+  pl: "Pasujące do „%{text}”"
+run_panel.run:
+  en: "Run"
+  pl: "Uruchom"
+run_panel.again:
+  en: "Run again"
+  pl: "Uruchom ponownie"
+run_panel.restart:
+  en: "Restart"
+  pl: "Od nowa"
+run_panel.in_terminal:
+  en: "Run in the terminal"
+  pl: "Uruchom w terminalu"
+run_panel.with_arguments:
+  en: "Run with arguments…"
+  pl: "Uruchom z argumentami…"
+run_panel.pin:
+  en: "Pin"
+  pl: "Przypnij"
+run_panel.unpin:
+  en: "Unpin"
+  pl: "Odepnij"
+run_panel.space:
+  en: "Space"
+  pl: "Spacja"
+run_panel.ask:
+  en: "Ask before running"
+  pl: "Pytaj przed uruchomieniem"
+run_panel.save:
+  en: "Save as a configuration…"
+  pl: "Zapisz jako konfigurację…"
+run_panel.show_makefile:
+  en: "Show in the Makefile"
+  pl: "Pokaż w Makefile"
+run_panel.edit:
+  en: "Edit the configuration"
+  pl: "Edytuj konfigurację"
+run_panel.clear:
+  en: "Clear the output"
+  pl: "Usuń wynik"
+run_panel.more:
+  en: "More for this command"
+  pl: "Więcej dla tego polecenia"
+run_panel.arguments.title:
+  en: "Run %{name} with arguments"
+  pl: "Uruchom %{name} z argumentami"
+run_panel.arguments.text:
+  en: "They are added to the command for this run only."
+  pl: "Zostaną dodane do polecenia tylko w tym uruchomieniu."
+run_panel.arguments.name:
+  en: "Arguments"
+  pl: "Argumenty"
+run_panel.confirm.title:
+  en: "Run %{name}?"
+  pl: "Uruchomić %{name}?"
+run_panel.confirm.text:
+  en: "You asked to be asked before it starts."
+  pl: "To polecenie ma pytać przed uruchomieniem."
+run_panel.failed_in:
+  en: "Failed in %{target}"
+  pl: "Błąd w %{target}"
+run_panel.exit_code:
+  en: "%{target}: exit code %{code}"
+  pl: "%{target}: kod wyjścia %{code}"
+run_panel.show_code:
+  en: "Show in the code"
+  pl: "Pokaż w kodzie"
+run_panel.open:
+  en: "Open"
+  pl: "Otwórz"
+run_panel.address:
+  en: "Address"
+  pl: "Adres"
+run_panel.order:
+  en: "Order"
+  pl: "Kolejność"
+run_panel.commands:
+  en: "Commands"
+  pl: "Polecenia"
+run_panel.no_commands:
+  en: "None of its own: it only runs the targets above."
+  pl: "Brak własnych: uruchamia tylko cele powyżej."
+run_panel.past:
+  en: "Last runs"
+  pl: "Ostatnie uruchomienia"
+run_panel.usual:
+  en: "Usually %{time}"
+  pl: "Zwykle %{time}"
+run_panel.runs.one:
+  en: "%{n} run"
+  pl: "%{n} uruchomienie"
+run_panel.runs.few:
+  en: "%{n} runs"
+  pl: "%{n} uruchomienia"
+run_panel.runs.many:
+  en: "%{n} runs"
+  pl: "%{n} uruchomień"
+run_panel.failures:
+  en: "Failed: %{failed} of %{runs}"
+  pl: "Błędy: %{failed}, razem %{runs}"
+run_panel.news.running:
+  en: "%{name}, something is running"
+  pl: "%{name}, coś działa"
+run_panel.news.failed:
+  en: "%{name}, the last run failed"
+  pl: "%{name}, ostatnie zakończone błędem"
+run_panel.state.running:
+  en: "Running"
+  pl: "Działa"
+run_panel.state.restarting:
+  en: "Restarting"
+  pl: "Uruchamia od nowa"
+run_panel.state.stopping:
+  en: "Stopping"
+  pl: "Zatrzymuje"
+run_panel.state.passed:
+  en: "Passed"
+  pl: "Udane"
+run_panel.state.failed:
+  en: "Failed"
+  pl: "Błąd"
+run_panel.state.stopped:
+  en: "Stopped"
+  pl: "Zatrzymane"
+run_panel.keys:
+  en: "Enter runs · Space pins · F4 shows where it is written"
+  pl: "Enter uruchamia · Spacja przypina · F4 pokazuje, gdzie jest zapisane"
+run_panel.run_name:
+  en: "Run %{name}"
+  pl: "Uruchom: %{name}"
+run_panel.row:
+  en: "%{action} in the list: %{name}"
+  pl: "%{action} na liście: %{name}"
+debug_panel.nothing:
+  en: "Nothing is debugged"
+  pl: "Nic się nie debuguje"
+debug_panel.start:
+  en: "Debug %{name}"
+  pl: "Debuguj %{name}"
+debug_panel.project:
+  en: "the project"
+  pl: "projekt"
+debug_panel.again:
+  en: "Debug again"
+  pl: "Debuguj ponownie"
+debug_panel.status.ended:
+  en: "Ended"
+  pl: "Zakończony"
+debug_panel.breakpoints:
+  en: "Breakpoints"
+  pl: "Punkty przerwania"
+debug_panel.when:
+  en: "when %{condition}"
+  pl: "gdy %{condition}"
+debug_panel.hits.from:
+  en: "from hit %{n}"
+  pl: "od trafienia %{n}"
+debug_panel.hits.exactly:
+  en: "only hit %{n}"
+  pl: "tylko trafienie %{n}"
+debug_panel.hits.every:
+  en: "every %{n} hits"
+  pl: "co %{n} trafienia"
+debug_panel.prints:
+  en: "prints: %{text}"
+  pl: "wypisuje: %{text}"
+debug_panel.off:
+  en: "off"
+  pl: "wyłączony"
+debug_panel.settings:
+  en: "Settings of the breakpoint %{place}"
+  pl: "Ustawienia punktu przerwania %{place}"
+debug_panel.switch:
+  en: "Breakpoint %{place} is on"
+  pl: "Punkt przerwania %{place} jest włączony"
+debug_panel.exceptions:
+  en: "Exceptions and errors"
+  pl: "Wyjątki i błędy"
+debug_panel.exceptions.all:
+  en: "All exceptions"
+  pl: "Wszystkie wyjątki"
+debug_panel.exceptions.uncaught:
+  en: "Uncaught exceptions"
+  pl: "Nieobsłużone wyjątki"
+debugger.php.errors:
+  en: "PHP warnings and errors"
+  pl: "Ostrzeżenia i błędy PHP"
+debug_panel.exceptions.add:
+  en: "Add a class of exceptions"
+  pl: "Dodaj klasę wyjątków"
+debug_panel.exceptions.class:
+  en: "Class"
+  pl: "Klasa"
+debug_panel.exceptions.remove:
+  en: "Remove %{class}"
+  pl: "Usuń %{class}"
+debug_panel.breakpoints.short:
+  en: "Breakpoints"
+  pl: "Punkty"
+debug_panel.change_value:
+  en: "Change the value"
+  pl: "Zmień wartość"
+debug_panel.new_value:
+  en: "New value of %{name}"
+  pl: "Nowa wartość %{name}"
+debug_panel.scope.locals:
+  en: "Locals"
+  pl: "Lokalne"
+debug_panel.scope.globals:
+  en: "Globals"
+  pl: "Globalne"
+debug_panel.scope.superglobals:
+  en: "Superglobals"
+  pl: "Superglobalne"
+debug_panel.scope.constants:
+  en: "Constants"
+  pl: "Stałe"
+breakpoint.title:
+  en: "Breakpoint"
+  pl: "Punkt przerwania"
+breakpoint.condition:
+  en: "Condition"
+  pl: "Warunek"
+breakpoint.condition.about:
+  en: "An expression. The program stops when it is true."
+  pl: "Wyrażenie. Program stanie, gdy jest prawdziwe."
+breakpoint.hits:
+  en: "Hits"
+  pl: "Trafienia"
+breakpoint.hits.each:
+  en: "Each time"
+  pl: "Za każdym razem"
+breakpoint.hits.from:
+  en: "From hit"
+  pl: "Od trafienia"
+breakpoint.hits.exactly:
+  en: "Only hit"
+  pl: "Tylko trafienie"
+breakpoint.hits.every:
+  en: "Every"
+  pl: "Co"
+breakpoint.hits.count:
+  en: "Number of hits"
+  pl: "Liczba trafień"
+breakpoint.log:
+  en: "Print"
+  pl: "Wypisz"
+breakpoint.log.hint:
+  en: "such as total: %{example}"
+  pl: "np. razem: %{example}"
+breakpoint.log.about:
+  en: "Prints the text in Output and does not stop."
+  pl: "Zamiast zatrzymania wypisze tekst w Wyjściu."
+breakpoint.on:
+  en: "On"
+  pl: "Włączony"
+breakpoint.remove:
+  en: "Remove"
+  pl: "Usuń"
+breakpoint.done:
+  en: "Done"
+  pl: "Gotowe"
+debug_panel.clear:
+  en: "Remove the breakpoint %{place}"
+  pl: "Usuń punkt przerwania %{place}"
+debug_panel.outside.one:
+  en: "%{n} frame outside the project"
+  pl: "%{n} ramka spoza projektu"
+debug_panel.outside.few:
+  en: "%{n} frames outside the project"
+  pl: "%{n} ramki spoza projektu"
+debug_panel.outside.many:
+  en: "%{n} frames outside the project"
+  pl: "%{n} ramek spoza projektu"
+debug_panel.changed:
+  en: "changed"
+  pl: "zmieniona"
+debug_panel.changed.about:
+  en: "It changed since the program stopped before."
+  pl: "Zmieniła się od poprzedniego zatrzymania."
+debug_panel.copy_value:
+  en: "Copy the value"
+  pl: "Kopiuj wartość"
+debug_panel.copy_name:
+  en: "Copy the name"
+  pl: "Kopiuj nazwę"
+debug_panel.running.about:
+  en: "The call stack and the variables are here once the program stops at a breakpoint or after Pause."
+  pl: "Stos i zmienne pokażą się, gdy program stanie na punkcie przerwania albo po wciśnięciu Wstrzymaj."
+debug_panel.running.never_pauses:
+  en: "This debugger cannot pause a running program"
+  pl: "Ten debuger nie potrafi wstrzymać działającego programu"
+debug_panel.pause.never:
+  en: "Xdebug cannot pause a running program"
+  pl: "Xdebug nie potrafi wstrzymać działającego programu"
+debugger.stopped:
+  en: "Stopped by you"
+  pl: "Zatrzymany przez Ciebie"
+debugger.php.port:
+  en: "Port %{port} is taken by another program. Close it, or set `debug_port` in `.neruvik/config.json` and `xdebug.client_port` in `php.ini` to another number."
+  pl: "Port %{port} zajmuje inny program. Zamknij go albo ustaw inny numer jako `debug_port` w `.neruvik/config.json` i `xdebug.client_port` w `php.ini`."
+debugger.php.listen:
+  en: "Nothing can listen on port %{port}: %{error}"
+  pl: "Nie można nasłuchiwać na porcie %{port}: %{error}"
+debugger.php.connected:
+  en: "Connected: %{file}"
+  pl: "Połączono: %{file}"
+debugger.php.connected.unknown:
+  en: "Connected: %{file}. It is not a file of this project, so your breakpoints are not in it. Add the container as a run target with its paths."
+  pl: "Połączono: %{file}. Tego pliku nie ma w projekcie, więc nie ma w nim Twoich punktów przerwania. Dodaj kontener jako cel uruchamiania razem ze ścieżkami."
+debugger.php.only_last:
+  en: "Only available in the function at the top of the call stack"
+  pl: "Dostępne tylko w funkcji na szczycie stosu wywołań"
+debug_panel.watched:
+  en: "Watched"
+  pl: "Obserwowane"
+debug_panel.watch:
+  en: "Watch"
+  pl: "Obserwuj"
+debug_panel.watch.add:
+  en: "Watch an expression"
+  pl: "Obserwuj wyrażenie"
+debug_panel.watch.change:
+  en: "Change the expression"
+  pl: "Zmień wyrażenie"
+debug_panel.watch.remove:
+  en: "Stop watching"
+  pl: "Przestań obserwować"
+debug_panel.evaluate:
+  en: "Evaluate an expression…"
+  pl: "Wylicz wyrażenie…"
+debugger.php.evaluate:
+  en: "Evaluate a PHP expression…"
+  pl: "Wylicz wyrażenie PHP…"
+debug_panel.listen:
+  en: "Listen for connections"
+  pl: "Nasłuchuj połączeń"
+debug_panel.listen.hint:
+  en: "Run a file, or wait for a request from a browser, tests or a container."
+  pl: "Uruchom plik albo czekaj na żądanie z przeglądarki, testów lub kontenera."
+debug_panel.listen.keys:
+  en: "%{keys} runs the file"
+  pl: "%{keys} uruchamia plik"
+debug_panel.status.listening:
+  en: "Listening"
+  pl: "Nasłuchuje"
+debug_panel.listening.port:
+  en: "port %{port}"
+  pl: "port %{port}"
+debugger.php.waiting:
+  en: "Waiting for Xdebug on port %{port}"
+  pl: "Czekam na Xdebug na porcie %{port}"
+debugger.php.waiting.about:
+  en: "Open a page with Xdebug turned on. It stops at your breakpoints."
+  pl: "Otwórz stronę z włączonym Xdebug. Zatrzyma się na Twoich punktach."
+debugger.php.waiting.where:
+  en: "Settings for php.ini. In a container client_host is host.docker.internal."
+  pl: "Ustawienia dla php.ini. W kontenerze client_host to host.docker.internal."
+debug_panel.listening.copy:
+  en: "Copy the settings"
+  pl: "Kopiuj ustawienia"
+debug_panel.listen.command:
+  en: "Listen for debugger connections"
+  pl: "Nasłuchuj połączeń debugera"
+debugger.worker.failed:
+  en: "The debugger stopped working, and the program with it. F5 starts again."
+  pl: "Debugger przestał działać, a program razem z nim. F5 zacznie od nowa."
+debugger.worker.missing:
+  en: "The debugger plugin is missing or does not match this version. Reinstall Neruvik."
+  pl: "Brak wtyczki debuggera lub nie pasuje do tej wersji. Zainstaluj Neruvik ponownie."
+debugger.asks_plugins:
+  en: "Looking for debuggers…"
+  pl: "Szukam debuggerów…"

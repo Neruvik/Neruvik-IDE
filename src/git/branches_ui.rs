@@ -2,16 +2,26 @@
 //! the selected one has that the checked-out branch lacks, and the other way round.
 
 use super::branches::{self, Branch, Comparison, Done, Job, Kind};
-use super::panel::{clipped, paint_chevron, paint_text};
-use super::rewrite_ui::{buttons, dialog};
+use super::panel::{clipped, paint_text};
 use super::stash::Rev;
-use super::{Action, App, Change, Color32, Context, FontId, Key, Receiver, RichText, Stroke, Ui};
-use super::{chrome, history, mpsc, pal};
+use super::{Action, App, Change, Color32, Context, FontId, Receiver, RichText, Stroke, Ui};
+use super::{history, mpsc, pal};
+use crate::button::{ActionButton, IconButton};
+use crate::checkbox::Checkbox;
+use crate::dialog::{self, Confirm, Form};
+use crate::list_row::ListRow;
+use crate::menu::{self, Item};
+use crate::message::Message;
+use crate::section::SectionHeader;
+use crate::segmented::Segmented;
+use crate::text_field::TextField;
+use crate::theme::control;
+use crate::theme::text;
 use crate::ui::menu_icons::{self, MenuIcon};
 use egui::{Rect, Sense, pos2, vec2};
 use std::collections::HashSet;
 
-const ROW: f32 = 26.0;
+const ROW: f32 = crate::theme::row::DENSE;
 const LIST_WIDTH: f32 = 300.0;
 
 /// What the right half lists.
@@ -23,7 +33,7 @@ enum View {
 }
 
 /// A question the tab asks before it changes a branch.
-enum Dialog {
+pub(super) enum Dialog {
     Create {
         start: String,
         name: String,
@@ -105,6 +115,14 @@ impl State {
         }
     }
 
+    pub(super) fn listing(&self) -> &[Branch] {
+        &self.list
+    }
+
+    pub(super) fn ask(&mut self, dialog: Dialog) {
+        self.dialog = Some(dialog);
+    }
+
     fn current(&self) -> Option<&Branch> {
         self.list.iter().find(|b| b.current)
     }
@@ -153,7 +171,7 @@ impl State {
     }
 
     /// Branches and tags that show under the filter, as list entries.
-    fn items(&self) -> Vec<Item> {
+    fn items(&self) -> Vec<Shown> {
         let mut items = Vec::new();
         for kind in [Kind::Local, Kind::Remote, Kind::Tag] {
             let matching: Vec<usize> = self
@@ -167,9 +185,9 @@ impl State {
                 continue;
             }
             let open = self.open.contains(&kind) || !self.filter.trim().is_empty();
-            items.push(Item::Header(kind, matching.len()));
+            items.push(Shown::Header(kind, matching.len()));
             if open {
-                items.extend(matching.into_iter().map(Item::Row));
+                items.extend(matching.into_iter().map(Shown::Row));
             }
         }
         items
@@ -186,7 +204,7 @@ impl State {
     }
 }
 
-enum Item {
+enum Shown {
     Header(Kind, usize),
     Row(usize),
 }
@@ -301,39 +319,16 @@ impl App {
     // --- The list ------------------------------------------------------------------------------
 
     fn branch_list(&mut self, ui: &mut Ui, clicks: &mut Vec<Click>) {
-        let atlas = self.icon_atlas.clone();
         ui.allocate_ui(vec2(ui.available_width(), 40.0), |ui| {
             ui.horizontal_centered(|ui| {
                 ui.add_space(10.0);
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let field = ui.available_width() - 35.0 - 10.0 - 6.0;
-                chrome::search_field(
-                    ui,
-                    atlas.as_ref(),
-                    egui::TextEdit::singleline(&mut self.git.branch_tab.filter)
-                        .hint_text(t!("git.branches.filter"))
-                        .font(FontId::proportional(12.5)),
-                    vec2(field, 26.0),
-                );
-                let (rect, response) = ui.allocate_exact_size(vec2(35.0, 26.0), Sense::click());
-                square_button(ui, rect, &response);
-                menu_icons::paint(
-                    ui,
-                    Rect::from_center_size(rect.center(), vec2(15.0, 15.0)),
-                    MenuIcon::GitBranchPlus,
-                    pal().ink,
-                );
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::Role::Button,
-                        true,
-                        t!("git.branches.new_tooltip"),
-                    )
-                });
-                if response
-                    .on_hover_text(t!("git.branches.new_tooltip"))
-                    .clicked()
-                {
+                let field = ui.available_width() - control::TOOLBAR - 10.0 - 6.0;
+                let filter = TextField::search(&mut self.git.branch_tab.filter);
+                let filter = filter.hint(t!("git.branches.filter")).toolbar();
+                ui.add(filter.width(field));
+                let new = IconButton::new(MenuIcon::GitBranchPlus, t!("git.branches.new_tooltip"));
+                if ui.add(new).clicked() {
                     clicks.push(Click::NewBranch);
                 }
             });
@@ -360,40 +355,40 @@ impl App {
         let remote_label = self.git.branch_tab.remote_label();
         let tab = &self.git.branch_tab;
         let busy = self.git.busy() || self.git.blocked();
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt("branch-list")
-            .auto_shrink([false, false])
-            .show_rows(ui, ROW, items.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for item in &items[range] {
-                    match item {
-                        Item::Header(kind, count) => {
-                            let open = tab.open.contains(kind) || !tab.filter.trim().is_empty();
-                            let title = match kind {
-                                Kind::Local => t!("git.branches.section.local").into_owned(),
-                                Kind::Remote => remote_label.clone(),
-                                Kind::Tag => t!("git.branches.section.tags").into_owned(),
-                            };
-                            if header(ui, &title, *count, open) {
-                                clicks.push(Click::Toggle(*kind));
-                            }
-                        }
-                        Item::Row(index) => {
-                            let branch = &tab.list[*index];
-                            let selected = tab.selected.as_ref().is_some_and(|(kind, name)| {
-                                *kind == branch.kind && *name == branch.name
-                            });
-                            let response = branch_row(ui, branch, selected);
-                            if response.clicked() {
-                                clicks.push(Click::Select(branch.kind, branch.name.clone()));
-                            }
-                            response.context_menu(|ui| {
-                                branch_menu(ui, branch, busy, clicks);
-                            });
+            .auto_shrink([false, false]);
+        crate::chrome::show_rows(ui, area, ROW, items.len(), |ui, range| {
+            for item in &items[range] {
+                match item {
+                    Shown::Header(kind, count) => {
+                        let open = tab.open.contains(kind) || !tab.filter.trim().is_empty();
+                        let title = match kind {
+                            Kind::Local => t!("git.branches.section.local").into_owned(),
+                            Kind::Remote => remote_label.clone(),
+                            Kind::Tag => t!("git.branches.section.tags").into_owned(),
+                        };
+                        let header = SectionHeader::new(title).count(*count);
+                        if header.show(ui, open).fold {
+                            clicks.push(Click::Toggle(*kind));
                         }
                     }
+                    Shown::Row(index) => {
+                        let branch = &tab.list[*index];
+                        let selected = tab.selected.as_ref().is_some_and(|(kind, name)| {
+                            *kind == branch.kind && *name == branch.name
+                        });
+                        let response = branch_row(ui, branch, selected);
+                        if response.clicked() {
+                            clicks.push(Click::Select(branch.kind, branch.name.clone()));
+                        }
+                        menu::context(&response).show(|ui| {
+                            branch_menu(ui, branch, busy, clicks);
+                        });
+                    }
                 }
-            });
+            }
+        });
     }
 
     // --- The selected branch -------------------------------------------------------------------
@@ -437,13 +432,7 @@ impl App {
         {
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(14, 6))
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(error).color(pal().error).size(12.0))
-                            .selectable(true)
-                            .wrap(),
-                    );
-                });
+                .show(ui, |ui| Message::error(error).show(ui));
         }
         match (&comparison, target) {
             (_, None) => {
@@ -464,7 +453,9 @@ impl App {
                 });
             }
             (Some((_, Err(error))), _) => {
-                note_error(ui, error);
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(14, 12))
+                    .show(ui, |ui| Message::error(error).code().show(ui));
             }
             (Some((_, Ok(result))), _) => match self.git.branch_tab.view {
                 View::Commits => commit_columns(ui, result, width),
@@ -537,15 +528,16 @@ impl App {
         // Labels give way to bare icons, last button first, until the row fits.
         let widths: Vec<f32> = buttons
             .iter()
-            .map(|button| button_width(ui, &button.1))
+            .map(|(icon, label, _, _, lit, _)| tool(label, *icon, *lit).width(ui))
             .collect();
-        let room = ui.available_width() - 12.0 - 12.0 - 35.0 - 6.0 * buttons.len() as f32;
+        let room =
+            ui.available_width() - 12.0 - 12.0 - control::TOOLBAR - 6.0 * buttons.len() as f32;
         let mut compact = 0;
         let mut needed: f32 = widths.iter().sum();
         while needed > room && compact < buttons.len() {
             compact += 1;
             let index = buttons.len() - compact;
-            needed += ICON_BUTTON - widths[index];
+            needed += control::TOOLBAR - widths[index];
         }
         let shown_from = buttons.len() - compact;
         ui.allocate_ui(vec2(ui.available_width(), 36.0), |ui| {
@@ -555,21 +547,20 @@ impl App {
                 for (index, (icon, label, request, enabled, lit, tooltip)) in
                     buttons.iter().enumerate()
                 {
-                    let response =
-                        tool_button(ui, *icon, label, *enabled, *lit, index >= shown_from)
-                            .on_hover_text(tooltip);
+                    let response = if index >= shown_from {
+                        let button = IconButton::new(*icon, label).hint(tooltip);
+                        ui.add(button.enabled(*enabled))
+                    } else {
+                        ui.add(tool(label, *icon, *lit).enabled(*enabled))
+                            .on_hover_text(tooltip)
+                            .on_disabled_hover_text(tooltip)
+                    };
                     if response.clicked() {
                         clicks.push(Click::Ask(*request, selected.kind, selected.name.clone()));
                     }
                 }
-                let (rect, response) = ui.allocate_exact_size(vec2(35.0, 26.0), Sense::click());
-                square_button(ui, rect, &response);
-                paint_ellipsis(ui, rect.center(), pal().ink);
-                let response = response.on_hover_text(t!("git.branches.more"));
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, t!("git.branches.more"))
-                });
-                egui::Popup::menu(&response).show(|ui| {
+                let response = ui.add(IconButton::new(MenuIcon::Dots, t!("git.branches.more")));
+                menu::below(&response).show(|ui| {
                     branch_menu(ui, selected, busy, clicks);
                 });
             });
@@ -734,160 +725,19 @@ impl App {
 
 // --- Drawing the pieces ------------------------------------------------------------------------
 
-fn square_button(ui: &Ui, rect: Rect, response: &egui::Response) {
-    let fill = if response.hovered() {
-        pal().hover
+/// A button of the action row; the `lit` one is the main step.
+fn tool(label: &str, icon: MenuIcon, lit: bool) -> ActionButton {
+    let button = if lit {
+        ActionButton::primary(label)
     } else {
-        pal().card
+        ActionButton::secondary(label)
     };
-    ui.painter().rect(
-        rect,
-        6.0,
-        fill,
-        Stroke::new(1.0_f32, pal().line),
-        egui::StrokeKind::Inside,
-    );
-}
-
-fn paint_ellipsis(ui: &Ui, center: egui::Pos2, color: Color32) {
-    for dx in [-4.5_f32, 0.0, 4.5] {
-        ui.painter()
-            .circle_filled(center + vec2(dx, 0.0), 1.2, color);
-    }
-}
-
-/// A button of the action row: an icon and a label. The `lit` one fills with the accent under
-/// the pointer, as in the mockup.
-/// The width of a button with its label.
-fn button_width(ui: &Ui, label: &str) -> f32 {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), pal().ink);
-    galley.size().x + 8.0 + 16.0 + 6.0 + 10.0
-}
-
-/// The width of a button that shows only its icon.
-const ICON_BUTTON: f32 = 35.0;
-
-/// A button of the action row: an icon and a label, or the icon alone when the row is narrow.
-/// The `lit` one is the main step and is filled with the accent, as in the mockup.
-fn tool_button(
-    ui: &mut Ui,
-    icon: MenuIcon,
-    label: &str,
-    enabled: bool,
-    lit: bool,
-    compact: bool,
-) -> egui::Response {
-    let width = if compact {
-        ICON_BUTTON
-    } else {
-        button_width(ui, label)
-    };
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(width, 26.0),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    let hot = enabled && response.hovered();
-    let (fill, stroke, ink) = if lit && enabled {
-        let fill = if hot {
-            pal().accent.lerp_to_gamma(pal().ink, 0.2)
-        } else {
-            pal().accent
-        };
-        (fill, pal().accent, pal().on_accent)
-    } else if hot {
-        (pal().hover, pal().line, pal().ink)
-    } else {
-        (pal().card, pal().line, pal().ink)
-    };
-    let ink = if enabled {
-        ink
-    } else {
-        pal().muted.gamma_multiply(0.55)
-    };
-    let galley = (!compact).then(|| {
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), ink)
-    });
-    ui.painter().rect(
-        rect,
-        6.0,
-        fill,
-        Stroke::new(1.0_f32, stroke),
-        egui::StrokeKind::Inside,
-    );
-    let icon_x = if compact {
-        rect.center().x
-    } else {
-        rect.left() + 16.0
-    };
-    menu_icons::paint(
-        ui,
-        Rect::from_center_size(pos2(icon_x, rect.center().y), vec2(14.0, 14.0)),
-        icon,
-        ink,
-    );
-    if let Some(galley) = galley {
-        ui.painter().galley(
-            pos2(
-                rect.left() + 8.0 + 16.0 + 6.0,
-                rect.center().y - galley.size().y / 2.0,
-            ),
-            galley,
-            ink,
-        );
-    }
-    response
-}
-
-fn header(ui: &mut Ui, title: &str, count: usize, open: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, title));
-    ui.painter().rect_filled(rect, 0.0, pal().rail);
-    let y = rect.center().y;
-    paint_chevron(ui, pos2(rect.left() + 18.0, y), open, pal().muted);
-    // The mockup sets the section names in capitals on the dark theme and in sentence case on
-    // the light one.
-    let (title, size) = if pal().is_light() {
-        (title.to_owned(), 11.5)
-    } else {
-        (title.to_uppercase(), 10.5)
-    };
-    let galley = clipped(
-        ui,
-        &title,
-        FontId::proportional(size),
-        pal().muted,
-        rect.width() - 60.0,
-    );
-    let end = paint_text(ui, galley, rect.left() + 32.0, y);
-    let number =
-        ui.painter()
-            .layout_no_wrap(count.to_string(), FontId::proportional(10.5), pal().muted);
-    ui.painter().galley(
-        pos2(end + 8.0, y - number.size().y / 2.0),
-        number,
-        pal().muted,
-    );
-    response.clicked()
+    button.toolbar().icon(icon)
 }
 
 fn branch_row(ui: &mut Ui, branch: &Branch, selected: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, true, selected, &branch.name)
-    });
-    if selected {
-        ui.painter().rect_filled(rect, 0.0, pal().active);
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().hover);
-    }
+    let row = ListRow::new().selected(selected);
+    let (rect, response) = row.show(ui, &branch.name);
     let y = rect.center().y;
     let ink = if selected {
         pal().active_ink
@@ -926,14 +776,14 @@ fn branch_row(ui: &mut Ui, branch: &Branch, selected: bool) -> egui::Response {
     let galley = clipped(
         ui,
         &branch.name,
-        FontId::proportional(12.5),
+        FontId::proportional(text::SMALL),
         ink,
         right - (rect.left() + 34.0) - 4.0,
     );
     let truncated = galley.size().x
         < ui.fonts_mut(|fonts| {
             fonts
-                .layout_no_wrap(branch.name.clone(), FontId::proportional(12.5), ink)
+                .layout_no_wrap(branch.name.clone(), FontId::proportional(text::SMALL), ink)
                 .size()
                 .x
         });
@@ -965,9 +815,11 @@ fn branch_tooltip(branch: &Branch) -> String {
 
 /// An arrow and a number in a small pill, whose right edge is at `right`; returns its left edge.
 fn counter(ui: &Ui, right: f32, y: f32, up: bool, count: usize) -> f32 {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(count.to_string(), FontId::proportional(10.5), pal().muted);
+    let galley = ui.painter().layout_no_wrap(
+        count.to_string(),
+        FontId::proportional(text::CAPTION),
+        pal().muted,
+    );
     let width = galley.size().x + 8.0 + 11.0 + 3.0;
     let rect = Rect::from_min_size(pos2(right - width, y - 8.0), vec2(width, 16.0));
     ui.painter().rect_filled(rect, 8.0, pal().soft_line);
@@ -997,70 +849,51 @@ fn paint_arrow(ui: &Ui, center: egui::Pos2, up: bool, color: Color32) {
     );
 }
 
+/// Why an entry of the menu of a branch cannot be chosen now.
+fn off(branch: &Branch, busy: bool, request: Request) -> Option<String> {
+    let changes_here = matches!(
+        request,
+        Request::Checkout | Request::Merge | Request::Rebase | Request::Delete
+    );
+    let only_local = matches!(request, Request::Rename | Request::Push);
+    if matches!(request, Request::CompareWork | Request::Copy) {
+        None
+    } else if changes_here && branch.current {
+        Some(t!("git.branches.off.here").into_owned())
+    } else if only_local && branch.kind != Kind::Local {
+        Some(t!("git.branches.off.not_local").into_owned())
+    } else {
+        busy.then(|| t!("git.branches.off.busy").into_owned())
+    }
+}
+
 fn branch_menu(ui: &mut Ui, branch: &Branch, busy: bool, clicks: &mut Vec<Click>) {
-    let here = branch.current;
-    let mut ask = |ui: &mut Ui, request: Request, label: String, enabled: bool| {
-        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+    let mut ask = |ui: &mut Ui, request: Request, item: Item| {
+        if item.unless(off(branch, busy, request)).chosen(ui) {
             clicks.push(Click::Ask(request, branch.kind, branch.name.clone()));
-            ui.close();
         }
     };
-    ask(
-        ui,
-        Request::Checkout,
-        t!("git.branches.checkout").into_owned(),
-        !here && !busy,
-    );
-    ask(
-        ui,
-        Request::Merge,
-        t!("git.branches.merge").into_owned(),
-        !here && !busy,
-    );
-    ask(
-        ui,
-        Request::Rebase,
-        t!("git.branches.rebase", branch = branch.name.as_str()).into_owned(),
-        !here && !busy,
-    );
-    ask(
-        ui,
-        Request::CompareWork,
-        t!("git.branches.compare_work").into_owned(),
-        true,
-    );
-    ui.separator();
-    ask(
-        ui,
-        Request::CreateFrom,
-        t!("git.branches.create_from").into_owned(),
-        !busy,
-    );
-    ask(
-        ui,
-        Request::Rename,
-        t!("git.branches.rename").into_owned(),
-        branch.kind == Kind::Local && !busy,
-    );
-    ask(
-        ui,
-        Request::Push,
-        t!("git.branches.push").into_owned(),
-        branch.kind == Kind::Local && !busy,
-    );
-    ask(
-        ui,
-        Request::Delete,
-        t!("git.branches.delete").into_owned(),
-        !here && !busy,
-    );
-    ui.separator();
-    ask(
-        ui,
-        Request::Copy,
-        t!("git.branches.copy_name").into_owned(),
-        true,
-    );
+    let checkout = Item::new(t!("git.branches.checkout")).icon(MenuIcon::GitBranch);
+    ask(ui, Request::Checkout, checkout);
+    let merge = Item::new(t!("git.branches.merge")).icon(MenuIcon::GitMerge);
+    ask(ui, Request::Merge, merge);
+    let rebase = t!("git.branches.rebase", branch = branch.name.as_str());
+    let rebase = Item::new(rebase).icon(MenuIcon::GitRebase);
+    ask(ui, Request::Rebase, rebase);
+    let compare = Item::new(t!("git.branches.compare_work")).icon(MenuIcon::GitCompare);
+    ask(ui, Request::CompareWork, compare);
+    menu::separator(ui);
+    let create = Item::new(t!("git.branches.create_from")).icon(MenuIcon::GitBranchPlus);
+    ask(ui, Request::CreateFrom, create);
+    let rename = Item::new(t!("git.branches.rename")).icon(MenuIcon::Pencil);
+    ask(ui, Request::Rename, rename);
+    let push = Item::new(t!("git.branches.push")).icon(MenuIcon::ArrowUp);
+    ask(ui, Request::Push, push);
+    let copy = Item::new(t!("git.branches.copy_name")).icon(MenuIcon::Copy);
+    ask(ui, Request::Copy, copy);
+    menu::separator(ui);
+    let delete = Item::new(t!("git.branches.delete")).icon(MenuIcon::Trash);
+    ask(ui, Request::Delete, delete.danger());
 }
 
 fn title_row(
@@ -1085,8 +918,17 @@ fn title_row(
         icon,
         pal().accent,
     );
-    // The segmented switch between commits and files sits at the right edge.
-    let switch_width = 150.0;
+    // The choice between commits and files sits at the right edge.
+    let files_label = files.map_or_else(
+        || t!("git.branches.files").into_owned(),
+        |count| format!("{} {count}", t!("git.branches.files")),
+    );
+    let options = [
+        (View::Commits, t!("git.branches.commits").into_owned()),
+        (View::Files, files_label),
+    ];
+    let switch = Segmented::new(t!("git.branches.shown"), options);
+    let switch_width = switch.width(ui);
     let show_switch = width > 520.0;
     let text_width = width
         - 40.0
@@ -1099,7 +941,7 @@ fn title_row(
     let name = clipped(
         ui,
         &selected.name,
-        FontId::proportional(15.0),
+        FontId::proportional(text::HEADING),
         pal().ink,
         text_width * 0.55,
     );
@@ -1108,7 +950,7 @@ fn title_row(
     let sub = clipped(
         ui,
         &note,
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         pal().muted,
         (rect.left() + 38.0 + text_width) - name_end - 14.0,
     );
@@ -1124,24 +966,18 @@ fn title_row(
     )
     .on_hover_text(format!("{}\n{note}", selected.name));
     if show_switch {
-        let switch = Rect::from_min_size(
-            pos2(rect.right() - 12.0 - switch_width, y - 13.0),
-            vec2(switch_width, 26.0),
+        let place = Rect::from_min_size(
+            pos2(
+                rect.right() - 12.0 - switch_width,
+                y - control::HEIGHT / 2.0,
+            ),
+            vec2(switch_width, control::HEIGHT),
         );
-        let files_label = files.map_or_else(
-            || t!("git.branches.files").into_owned(),
-            |count| format!("{} {count}", t!("git.branches.files")),
-        );
-        segmented(
-            ui,
-            switch,
-            view,
-            &[
-                (View::Commits, t!("git.branches.commits").into_owned()),
-                (View::Files, files_label),
-            ],
-            clicks,
-        );
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(place));
+        let mut view = view;
+        if switch.show(ui, &mut view) {
+            clicks.push(Click::View(view));
+        }
     }
 }
 
@@ -1172,67 +1008,11 @@ fn subtitle(selected: &Branch, current: Option<&Branch>) -> String {
     }
 }
 
-fn segmented(
-    ui: &mut Ui,
-    rect: Rect,
-    view: View,
-    entries: &[(View, String)],
-    clicks: &mut Vec<Click>,
-) {
-    ui.painter().rect(
-        rect,
-        6.0,
-        pal().card,
-        Stroke::new(1.0_f32, pal().line),
-        egui::StrokeKind::Inside,
-    );
-    let each = rect.width() / entries.len() as f32;
-    for (index, (kind, label)) in entries.iter().enumerate() {
-        let part = Rect::from_min_size(
-            pos2(rect.left() + each * index as f32, rect.top()),
-            vec2(each, rect.height()),
-        );
-        let response = ui.interact(
-            part,
-            ui.scope_id().with(("branch-view", index)),
-            Sense::click(),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Button, true, view == *kind, label)
-        });
-        if view == *kind {
-            ui.painter()
-                .rect_filled(part.shrink(2.0), 4.0, pal().active);
-        }
-        let ink = if view == *kind {
-            pal().active_ink
-        } else {
-            pal().muted
-        };
-        let galley = ui
-            .painter()
-            .layout_no_wrap(label.clone(), FontId::proportional(12.0), ink);
-        ui.painter()
-            .galley(part.center() - galley.size() / 2.0, galley, ink);
-        if response.clicked() {
-            clicks.push(Click::View(*kind));
-        }
-    }
-}
-
 fn note(ui: &mut Ui, text: &str) {
     ui.add_space(12.0);
     ui.horizontal(|ui| {
         ui.add_space(14.0);
         ui.label(RichText::new(text).color(pal().muted));
-    });
-}
-
-fn note_error(ui: &mut Ui, text: &str) {
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
-        ui.add_space(14.0);
-        ui.add(egui::Label::new(RichText::new(text).color(pal().error).monospace()).wrap());
     });
 }
 
@@ -1307,7 +1087,7 @@ fn column(ui: &mut Ui, side: &Side<'_>, now: i64, index: usize) {
     let title = clipped(
         ui,
         &title,
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         pal().ink,
         rect.width() - 44.0,
     );
@@ -1319,17 +1099,21 @@ fn column(ui: &mut Ui, side: &Side<'_>, now: i64, index: usize) {
             ui.label(
                 RichText::new(t!("git.branches.nothing"))
                     .color(pal().muted)
-                    .size(12.0),
+                    .size(text::SMALL),
             );
         });
         return;
     }
     let more = total.saturating_sub(lines.len());
-    egui::ScrollArea::vertical()
+    let area = egui::ScrollArea::vertical()
         .id_salt(("branch-commits", index))
-        .auto_shrink([false, false])
-        .show_rows(ui, ROW, lines.len() + usize::from(more > 0), |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
+        .auto_shrink([false, false]);
+    crate::chrome::show_rows(
+        ui,
+        area,
+        ROW,
+        lines.len() + usize::from(more > 0),
+        |ui, range| {
             for row in range {
                 if let Some(line) = lines.get(row) {
                     commit_line(ui, line, now);
@@ -1339,7 +1123,7 @@ fn column(ui: &mut Ui, side: &Side<'_>, now: i64, index: usize) {
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
                 let galley = ui.painter().layout_no_wrap(
                     t!("git.branches.more_commits", count = more).into_owned(),
-                    FontId::proportional(12.0),
+                    FontId::proportional(text::SMALL),
                     pal().muted,
                 );
                 ui.painter().galley(
@@ -1348,19 +1132,20 @@ fn column(ui: &mut Ui, side: &Side<'_>, now: i64, index: usize) {
                     pal().muted,
                 );
             }
-        });
+        },
+    );
 }
 
 fn commit_line(ui: &mut Ui, line: &branches::Line, now: i64) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &line.subject));
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().hover);
-    }
+    ListRow::new().surface(ui, &response);
     let y = rect.center().y;
-    let hash =
-        ui.painter()
-            .layout_no_wrap(line.short.clone(), FontId::monospace(11.0), pal().accent);
+    let hash = ui.painter().layout_no_wrap(
+        line.short.clone(),
+        FontId::monospace(text::CAPTION),
+        pal().accent,
+    );
     let hash_width = hash.size().x;
     ui.painter().galley(
         pos2(rect.left() + 12.0, y - hash.size().y / 2.0),
@@ -1369,7 +1154,7 @@ fn commit_line(ui: &mut Ui, line: &branches::Line, now: i64) {
     );
     let ago = ui.painter().layout_no_wrap(
         history::ago(line.time, now),
-        FontId::proportional(11.5),
+        FontId::proportional(text::SMALL),
         pal().muted,
     );
     let ago_x = rect.right() - 12.0 - ago.size().x;
@@ -1379,14 +1164,18 @@ fn commit_line(ui: &mut Ui, line: &branches::Line, now: i64) {
     let subject = clipped(
         ui,
         &line.subject,
-        FontId::proportional(12.5),
+        FontId::proportional(text::SMALL),
         pal().ink,
         ago_x - left - 10.0,
     );
     let cut = subject.size().x
         < ui.fonts_mut(|fonts| {
             fonts
-                .layout_no_wrap(line.subject.clone(), FontId::proportional(12.5), pal().ink)
+                .layout_no_wrap(
+                    line.subject.clone(),
+                    FontId::proportional(text::SMALL),
+                    pal().ink,
+                )
                 .size()
                 .x
         });
@@ -1402,76 +1191,63 @@ fn file_list(ui: &mut Ui, result: &Comparison, clicks: &mut Vec<Click>) {
         note(ui, &t!("git.branches.no_files"));
         return;
     }
-    egui::ScrollArea::vertical()
+    let area = egui::ScrollArea::vertical()
         .id_salt("branch-files")
-        .auto_shrink([false, false])
-        .show_rows(ui, ROW, result.files.files.len(), |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for change in &result.files.files[range] {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-                if response.hovered() {
-                    ui.painter().rect_filled(rect, 0.0, pal().hover);
-                }
-                let y = rect.center().y;
-                let mark = change.mark.to_string();
-                let letter = ui.painter().layout_no_wrap(
-                    mark,
-                    FontId::monospace(11.0),
-                    super::mark_color(change.mark),
-                );
-                ui.painter().galley(
-                    pos2(rect.left() + 16.0, y - letter.size().y / 2.0),
-                    letter,
-                    pal().ink,
-                );
-                let mut right = rect.right() - 12.0;
-                if let Some((added, removed)) = result.files.stats.get(&change.path) {
-                    for (text, color) in [
-                        (format!("\u{2212}{removed}"), pal().error),
-                        (format!("+{added}"), pal().green),
-                    ] {
-                        let galley =
-                            ui.painter()
-                                .layout_no_wrap(text, FontId::proportional(11.5), color);
-                        right -= galley.size().x;
+        .auto_shrink([false, false]);
+    crate::chrome::show_rows(ui, area, ROW, result.files.files.len(), |ui, range| {
+        for change in &result.files.files[range] {
+            let path = change.path.to_string_lossy();
+            let (rect, response) = ListRow::new().show(ui, &path);
+            let y = rect.center().y;
+            let mark = change.mark.to_string();
+            let letter = ui.painter().layout_no_wrap(
+                mark,
+                FontId::monospace(text::CAPTION),
+                super::mark_color(change.mark),
+            );
+            ui.painter().galley(
+                pos2(rect.left() + 16.0, y - letter.size().y / 2.0),
+                letter,
+                pal().ink,
+            );
+            let mut right = rect.right() - 12.0;
+            if let Some((added, removed)) = result.files.stats.get(&change.path) {
+                for (text, color) in [
+                    (format!("\u{2212}{removed}"), pal().error),
+                    (format!("+{added}"), pal().green),
+                ] {
+                    let galley =
                         ui.painter()
-                            .galley(pos2(right, y - galley.size().y / 2.0), galley, color);
-                        right -= 8.0;
-                    }
-                }
-                let path = change.path.to_string_lossy();
-                let galley = clipped(
-                    ui,
-                    &path,
-                    FontId::proportional(12.5),
-                    pal().ink,
-                    right - rect.left() - 42.0,
-                );
-                paint_text(ui, galley, rect.left() + 36.0, y);
-                let response = response.on_hover_text(path.as_ref());
-                if response.clicked() {
-                    clicks.push(Click::Open(change.clone()));
+                            .layout_no_wrap(text, FontId::proportional(text::SMALL), color);
+                    right -= galley.size().x;
+                    ui.painter()
+                        .galley(pos2(right, y - galley.size().y / 2.0), galley, color);
+                    right -= 8.0;
                 }
             }
-        });
+            let galley = clipped(
+                ui,
+                &path,
+                FontId::proportional(text::SMALL),
+                pal().ink,
+                right - rect.left() - 42.0,
+            );
+            paint_text(ui, galley, rect.left() + 36.0, y);
+            let response = response.on_hover_text(path.as_ref());
+            if response.clicked() {
+                clicks.push(Click::Open(change.clone()));
+            }
+        }
+    });
 }
 
 // --- The questions -----------------------------------------------------------------------------
 
 type Outcome = (Option<Dialog>, Option<Job>);
 
-fn name_field(ui: &mut Ui, text: &mut String) -> bool {
-    let input = ui.add(
-        crate::theme::input(text)
-            .hint_text(t!("git.rewrite.name_hint"))
-            .desired_width(f32::INFINITY),
-    );
-    let enter = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-    if !enter {
-        input.request_focus();
-    }
-    enter
+fn name_field(ui: &mut Ui, form: &mut Form, text: &mut String) {
+    let field = TextField::new(text).hint(t!("git.rewrite.name_hint"));
+    form.line(ui, field);
 }
 
 fn valid(name: &str) -> bool {
@@ -1480,107 +1256,95 @@ fn valid(name: &str) -> bool {
 }
 
 fn create_window(ctx: &Context, start: String, mut name: String) -> Outcome {
-    let mut answer = None;
-    let ready = valid(&name);
-    dialog(ctx, "git-branches-create").show(ctx, |ui| {
-        ui.set_width(340.0);
-        ui.label(
-            RichText::new(t!("git.branches.create.title"))
-                .size(15.0)
-                .strong()
-                .color(pal().ink),
-        );
+    let question = Confirm::new(
+        "git-branches-create",
+        t!("git.branches.create.title"),
+        t!("git.rewrite.create"),
+    );
+    let question = question.icon(MenuIcon::GitBranchPlus).enabled(valid(&name));
+    let answer = question.show_form(ctx, |ui, form| {
         ui.label(
             RichText::new(t!("git.branches.create.from", start = start.as_str()))
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         ui.add_space(8.0);
-        let enter = name_field(ui, &mut name);
-        answer = buttons(ui, &t!("git.rewrite.create"), false, ready)
-            .or((ready && enter).then_some(true));
+        name_field(ui, form, &mut name);
     });
     match answer {
-        Some(true) => (
+        Some(dialog::Answer::Confirm) => (
             None,
             Some(Job::Create {
                 name: name.trim().to_owned(),
                 start,
             }),
         ),
-        Some(false) => (None, None),
+        Some(_) => (None, None),
         None => (Some(Dialog::Create { start, name }), None),
     }
 }
 
 fn rename_window(ctx: &Context, old: String, mut name: String) -> Outcome {
-    let mut answer = None;
     let ready = valid(&name) && name.trim() != old;
-    dialog(ctx, "git-branches-rename").show(ctx, |ui| {
-        ui.set_width(340.0);
-        ui.label(
-            RichText::new(t!("git.branches.rename.title"))
-                .size(15.0)
-                .strong()
-                .color(pal().ink),
-        );
+    let question = Confirm::new(
+        "git-branches-rename",
+        t!("git.branches.rename.title"),
+        t!("git.branches.rename.confirm"),
+    );
+    let question = question.icon(MenuIcon::Pencil).enabled(ready);
+    let answer = question.show_form(ctx, |ui, form| {
         ui.label(
             RichText::new(old.clone())
                 .monospace()
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         ui.add_space(8.0);
-        let enter = name_field(ui, &mut name);
-        answer = buttons(ui, &t!("git.branches.rename.confirm"), false, ready)
-            .or((ready && enter).then_some(true));
+        name_field(ui, form, &mut name);
     });
     match answer {
-        Some(true) => (
+        Some(dialog::Answer::Confirm) => (
             None,
             Some(Job::Rename {
                 old,
                 new: name.trim().to_owned(),
             }),
         ),
-        Some(false) => (None, None),
+        Some(_) => (None, None),
         None => (Some(Dialog::Rename { old, name }), None),
     }
 }
 
 fn delete_window(ctx: &Context, name: String, kind: Kind, mut force: bool) -> Outcome {
-    let mut answer = None;
-    dialog(ctx, "git-branches-delete").show(ctx, |ui| {
-        ui.set_width(340.0);
-        let title = match kind {
-            Kind::Local => t!("git.branches.delete.title_branch"),
-            Kind::Remote => t!("git.branches.delete.title_remote"),
-            Kind::Tag => t!("git.branches.delete.title_tag"),
-        };
-        ui.label(RichText::new(title).size(15.0).strong().color(pal().ink));
+    let title = match kind {
+        Kind::Local => t!("git.branches.delete.title_branch"),
+        Kind::Remote => t!("git.branches.delete.title_remote"),
+        Kind::Tag => t!("git.branches.delete.title_tag"),
+    };
+    let question = Confirm::new(
+        "git-branches-delete",
+        title,
+        t!("git.branches.delete.confirm"),
+    );
+    let answer = question.danger().show(ctx, |ui| {
         ui.label(
             RichText::new(name.clone())
                 .monospace()
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
         if kind == Kind::Remote {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(t!("git.branches.delete.remote_note"))
-                    .size(12.0)
-                    .color(pal().amber),
-            );
+            Message::warning(t!("git.branches.delete.remote_note")).show(ui);
         }
         if kind == Kind::Local {
             ui.add_space(8.0);
-            ui.checkbox(&mut force, t!("git.branches.delete.force"));
+            ui.add(Checkbox::new(&mut force, t!("git.branches.delete.force")));
         }
-        answer = buttons(ui, &t!("git.branches.delete.confirm"), true, true);
     });
     match answer {
-        Some(true) => (None, Some(Job::Delete { name, kind, force })),
-        Some(false) => (None, None),
+        Some(dialog::Answer::Confirm) => (None, Some(Job::Delete { name, kind, force })),
+        Some(_) => (None, None),
         None => (Some(Dialog::Delete { name, kind, force }), None),
     }
 }

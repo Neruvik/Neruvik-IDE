@@ -38,14 +38,25 @@
     },
     {
       "expect": {
-        "visible": "Headers 3",
+        "visible": "Response tab: Headers, 3",
         "timeout_ms": 5000
       }
     },
     {
+      "click": "HTTP: panel options"
+    },
+    {
       "expect": {
-        "visible": "Open file"
+        "visible": "Show file"
       }
+    },
+    {
+      "expect": {
+        "visible": "Show in history"
+      }
+    },
+    {
+      "keys": "Escape"
     },
     {
       "click": "Find"

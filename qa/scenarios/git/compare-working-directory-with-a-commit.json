@@ -67,7 +67,7 @@
     },
     {
       "expect": {
-        "visible": "Open File"
+        "visible": "Open file"
       }
     }
   ]

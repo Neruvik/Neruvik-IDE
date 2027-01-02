@@ -1,5 +1,5 @@
 //! Merge requests on GitLab through `glab api`, mapped onto the GitHub review model.
-use crate::review::{Author, Check, Conversation, LineComment, Note, PullRequest};
+use crate::review::{Author, Check, Conversation, LineComment, Note, PullRequest, Side, Spot};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -119,6 +119,8 @@ pub fn merge_request(mr: &Value, pipeline: Option<&str>) -> PullRequest {
         },
         head_ref_name: text(&mr["source_branch"]),
         head_ref_oid: text(&mr["sha"]),
+        base_ref_name: text(&mr["target_branch"]),
+        updated_at: text(&mr["updated_at"]),
         is_draft: mr["draft"].as_bool().unwrap_or(false)
             || mr["work_in_progress"].as_bool().unwrap_or(false),
         review_decision: decision(mr["detailed_merge_status"].as_str().unwrap_or_default()).into(),
@@ -193,6 +195,7 @@ pub fn parse_discussions(text: &str) -> Discussions {
                 .into(),
         };
         let body = |note: &Value| note["body"].as_str().unwrap_or_default().to_owned();
+        let time = |note: &Value| note["created_at"].as_str().unwrap_or_default().to_owned();
         let position = &root["position"];
         if position.is_object() {
             let root_id = root["id"].as_u64().unwrap_or_default();
@@ -211,6 +214,12 @@ pub fn parse_discussions(text: &str) -> Discussions {
                     body: body(note),
                     path: path.clone(),
                     line,
+                    side: Some(if position["new_line"].is_u64() {
+                        Side::Right
+                    } else {
+                        Side::Left
+                    }),
+                    created_at: time(note),
                     original_line: line,
                     user: author(note),
                     in_reply_to_id: (index > 0).then_some(root_id),
@@ -235,19 +244,19 @@ pub fn parse_discussions(text: &str) -> Discussions {
                     author: author(note),
                     body: body(note),
                     state: String::new(),
+                    created_at: time(note),
                 }));
         }
     }
     parsed
 }
 
-/// `glab api` arguments that start a line thread; `side` is `RIGHT` for new lines, `LEFT` for removed ones.
+/// `glab api` arguments that start a line thread. A line that did not change is known by its number
+/// in both versions.
 pub fn line_comment(
     iid: u64,
     refs: &(String, String, String),
-    path: &str,
-    line: u32,
-    side: &str,
+    spot: &Spot,
     body: &str,
 ) -> Vec<String> {
     let (base, start, head) = refs;
@@ -267,16 +276,21 @@ pub fn line_comment(
         "-f".into(),
         format!("position[head_sha]={head}"),
         "-f".into(),
-        format!("position[new_path]={path}"),
+        format!("position[new_path]={}", spot.path),
         "-f".into(),
-        format!("position[old_path]={path}"),
+        format!(
+            "position[old_path]={}",
+            spot.old_path.as_deref().unwrap_or(&spot.path)
+        ),
     ];
-    let key = if side == "LEFT" {
-        "old_line"
-    } else {
-        "new_line"
+    let (key, other) = match spot.side {
+        Side::Left => ("old_line", "new_line"),
+        Side::Right => ("new_line", "old_line"),
     };
-    args.extend(["-F".into(), format!("position[{key}]={line}")]);
+    args.extend(["-F".into(), format!("position[{key}]={}", spot.line)]);
+    if let Some(line) = spot.other {
+        args.extend(["-F".into(), format!("position[{other}]={line}")]);
+    }
     args
 }
 
@@ -415,15 +429,30 @@ mod tests {
 
     #[test]
     fn posting_arguments_use_the_diff_position() {
+        let spot = |path: &str, side| Spot {
+            path: path.into(),
+            line: 3,
+            side,
+            ..Spot::default()
+        };
         let refs = ("b".to_owned(), "s".to_owned(), "h".to_owned());
-        let args = line_comment(7, &refs, "src/a.rs", 3, "LEFT", "hm");
+        let args = line_comment(7, &refs, &spot("src/a.rs", Side::Left), "hm");
         assert!(args.contains(&"projects/:id/merge_requests/7/discussions".to_owned()));
         assert!(args.contains(&"position[old_line]=3".to_owned()));
         assert!(args.contains(&"position[head_sha]=h".to_owned()));
         assert!(
-            line_comment(7, &refs, "a", 3, "RIGHT", "x")
+            line_comment(7, &refs, &spot("a", Side::Right), "x")
                 .contains(&"position[new_line]=3".to_owned())
         );
+        // A line that did not change has a number in both versions, and a file its old name.
+        let kept = Spot {
+            old_path: Some("b".into()),
+            other: Some(2),
+            ..spot("a", Side::Right)
+        };
+        let args = line_comment(7, &refs, &kept, "x");
+        assert!(args.contains(&"position[old_line]=2".to_owned()));
+        assert!(args.contains(&"position[old_path]=b".to_owned()));
         assert_eq!(
             resolve(7, "d1", true)[3],
             "projects/:id/merge_requests/7/discussions/d1?resolved=true"

@@ -1,0 +1,86 @@
+PHPUnit 13.5.6 by Sebastian Bergmann and contributors.
+
+<?xml version="1.0"?>
+<testSuite xmlns="https://xml.phpunit.de/testSuite">
+ <tests>
+  <testClass name="App\Tests\Other\CalcTest" file="/app/tests/Other/CalcTest.php">
+   <testMethod id="App\Tests\Other\CalcTest::testInherited" name="testInherited"/>
+   <testMethod id="App\Tests\Other\CalcTest::testAdd" name="testAdd"/>
+   <testMethod id="App\Tests\Other\CalcTest::testFromTrait" name="testFromTrait"/>
+  </testClass>
+  <testClass name="SetupTest" file="/app/tests/SetupTest.php">
+   <testMethod id="SetupTest::testA" name="testA"/>
+   <testMethod id="SetupTest::testB" name="testB"/>
+  </testClass>
+  <testClass name="ShapeTest" file="/app/tests/ShapeTest.php">
+   <testMethod id="ShapeTest::testExpect" name="testExpect"/>
+   <testMethod id="ShapeTest::testMock" name="testMock"/>
+   <testMethod id="ShapeTest::testDiff" name="testDiff"/>
+   <testMethod id="ShapeTest::testBin" name="testBin"/>
+   <testMethod id="ShapeTest::testNested" name="testNested"/>
+   <testMethod id="ShapeTest::testEcho" name="testEcho"/>
+   <testMethod id="ShapeTest::testStderr" name="testStderr"/>
+   <testMethod id="ShapeTest::testDepends" name="testDepends"/>
+  </testClass>
+  <testClass name="App\Tests\Unit\CalcTest" file="/app/tests/Unit/CalcTest.php">
+   <testMethod id="App\Tests\Unit\CalcTest::testAdd" name="testAdd"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testAddMore" name="testAddMore"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testError" name="testError"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSkipped" name="testSkipped"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testIncomplete" name="testIncomplete"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testRisky" name="testRisky"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testWarning" name="testWarning"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testUserDeprecated" name="testUserDeprecated"/>
+   <testMethod id="App\Tests\Unit\CalcTest::it_works" name="it_works"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets#0" name="testSets"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets#1" name="testSets"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets#named" name="testSets"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets#with &quot;quote&quot; and 'single'" name="testSets"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets#za&#x17C;&#xF3;&#x142;&#x107; #1 @x" name="testSets"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets#new&#10;line" name="testSets"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets#a.*b (x) [y] | /z/" name="testSets"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets#a.*b" name="testSets"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets#has::colons" name="testSets"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets# with data set &quot;x&quot;" name="testSets"/>
+   <testMethod id="App\Tests\Unit\CalcTest::testSets#back\slash" name="testSets"/>
+  </testClass>
+ </tests>
+ <groups>
+  <group name="default">
+   <test id="App\Tests\Other\CalcTest::testInherited"/>
+   <test id="App\Tests\Other\CalcTest::testAdd"/>
+   <test id="App\Tests\Other\CalcTest::testFromTrait"/>
+   <test id="SetupTest::testA"/>
+   <test id="SetupTest::testB"/>
+   <test id="ShapeTest::testExpect"/>
+   <test id="ShapeTest::testMock"/>
+   <test id="ShapeTest::testDiff"/>
+   <test id="ShapeTest::testBin"/>
+   <test id="ShapeTest::testNested"/>
+   <test id="ShapeTest::testEcho"/>
+   <test id="ShapeTest::testStderr"/>
+   <test id="ShapeTest::testDepends"/>
+   <test id="App\Tests\Unit\CalcTest::testAdd"/>
+   <test id="App\Tests\Unit\CalcTest::testAddMore"/>
+   <test id="App\Tests\Unit\CalcTest::testError"/>
+   <test id="App\Tests\Unit\CalcTest::testSkipped"/>
+   <test id="App\Tests\Unit\CalcTest::testIncomplete"/>
+   <test id="App\Tests\Unit\CalcTest::testRisky"/>
+   <test id="App\Tests\Unit\CalcTest::testWarning"/>
+   <test id="App\Tests\Unit\CalcTest::testUserDeprecated"/>
+   <test id="App\Tests\Unit\CalcTest::it_works"/>
+   <test id="App\Tests\Unit\CalcTest::testSets#0"/>
+   <test id="App\Tests\Unit\CalcTest::testSets#1"/>
+   <test id="App\Tests\Unit\CalcTest::testSets#named"/>
+   <test id="App\Tests\Unit\CalcTest::testSets#with &quot;quote&quot; and 'single'"/>
+   <test id="App\Tests\Unit\CalcTest::testSets#za&#x17C;&#xF3;&#x142;&#x107; #1 @x"/>
+   <test id="App\Tests\Unit\CalcTest::testSets#new&#10;line"/>
+   <test id="App\Tests\Unit\CalcTest::testSets#a.*b (x) [y] | /z/"/>
+   <test id="App\Tests\Unit\CalcTest::testSets#a.*b"/>
+   <test id="App\Tests\Unit\CalcTest::testSets#has::colons"/>
+   <test id="App\Tests\Unit\CalcTest::testSets# with data set &quot;x&quot;"/>
+   <test id="App\Tests\Unit\CalcTest::testSets#back\slash"/>
+  </group>
+ </groups>
+</testSuite>
+Wrote list of tests that would have been run to php://stdout

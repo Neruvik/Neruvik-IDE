@@ -1,6 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use neruvik_database::Kind;
-use neruvik_plugin_api::{Dependency, Identity, Permission, VERSION, ui};
+use neruvik_plugin_api::{Dependency, Identity, Permission, VERSION, debuggers, targets, ui};
 use neruvik_plugin_host::BundledPlugin;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use semver::Version;
@@ -23,6 +23,14 @@ pub(super) enum SourceKind {
     GitHubRepository,
 }
 
+/// What a person enters about a source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Field {
+    Name,
+    Location,
+    Key,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Source {
@@ -35,26 +43,32 @@ pub(super) struct Source {
 
 impl Source {
     pub fn validate(&self) -> Result<(), String> {
+        self.problem().map_or(Ok(()), |(_, message)| Err(message))
+    }
+
+    /// The first field that cannot be right, and why.
+    pub fn problem(&self) -> Option<(Field, String)> {
         if self.name.trim().is_empty()
             || self.name.len() > 80
             || self.name.chars().any(char::is_control)
         {
-            return Err(t!("marketplace.error.source_name").into_owned());
-        }
-        let key = STANDARD
-            .decode(&self.public_key)
-            .map_err(|_| invalid_key())?;
-        if key.len() != 32 || STANDARD.encode(key) != self.public_key {
-            return Err(invalid_key());
+            return Some((
+                Field::Name,
+                t!("marketplace.error.source_name").into_owned(),
+            ));
         }
         if self.kind == SourceKind::Local {
             if !Path::new(&self.catalog).is_absolute() || self.authenticated {
-                return Err(t!("marketplace.error.local_path").into_owned());
+                let message = t!("marketplace.error.local_path").into_owned();
+                return Some((Field::Location, message));
             }
-        } else {
-            remote_url(&self.catalog)?;
+        } else if let Err(message) = remote_url(&self.catalog) {
+            return Some((Field::Location, message));
         }
-        Ok(())
+        let key = STANDARD.decode(&self.public_key).ok();
+        let right =
+            key.is_some_and(|key| key.len() == 32 && STANDARD.encode(key) == self.public_key);
+        (!right).then(|| (Field::Key, invalid_key()))
     }
 
     pub fn credential_account(&self) -> String {
@@ -179,6 +193,21 @@ impl Release {
         (!self.id.starts_with("neruvik.") && valid_release(self)).then_some(NativeKind::Sdk)
     }
 
+    /// Whether the plugin provides kinds of run targets.
+    pub(super) fn has_run_targets(&self) -> bool {
+        self.provides(targets::CAPABILITY)
+    }
+
+    /// Whether the plugin is one of the SDK with this capability.
+    pub(super) fn provides(&self, wanted: &str) -> bool {
+        self.format == Format::Native
+            && matches!(self.native_kind(), Some(NativeKind::Sdk))
+            && self
+                .capabilities
+                .iter()
+                .any(|capability| capability == wanted)
+    }
+
     fn native_compatible(&self, kind: NativeKind) -> bool {
         if self.platform.is_none() || self.arch.is_none() {
             return false;
@@ -188,8 +217,15 @@ impl Release {
             return self.protocol_version == Some(VERSION)
                 && self.capabilities.iter().all(|capability| {
                     seen.insert(capability.as_str())
-                        && (if capability == ui::CAPABILITY {
+                        && (if capability == targets::CAPABILITY
+                            || capability == debuggers::CAPABILITY
+                        {
+                            true
+                        } else if capability == ui::CAPABILITY {
                             self.id.len() <= ui::MAX_ID_BYTES
+                        } else if capability == ui::FIELDS_CAPABILITY {
+                            // It is about the panels of the other one.
+                            self.capabilities.iter().any(|name| name == ui::CAPABILITY)
                         } else {
                             self.publisher_method(capability)
                         })

@@ -41,23 +41,69 @@ python3 scripts/package-sdk-counter.py ../my-plugin/target/debug/my-neruvik-plug
     <p>Skrypt tworzy wydanie <code>example.counter</code>. Przy adaptowaniu szablonu zadbaj o zgodność identyfikatora i możliwości workera z podpisanym wydaniem. <a href="marketplace.html">Przewodnik po katalogu</a> opisuje pola potrzebne przy publikowaniu własnej paczki.</p>
     <p>Uruchom <code>target/debug/neruvik</code> lub <code>target/debug/neruvik.exe</code> i otwórz projekt. Aby użyć osobnego profilu, przed uruchomieniem ustaw <code>NERUVIK_CONFIG_DIR</code> na nowy katalog.</p>
     <ol>
-      <li>W <strong>Wtyczki projektu → Źródła katalogu</strong> wybierz <strong>Lokalny plik lub katalog</strong>. Wpisz nazwę, wklej ścieżkę i klucz publiczny, a następnie kliknij <strong>Dodaj źródło</strong>.</li>
-      <li>Znajdź <strong>SDK Counter</strong> i kliknij <strong>Zainstaluj</strong>. Wybierz <strong>Zezwól i uruchom</strong>, a następnie <strong>Otwórz panel wtyczki</strong>.</li>
-      <li>Wpisz tekst w polu <strong>Counter draft</strong> i kliknij <strong>Count 0</strong>. Sprawdź <strong>Count 1</strong> i przesłany tekst. Kliknij ponownie, aby sprawdzić, czy szkic przetrwał aktualizację. <strong>Zamknij panel wtyczki</strong> zwalnia widok. Po ponownym otwarciu widzisz stan działającego workera. <strong>Zatrzymaj wtyczkę</strong> kończy proces, więc po użyciu <strong>Zezwól i uruchom</strong> licznik zaczyna od zera.</li>
+      <li>W <strong>Ustawienia → Wtyczki → Źródła</strong> kliknij <strong>Nowe źródło</strong> i wybierz <strong>Lokalny plik lub katalog</strong>. Wpisz nazwę, wklej ścieżkę i klucz publiczny, a następnie kliknij <strong>Dodaj źródło</strong>.</li>
+      <li>Znajdź <strong>SDK Counter</strong> w widoku <strong>Katalog</strong> i kliknij <strong>Zainstaluj</strong>. Wybierz <strong>Zezwól i uruchom</strong>, a następnie <strong>Otwórz panel wtyczki</strong>.</li>
+      <li>Wpisz tekst w polu <strong>Counter draft</strong> i kliknij <strong>Count 0</strong>. Sprawdź <strong>Count 1</strong> i przesłany tekst. Kliknij ponownie, aby sprawdzić, czy szkic przetrwał aktualizację. <strong>Zamknij panel wtyczki</strong> zwalnia widok. Po ponownym otwarciu widzisz stan działającego workera. <strong>Zatrzymaj</strong> kończy proces, więc po użyciu <strong>Uruchom</strong> licznik zaczyna od zera.</li>
     </ol>
     <h2>Połącz worker z SDK i hostem</h2>
     <p><code>runtime::serve</code> obsługuje inicjalizację i zamykanie procesu. Własne metody zaimplementuj w <code>Plugin::request</code>. Wysyłaj komunikaty JSON-RPC przez stdio z nagłówkiem <code>Content-Length</code>, długością w bajtach UTF-8 i pustym wierszem. Na stdout wysyłaj wyłącznie ramki. Host weryfikuje identyfikator workera, wersję protokołu i możliwości w <code>initialize</code>, a przy zatrzymaniu wywołuje <code>shutdown</code> i wysyła <code>exit</code>.</p>
     <p>Panel deklaruje <code>neruvik.ui.v1</code> i używa identyfikatora wtyczki jako identyfikatora widoku. Zbuduj widok za pomocą <code>Panel</code> i przekaż <code>ui.mount</code>, <code>ui.event</code> oraz <code>ui.unmount</code> do odpowiednich metod <code>Views</code>. Zdarzenie zawiera przycisk, rewizję widoku i wartości pól z chwili kliknięcia. Aktualizacja zastępująca widok otrzymuje nowszą rewizję. Pola zachowują szkice, gdy ich identyfikatory i typy kontrolek są zgodne.</p>
+    <h2 id="run-targets">Dodaj miejsca uruchomienia</h2>
+    <p>Wtyczka może dodać miejsca, w których działają konfiguracje uruchamiania projektu, np. kontener albo inny komputer. Zadeklaruj możliwość <code>neruvik.run-targets.v1</code>, zaimplementuj <code>neruvik_plugin_sdk::targets::Provider</code> i wywołaj <code>targets::serve</code>. Cztery metody podają rodzaje miejsc, opisują ustawienia, sprawdzają miejsce oraz zamieniają program z argumentami, katalogiem i zmiennymi na polecenie. Wtyczka nigdy nie uruchamia programu: zwraca polecenia, a uruchamia je Neruvik. Gdy musi najpierw coś wiedzieć, np. znać listę kontenerów, zwraca sondę i dostaje następne wywołanie z jej wynikiem. Gdy miejsce jest tylko pokazywane, zapytanie nie ma <code>asked</code>: wtedy niczego nie uruchamiaj i nie łącz się z żadnym adresem z plików projektu, bo mógł go przygotować ktoś inny.</p>
+    <p>Przykład <code>crates/plugin-sdk/examples/run-target/</code> uruchamia programy przez mały program pośredni na tym komputerze. <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md#run-targets-v1">Protokół</a> opisuje komunikaty, ich limity i sposób zatrzymywania programu.</p>
+    <h2 id="debuggers">Dodaj debuger</h2>
+    <p>Wtyczka może dodać debuger języka. Zadeklaruj możliwość <code>neruvik.debuggers.v1</code>, zaimplementuj <code>neruvik_plugin_sdk::debuggers::Provider</code> i wywołaj <code>debuggers::serve</code>. Jedna metoda podaje rozszerzenia plików, a druga odpowiada poleceniem adaptera, który zna protokół Debug Adapter Protocol. Neruvik uruchamia adapter i daje panel, punkty przerwania i zmienne. Kompletny przykład to wtyczka w <code>crates/debug-go/</code>, a <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md#debuggers-v1">protokół</a> opisuje komunikaty.</p>
+    <h2 id="settings-form">Opisz formularz ustawień</h2>
+    <p>Formularz składa się z wierszy. Każde pole ma etykietę i może mieć opis oraz błąd. Rodzaje pól to tekst, lista, wybór z kilku opcji, przełącznik, plik albo katalog, sekret, inne miejsce uruchomienia i przycisk. Rysuje je Neruvik, więc formularze wszystkich wtyczek wyglądają i działają tak samo. Przykład <a href="../../plugins/settings.rs.txt" download="settings.rs">settings.rs</a> to panel z formularzem, a <a href="../../plugins/showcase.rs.txt" download="showcase.rs">showcase.rs</a>, część przykładu miejsc uruchomienia, ma wszystkie rodzaje pól.</p>
+    <pre id="settings-form-code"><code>use neruvik_plugin_sdk::{Panel, fields};
+
+let view = Panel::new("container", 1)
+    .field(
+        fields::choice("mode", "Run in", [("running", "Running container"), ("new", "New one")])
+            .initial("running")
+            .refresh(),
+    )
+    .field(
+        fields::select("container", "Container")
+            .description("The list comes from the engine.")
+            .loading(),
+    )
+    .row(
+        "place",
+        "User and directory",
+        [fields::text("user", "User"), fields::text("directory", "Directory").initial("/app")],
+    )
+    .build();
+assert!(view.is_valid());</code></pre>
+    <ul>
+      <li><strong>Możliwości.</strong> Formularz miejsca uruchomienia może mieć pola. Panel wymaga <code>neruvik.ui.fields.v1</code> obok <code>neruvik.ui.v1</code>; IDE bez tej możliwości odrzuca wtyczkę, zamiast pokazywać część formularza. Wtyczki, które deklarują tylko <code>neruvik.ui.v1</code>, działają jak dotąd.</li>
+      <li><strong>Wartości</strong> są tekstami, a w przełączniku to <code>true</code> albo <code>false</code>. Wartość początkowa obowiązuje, dopóki użytkownik nie poda innej.</li>
+      <li><strong>Zmiany.</strong> Z <code>refresh</code> zmiana pola powoduje ponowne pytanie o formularz: <code>changed</code> w <code>targets/form</code>, a w panelu <code>ui.event</code> z identyfikatorem pola jako <code>action</code>. Tekst jest wysyłany, gdy użytkownik przestanie pisać albo opuści pole. Odpowiedź może mieć inne pola. Wpisane wartości zostają, także w polu, którego teraz nie widać.</li>
+      <li><strong>Wartości zależne.</strong> Podaj je przez <code>Panel::set</code> w odpowiedzi na zmianę albo akcję. Pole zmienione od tego czasu przez użytkownika zachowuje swoją wartość.</li>
+      <li><strong>Listy.</strong> Użyj <code>loading</code>, gdy sonda odczytuje opcje, i <code>failed</code> z powodem, gdy to się nie udało. Wybrana wartość zostaje i jest widoczna także wtedy, gdy nie ma jej wśród opcji. Z <code>editable</code> można wpisać inną wartość.</li>
+      <li><strong>Sekrety</strong> trafiają do magazynu haseł systemu. Wtyczka wie tylko, że sekret jest ustawiony, i podaje jego nazwę w poleceniu. Sekrety i miejsca uruchomienia są dla wtyczek z miejscami uruchomienia, nie dla paneli.</li>
+    </ul>
     <h2>Przebuduj panel Elasticsearch</h2>
     <ol>
-      <li>Zbuduj proces poleceniem <code>cargo build --locked -p neruvik-elastic</code> i przygotuj manifest poleceniem <code>sh scripts/stage-elastic-plugin.sh target/debug</code>.</li>
-      <li>Uruchom IDE z tego katalogu, wybierz połączenie Elasticsearch i otwórz panel REST. Zostaw szkic w polu treści żądania.</li>
-      <li>Zatrzymaj proces w Project Plugins, zmień kartę wyniku lub akcję w <code>crates/elastic/src/panel.rs</code> i przebuduj samą wtyczkę. Użyj przycisku Restart. Host ponownie zamontuje widok i zachowa lokalne pola o zgodnych identyfikatorach i typach kontrolek.</li>
+      <li>W repozytorium <a href="https://github.com/Neruvik/elasticsearch-plugin">Elasticsearch plugin</a> zbuduj proces poleceniem <code>cargo build --locked</code> i przygotuj katalog poleceniem <code>python3 scripts/package-marketplace.py target/debug/neruvik-elastic target/local-catalog</code>.</li>
+      <li>Dodaj podpisany katalog w Marketplace, zainstaluj i włącz Elasticsearch, a następnie otwórz panel REST w projekcie z zapisanym połączeniem.</li>
+      <li>Po zmianie karty wyniku lub akcji w <code>src/panel.rs</code> zainstaluj nową podpisaną paczkę przez Marketplace. Przyciski Stop i Uruchom w <strong>Ustawienia → Wtyczki</strong> ponownie zamontują widok.</li>
     </ol>
-    <p>Zmiany w rendererze egui, typach protokołu lub hoście wymagają przebudowy IDE. <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/plugins/rest-panel.pl.md">Instrukcja panelu REST</a> opisuje, jak zapisać PID-y IDE i wtyczki, skróty binariów oraz zmieniony wynik.</p>
+    <p>Zmiany w rendererze egui, typach protokołu lub hoście wymagają przebudowy IDE. <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/plugins/rest-panel.pl.md">Instrukcja panelu REST</a> opisuje, jak sprawdzić widok za pomocą lokalnego katalogu.</p>
+    <h2 id="system-plugins">Wtyczki systemowe</h2>
+    <p>Niektóre części samego Neruvika działają jako osobne procesy, więc awaria jednego z nich nie zamyka edytora ani Twoich plików. Są tylko w paczce Neruvika i nie mają przełącznika. <strong>Ustawienia → Wtyczki</strong> pokazują ich stan i pozwalają uruchomić je ponownie.</p>
+    <div class="wide"><table>
+      <thead><tr><th>Proces</th><th>Kiedy startuje</th><th>Co przechowuje</th><th>Co przechowuje edytor</th><th>Po awarii</th></tr></thead>
+      <tbody>
+        <tr><td><code>neruvik-watch</code></td><td>po otwarciu projektu</td><td>obserwowane katalogi</td><td>pliki, karty i drzewo projektu</td><td>Uruchamia się sam, do trzech razy, a projekt jest czytany jeszcze raz.</td></tr>
+        <tr><td><code>neruvik-framework</code></td><td>po otwarciu projektu</td><td>nic między zapytaniami</td><td>to, co znaleziono w projekcie</td><td><strong>Uruchom ponownie</strong> w ustawieniach</td></tr>
+        <tr><td><code>neruvik-debugger</code></td><td>z pierwszym debugowanym programem</td><td>adapter, program, stos wywołań, zmienne i wyjście</td><td>punkty przerwania, obserwowane wyrażenia i to, co panel pokazał na końcu</td><td>Program kończy się razem z nim. <code>F5</code> uruchamia oba od nowa.</td></tr>
+      </tbody>
+    </table></div>
+    <p>Ich komunikaty opisuje <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md#optional-integrations">protokół</a>.</p>
     <h2>Zaufanie, pakowanie i diagnostyka</h2>
     <p>Proces natywny działa z uprawnieniami użytkownika. Korzystaj z zaufanej dystrybucji. Host sprawdza tożsamość wtyczki, wersję protokołu i zadeklarowane możliwości przed wysłaniem żądań. Manifest i program wtyczki znajdują się obok IDE w paczce ZIP i w <code>usr/bin</code> w rozpakowanym AppImage. Pakiet aplikacji macOS przechowuje program wtyczki w <code>Contents/MacOS</code>, a manifest w <code>Contents/Resources</code>.</p>
-    <p>Panel <strong>Wtyczki projektu</strong> pokazuje uruchamianie, działające procesy i błędy. Gdy wtyczki brakuje lub wersja jest niezgodna, przygotuj pasujący plik wykonywalny i manifest. Przy błędzie katalogu lub instalacji sprawdź klucz źródła, system, architekturę, skrót artefaktu i tożsamość deklarowaną przez worker. Host odczytuje i odrzuca stderr procesów natywnych. Własny worker możesz diagnozować lokalnym testem protokołu.</p>
+    <p>Strona <strong>Ustawienia → Wtyczki</strong> pokazuje uruchamianie, działające procesy i błędy. Gdy wtyczki brakuje lub wersja jest niezgodna, przygotuj pasujący plik wykonywalny i manifest. Przy błędzie katalogu lub instalacji sprawdź klucz źródła, system, architekturę, skrót artefaktu i tożsamość deklarowaną przez worker. Host odczytuje i odrzuca stderr procesów natywnych. Własny worker możesz diagnozować lokalnym testem protokołu.</p>
     <p>Przy migracji z integracji wbudowanej zostaw w IDE renderowanie, zapisane ustawienia i dostęp do magazynu haseł. Przenieś obsługę żądań do workera, przekazuj tylko wybrane połączenie i wymagane dane dostępowe oraz wybierz zaufaną rejestrację paczki. Jeśli odpowiedź na zapis zaginie, sprawdź stan serwera przed ponowną próbą.</p>
     <ul>
       <li><a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md">Protokół i przykłady ramek</a></li>

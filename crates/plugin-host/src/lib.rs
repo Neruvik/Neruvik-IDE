@@ -103,6 +103,11 @@ impl BundledPlugin {
         self
     }
 
+    /// The access that the trusted registration allows the worker to declare.
+    pub fn permissions(&self) -> &'static [Permission] {
+        self.permissions
+    }
+
     /// Returns the ID in the trusted registration.
     pub fn id(&self) -> &str {
         &self.identity.id
@@ -197,6 +202,11 @@ impl Host {
     /// The caller must supply a trusted installation directory, independent of any project.
     pub fn installed_at(root: PathBuf) -> Self {
         Self::installed_bundled_at(BundledPlugin::elastic(), root)
+    }
+
+    /// A disabled slot that cannot resolve an executable from the IDE installation.
+    pub fn uninstalled(plugin: BundledPlugin) -> Self {
+        Self::with_root(plugin, None, false, Vec::new())
     }
 
     /// Uses an explicit trusted installation directory, independent of any project.
@@ -385,10 +395,17 @@ impl Client {
     /// Returns lifecycle, transport or view validation failures.
     pub fn mount_view(&self, mount: &Mount) -> Result<View, Error> {
         let view: View = self.call(ui::MOUNT, mount, &mount.locale, false, STARTUP)?;
-        if view.id != mount.view || !view.is_valid() {
+        if view.id != mount.view || !view.is_valid() || !self.fits_panel(&view) {
             return Err(Error::Incompatible);
         }
         Ok(view)
+    }
+
+    /// Whether the plugin declared what the view uses.
+    fn fits_panel(&self, view: &View) -> bool {
+        self.control
+            .lock()
+            .is_ok_and(|control| view.fits_panel(&control.plugin.identity.capabilities))
     }
 
     /// Dispatches a UI action in the process generation that mounted the view.
@@ -404,7 +421,10 @@ impl Client {
             return Err(Error::StaleView);
         }
         if patch.replacement.as_ref().is_some_and(|view| {
-            view.id != event.view || view.revision <= event.revision || !view.is_valid()
+            view.id != event.view
+                || view.revision <= event.revision
+                || !view.is_valid()
+                || !self.fits_panel(view)
         }) {
             return Err(Error::Incompatible);
         }
@@ -635,7 +655,10 @@ impl Session {
 
     fn send(&self, id: u64, bytes: Vec<u8>) -> Result<(), Error> {
         let mut runtime = self.runtime.lock().map_err(|_| Error::Failed)?;
-        let pending = runtime.pending.get_mut(&id).ok_or(Error::Stopped)?;
+        // The session ended since the request was reserved. The reply already says why.
+        let Some(pending) = runtime.pending.get_mut(&id) else {
+            return Ok(());
+        };
         match self.outbox.try_send(Outgoing::Request(id, bytes)) {
             Ok(()) => {
                 pending.submitted = true;

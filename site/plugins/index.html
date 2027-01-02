@@ -41,23 +41,69 @@ python3 scripts/package-sdk-counter.py ../my-plugin/target/debug/my-neruvik-plug
     <p>The helper produces the <code>example.counter</code> release. When adapting the template, keep your worker's ID and capabilities in sync with its signed release. The <a href="marketplace.html">catalog guide</a> describes the fields for publishing your own package.</p>
     <p>Launch <code>target/debug/neruvik</code> (or <code>target/debug/neruvik.exe</code>) and open a project. To isolate the tutorial from your usual settings, set <code>NERUVIK_CONFIG_DIR</code> to a fresh directory before launch.</p>
     <ol>
-      <li>In <strong>Project Plugins → Catalog sources</strong>, choose <strong>Local file or directory</strong>. Enter a source name, the printed catalog path and its public key, then select <strong>Add source</strong>.</li>
-      <li>Find <strong>SDK Counter</strong> and click <strong>Install</strong>. Select <strong>Allow and run</strong>, then <strong>Open plugin panel</strong>.</li>
-      <li>Type in <strong>Counter draft</strong> and click <strong>Count 0</strong>. Check <strong>Count 1</strong> and the submitted text. Click again and check that the draft survives the replacement. <strong>Close plugin panel</strong> releases the view. Reopen it to see the running worker's count. <strong>Stop plugin</strong> ends the worker, so after <strong>Allow and run</strong> the count starts at zero.</li>
+      <li>In <strong>Settings → Plugins → Sources</strong>, select <strong>New source</strong> and choose <strong>Local file or directory</strong>. Enter a source name, the printed catalog path and its public key, then select <strong>Add source</strong>.</li>
+      <li>Find <strong>SDK Counter</strong> in <strong>Catalog</strong> and click <strong>Install</strong>. Select <strong>Allow and run</strong>, then <strong>Open plugin panel</strong>.</li>
+      <li>Type in <strong>Counter draft</strong> and click <strong>Count 0</strong>. Check <strong>Count 1</strong> and the submitted text. Click again and check that the draft survives the replacement. <strong>Close plugin panel</strong> releases the view. Reopen it to see the running worker's count. <strong>Stop</strong> ends the worker, so after <strong>Start</strong> the count starts at zero.</li>
     </ol>
     <h2>Connect a worker to the SDK and the host</h2>
     <p><code>runtime::serve</code> handles initialization and shutdown. Implement <code>Plugin::request</code> for your own methods. Send JSON-RPC messages over stdio with a <code>Content-Length</code> header counting UTF-8 bytes and a blank line. Keep stdout reserved for frames. The host checks the worker ID, protocol version and capabilities during <code>initialize</code>, then requests <code>shutdown</code> and sends <code>exit</code> when stopping.</p>
     <p>For a panel, advertise <code>neruvik.ui.v1</code> and use the plugin ID as its view ID. Build the view with <code>Panel</code> and dispatch <code>ui.mount</code>, <code>ui.event</code> and <code>ui.unmount</code> to the corresponding <code>Views</code> helpers. An event identifies the button, mount revision and fields at the time of the click. A replacement patch moves the mount to a newer revision. Keep IDs and control types stable for inputs that should keep their local drafts.</p>
+    <h2 id="run-targets">Provide run targets</h2>
+    <p>A plugin can add places where the run configurations of a project run, such as a container or another computer. Declare the capability <code>neruvik.run-targets.v1</code>, implement <code>neruvik_plugin_sdk::targets::Provider</code> and call <code>targets::serve</code>. The four methods list the kinds of targets, describe the settings, check the target, and turn a program with its arguments, directory and variables into a command. A plugin never starts a program: it returns commands, and Neruvik runs them. When it needs to know something first, such as the list of containers, it returns a probe and is asked again with the result. While a target is only shown, the request has no <code>asked</code>: then start nothing and contact no address that the files of the project name, because someone else can have made it.</p>
+    <p>The example <code>crates/plugin-sdk/examples/run-target/</code> runs programs through a small wrapper on this computer. The <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md#run-targets-v1">protocol</a> describes the messages, their limits and how a program is stopped.</p>
+    <h2 id="debuggers">Provide a debugger</h2>
+    <p>A plugin can add the debugger of a language. Declare the capability <code>neruvik.debuggers.v1</code>, implement <code>neruvik_plugin_sdk::debuggers::Provider</code> and call <code>debuggers::serve</code>. One method lists the endings of the files, the other one answers with the command of an adapter that speaks the Debug Adapter Protocol. Neruvik runs the adapter and brings the panel, the breakpoints and the variables. The plugin in <code>crates/debug-go/</code> is a complete example, and the <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md#debuggers-v1">protocol</a> describes the messages.</p>
+    <h2 id="settings-form">Describe a settings form</h2>
+    <p>A form consists of rows. Each field has a label and can have a description and an error. The kinds are text, a list, a choice of a few options, a switch, a file or directory, a secret, another run target and a button. Neruvik draws them, so the forms of all plugins look and behave the same. The example <a href="settings.rs.txt" download="settings.rs">settings.rs</a> is a panel with a form, and <a href="showcase.rs.txt" download="showcase.rs">showcase.rs</a>, a part of the run target example, has every kind of field.</p>
+    <pre id="settings-form-code"><code>use neruvik_plugin_sdk::{Panel, fields};
+
+let view = Panel::new("container", 1)
+    .field(
+        fields::choice("mode", "Run in", [("running", "Running container"), ("new", "New one")])
+            .initial("running")
+            .refresh(),
+    )
+    .field(
+        fields::select("container", "Container")
+            .description("The list comes from the engine.")
+            .loading(),
+    )
+    .row(
+        "place",
+        "User and directory",
+        [fields::text("user", "User"), fields::text("directory", "Directory").initial("/app")],
+    )
+    .build();
+assert!(view.is_valid());</code></pre>
+    <ul>
+      <li><strong>Capabilities.</strong> The form of a run target can have fields. A panel needs <code>neruvik.ui.fields.v1</code> besides <code>neruvik.ui.v1</code>; an IDE without it refuses the plugin instead of showing half of the form. Plugins that only declare <code>neruvik.ui.v1</code> work as before.</li>
+      <li><strong>Values</strong> are texts, <code>true</code> or <code>false</code> for a switch. The initial value counts while the person has not entered another one.</li>
+      <li><strong>Changes.</strong> With <code>refresh</code> a change of the field asks for the form again: <code>changed</code> in <code>targets/form</code>, or <code>ui.event</code> with the ID of the field as <code>action</code> in a panel. Text is sent once the person stops typing or leaves the field. The answer can have other fields. What was entered stays, also for a field that is not shown now.</li>
+      <li><strong>Dependent values.</strong> Name them with <code>Panel::set</code> in the answer to a change or an action. A field that the person has changed since then keeps its value.</li>
+      <li><strong>Lists.</strong> Use <code>loading</code> while a probe reads the options and <code>failed</code> with the reason when it did not work. The chosen value stays and is shown also when it is not among the options. With <code>editable</code> another value can be typed.</li>
+      <li><strong>Secrets</strong> go to the credential store of the system. The plugin only learns that one is set, and names it in a command. Secrets and run targets are for run target plugins, not for panels.</li>
+    </ul>
     <h2>Rebuild the Elasticsearch panel</h2>
     <ol>
-      <li>Build and stage the worker with <code>cargo build --locked -p neruvik-elastic</code> and <code>sh scripts/stage-elastic-plugin.sh target/debug</code>.</li>
-      <li>Run the IDE from that directory, select an Elasticsearch connection, and open the REST panel. Leave a draft in the request editor.</li>
-      <li>Stop the worker from Project Plugins, edit a result tab or an action in <code>crates/elastic/src/panel.rs</code>, and rebuild only the worker. Use Restart in Project Plugins. The host remounts the view and retains local fields whose IDs and control types still match.</li>
+      <li>In the <a href="https://github.com/Neruvik/elasticsearch-plugin">Elasticsearch plugin</a> repository, build and package the worker with <code>cargo build --locked</code> and <code>python3 scripts/package-marketplace.py target/debug/neruvik-elastic target/local-catalog</code>.</li>
+      <li>Add the signed local catalog in Marketplace, install and approve Elasticsearch, then open the REST panel in a project with an Elasticsearch connection.</li>
+      <li>Install the newly signed package through Marketplace after editing a result tab or action in <code>src/panel.rs</code>. Use Stop and Start in <strong>Settings → Plugins</strong> to remount the installed view.</li>
     </ol>
-    <p>Changes to the egui renderer, wire types, or host still require an IDE rebuild. The <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/plugins/rest-panel.md">REST panel guide</a> describes how to record the IDE and worker PIDs, hashes, and the changed result.</p>
+    <p>Changes to the egui renderer, wire types, or host still require an IDE rebuild. The <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/plugins/rest-panel.md">REST panel guide</a> describes how to verify the view using a local catalog.</p>
+    <h2 id="system-plugins">System plugins</h2>
+    <p>Some parts of Neruvik itself run as workers, so that a crash in one of them leaves the editor with your files open. They come only with Neruvik, and have no switch. <strong>Settings → Plugins</strong> shows their state and can start them again.</p>
+    <div class="wide"><table>
+      <thead><tr><th>Worker</th><th>It starts with</th><th>What it keeps</th><th>What the editor keeps</th><th>After a crash</th></tr></thead>
+      <tbody>
+        <tr><td><code>neruvik-watch</code></td><td>an open project</td><td>the watched directories</td><td>the files, the tabs and the project tree</td><td>It starts again by itself, up to three times, and the project is read once more.</td></tr>
+        <tr><td><code>neruvik-framework</code></td><td>an open project</td><td>nothing between requests</td><td>what was found in the project</td><td><strong>Restart</strong> in the settings</td></tr>
+        <tr><td><code>neruvik-debugger</code></td><td>the first debugged program</td><td>the adapter, the program, the call stack, the variables and the output</td><td>the breakpoints, the watched expressions, and what the panel showed last</td><td>The program ends with it. <code>F5</code> starts both again.</td></tr>
+      </tbody>
+    </table></div>
+    <p>The <a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md#optional-integrations">protocol</a> describes their messages.</p>
     <h2>Trust, packaging and diagnostics</h2>
     <p>A native worker runs with local user permissions. Use a trusted distribution. The host checks a bundled worker's identity, protocol version and declared capabilities before sending work. The manifest and worker live alongside the IDE executable in a ZIP or unpacked build and in <code>usr/bin</code> in an extracted AppImage. A macOS app bundle stores the worker in <code>Contents/MacOS</code> and the manifest in <code>Contents/Resources</code>.</p>
-    <p>Project Plugins shows worker startup, running state and failures. For a missing or incompatible worker, stage the matching binary and manifest. For a catalog or installation error, verify the source key, platform, architecture, artifact hash and the worker's declared identity. Native stderr is drained and discarded. Use the local wire test to debug a worker you develop.</p>
+    <p><strong>Settings → Plugins</strong> shows worker startup, running state and failures. For a missing or incompatible worker, stage the matching binary and manifest. For a catalog or installation error, verify the source key, platform, architecture, artifact hash and the worker's declared identity. Native stderr is drained and discarded. Use the local wire test to debug a worker you develop.</p>
     <p>When migrating an embedded integration, keep rendering, saved settings and keyring access in the IDE. Move the request implementation into a worker, send only the selected connection and required secret, and choose a trusted registration for the package. If a write loses its reply, check the server before retrying.</p>
     <ul>
       <li><a href="https://github.com/Neruvik/Neruvik-IDE/blob/main/docs/native-plugin-protocol.md">Protocol and frame examples</a></li>

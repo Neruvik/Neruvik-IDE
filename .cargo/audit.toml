@@ -1,0 +1,7 @@
+# zbus 5 reaches Neruvik only through eframe -> accesskit_unix, which tells screen readers on Linux
+# about the window. A program of the same person could send a message that ends this connection, and
+# the screen reader would lose the window until a restart; nothing is disclosed or executed. The fix
+# is only in zbus 6.9, which no release of accesskit_unix supports yet:
+# https://github.com/AccessKit/accesskit/issues/881. Drop this entry when egui brings one that does.
+[advisories]
+ignore = ["RUSTSEC-2026-0724"]

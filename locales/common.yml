@@ -9,9 +9,24 @@ common.open_ellipsis:
 common.cancel:
   en: "Cancel"
   pl: "Anuluj"
+common.clear:
+  en: "Clear"
+  pl: "Wyczyść"
+common.search:
+  en: "Search"
+  pl: "Szukaj"
+common.nothing_found:
+  en: "Nothing found"
+  pl: "Nic nie znaleziono"
 common.close:
   en: "Close"
   pl: "Zamknij"
+tabs.close:
+  en: "Close %{name}"
+  pl: "Zamknij: %{name}"
+tabs.unsaved:
+  en: "%{name}, unsaved"
+  pl: "%{name}, niezapisane"
 common.save:
   en: "Save"
   pl: "Zapisz"
@@ -45,3 +60,24 @@ query_file.extension:
 query_file.exists:
   en: "File already exists. Choose a new name."
   pl: "Plik już istnieje. Wybierz nową nazwę."
+number.range:
+  en: "From %{from} to %{to}."
+  pl: "Od %{from} do %{to}."
+number.more:
+  en: "one more"
+  pl: "o jeden więcej"
+number.less:
+  en: "one less"
+  pl: "o jeden mniej"
+choose.filter:
+  en: "Filter"
+  pl: "Filtruj"
+choose.nothing:
+  en: "Nothing has “%{text}” in its name."
+  pl: "Nic nie ma „%{text}” w nazwie."
+choose.clear:
+  en: "Clear search"
+  pl: "Wyczyść wyszukiwanie"
+toolbar.more:
+  en: "More actions"
+  pl: "Więcej akcji"

@@ -1,0 +1,31 @@
+{
+  "name": "Tab reaches the button for a new branch and Enter presses it",
+  "feature": "interface.buttons",
+  "fixture": "rust-basic",
+  "git": true,
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "click": "History"
+    },
+    {
+      "click": "Branches"
+    },
+    {
+      "click": "Filter branches"
+    },
+    {
+      "keys": "Tab"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "Create"
+      }
+    }
+  ]
+}

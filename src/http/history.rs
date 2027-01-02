@@ -44,12 +44,7 @@ pub struct Summary {
 impl Summary {
     /// What the list shows in the method column: `GQL` for a GraphQL request, `SSE` for a stream.
     pub fn label(&self) -> &str {
-        match self.protocol {
-            Protocol::GraphQl => "GQL",
-            Protocol::Sse => "SSE",
-            Protocol::WebSocket => "WS",
-            Protocol::Http => &self.method,
-        }
+        self.protocol.label(&self.method)
     }
 
     /// `/path?query` of the URL, as the list shows it.
@@ -70,6 +65,8 @@ pub struct Detail {
     pub summary: Summary,
     pub status_text: String,
     pub request_headers: Vec<(String, String)>,
+    /// The cookies that were sent, those of the cookie jar included.
+    pub request_cookies: Vec<(String, String)>,
     pub request_body: String,
     pub response_headers: Vec<(String, String)>,
     pub response_body: String,
@@ -171,6 +168,7 @@ pub fn read(path: &Path) -> Option<Detail> {
                 line: usize::try_from(origin["line"].as_u64().unwrap_or(0)).unwrap_or(0),
                 name: origin["name"].as_str().unwrap_or_default().to_owned(),
                 environment: origin["environment"].as_str().map(str::to_owned),
+                template: origin["template"].as_str().unwrap_or_default().to_owned(),
             },
             protocol: Protocol::from_name(origin["kind"].as_str().unwrap_or_default()),
             events: origin["events"]
@@ -185,6 +183,7 @@ pub fn read(path: &Path) -> Option<Detail> {
             .unwrap_or_default()
             .to_owned(),
         request_headers: headers(&request["headers"]),
+        request_cookies: headers(&request["cookies"]),
         request_body: request["postData"]["text"]
             .as_str()
             .unwrap_or_default()
@@ -572,6 +571,7 @@ mod tests {
                 line: 6,
                 name: "Create".into(),
                 environment: Some("dev".into()),
+                template: String::new(),
             },
             ..Request::default()
         };

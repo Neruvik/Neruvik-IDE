@@ -5,8 +5,14 @@ use super::{
     body_file::{self, Info, Kind},
     graphql::Errors,
     system,
-    view::{Parsed, json_line, mono, plain_line},
+    view::{ABOVE, Parsed, gutter, json_line_indented, line_number, mono, plain_line_indented},
 };
+use crate::badge::{Badge, Tone};
+use crate::button::{ActionButton, IconButton};
+use crate::message::Message;
+use crate::text_field::TextField;
+use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{ColorImage, TextureHandle, text::LayoutJob};
 use std::{
@@ -97,7 +103,7 @@ fn style_of(file: &Path) -> Style {
 }
 
 /// `PNG`, `JPEG`, `GIF` or `WebP`, by the media type.
-fn format_name(mime: &str) -> &'static str {
+pub(super) fn format_name(mime: &str) -> &'static str {
     match mime {
         "image/png" => "PNG",
         "image/jpeg" => "JPEG",
@@ -154,7 +160,7 @@ impl App {
             return;
         };
         if info.limit_hit {
-            limit_banner(ui, &info);
+            limit_message(ui, &info, self.http.low);
         }
         let card = match info.kind {
             Kind::Image => self.picture_card(ui, &info),
@@ -231,9 +237,10 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let field = egui::TextEdit::singleline(&mut find.query)
-                        .hint_text(t!("http.response.find.hint"))
-                        .desired_width(240.0);
+                    let field = TextField::search(&mut find.query)
+                        .hint(t!("http.response.find.hint"))
+                        .toolbar()
+                        .width(240.0);
                     let field = ui.add(field);
                     if std::mem::take(&mut find.focus) {
                         field.request_focus();
@@ -255,20 +262,31 @@ impl App {
                     } else {
                         format!("{} / {count}", find.current.min(count - 1) + 1)
                     };
-                    ui.label(RichText::new(label).size(12.0).color(pal().muted));
+                    ui.label(RichText::new(label).size(text::SMALL).color(pal().muted));
                     if ui
-                        .add_enabled(count > 0, crate::theme::compact("↑"))
+                        .add(
+                            IconButton::new(MenuIcon::ArrowUp, t!("http.response.find.previous"))
+                                .row()
+                                .enabled(count > 0),
+                        )
                         .clicked()
                     {
                         step = -1;
                     }
                     if ui
-                        .add_enabled(count > 0, crate::theme::compact("↓"))
+                        .add(
+                            IconButton::new(MenuIcon::ArrowDown, t!("http.response.find.next"))
+                                .row()
+                                .enabled(count > 0),
+                        )
                         .clicked()
                     {
                         step = 1;
                     }
-                    if ui.add(crate::theme::compact(t!("common.close"))).clicked() {
+                    if ui
+                        .add(ActionButton::secondary(t!("common.close")).row())
+                        .clicked()
+                    {
                         close = true;
                     }
                 });
@@ -447,18 +465,20 @@ impl App {
     }
 }
 
-fn limit_banner(ui: &mut Ui, info: &Info) {
+/// Only the start of the body is there. In a low dock it keeps to one line.
+fn limit_message(ui: &mut Ui, info: &Info, low: bool) {
     let text = t!(
         "http.response.limit_hit",
         size = body_file::size_text(info.size)
     );
-    Frame::new()
-        .fill(pal().amber.gamma_multiply(0.18))
-        .inner_margin(egui::Margin::symmetric(16, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(RichText::new(text).size(12.5).color(pal().amber)).wrap());
-        });
+    super::view::framed(ui, |ui| {
+        if low {
+            let badge = Badge::new(text, Tone::Warning);
+            ui.add(badge.widest(ui.available_width()));
+        } else {
+            Message::warning(text).show(ui);
+        }
+    });
 }
 
 /// The card under the start of a body that is too long to lay out: what is shown on the left,
@@ -481,7 +501,7 @@ pub(super) fn large_card(ui: &mut Ui, info: &Info, shown: u64, low: bool) -> Opt
                             size = body_file::size_text(info.size),
                             shown = body_file::size_text(shown)
                         );
-                        let title = RichText::new(title).strong().size(12.5);
+                        let title = RichText::new(title).strong().size(text::SMALL);
                         ui.add(egui::Label::new(title).truncate());
                     });
                 });
@@ -491,30 +511,21 @@ pub(super) fn large_card(ui: &mut Ui, info: &Info, shown: u64, low: bool) -> Opt
     Frame::new()
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            Frame::new()
-                .fill(pal().card)
-                .stroke(egui::Stroke::new(1.0, pal().soft_line))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(14, 8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let wide = ui.available_width() > NARROW_CARD;
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| large_text(ui, info, shown, low));
-                        if wide {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    card = large_buttons(ui, true);
-                                },
-                            );
-                        }
-                    });
-                    if !wide {
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| card = large_buttons(ui, false));
+            crate::card::Card::new().dense().show(ui, |ui| {
+                let wide = ui.available_width() > NARROW_CARD;
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| large_text(ui, info, shown, low));
+                    if wide {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            card = large_buttons(ui, true);
+                        });
                     }
                 });
+                if !wide {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| card = large_buttons(ui, false));
+                }
+            });
         });
     card
 }
@@ -528,11 +539,11 @@ fn large_text(ui: &mut Ui, info: &Info, shown: u64, low: bool) {
         size = body_file::size_text(info.size),
         shown = body_file::size_text(shown)
     );
-    ui.label(RichText::new(title).strong().size(13.0));
+    ui.label(RichText::new(title).strong().size(text::BODY));
     if !low {
         ui.label(
             RichText::new(t!("http.response.large.note"))
-                .size(12.5)
+                .size(text::SMALL)
                 .color(pal().muted),
         );
     }
@@ -542,14 +553,14 @@ fn large_text(ui: &mut Ui, info: &Info, shown: u64, low: bool) {
 fn large_buttons(ui: &mut Ui, reversed: bool) -> Option<Card> {
     let mut card = None;
     let open = |ui: &mut Ui, card: &mut Option<Card>| {
-        let button = crate::theme::primary(egui::Button::new(t!("http.response.large.open")));
+        let button = ActionButton::primary(t!("http.response.large.open")).row();
         if ui.add(button).clicked() {
             *card = Some(Card::OpenInEditor);
         }
     };
     let reveal = |ui: &mut Ui, card: &mut Option<Card>| {
         if ui
-            .add(crate::theme::compact(t!("http.response.large.reveal")))
+            .add(ActionButton::secondary(t!("http.response.large.reveal")).row())
             .clicked()
         {
             *card = Some(Card::Reveal);
@@ -576,7 +587,7 @@ fn file_card(ui: &mut Ui, info: &Info) -> Option<Card> {
                 "http.response.binary.title",
                 size = body_file::size_text(info.size)
             );
-            ui.label(RichText::new(title).strong().size(13.0));
+            ui.label(RichText::new(title).strong().size(text::BODY));
             let kind = if info.mime.is_empty() {
                 t!("http.response.binary.unknown").into_owned()
             } else {
@@ -585,7 +596,7 @@ fn file_card(ui: &mut Ui, info: &Info) -> Option<Card> {
             ui.label(
                 RichText::new(kind)
                     .monospace()
-                    .size(12.0)
+                    .size(text::SMALL)
                     .color(pal().muted),
             );
             ui.add_space(8.0);
@@ -598,19 +609,19 @@ fn card_buttons(ui: &mut Ui, editor: bool) -> Option<Card> {
     let mut card = None;
     if editor
         && ui
-            .add(crate::theme::compact(t!("http.response.open_editor")))
+            .add(ActionButton::secondary(t!("http.response.open_editor")).row())
             .clicked()
     {
         card = Some(Card::OpenInEditor);
     }
     if ui
-        .add(crate::theme::compact(t!("http.response.open_system")))
+        .add(ActionButton::secondary(t!("http.response.open_system")).row())
         .clicked()
     {
         card = Some(Card::OpenWithSystem);
     }
     if ui
-        .add(crate::theme::compact(t!("http.response.show_file")))
+        .add(ActionButton::secondary(t!("http.response.show_file")).row())
         .clicked()
     {
         card = Some(Card::Reveal);
@@ -645,9 +656,10 @@ fn draw_picture(ui: &mut Ui, info: &Info, picture: Option<&Picture>) -> Option<C
                             }
                             Some(Picture::Failed(error)) => {
                                 let text = t!("http.response.image_failed", error = error);
-                                ui.add(
-                                    egui::Label::new(RichText::new(text).color(pal().error)).wrap(),
-                                );
+                                ui.vertical(|ui| {
+                                    ui.set_width(boxed.x);
+                                    Message::error(text).show(ui);
+                                });
                             }
                             _ => {
                                 ui.add_sized(boxed, egui::Spinner::new());
@@ -657,7 +669,7 @@ fn draw_picture(ui: &mut Ui, info: &Info, picture: Option<&Picture>) -> Option<C
                             let name = info.file.file_name().map_or_else(String::new, |name| {
                                 name.to_string_lossy().into_owned()
                             });
-                            ui.label(RichText::new(name).strong().size(13.0));
+                            ui.label(RichText::new(name).strong().size(text::BODY));
                             let mut facts = vec![format_name(&info.mime).to_owned()];
                             if let Some(Picture::Ready(_, [width, height])) = picture {
                                 facts.push(format!("{width} × {height} px"));
@@ -665,12 +677,12 @@ fn draw_picture(ui: &mut Ui, info: &Info, picture: Option<&Picture>) -> Option<C
                             facts.retain(|fact| !fact.is_empty());
                             ui.label(
                                 RichText::new(facts.join(" · "))
-                                    .size(12.5)
+                                    .size(text::SMALL)
                                     .color(pal().muted),
                             );
                             ui.label(
                                 RichText::new(body_file::size_text(info.size))
-                                    .size(12.5)
+                                    .size(text::SMALL)
                                     .color(pal().muted),
                             );
                             ui.add_space(6.0);
@@ -684,7 +696,7 @@ fn draw_picture(ui: &mut Ui, info: &Info, picture: Option<&Picture>) -> Option<C
 
 /// The rows in view, with the bands of the errors and of the matches of the search.
 fn draw_rows(ui: &mut Ui, rows: &Rows<'_>) {
-    let size = 12.5;
+    let size = text::SMALL;
     let height = ui.fonts_mut(|fonts| fonts.row_height(&mono(size)));
     let mut area = egui::ScrollArea::both()
         .id_salt("http-response-body")
@@ -693,18 +705,19 @@ fn draw_rows(ui: &mut Ui, rows: &Rows<'_>) {
     if let Some(line) = rows.offset {
         area = area.vertical_scroll_offset(line * height);
     }
-    area.show_rows(ui, height, rows.lines.len(), |ui, range| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ui.add_space(0.0);
+    ui.add_space(ABOVE);
+    let gutter = gutter(ui, rows.lines.len());
+    crate::chrome::show_rows(ui, area, height, rows.lines.len(), |ui, range| {
         for (at, line) in range.clone().zip(&rows.lines[range]) {
             let job = match (rows.style, rows.colored.and_then(|jobs| jobs.get(at))) {
-                (Style::Json, _) => json_line(line, size),
-                (Style::Grammar, Some(job)) => job.clone(),
-                _ => plain_line(line, size),
+                (Style::Json, _) => json_line_indented(line, size, gutter),
+                (Style::Grammar, Some(job)) => indented(job, gutter),
+                _ => plain_line_indented(line, size, gutter),
             };
             let band = band_color(rows, at);
             let shape = band.map(|_| ui.painter().add(egui::Shape::Noop));
             let label = ui.add(egui::Label::new(job).extend());
+            line_number(ui, at, label.rect, gutter);
             if let (Some(shape), Some(fill)) = (shape, band) {
                 let rect =
                     egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), label.rect.y_range());
@@ -713,6 +726,15 @@ fn draw_rows(ui: &mut Ui, rows: &Rows<'_>) {
             }
         }
     });
+}
+
+/// A colored line, set in by `indent`.
+fn indented(job: &LayoutJob, indent: f32) -> LayoutJob {
+    let mut job = job.clone();
+    if let Some(first) = job.sections.first_mut() {
+        first.leading_space = indent;
+    }
+    job
 }
 
 fn band_color(rows: &Rows<'_>, at: usize) -> Option<Color32> {
@@ -774,5 +796,64 @@ mod tests {
         assert_eq!(matching_lines(&lines, "name"), vec![1, 3]);
         assert_eq!(matching_lines(&lines, ""), Vec::<usize>::new());
         assert_eq!(matching_lines(&lines, "zzz"), Vec::<usize>::new());
+    }
+
+    /// The lines `draw_rows` paints in a view of this height, each with the place of its top.
+    fn painted(height: f32, offset: Option<f32>) -> Vec<(String, f32)> {
+        use crate::RunUiQuiet as _;
+        let ctx = egui::Context::default();
+        let _app = App::new(&ctx, None);
+        let body: Vec<String> = (0..500).map(|n| format!("line {n}")).collect();
+        let lines: Vec<&str> = body.iter().map(String::as_str).collect();
+        let mut painted = Vec::new();
+        for _ in 0..3 {
+            let size = egui::vec2(700.0, height);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..egui::RawInput::default()
+            };
+            let output = ctx.run_ui_quiet(input, |ui| {
+                assert!(ui.spacing().item_spacing.y > 0.0, "rows ignore the spacing");
+                let rows = Rows {
+                    lines: &lines,
+                    style: &Style::Plain,
+                    colored: None,
+                    errors: None,
+                    marks: &[],
+                    current: None,
+                    offset,
+                };
+                draw_rows(ui, &rows);
+            });
+            painted = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.pos.y)),
+                    _ => None,
+                })
+                // Without the numbers of the lines.
+                .filter(|(text, _)| text.starts_with("line"))
+                .collect();
+        }
+        painted
+    }
+
+    #[test]
+    fn the_rows_fill_a_view_of_any_height() {
+        for height in [120.0, 400.0, 900.0] {
+            let painted = painted(height, None);
+            let step = painted[1].1 - painted[0].1;
+            let bottom = painted.last().expect("rows").1 + step;
+            assert!(bottom >= height, "{height}: the rows end at {bottom}");
+        }
+    }
+
+    #[test]
+    fn a_jump_puts_the_line_at_the_top() {
+        let painted = painted(400.0, Some(300.0));
+        let (line, top) = &painted[0];
+        assert_eq!(line, "line 300");
+        assert!((top - ABOVE).abs() < 1.0, "{top}");
     }
 }

@@ -2,9 +2,22 @@
 //! allowed up front, such as a command outside the build list, a git commit or a web
 //! page. Neruvik shows what the agent wants to do and sends back the person's answer.
 
-use crate::{App, Context, Frame, RichText, Ui, git, guard, pal, trust};
+use crate::button::ActionButton;
+use crate::card::Card;
+use crate::checkbox::Checkbox;
+use crate::dialog;
+use crate::theme::{control, radius, text};
+use crate::tool_windows::Panel;
+use crate::ui::menu_icons::{self, MenuIcon};
+use crate::{App, Context, RichText, Sidebar, Ui, git, guard, pal, trust};
+use egui::text::LayoutJob;
+use egui::{Align, Id, Layout, Sense, Stroke, Vec2, vec2};
 use serde_json::{Value, json};
-use std::{io, path::Path};
+use std::{
+    io,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// One question from the agent, waiting for an answer.
 #[derive(Clone, Debug)]
@@ -20,9 +33,19 @@ pub struct Ask {
     pub rules: Vec<String>,
     /// Secrets and risky changes in what a git commit or push would send out.
     pub findings: Vec<guard::Finding>,
+    /// When the agent asked.
+    asked: Instant,
+    /// The box to allow the rules for good is ticked.
+    always: bool,
 }
 
 impl Ask {
+    /// Whether it can be allowed for good. A commit or push asks every time: the guard scans only
+    /// when asked.
+    fn can_always(&self) -> bool {
+        !self.rules.is_empty() && self.git_action().is_none()
+    }
+
     /// Read a `can_use_tool` control request; anything else is not a question.
     pub fn from_request(value: &Value) -> Option<Self> {
         let request = &value["request"];
@@ -62,6 +85,8 @@ impl Ask {
             suggestions,
             rules,
             findings: Vec::new(),
+            asked: Instant::now(),
+            always: false,
         })
     }
 
@@ -75,18 +100,26 @@ impl Ask {
             .unwrap_or_else(|| serde_json::to_string_pretty(&self.input).unwrap_or_default())
     }
 
-    /// What the agent asks for, as a sentence.
-    fn wants(&self) -> String {
+    /// What the agent asks for, as a question.
+    fn title(&self) -> String {
         match self.tool.as_str() {
-            "Bash" => t!("permission.wants.bash").into_owned(),
-            "WebFetch" => t!("permission.wants.web_fetch").into_owned(),
-            "Edit" | "Write" | "NotebookEdit" => t!("permission.wants.edit").into_owned(),
+            "Bash" => t!("permission.title.bash").into_owned(),
+            "WebFetch" => t!("permission.title.web_fetch").into_owned(),
+            "Edit" | "Write" | "NotebookEdit" => t!("permission.title.edit").into_owned(),
             tool => t!(
-                "permission.wants.tool",
+                "permission.title.tool",
                 tool = tool.trim_start_matches("mcp__")
             )
             .into_owned(),
         }
+    }
+
+    /// Whether it is a command that is known to delete something.
+    fn deletes(&self) -> bool {
+        let command = self.input["command"].as_str();
+        command
+            .filter(|_| self.tool == "Bash")
+            .is_some_and(|command| commands(command, 0).iter().any(|words| deletes(words)))
     }
 
     /// A shell command that commits or pushes: the guard looks at what it sends out.
@@ -171,49 +204,67 @@ fn program_name(word: &str) -> &str {
 /// The git action a shell command performs, looking through separators, environment
 /// assignments, global git options and `sh -c` scripts.
 fn git_action_of(command: &str, depth: u8) -> Option<GitAction> {
-    shell_segments(command)
+    commands(command, depth)
         .iter()
-        .find_map(|segment| segment_git_action(segment, depth))
+        .find_map(|words| words_git_action(words))
 }
 
-fn segment_git_action(segment: &[String], depth: u8) -> Option<GitAction> {
-    let mut words = segment.iter().map(String::as_str).peekable();
-    while words
-        .next_if(|word| {
+/// The programs a shell command runs, each with its arguments, looking through separators,
+/// environment assignments and `sh -c` scripts.
+fn commands(command: &str, depth: u8) -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    for segment in shell_segments(command) {
+        let before = |word: &String| {
             is_assignment(word)
                 || matches!(
                     program_name(word),
                     "env" | "sudo" | "command" | "exec" | "nohup" | "time"
                 )
-        })
-        .is_some()
-    {}
-    let program = program_name(words.next()?);
-    if matches!(program, "sh" | "bash" | "zsh" | "dash") {
-        let rest: Vec<&str> = words.collect();
+        };
+        let words: Vec<String> = segment.into_iter().skip_while(before).collect();
+        let Some((program, rest)) = words.split_first() else {
+            continue;
+        };
+        if !matches!(program_name(program), "sh" | "bash" | "zsh" | "dash") {
+            found.push(words);
+            continue;
+        }
         let script = rest.iter().position(|word| {
             word.starts_with('-') && !word.starts_with("--") && word.contains('c')
-        })?;
-        let script = rest.get(script + 1)?;
-        return (depth < 3).then(|| git_action_of(script, depth + 1))?;
+        });
+        if let Some(script) = script.and_then(|at| rest.get(at + 1))
+            && depth < 3
+        {
+            found.extend(commands(script, depth + 1));
+        }
     }
-    if program != "git" {
+    found
+}
+
+/// The subcommand of git and its arguments, after the options of git itself.
+fn git_words(words: &[String]) -> Option<(&str, &[String])> {
+    let (program, rest) = words.split_first()?;
+    if program_name(program) != "git" {
         return None;
     }
-    let rest: Vec<&str> = words.collect();
     let mut index = 0;
     while let Some(word) = rest.get(index) {
         if !word.starts_with('-') {
             break;
         }
         let takes_value = matches!(
-            *word,
+            word.as_str(),
             "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--exec-path"
         );
         index += if takes_value { 2 } else { 1 };
     }
-    let args = rest.get(index + 1..).unwrap_or_default();
-    match rest.get(index).copied()? {
+    let (action, args) = rest.get(index..)?.split_first()?;
+    Some((action, args))
+}
+
+fn words_git_action(words: &[String]) -> Option<GitAction> {
+    let (action, args) = git_words(words)?;
+    match action {
         "push" => Some(GitAction::Push),
         "commit" => {
             let all = args.iter().any(|word| {
@@ -223,6 +274,27 @@ fn segment_git_action(segment: &[String], depth: u8) -> Option<GitAction> {
             Some(GitAction::Commit { all })
         }
         _ => None,
+    }
+}
+
+/// Whether a program with its arguments is one of those that delete. It only decides how the
+/// question looks: what is not known here still asks.
+fn deletes(words: &[String]) -> bool {
+    let has = |wanted: &str| words.iter().skip(1).any(|word| word == wanted);
+    if let Some((action, _)) = git_words(words) {
+        return match action {
+            "rm" | "clean" => true,
+            "reset" => has("--hard"),
+            "branch" => has("-D") || has("-d") || has("--delete"),
+            _ => false,
+        };
+    }
+    let program = words.first().map_or("", |word| program_name(word));
+    match program {
+        "rm" | "rmdir" | "unlink" | "shred" => true,
+        "find" => has("-delete") || has("rm"),
+        "xargs" => has("rm"),
+        _ => false,
     }
 }
 
@@ -295,56 +367,163 @@ impl Ask {
     }
 }
 
-/// What the agent wants, the guard's findings, and the answers; the chosen answer.
-pub fn view(ui: &mut Ui, ask: &Ask, subject_height: f32) -> Option<Answer> {
-    let mut answer = None;
-    ui.label(RichText::new(ask.wants()).strong());
-    if !ask.description.is_empty() {
-        ui.label(RichText::new(&ask.description).color(pal().muted));
+/// Where the command would run, as a person reads it below the command.
+#[derive(Clone, Copy)]
+pub enum Place {
+    Project,
+    Worktree,
+}
+
+/// How long ago something was, in one unit.
+fn since(asked: Instant) -> String {
+    let seconds = asked.elapsed().as_secs();
+    if seconds < 5 {
+        t!("permission.asked.now").into_owned()
+    } else if seconds < 60 {
+        t!("permission.asked.seconds", n = seconds).into_owned()
+    } else {
+        t!("permission.asked.minutes", n = seconds / 60).into_owned()
     }
-    Frame::new()
-        .fill(pal().card)
-        .corner_radius(6.0)
-        .inner_margin(8.0)
-        .show(ui, |ui| {
+}
+
+/// The question of an agent, where the agent is. It takes no key and no focus by itself: only
+/// [`App::show_question`] moves the focus to it. `count` says how many questions there are.
+pub fn view(ui: &mut Ui, ask: &mut Ask, place: Place, count: Option<&str>) -> Option<Answer> {
+    // The time in it goes on.
+    ui.ctx().request_repaint_after(Duration::from_secs(1));
+    let frame = Card::new().dense().frame();
+    let frame = frame.stroke(Stroke::new(1.0_f32, pal().amber));
+    let shown = frame.show(ui, |ui| {
+        ui.push_id(("question", ask.id.clone()), |ui| {
             ui.set_width(ui.available_width());
-            egui::ScrollArea::vertical()
-                .id_salt(("ask", &ask.id))
-                .max_height(subject_height)
-                .show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(ask.subject()).monospace()).wrap());
+            ui.spacing_mut().item_spacing = vec2(control::GAP, 8.0);
+            title(ui, ask, count);
+            details(ui, ask);
+            let line = circumstances(ask, place);
+            ui.label(RichText::new(line).size(text::SMALL).color(pal().muted));
+            if ask.can_always() {
+                // Whole, on as many lines as it takes: nobody should allow for good what they
+                // cannot read.
+                let label = t!("permission.always", rules = ask.rules.join(", "));
+                ui.add(Checkbox::new(&mut ask.always, label))
+                    .on_hover_text(t!("permission.always.tooltip"));
+            }
+            answers(ui, ask)
+        })
+        .inner
+    });
+    shown.inner
+}
+
+fn title(ui: &mut Ui, ask: &Ask, count: Option<&str>) {
+    let small = |text: &str| RichText::new(text).size(text::SMALL).color(pal().muted);
+    ui.horizontal_top(|ui| {
+        let (icon, _) = ui.allocate_exact_size(Vec2::splat(control::ICON), Sense::hover());
+        menu_icons::paint(ui, icon, MenuIcon::ShieldAlert, pal().amber);
+        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+            if let Some(count) = count {
+                ui.label(small(count));
+            }
+            ui.with_layout(Layout::left_to_right(Align::TOP), |ui| {
+                let title = ask.title();
+                let format = text::weighted(text::BODY, text::SEMIBOLD, pal().ink);
+                let label = LayoutJob::single_section(title, format);
+                let label = ui.add(egui::Label::new(label).wrap());
+                // It is said when the reader is done with what it says now.
+                ui.ctx().accesskit_node_builder(label.id, |node| {
+                    node.set_live(egui::accesskit::Live::Polite);
                 });
+            });
         });
-    if !ask.findings.is_empty() {
-        ui.add_space(6.0);
-        ui.label(RichText::new(t!("permission.guard_found")).color(pal().amber));
-        guard::list(ui, &ask.findings);
+    });
+}
+
+/// What the call is about, and the guard's findings. Long ones scroll, so that the buttons stay
+/// in sight.
+fn details(ui: &mut Ui, ask: &Ask) {
+    let most = ui.ctx().content_rect().height() * 0.3;
+    egui::ScrollArea::vertical()
+        .max_height(most)
+        .show(ui, |ui| {
+            if !ask.description.is_empty() {
+                ui.label(RichText::new(&ask.description).color(pal().muted));
+            }
+            let frame = egui::Frame::new()
+                .fill(pal().rail)
+                .stroke(Stroke::new(1.0_f32, pal().line))
+                .corner_radius(radius::SMALL)
+                .inner_margin(8);
+            frame.show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let subject = RichText::new(ask.subject()).monospace().size(text::SMALL);
+                ui.add(egui::Label::new(subject).selectable(true).wrap());
+            });
+            if !ask.findings.is_empty() {
+                ui.label(RichText::new(t!("permission.guard_found")).color(pal().amber));
+                guard::list(ui, &ask.findings);
+            }
+        });
+}
+
+/// Where a command would run, and when the agent asked.
+fn circumstances(ask: &Ask, place: Place) -> String {
+    let asked = since(ask.asked);
+    if ask.tool != "Bash" {
+        return asked;
     }
-    ui.add_space(8.0);
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .add(crate::theme::primary(egui::Button::new(t!(
-                "permission.allow"
-            ))))
-            .clicked()
-        {
-            answer = Some(Answer::Allow);
-        }
-        // A commit or push asks every time: the guard scans only when asked.
-        if !ask.rules.is_empty()
-            && ask.git_action().is_none()
-            && ui
-                .button(t!("permission.always", rules = ask.rules.join(", ")))
-                .on_hover_text(t!("permission.always.tooltip"))
-                .clicked()
-        {
-            answer = Some(Answer::Always);
-        }
-        if ui.button(t!("permission.deny")).clicked() {
-            answer = Some(Answer::Deny);
+    let place = match place {
+        Place::Project => t!("permission.place.project"),
+        Place::Worktree => t!("permission.place.worktree"),
+    };
+    format!("{place} {asked}")
+}
+
+fn answers(ui: &mut Ui, ask: &Ask) -> Option<Answer> {
+    let mut answer = None;
+    let size = vec2(ui.available_width(), control::TOOLBAR);
+    let layout = Layout::right_to_left(Align::Center);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        for allows in dialog::from_right(ui.ctx(), [true, false]) {
+            let button = match (allows, ask.deletes()) {
+                (false, _) => ActionButton::secondary(t!("permission.deny")),
+                (true, true) => ActionButton::danger(t!("permission.allow")),
+                (true, false) => ActionButton::primary(t!("permission.allow")),
+            };
+            let response = ui.add(button.toolbar());
+            if !allows && wanted(ui, &ask.id) {
+                response.request_focus();
+                response.scroll_to_me(None);
+            }
+            if response.clicked() {
+                answer = Some(match (allows, ask.always && ask.can_always()) {
+                    (false, _) => Answer::Deny,
+                    (true, true) => Answer::Always,
+                    (true, false) => Answer::Allow,
+                });
+            }
         }
     });
     answer
+}
+
+/// The question that the person asked to go to, and when.
+#[derive(Clone)]
+struct Wanted {
+    ask: String,
+    at: f64,
+}
+
+/// Whether the focus should go to this question now. A wish that nothing answered for a second,
+/// such as in a folded section, is over: it would take the focus from the person later.
+fn wanted(ui: &Ui, ask: &str) -> bool {
+    let key = Id::unique("question-wanted");
+    let now = ui.input(|input| input.time);
+    let wanted = ui.data(|data| data.get_temp::<Wanted>(key));
+    let wanted = wanted.is_some_and(|wanted| wanted.ask == ask && now - wanted.at < 1.0);
+    if wanted {
+        ui.data_mut(|data| data.remove::<Wanted>(key));
+    }
+    wanted
 }
 
 impl App {
@@ -367,20 +546,46 @@ impl App {
         self.permission = Some(ask);
     }
 
-    /// The question in a window.
-    pub(super) fn permission_window(&mut self, ctx: &Context) {
-        let Some(ask) = &self.permission else {
+    /// Whether the agent or a task waits for an answer.
+    pub(crate) fn question_waits(&self) -> bool {
+        self.permission.is_some() || self.tasks.tasks.iter().any(|task| task.ask.is_some())
+    }
+
+    /// Opens the panel that has the question which waits, and moves the focus to it if `focus`.
+    pub(crate) fn show_question(&mut self, ctx: &Context, focus: bool) {
+        let mut tasks = self.tasks.tasks.iter();
+        let asked_by_task = tasks.find_map(|task| Some((task.id, task.ask.as_ref()?.id.clone())));
+        let id = if let Some(ask) = &self.permission {
+            self.panels.show(Panel::Agent);
+            ask.id.clone()
+        } else if let Some((task, ask)) = asked_by_task {
+            self.panels.show(Sidebar::Specs);
+            self.show_tool(crate::tools::Tool::Task(task));
+            ask
+        } else {
             return;
         };
-        let mut answer = None;
-        egui::Window::new(t!("permission.window"))
-            .id(egui::Id::unique("agent_permission"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .default_width(520.0)
-            .show(ctx, |ui| answer = view(ui, ask, 220.0));
-        if let Some(answer) = answer {
+        if focus {
+            let at = ctx.input(|input| input.time);
+            let wanted = Wanted { ask: id, at };
+            ctx.data_mut(|data| data.insert_temp(Id::unique("question-wanted"), wanted));
+            ctx.request_repaint();
+        }
+    }
+
+    /// The question of the agent above its message, also beside the tab "Activity".
+    pub(crate) fn permission_panel(&mut self, ui: &mut Ui) {
+        let more = self.agent_turns.last().map_or(0, |turn| turn.asks.len());
+        let Some(ask) = &mut self.permission else {
+            return;
+        };
+        let count = (more > 0).then(|| t!("permission.count", n = more + 1));
+        let margin = egui::Margin::symmetric(12, 4);
+        let answer = egui::Panel::bottom("agent-question")
+            .frame(egui::Frame::new().inner_margin(margin))
+            .show_separator_line(false)
+            .show(ui, |ui| view(ui, ask, Place::Project, count.as_deref()));
+        if let Some(answer) = answer.inner {
             self.answer_permission(answer);
         }
     }
@@ -438,6 +643,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable as _;
 
     fn request() -> Value {
         json!({
@@ -491,6 +698,86 @@ mod tests {
             Some(GitAction::Commit { all: true })
         ));
         assert!(Ask::from_request(&json!({"request": {"subtype": "initialize"}})).is_none());
+    }
+
+    #[test]
+    fn commands_that_delete_are_known() {
+        let deletes = |command: &str| {
+            let mut value = request();
+            value["request"]["input"]["command"] = json!(command);
+            Ask::from_request(&value).expect("question").deletes()
+        };
+        for command in [
+            "rm -rf target",
+            "cd x && sudo /bin/rm a",
+            "sh -c 'rm a'",
+            "git -C . clean -fd",
+            "git reset --hard HEAD~1",
+            "find . -name '*.o' -delete",
+            "ls | xargs rm",
+        ] {
+            assert!(deletes(command), "{command}");
+        }
+        for command in [
+            "make notes",
+            "echo rm",
+            "git reset HEAD a",
+            "cargo rm serde",
+        ] {
+            assert!(!deletes(command), "{command}");
+        }
+    }
+
+    type Page = (Ask, String, Option<Answer>);
+
+    /// A question beside a field in which the person types.
+    fn page(always: bool) -> Harness<'static, Page> {
+        let mut value = request();
+        if always {
+            value["request"]["input"]["command"] = json!("make notes");
+        }
+        let ask = Ask::from_request(&value).expect("question");
+        let mut page = Harness::new_ui_state(
+            |ui, (ask, text, answer): &mut Page| {
+                crate::theme::apply(ui.ctx(), "material");
+                let field = crate::text_field::TextField::new(text).name("Text");
+                ui.add(field.id(Id::unique("field")));
+                *answer = answer.or(view(ui, ask, Place::Project, Some("1 of 2")));
+            },
+            (ask, String::new(), None),
+        );
+        let focus = |memory: &mut egui::Memory| memory.request_focus(Id::unique("field"));
+        page.ctx.memory_mut(focus);
+        page.run_steps(3);
+        page
+    }
+
+    #[test]
+    fn a_question_takes_no_key_and_no_focus() {
+        let mut page = page(true);
+        page.event(egui::Event::Text("more".into()));
+        page.run_steps(2);
+        for key in [egui::Key::Enter, egui::Key::Escape] {
+            page.key_press(key);
+            page.run_steps(2);
+        }
+        assert_eq!((page.state().1.as_str(), page.state().2), ("more", None));
+        assert!(page.query_by_label("1 of 2").is_some());
+        page.get_by_label("Allow").click();
+        page.run_steps(2);
+        assert_eq!(page.state().2, Some(Answer::Allow));
+    }
+
+    #[test]
+    fn the_box_allows_for_good_but_never_a_commit() {
+        let mut one = page(true);
+        one.get_by_label("Always allow Bash(git commit:*)").click();
+        one.run_steps(2);
+        one.get_by_label("Allow").click();
+        one.run_steps(2);
+        assert_eq!(one.state().2, Some(Answer::Always));
+        let label = "Always allow Bash(git commit:*)";
+        assert!(page(false).query_by_label(label).is_none());
     }
 
     #[test]

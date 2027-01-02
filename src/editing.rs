@@ -3,10 +3,14 @@
 //!
 //! Offsets are char indices, as in the editor; a selection is an anchor and a head.
 use super::{
-    App, Context, FileText, Format, Key, Operation, Path, PathBuf, RichText, Value, Workspace,
-    language, name, pal, tools, ui, workspace,
+    App, Context, FileText, Format, Key, Operation, Path, PathBuf, Value, Workspace, language,
+    name, tools, ui, workspace,
 };
+use crate::dialog::{Answer, Confirm};
 use crate::language::Range;
+use crate::text_field::{TextField, problem};
+use crate::tool_window::ToolWindow;
+use crate::ui::menu_icons::MenuIcon;
 use std::io;
 
 /// The text after an edit and the selection to restore.
@@ -465,10 +469,7 @@ impl App {
             .unwrap_or((tab.view.cursor, tab.view.cursor));
         let edit = match action {
             LineAction::Comment => {
-                let disabled = self.workspace.as_ref().map_or_else(
-                    || [].as_slice(),
-                    |workspace| workspace.settings.disabled_plugins.as_slice(),
-                );
+                let disabled = self.preferences.disabled_plugins.as_slice();
                 if let Some(prefix) = comment_prefix(&tab.relative).or_else(|| {
                     crate::native_plugins::languages::comment_prefix(&tab.relative, disabled)
                 }) {
@@ -507,7 +508,7 @@ impl App {
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-goto")));
     }
 
-    pub(super) fn open_rename(&mut self, ctx: &Context) {
+    pub(super) fn open_rename(&mut self) {
         if self.tool_focused().is_none() && !self.can_edit() {
             return;
         }
@@ -529,8 +530,6 @@ impl App {
         }
         self.focus_editor = false;
         self.rename.open = true;
-        self.rename.focus = true;
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("neruvik-rename")));
     }
 
     /// The Go to line and Rename dialogs.
@@ -538,33 +537,30 @@ impl App {
         if self.goto.open {
             let lines = self.active.map_or(0, |index| self.tabs[index].line_count());
             let mut go = None;
-            egui::Window::new(t!("editing.goto.title"))
-                .id(egui::Id::unique("goto_line"))
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label(t!("editing.goto.prompt", lines = lines));
-                    // A new window's invisible sizing pass may drop keyboard focus.
-                    if self.goto.focus && !ui.is_sizing_pass() {
-                        self.goto.focus = false;
-                        ctx.memory_mut(|memory| {
-                            memory.request_focus(egui::Id::unique("neruvik-goto"));
-                        });
-                    }
-                    let input = ui.add(
-                        crate::theme::input(&mut self.goto.text)
-                            .id(egui::Id::unique("neruvik-goto"))
-                            .desired_width(220.0),
-                    );
-                    let target = parse_line(&self.goto.text);
-                    if !self.goto.text.trim().is_empty() && target.is_none() {
-                        ui.label(RichText::new(t!("editing.goto.invalid")).color(pal().error));
-                    }
-                    if input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-                        go = Some(target);
-                    }
-                });
+            let window = ToolWindow::new("goto_line", t!("editing.goto.title"), 300.0).top(98.0);
+            window.show(ctx, &mut self.goto.open, |ui| {
+                ui.label(t!("editing.goto.prompt", lines = lines));
+                // A new window's invisible sizing pass may drop keyboard focus.
+                if self.goto.focus && !ui.is_sizing_pass() {
+                    self.goto.focus = false;
+                    ctx.memory_mut(|memory| {
+                        memory.request_focus(egui::Id::unique("neruvik-goto"));
+                    });
+                }
+                let target = parse_line(&self.goto.text);
+                let wrong = !self.goto.text.trim().is_empty() && target.is_none();
+                let input = ui.add(
+                    TextField::new(&mut self.goto.text)
+                        .id(egui::Id::unique("neruvik-goto"))
+                        .invalid(wrong),
+                );
+                if wrong {
+                    problem(ui, &input, &t!("editing.goto.invalid"));
+                }
+                if input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                    go = Some(target);
+                }
+            });
             match go {
                 Some(Some(position)) => {
                     self.goto.open = false;
@@ -594,43 +590,23 @@ impl App {
             }
         }
         if self.rename.open {
-            let mut send = false;
-            egui::Window::new(t!("editing.rename.title"))
-                .id(egui::Id::unique("rename_symbol"))
-                .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label(t!("editing.rename.prompt"));
-                    // A new window's invisible sizing pass may drop keyboard focus.
-                    if self.rename.focus && !ui.is_sizing_pass() {
-                        self.rename.focus = false;
-                        ctx.memory_mut(|memory| {
-                            memory.request_focus(egui::Id::unique("neruvik-rename"));
-                        });
-                    }
-                    let input = ui.add(
-                        crate::theme::input(&mut self.rename.text)
-                            .id(egui::Id::unique("neruvik-rename"))
-                            .desired_width(280.0),
-                    );
-                    let enter =
-                        input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-                    ui.horizontal(|ui| {
-                        send = (ui
-                            .add(crate::theme::primary(egui::Button::new(t!(
-                                "editing.rename.button"
-                            ))))
-                            .clicked()
-                            || enter)
-                            && !self.rename.text.trim().is_empty();
-                        if ui.button(t!("common.cancel")).clicked() {
-                            self.rename.open = false;
-                        }
-                    });
-                });
-            if send {
+            let question = Confirm::new(
+                "rename_symbol",
+                t!("editing.rename.title"),
+                t!("editing.rename.button"),
+            );
+            let question = question
+                .icon(MenuIcon::Pencil)
+                .enabled(!self.rename.text.trim().is_empty());
+            let answer = question.show_form(ctx, |ui, form| {
+                ui.label(t!("editing.rename.prompt"));
+                let field = TextField::new(&mut self.rename.text);
+                form.line(ui, field.name(t!("editing.rename.prompt")));
+            });
+            if answer.is_some() {
                 self.rename.open = false;
+            }
+            if answer == Some(Answer::Confirm) {
                 self.rename_to = self.rename.text.trim().to_owned();
                 self.focus_editor = true;
                 self.request(Operation::Rename, ctx, false);

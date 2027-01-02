@@ -1,0 +1,26 @@
+hello
+--- FAIL: TestSub (0.00s)
+    --- FAIL: TestSub/bad (0.00s)
+        --- FAIL: TestSub/bad/deep (0.00s)
+            calc_test.go:6: got 4, want 2
+FAIL
+FAIL	example.com/calc	0.027s
+FAIL	example.com/calc/broken [build failed]
+--- FAIL: TestAdd (0.00s)
+panic: boom [recovered, repanicked]
+
+goroutine 18 [running]:
+testing.tRunner.func1.2({0x6b6350, 0x5645a0})
+	/usr/local/go1.27.5/src/testing/testing.go:2125 +0x232
+testing.tRunner.func1()
+	/usr/local/go1.27.5/src/testing/testing.go:2128 +0x329
+panic({0x6b6350?, 0x5645a0?})
+	/usr/local/go1.27.5/src/runtime/panic.go:859 +0x125
+example.com/calc/sub.TestAdd(0x2f0e6b1e2248?)
+	/app/sub/s_test.go:3 +0x25
+testing.tRunner(0x2f0e6b1e2248, 0x6d6c70)
+	/usr/local/go1.27.5/src/testing/testing.go:2195 +0xea
+created by testing.(*T).Run in goroutine 1
+	/usr/local/go1.27.5/src/testing/testing.go:2260 +0x4d4
+FAIL	example.com/calc/sub	0.005s
+FAIL

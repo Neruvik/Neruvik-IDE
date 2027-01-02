@@ -1,314 +1,9 @@
 use super::{Color32, Context, FontId, Path, PathBuf, Stroke, Ui, fs, git, pal};
-
-pub fn icon_button(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    icon: usize,
-    label: &str,
-    active: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(31.0, 31.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if active || response.hovered() || response.has_focus() {
-        let border = if response.has_focus() {
-            Stroke::new(1.0_f32, pal().accent)
-        } else if active {
-            Stroke::new(1.0_f32, pal().accent_line)
-        } else {
-            Stroke::NONE
-        };
-        ui.painter().rect(
-            rect,
-            7,
-            if active { pal().active } else { pal().hover },
-            border,
-            egui::StrokeKind::Inside,
-        );
-    }
-    super::chrome::paint_icon(
-        ui,
-        atlas,
-        icon,
-        rect.center(),
-        15.0,
-        if active { pal().accent } else { pal().muted },
-    );
-    response.on_hover_text(label)
-}
-
-pub fn maximize_button(ui: &mut Ui, maximized: bool) -> egui::Response {
-    let label = if maximized {
-        t!("chrome.panel.restore")
-    } else {
-        t!("chrome.panel.maximize")
-    };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(31.0, 31.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, pal().hover);
-    }
-    let stroke = Stroke::new(1.3_f32, pal().muted);
-    let center = rect.center();
-    if maximized {
-        let back =
-            egui::Rect::from_center_size(center + egui::vec2(1.8, -1.8), egui::vec2(8.0, 8.0));
-        let front =
-            egui::Rect::from_center_size(center + egui::vec2(-1.8, 1.8), egui::vec2(8.0, 8.0));
-        ui.painter()
-            .rect_stroke(back, 1.0, stroke, egui::StrokeKind::Inside);
-        ui.painter().rect_filled(front, 1.0, pal().terminal);
-        ui.painter()
-            .rect_stroke(front, 1.0, stroke, egui::StrokeKind::Inside);
-    } else {
-        let frame = egui::Rect::from_center_size(center, egui::vec2(11.0, 11.0));
-        ui.painter()
-            .rect_stroke(frame, 1.5, stroke, egui::StrokeKind::Inside);
-        ui.painter()
-            .hline(frame.x_range(), frame.top() + 2.5, stroke);
-    }
-    response.on_hover_text(label)
-}
-
-pub fn picker(
-    ui: &mut Ui,
-    id: &str,
-    width: f32,
-    text: &str,
-    dot: Option<Color32>,
-    add_contents: impl FnOnce(&mut Ui),
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
-    let popup = ui.make_persistent_id(("picker", id));
-    let open = egui::Popup::is_id_open(ui.ctx(), popup);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, text));
-    let hovered = response.hovered();
-    let fill = if open {
-        pal().active
-    } else if hovered {
-        pal().hover
-    } else {
-        pal().side
-    };
-    let border = if response.has_focus() {
-        pal().accent
-    } else if hovered || open {
-        pal().accent_line
-    } else {
-        pal().line
-    };
-    ui.painter().rect(
-        rect,
-        9,
-        fill,
-        Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
-    );
-    let mut left = rect.left() + 10.0;
-    if let Some(color) = dot {
-        ui.painter()
-            .circle_filled(egui::pos2(left + 3.5, rect.center().y), 3.5, color);
-        left += 13.0;
-    }
-    let arrow = egui::pos2(rect.right() - 13.0, rect.center().y);
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), FontId::proportional(12.5), pal().ink);
-    let clip = egui::Rect::from_min_max(
-        egui::pos2(left, rect.top()),
-        egui::pos2(arrow.x - 8.0, rect.bottom()),
-    );
-    ui.painter().with_clip_rect(clip).galley(
-        egui::pos2(left, rect.center().y - galley.size().y / 2.0),
-        galley,
-        pal().ink,
-    );
-    ui.painter().add(egui::Shape::line(
-        vec![
-            arrow + egui::vec2(-3.5, -1.5),
-            arrow + egui::vec2(0.0, 2.5),
-            arrow + egui::vec2(3.5, -1.5),
-        ],
-        Stroke::new(1.0_f32, pal().muted),
-    ));
-    // `from_response` would keep the popup open for good: this one toggles on a click.
-    egui::Popup::from_toggle_button_response(&response)
-        .id(popup)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-        .width(response.rect.width())
-        .show(|ui| {
-            ui.set_min_width(width - 12.0);
-            add_contents(ui);
-        });
-    response
-}
-
-pub fn tab(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    icon: Option<usize>,
-    title: &str,
-    active: bool,
-    count: Option<usize>,
-    icons_only: bool,
-) -> egui::Response {
-    let badge = count.map(|count| Badge {
-        count,
-        warning: false,
-    });
-    tab_with_badge(ui, atlas, icon, title, active, badge, icons_only)
-}
-
-/// The number beside a tab's title; a warning one is filled with the amber of the palette.
-#[derive(Clone, Copy)]
-pub struct Badge {
-    pub count: usize,
-    pub warning: bool,
-}
-
-pub fn tab_with_badge(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    icon: Option<usize>,
-    title: &str,
-    active: bool,
-    count: Option<Badge>,
-    icons_only: bool,
-) -> egui::Response {
-    let warning = count.is_some_and(|badge| badge.warning);
-    let count = count.map(|badge| badge.count);
-    let icons_only = icons_only && atlas.is_some() && icon.is_some();
-    let font = FontId::proportional(12.5);
-    let galley = ui.painter().layout_no_wrap(
-        if icons_only {
-            String::new()
-        } else {
-            title.into()
-        },
-        font,
-        if active { pal().ink } else { pal().muted },
-    );
-    let (fill, badge_ink) = match (warning, pal().is_light()) {
-        (false, _) => (pal().active, pal().ink),
-        (true, true) => (pal().amber, Color32::WHITE),
-        (true, false) => (pal().amber, pal().base),
-    };
-    let badge = count.map(|count| {
-        ui.painter()
-            .layout_no_wrap(count.to_string(), FontId::proportional(10.5), badge_ink)
-    });
-    let badge_width = badge
-        .as_ref()
-        .map_or(0.0, |badge| badge.size().x.max(8.0) + 14.0);
-    let inset = if icons_only {
-        26.0
-    } else if icon.is_some() {
-        30.0
-    } else {
-        12.0
-    };
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(galley.size().x + inset + 12.0 + badge_width, 38.0),
-        egui::Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, title));
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().card);
-    }
-    if let Some(icon) = icon {
-        super::chrome::paint_icon(
-            ui,
-            atlas,
-            icon,
-            egui::pos2(
-                rect.left() + if icons_only { 18.0 } else { 16.0 },
-                rect.center().y,
-            ),
-            if icons_only { 16.0 } else { 13.0 },
-            pal().muted,
-        );
-    }
-    let y = rect.center().y - galley.size().y / 2.0;
-    let text_end = rect.left() + inset + galley.size().x;
-    ui.painter()
-        .galley(egui::pos2(rect.left() + inset, y), galley, pal().ink);
-    if let Some(badge) = badge {
-        let pill = egui::Rect::from_min_size(
-            egui::pos2(text_end + 6.0, rect.center().y - 8.0),
-            egui::vec2(badge_width - 6.0, 16.0),
-        );
-        ui.painter().rect_filled(pill, 8.0, fill);
-        ui.painter()
-            .galley(pill.center() - badge.size() / 2.0, badge, badge_ink);
-    }
-    if active {
-        underline(ui, rect, 9.0, pal().accent);
-    }
-    if icons_only {
-        response.on_hover_text(title)
-    } else {
-        response
-    }
-}
-
-/// The height of a tab, and the side of the square buttons next to the tabs.
-pub const TAB_HEIGHT: f32 = 42.0;
-
-/// The red fill of a close button under the pointer, and while pressed.
-pub fn close_fill(pressed: bool) -> Color32 {
-    if pressed {
-        Color32::from_rgb(241, 112, 122)
-    } else {
-        Color32::from_rgb(232, 17, 35)
-    }
-}
-
-/// A flat square button as tall as a tab: red under the pointer for closing, otherwise a faint
-/// tint of the text color.
-pub fn tab_button(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    icon: usize,
-    label: &str,
-    closes: bool,
-) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(TAB_HEIGHT, TAB_HEIGHT), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let hovered = response.hovered();
-    if hovered {
-        let pressed = response.is_pointer_button_down_on();
-        let ink = pal().ink;
-        let fill = if closes {
-            close_fill(pressed)
-        } else {
-            Color32::from_rgba_unmultiplied(
-                ink.r(),
-                ink.g(),
-                ink.b(),
-                if pressed { 30 } else { 20 },
-            )
-        };
-        ui.painter().rect_filled(rect, 0.0, fill);
-    }
-    let glyph = if hovered && closes {
-        Color32::WHITE
-    } else {
-        pal().muted
-    };
-    paint_icon(ui, atlas, icon, rect.center(), 13.0, glyph);
-    response.on_hover_text(label)
-}
-
-pub fn underline(ui: &Ui, rect: egui::Rect, inset: f32, color: Color32) {
-    ui.painter().rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(rect.left() + inset, rect.bottom() - 2.0),
-            egui::pos2(rect.right() - inset, rect.bottom()),
-        ),
-        2.0,
-        color,
-    );
-}
+use crate::badge::{Badge, Tone};
+use crate::button::focus_ring_in;
+use crate::list_row::ListRow;
+use crate::theme::text;
+use crate::theme::{radius, row};
 
 pub fn bottom_border(ui: &Ui, rect: egui::Rect, color: Color32) {
     ui.painter()
@@ -320,20 +15,21 @@ pub fn window_buttons(ui: &mut Ui, ctx: &Context) {
         return;
     }
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+    let inactive = ctx.input(|input| input.viewport().focused == Some(false));
     for (label, color, command) in [
         (
             t!("chrome.window.close"),
-            Color32::from_rgb(224, 121, 116),
+            Color32::from_rgb(255, 95, 87),
             egui::ViewportCommand::Close,
         ),
         (
             t!("chrome.window.minimize"),
-            Color32::from_rgb(226, 179, 101),
+            Color32::from_rgb(254, 188, 46),
             egui::ViewportCommand::Minimized(true),
         ),
         (
             t!("chrome.window.resize"),
-            Color32::from_rgb(128, 185, 135),
+            Color32::from_rgb(40, 200, 64),
             egui::ViewportCommand::Maximized(!maximized),
         ),
     ] {
@@ -341,9 +37,11 @@ pub fn window_buttons(ui: &mut Ui, ctx: &Context) {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &*label));
         ui.painter().circle_filled(
             rect.center(),
-            5.5,
+            6.0,
             if response.hovered() {
                 color.gamma_multiply(0.82)
+            } else if inactive {
+                pal().line
             } else {
                 color
             },
@@ -425,139 +123,12 @@ pub fn install_native_fonts(ctx: &Context) {
     ctx.set_fonts(fonts);
 }
 
-fn toolbar_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), sense);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    if enabled && (response.hovered() || response.has_focus()) {
-        ui.painter().rect(
-            rect,
-            7,
-            pal().hover,
-            if response.has_focus() {
-                Stroke::new(1.0_f32, pal().accent)
-            } else {
-                Stroke::NONE
-            },
-            egui::StrokeKind::Inside,
-        );
-    }
-    response.on_hover_text(label)
-}
-
-pub(super) fn reveal_button(ui: &mut Ui, enabled: bool) -> egui::Response {
-    let response = toolbar_button(ui, &t!("sidebar.project.reveal"), enabled);
-    let center = response.rect.center();
-    let stroke = Stroke::new(1.4_f32, if enabled { pal().ink } else { pal().muted });
-    ui.painter().circle_stroke(center, 5.5, stroke);
-    for axis in [egui::Vec2::X, egui::Vec2::Y] {
-        for direction in [axis, -axis] {
-            ui.painter()
-                .line_segment([center + direction * 3.5, center + direction * 8.5], stroke);
-        }
-    }
-    response
-}
-
-pub fn run_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
-    let response = toolbar_button(ui, label, enabled);
-    let c = response.rect.center();
-    let color = if enabled {
-        pal().green
-    } else {
-        pal().muted.gamma_multiply(0.5)
-    };
-    ui.painter().add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(c.x - 3.5, c.y - 5.5),
-            egui::pos2(c.x + 5.5, c.y),
-            egui::pos2(c.x - 3.5, c.y + 5.5),
-        ],
-        color,
-        Stroke::NONE,
-    ));
-    response
-}
-
-pub fn stop_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let response = toolbar_button(ui, label, true);
-    ui.painter().rect_filled(
-        egui::Rect::from_center_size(response.rect.center(), egui::vec2(9.0, 9.0)),
-        2.0,
-        Color32::from_rgb(224, 121, 116),
-    );
-    response
-}
-
-pub fn shelf_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let response = toolbar_button(ui, label, true);
-    if !response.has_focus() {
-        ui.painter().rect_stroke(
-            response.rect,
-            7,
-            Stroke::new(
-                1.0_f32,
-                if response.hovered() {
-                    pal().accent_line
-                } else {
-                    pal().line
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
-    }
-    let c = response.rect.center();
-    let stroke = Stroke::new(1.4_f32, pal().muted);
-    let painter = ui.painter();
-    painter.line_segment(
-        [c + egui::vec2(-7.0, 5.0), c + egui::vec2(7.0, 5.0)],
-        stroke,
-    );
-    painter.line_segment(
-        [c + egui::vec2(-7.0, 5.0), c + egui::vec2(-7.0, -1.0)],
-        stroke,
-    );
-    painter.line_segment(
-        [c + egui::vec2(7.0, 5.0), c + egui::vec2(7.0, -1.0)],
-        stroke,
-    );
-    painter.rect_stroke(
-        egui::Rect::from_center_size(c + egui::vec2(-2.0, -1.0), egui::vec2(5.0, 6.0)),
-        1.0,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    painter.rect_stroke(
-        egui::Rect::from_center_size(c + egui::vec2(3.5, 0.0), egui::vec2(4.0, 4.0)),
-        1.0,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    response
-}
-
-pub fn settings_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let response = toolbar_button(ui, label, true);
-    let c = response.rect.center();
-    let stroke = Stroke::new(1.4_f32, pal().muted);
-    for step in 0..8 {
-        let angle = step as f32 * std::f32::consts::FRAC_PI_4;
-        let (sin, cos) = angle.sin_cos();
-        ui.painter().line_segment(
-            [
-                egui::pos2(c.x + cos * 4.5, c.y + sin * 4.5),
-                egui::pos2(c.x + cos * 7.0, c.y + sin * 7.0),
-            ],
-            stroke,
-        );
-    }
-    ui.painter().circle_stroke(c, 4.5, stroke);
-    ui.painter().circle_stroke(c, 1.8, stroke);
-    response
+/// The triangle that stands for running.
+pub fn paint_play(ui: &Ui, center: egui::Pos2, scale: f32, color: Color32) {
+    let points = [(-3.5, -5.5), (5.5, 0.0), (-3.5, 5.5)];
+    let points = points.map(|(x, y)| center + scale * egui::vec2(x, y));
+    let triangle = egui::Shape::convex_polygon(points.to_vec(), color, Stroke::NONE);
+    ui.painter().add(triangle);
 }
 
 /// Gives the borderless Windows window the system shadow, as a decorated one has. Extending the
@@ -672,10 +243,11 @@ pub fn windows_controls(ui: &mut Ui, ctx: &Context) {
 }
 
 const CONTROL_WIDTH: f32 = 46.0;
-/// The height of the title bar's content, inside the margin of its frame.
-pub const TITLE_BAR_HEIGHT: f32 = 53.0;
-/// The inner margin of the title bar's frame, as in `bar` in `main.rs`.
-const TITLE_BAR_MARGIN: f32 = 8.0;
+/// The room that all of them take together.
+pub const CONTROLS_WIDTH: f32 = 3.0 * CONTROL_WIDTH;
+pub const TITLE_BAR_HEIGHT: f32 = 44.0;
+/// The inner margin of the frame around [`windows_controls`], as in `bar` in `main.rs`.
+pub const TITLE_BAR_MARGIN: f32 = 8.0;
 
 /// The hover and pressed backgrounds: red for closing, a faint tint of the text color for the
 /// rest, which stays visible on both light and dark themes.
@@ -836,6 +408,53 @@ fn edge_areas(ctx: &Context) {
     }
 }
 
+/// The rows of a long list, of which only the ones in sight are laid out. They follow each other
+/// without a gap: `ScrollArea::show_rows` counts the rows that fit with the spacing `ui` has when
+/// it is called, so a list that drops the spacing only inside would leave the end of the view
+/// empty. The area takes no more than the room there is: by default `egui` gives it at least 64
+/// points, and in a low panel the rows would cover what is below them.
+pub fn show_rows<R>(
+    ui: &mut Ui,
+    area: egui::ScrollArea,
+    height: f32,
+    count: usize,
+    add_rows: impl FnOnce(&mut Ui, std::ops::Range<usize>) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    let spacing = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+    let output = area
+        .min_scrolled_height(0.0)
+        .show_rows(ui, height, count, add_rows);
+    ui.spacing_mut().item_spacing.y = spacing;
+    output
+}
+
+/// `text` on one line, ending in `…` when it is wider than `width`.
+pub fn cut_text(
+    ui: &Ui,
+    text: &str,
+    width: f32,
+    font: FontId,
+    color: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    ui.painter().layout_job(job)
+}
+
+/// Paints `text` in the row `rect`, from `left` and at most `width` wide; whether it was cut.
+pub fn text_cell(
+    ui: &Ui,
+    rect: egui::Rect,
+    (left, width): (f32, f32),
+    (text, font, color): (&str, FontId, Color32),
+) -> bool {
+    let galley = cut_text(ui, text, width, font, color);
+    let elided = galley.elided;
+    let at = egui::pos2(left, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, color);
+    elided
+}
+
 pub fn paint_clipped(
     ui: &Ui,
     rect: egui::Rect,
@@ -892,17 +511,10 @@ impl RowLook {
 }
 
 impl TreeStyle<'_> {
-    pub fn row(ui: &mut Ui, selected: bool, label: &str) -> (egui::Rect, egui::Response) {
-        let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 29.0),
-            egui::Sense::click_and_drag(),
-        );
-        response
-            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
-        if selected || response.hovered() {
-            ui.painter()
-                .rect_filled(rect, 7.0, if selected { pal().active } else { pal().card });
-        }
+    fn row(ui: &mut Ui, selected: bool, marked: bool, label: &str) -> (egui::Rect, egui::Response) {
+        let row = ListRow::new().selected(selected).marked(marked);
+        let row = row.sense(egui::Sense::click_and_drag());
+        let (rect, response) = row.show(ui, label);
         (rect, response.on_hover_text(label))
     }
 
@@ -915,30 +527,25 @@ impl TreeStyle<'_> {
         expanded: bool,
         look: RowLook,
     ) -> FolderRow {
-        let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 29.0));
-        let split = (rect.right() - 29.0).max(rect.left());
+        let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row::DENSE));
+        let split = (rect.right() - row::DENSE).max(rect.left());
         let body = egui::Rect::from_min_max(rect.min, egui::pos2(split, rect.bottom()));
         let action = egui::Rect::from_min_max(egui::pos2(split, rect.top()), rect.max);
         let row = ui
             .interact(body, id, egui::Sense::click_and_drag())
             .on_hover_text(label);
-        row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, expanded, label));
+        let state = ListRow::new().expanded(expanded).marked(look.picked);
+        state.describe(ui, &row, label);
         let search = ui.interact(action, id.with("search"), egui::Sense::click());
         let search_label = t!("sidebar.search_folder");
         search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &search_label));
-        if look.picked {
-            ui.painter().rect_filled(rect, 7.0, pal().hover);
-        } else if row.hovered()
-            || search.contains_pointer()
-            || row.has_focus()
-            || search.has_focus()
-        {
-            ui.painter().rect_filled(rect, 7.0, pal().card);
-        }
+        state.fill(ui, rect, row.hovered() || search.contains_pointer());
+        focus_ring_in(ui, &row, body.shrink(1.0), radius::SMALL);
+        focus_ring_in(ui, &search, action.shrink(1.0), radius::SMALL);
         if row.hovered() || search.contains_pointer() || row.has_focus() || search.has_focus() {
             let color = if search.hovered() || search.has_focus() {
                 ui.painter()
-                    .rect_filled(action.shrink(2.0), 5.0, pal().hover);
+                    .rect_filled(action.shrink(2.0), radius::SMALL, pal().active);
                 pal().ink
             } else {
                 pal().muted
@@ -985,13 +592,13 @@ impl TreeStyle<'_> {
             body,
             x + 33.0 - rect.left(),
             label,
-            FontId::proportional(13.0),
+            FontId::proportional(text::BODY),
             ink.gamma_multiply(look.tint()),
         );
         if look.excluded {
-            paint_pill(ui, body, &t!("tree.excluded"));
+            paint_label(ui, body, &t!("tree.excluded"));
         } else if look.unreadable {
-            paint_pill(ui, body, &t!("tree.unreadable"));
+            paint_label(ui, body, &t!("tree.unreadable"));
         }
         FolderRow {
             rect,
@@ -1021,22 +628,19 @@ impl TreeStyle<'_> {
         mark: Option<char>,
         look: RowLook,
     ) -> egui::Response {
-        let (mut rect, response) = Self::row(ui, selected, label);
-        if look.picked && !selected {
-            ui.painter().rect_filled(rect, 7.0, pal().hover);
-        }
+        let (mut rect, response) = Self::row(ui, selected, look.picked, label);
         if let Some(mark) = mark {
             ui.painter().text(
                 egui::pos2(rect.right() - 12.0, rect.center().y),
                 egui::Align2::CENTER_CENTER,
                 mark,
-                FontId::monospace(11.0),
+                FontId::monospace(text::CAPTION),
                 git::mark_color(mark),
             );
             rect.max.x -= 20.0;
         }
         if look.excluded {
-            paint_pill(ui, rect, &t!("tree.excluded"));
+            paint_label(ui, rect, &t!("tree.excluded"));
         }
         let x = 14.0 + self.depth.min(12) as f32 * 15.0;
         crate::file_kind::paint(
@@ -1048,34 +652,26 @@ impl TreeStyle<'_> {
             crate::file_kind::FileKind::of(path),
             look.tint(),
         );
+        let ink = ListRow::new().selected(selected).ink();
         // Where a folder's name starts, so files and folders read as one column.
         paint_clipped(
             ui,
             rect,
             x + 31.0,
             label,
-            FontId::proportional(13.0),
-            pal().ink.gamma_multiply(look.tint()),
+            FontId::proportional(text::BODY),
+            ink.gamma_multiply(look.tint()),
         );
         response
     }
 }
 
 /// A small label at the right end of a row, left of where the row's own button shows.
-fn paint_pill(ui: &Ui, row: egui::Rect, text: &str) {
-    let font = FontId::proportional(10.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, pal().muted);
-    let size = galley.size() + egui::vec2(12.0, 4.0);
-    let rect = egui::Rect::from_center_size(
-        egui::pos2(row.right() - size.x / 2.0 - 8.0, row.center().y),
-        size,
-    );
-    if rect.left() > row.left() + 90.0 {
-        ui.painter().rect_filled(rect, size.y / 2.0, pal().hover);
-        ui.painter()
-            .galley(rect.center() - galley.size() / 2.0, galley, pal().muted);
+fn paint_label(ui: &Ui, row: egui::Rect, text: &str) {
+    let label = Badge::new(text, Tone::Neutral).lay_out(ui.painter());
+    let left = row.right() - label.width() - 8.0;
+    if left > row.left() + 90.0 {
+        label.paint(ui.painter(), left, row.center().y);
     }
 }
 
@@ -1114,49 +710,6 @@ pub fn paint_gear(ui: &Ui, center: egui::Pos2, scale: f32, ink: Color32) {
             stroke,
         );
     }
-}
-
-pub fn paint_small_icon(ui: &mut Ui, atlas: Option<&egui::TextureHandle>, icon: usize) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-    paint_icon(ui, atlas, icon, rect.center(), 13.0, pal().muted);
-}
-
-pub fn search_field(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    field: egui::TextEdit<'_>,
-    size: egui::Vec2,
-) -> egui::Response {
-    let width = size.x.min(ui.available_width());
-    let mut frame = egui::Frame::new()
-        .fill(pal().base)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(10, 4))
-        .begin(ui);
-    let margin = frame.frame.total_margin().sum();
-    frame.content_ui.set_width((width - margin.x).max(0.0));
-    let response = frame
-        .content_ui
-        .horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 9.0;
-            paint_small_icon(ui, atlas, 1);
-            ui.add(
-                field
-                    .frame(egui::Frame::NONE)
-                    .min_size(egui::vec2(0.0, size.y - margin.y))
-                    .align(egui::Align2::LEFT_CENTER)
-                    .desired_width(f32::INFINITY),
-            )
-        })
-        .inner;
-    if response.has_focus() {
-        frame.frame.stroke.color = pal().accent;
-    } else if response.hovered() {
-        frame.frame.stroke.color = pal().accent_line;
-    }
-    frame.end(ui);
-    response
 }
 
 /// A non-negative screen measure, such as rows that fit, as a whole count.
@@ -1198,6 +751,25 @@ mod resize_tests {
                 "{x},{y}"
             );
         }
+    }
+
+    #[test]
+    fn rows_stay_in_a_low_panel() {
+        let ctx = Context::default();
+        let mut taken = 0.0;
+        for _ in 0..2 {
+            let _ = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
+                ui.set_max_height(30.0);
+                let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                let output = show_rows(ui, area, 20.0, 50, |ui, range| {
+                    for _ in range {
+                        ui.allocate_space(egui::vec2(40.0, 20.0));
+                    }
+                });
+                taken = output.inner_rect.height();
+            });
+        }
+        assert!(taken <= 30.0, "{taken}");
     }
 
     #[test]

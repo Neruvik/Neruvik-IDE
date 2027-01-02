@@ -1,0 +1,20 @@
+{
+  "name": "The branch menu keeps how to pull and leads to all branches",
+  "feature": "git.title-bar",
+  "fixture": "rust-basic",
+  "git": true,
+  "files": {".gitignore": ".neruvik/\n"},
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"click": "main"},
+    {"click": "Pull strategy: Fast-forward only"},
+    {"frames": 5},
+    {"click": "Rebase"},
+    {"frames": 5},
+    {"click": "main"},
+    {"expect": {"visible": "Pull strategy: Rebase"}},
+    {"click": "Manage branches…"},
+    {"expect": {"visible": "Filter branches"}}
+  ]
+}

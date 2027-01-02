@@ -1,0 +1,81 @@
+{
+  "name": "A project with Rust and PHP tests lets the person choose, and remembers it",
+  "feature": "run.tests",
+  "fixture": "rust-basic",
+  "files": {
+    "phpunit.xml": "<phpunit/>\n",
+    "tests/CalcTest.php": "<?php\n\nnamespace App\\Tests;\n\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class CalcTest extends TestCase\n{\n    public function testAdds(): void\n    {\n        self::assertSame(5, 2 + 2);\n    }\n\n    /** @dataProvider sums */\n    public function testSums(int $a): void\n    {\n        self::assertSame(1, $a);\n    }\n}\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "commands": {
+    "cargo": [
+      {
+        "args": [
+          "test",
+          "--",
+          "--list"
+        ],
+        "stdout": "calc::adds: test\n\n1 test, 0 benchmarks\n",
+        "stderr": "     Running unittests src/lib.rs (target/debug/deps/qa_fixture-1)\n"
+      }
+    ],
+    "php": [
+      {
+        "args": [
+          "--list-tests-xml"
+        ],
+        "stdout": "PHPUnit 12.5.51 by Sebastian Bergmann and contributors.\n\n<?xml version=\"1.0\"?>\n<testSuite xmlns=\"https://xml.phpunit.de/testSuite\">\n <tests>\n  <testClass name=\"App\\Tests\\CalcTest\" file=\"${PROJECT}/tests/CalcTest.php\">\n   <testMethod id=\"App\\Tests\\CalcTest::testAdds\" name=\"testAdds\"/>\n   <testMethod id=\"App\\Tests\\CalcTest::testSums#0\" name=\"testSums\"/>\n   <testMethod id=\"App\\Tests\\CalcTest::testSums#big sum\" name=\"testSums\"/>\n  </testClass>\n </tests>\n</testSuite>\nWrote list of tests that would have been run to php://stdout\n"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "keys": "Mod+K"
+    },
+    {
+      "type": "Show tests"
+    },
+    {
+      "click": "Show tests"
+    },
+    {
+      "expect": {
+        "values": {
+          "Test runner": "cargo test"
+        },
+        "visible": "Run adds",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Test runner"
+    },
+    {
+      "click": "PHPUnit"
+    },
+    {
+      "expect": {
+        "values": {
+          "Test runner": "PHPUnit"
+        },
+        "visible": "Run testAdds",
+        "hidden": "Run adds",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Test runner"
+    },
+    {
+      "click": "cargo test"
+    },
+    {
+      "expect": {
+        "visible": "Run adds",
+        "hidden": "Run testAdds"
+      }
+    }
+  ]
+}

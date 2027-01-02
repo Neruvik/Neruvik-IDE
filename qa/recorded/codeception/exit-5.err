@@ -1,0 +1,8 @@
+
+##teamcity[testSuiteStarted name='run' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\ExitTest:testBefore' locationHint='php_qn:///app/tests/Unit/ExitTest.php::\Unit::Tests\Unit\ExitTest:testBefore' flowId='1']
+
+##teamcity[testFinished name='Tests\Unit\ExitTest:testBefore' flowId='1']
+
+##teamcity[testStarted name='Tests\Unit\ExitTest:testLeaves' locationHint='php_qn:///app/tests/Unit/ExitTest.php::\Unit::Tests\Unit\ExitTest:testLeaves' flowId='1']

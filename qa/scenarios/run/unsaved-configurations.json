@@ -1,0 +1,25 @@
+{
+  "name": "Closing the project keeps unsaved run configurations until they are discarded",
+  "feature": "run.tasks",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\":[{\"name\":\"Version\",\"program\":\"git\",\"args\":\"--version\"}]}"
+  },
+  "modes": ["headless"],
+  "steps": [
+    {"click": "Version"},
+    {"click": "Edit configurations…"},
+    {"click": "New configuration"},
+    {"click": "Go"},
+    {"expect": {"visible": "Unsaved changes"}},
+    {"keys": "Mod+P"},
+    {"type": "Close project"},
+    {"click": "Close project"},
+    {"expect": {"visible": "Go (local)", "status_contains": "Save or discard changes before closing the project."}},
+    {"click": "Discard changes"},
+    {"expect": {"hidden": "Unsaved changes"}},
+    {"keys": "Mod+P"},
+    {"click": "Close project"},
+    {"expect": {"hidden": "Version (local)"}}
+  ]
+}

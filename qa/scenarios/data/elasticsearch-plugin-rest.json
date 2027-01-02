@@ -49,7 +49,10 @@
       "keys": "Mod+J"
     },
     {
-      "click": "Elastic"
+      "click": "Data"
+    },
+    {
+      "click": "Open Elasticsearch"
     },
     {
       "click": "REST"
@@ -86,23 +89,22 @@
       "keys": "Mod+P"
     },
     {
-      "type": "Project Plugins"
+      "type": "Manage plugins"
     },
     {
-      "click": "Project Plugins"
+      "click": "Manage plugins"
     },
     {
-      "expect": {
-        "visible": "Running"
-      }
+      "click": "Search plugins"
+    },
+    {
+      "type": "Elasticsearch"
     },
     {
       "click": "Restart"
     },
     {
-      "expect": {
-        "visible": "Running"
-      }
+      "click": "Open Elasticsearch"
     },
     {
       "click": "Save .es"

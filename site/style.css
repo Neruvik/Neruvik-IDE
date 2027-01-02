@@ -425,3 +425,7 @@ mark { background: rgba(235,189,139,.2); color: var(--amber); border-radius: 3px
 .plugin-guide h2 { font-size: clamp(24px, 4vw, 36px); margin-top: 40px; }
 .plugin-guide a { text-decoration: underline; }
 .plugin-guide pre { padding: 16px; overflow-x: auto; }
+.plugin-guide .wide { overflow-x: auto; margin-block: 16px; }
+.plugin-guide table { border-collapse: collapse; min-width: 720px; }
+.plugin-guide th, .plugin-guide td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+.plugin-guide td:first-child { white-space: nowrap; }

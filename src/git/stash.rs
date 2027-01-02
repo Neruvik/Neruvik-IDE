@@ -453,12 +453,6 @@ pub fn compare_patch(
     Ok(patch)
 }
 
-pub fn checkout(root: &Path, branch: &str) -> Result<(), String> {
-    let mut command = git(root);
-    command.args(["checkout", "-q", branch, "--"]);
-    run(command, &[]).map(drop)
-}
-
 /// The message of the commit HEAD points at, for amending it.
 pub fn head_message(root: &Path) -> Result<String, String> {
     let mut command = git(root);
@@ -663,15 +657,9 @@ mod tests {
     }
 
     #[test]
-    fn head_message_and_checkout_use_the_repository() {
+    fn the_head_message_comes_from_the_repository() {
         let dir = repo();
         let root = dir.path();
         assert_eq!(head_message(root).unwrap(), "first");
-        run_git(root, &["branch", "other"]);
-        checkout(root, "other").unwrap();
-        let mut command = git(root);
-        command.args(["rev-parse", "--abbrev-ref", "HEAD"]);
-        let branch = run(command, &[]).unwrap();
-        assert_eq!(String::from_utf8_lossy(&branch).trim(), "other");
     }
 }

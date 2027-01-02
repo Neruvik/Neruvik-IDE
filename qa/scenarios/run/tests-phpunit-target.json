@@ -1,0 +1,165 @@
+{
+  "name": "PHPUnit runs where the project's PHPUnit configuration runs, and a failure there opens the file here",
+  "feature": "run.tests",
+  "fixture": "unicode",
+  "files": {
+    "phpunit.xml": "<phpunit/>\n",
+    "tests/CalcTest.php": "<?php\n\nnamespace App\\Tests;\n\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class CalcTest extends TestCase\n{\n    public function testAdds(): void\n    {\n        self::assertSame(5, 2 + 2);\n    }\n\n    /** @dataProvider sums */\n    public function testSums(int $a): void\n    {\n        self::assertSame(1, $a);\n    }\n}\n",
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"docker1\", \"name\": \"php\", \"plugin\": \"neruvik.docker\", \"kind\": \"docker\", \"kind_name\": \"Docker\", \"settings\": {\"container\": \"shop-php-1\"}}]}"
+  },
+  "modes": [
+    "headless"
+  ],
+  "notes": "Nothing starts in a target when the panel is opened. The stand-in for PHP on this computer has no answer, so a run here would fail.",
+  "commands": {
+    "docker": [
+      {
+        "args": [
+          "context",
+          "ls"
+        ],
+        "stdout": [
+          {
+            "Name": "default",
+            "Current": true,
+            "DockerEndpoint": "unix:///var/run/docker.sock"
+          }
+        ]
+      },
+      {
+        "args": [
+          "version"
+        ],
+        "stdout": {
+          "Client": {
+            "Version": "29.0.0"
+          },
+          "Server": {
+            "Version": "29.0.0"
+          }
+        }
+      },
+      {
+        "args": [
+          "ps"
+        ],
+        "stdout": [
+          {
+            "Names": "shop-php-1"
+          }
+        ]
+      },
+      {
+        "args": [
+          "inspect",
+          "shop-php-1"
+        ],
+        "stdout": {
+          "status": "running",
+          "directory": "/srv/shop",
+          "mounts": [
+            {
+              "Type": "bind",
+              "Source": "${PROJECT}",
+              "Destination": "/srv/shop"
+            }
+          ]
+        }
+      },
+      {
+        "args": [
+          "exec",
+          "shop-php-1",
+          "php",
+          "vendor/bin/phpunit",
+          "--list-tests-xml"
+        ],
+        "stdout": "PHPUnit 12.5.51 by Sebastian Bergmann and contributors.\n\n<?xml version=\"1.0\"?>\n<testSuite xmlns=\"https://xml.phpunit.de/testSuite\">\n <tests>\n  <testClass name=\"App\\Tests\\CalcTest\" file=\"/srv/shop/tests/CalcTest.php\">\n   <testMethod id=\"App\\Tests\\CalcTest::testAdds\" name=\"testAdds\"/>\n   <testMethod id=\"App\\Tests\\CalcTest::testSums#0\" name=\"testSums\"/>\n   <testMethod id=\"App\\Tests\\CalcTest::testSums#big sum\" name=\"testSums\"/>\n  </testClass>\n </tests>\n</testSuite>\nWrote list of tests that would have been run to php://stdout\n"
+      },
+      {
+        "args": [
+          "exec",
+          "shop-php-1",
+          "php",
+          "vendor/bin/phpunit",
+          "--teamcity"
+        ],
+        "stdout": "PHPUnit 12.5.51 by Sebastian Bergmann and contributors.\n\n##teamcity[testCount count='3' flowId='7']\n##teamcity[testSuiteStarted name='App\\Tests\\CalcTest' locationHint='php_qn:///srv/shop/tests/CalcTest.php::\\App\\Tests\\CalcTest' flowId='7']\n##teamcity[testStarted name='testAdds' locationHint='php_qn:///srv/shop/tests/CalcTest.php::\\App\\Tests\\CalcTest::testAdds' flowId='7']\n##teamcity[testFailed name='testAdds' message='Failed asserting that 4 is identical to 5.' details='/srv/shop/tests/CalcTest.php:11|n' duration='0' flowId='7']\n##teamcity[testFinished name='testAdds' duration='0' flowId='7']\n##teamcity[testStarted name='testSums with data set #0' locationHint='php_qn:///srv/shop/tests/CalcTest.php::\\App\\Tests\\CalcTest::testSums with data set #0' flowId='7']\n##teamcity[testFinished name='testSums with data set #0' duration='0' flowId='7']\n##teamcity[testStarted name='testSums with data set \"big sum\"' locationHint='php_qn:///srv/shop/tests/CalcTest.php::\\App\\Tests\\CalcTest::testSums with data set \"big sum\"' flowId='7']\n##teamcity[testFailed name='testSums with data set \"big sum\"' message='Failed asserting that 9 is identical to 1.' details='/srv/shop/tests/CalcTest.php:17|n' duration='0' flowId='7']\n##teamcity[testFinished name='testSums with data set \"big sum\"' duration='0' flowId='7']\n##teamcity[testSuiteFinished name='App\\Tests\\CalcTest' flowId='7']\n\nTime: 00:00.004, Memory: 14.00 MB\n",
+        "stderr": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n<testsuite name=\"App\\Tests\\CalcTest\">\n<testcase name=\"testAdds\" file=\"/srv/shop/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"><failure type=\"PHPUnit\\Framework\\ExpectationFailedException\">App\\Tests\\CalcTest::testAdds\nFailed asserting that 4 is identical to 5.\n\n/srv/shop/tests/CalcTest.php:11</failure></testcase>\n<testcase name=\"testSums with data set #0\" file=\"/srv/shop/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"/>\n<testcase name=\"testSums with data set &quot;big sum&quot;\" file=\"/srv/shop/tests/CalcTest.php\" class=\"App\\Tests\\CalcTest\"><failure type=\"PHPUnit\\Framework\\ExpectationFailedException\">App\\Tests\\CalcTest::testSums with data set &quot;big sum&quot;\nFailed asserting that 9 is identical to 1.\n\n/srv/shop/tests/CalcTest.php:17</failure></testcase>\n</testsuite>\n</testsuites>\n",
+        "code": 1
+      },
+      {
+        "args": [
+          "exec",
+          "shop-php-1",
+          "sh"
+        ]
+      }
+    ],
+    "php": []
+  },
+  "steps": [
+    {
+      "keys": "Mod+K"
+    },
+    {
+      "type": "Show tests"
+    },
+    {
+      "click": "Show tests"
+    },
+    {
+      "expect": {
+        "values": {
+          "Run target": "php · Docker"
+        },
+        "visible": "Neruvik does not start anything in a run target by itself. Choose “Refresh list” to list the tests.",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Refresh list"
+    },
+    {
+      "expect": {
+        "visible": "Run testAdds",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Run all"
+    },
+    {
+      "expect": {
+        "status_contains": "Tests: 1 passed, 2 failed",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "click": "Open tests/CalcTest.php, line 11"
+    },
+    {
+      "expect": {
+        "active": "tests/CalcTest.php",
+        "cursor": [
+          11,
+          1
+        ]
+      }
+    },
+    {
+      "click": "Next failure"
+    },
+    {
+      "click": "Open"
+    },
+    {
+      "expect": {
+        "cursor": [
+          15,
+          1
+        ]
+      }
+    }
+  ]
+}

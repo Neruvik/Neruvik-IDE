@@ -1,0 +1,344 @@
+_version: 2
+# Run targets: the places where configurations run.
+targets.error.missing:
+  en: "The run target no longer exists"
+  pl: "Miejsce uruchomienia już nie istnieje"
+targets.error.cycle:
+  en: "The targets run through each other in a circle"
+  pl: "Miejsca uruchamiają się przez siebie nawzajem w kółko"
+targets.error.depth:
+  en: "It runs through more than %{count} targets"
+  pl: "Uruchamia przez więcej niż %{count} miejsc"
+targets.error.kind_gone:
+  en: "The plugin no longer provides the kind %{kind}"
+  pl: "Wtyczka nie ma już rodzaju miejsc %{kind}"
+targets.error.rounds:
+  en: "The plugin keeps asking and does not answer"
+  pl: "Wtyczka ciągle pyta i nie daje odpowiedzi"
+targets.error.effect:
+  en: "Something has to be started there first"
+  pl: "Najpierw trzeba tam coś uruchomić"
+targets.error.secret:
+  en: "The secret %{field} cannot be read: %{error}"
+  pl: "Nie można odczytać sekretu %{field}: %{error}"
+targets.error.not_accepted:
+  en: "The project's file has values for this computer that you have not accepted: %{fields}. Open the target and use or change them; Neruvik connects nowhere before that."
+  pl: "Plik projektu ma wartości dla tego komputera, których jeszcze nie przyjęto: %{fields}. Otwórz to miejsce uruchomienia i użyj ich albo je zmień; wcześniej Neruvik nigdzie się nie połączy."
+targets.proposed:
+  en: "Values from the project's file"
+  pl: "Wartości z pliku projektu"
+targets.proposed.note:
+  en: "Nothing connects with them until you use them"
+  pl: "Nic się z nimi nie połączy, dopóki ich nie użyjesz"
+targets.proposed.use:
+  en: "Use these values"
+  pl: "Użyj tych wartości"
+targets.proposed.leave:
+  en: "Do not use them"
+  pl: "Nie używaj ich"
+targets.error.secret_through:
+  en: "It needs a secret, which cannot be passed safely through %{through}"
+  pl: "Wymaga sekretu, którego nie da się bezpiecznie przekazać przez %{through}"
+targets.error.input_through:
+  en: "It has input for its program, which cannot be passed through %{through}"
+  pl: "Ma dane wejściowe dla swojego programu, których nie da się przekazać przez %{through}"
+targets.error.store_lost:
+  en: "The secret was not saved. Try again."
+  pl: "Sekret nie został zapisany. Spróbuj ponownie."
+targets.error.no_preferences:
+  en: "Neruvik has no settings folder on this computer to keep the values in"
+  pl: "Neruvik nie ma na tym komputerze folderu ustawień na te wartości"
+targets.error.plugin_missing:
+  en: "The %{name} plugin is not installed."
+  pl: "Wtyczka %{name} nie jest zainstalowana."
+targets.error.plugin_disabled:
+  en: "The %{name} plugin is disabled."
+  pl: "Wtyczka %{name} jest wyłączona."
+targets.error.plugin_waiting:
+  en: "The %{name} plugin is waiting for your permission to run."
+  pl: "Wtyczka %{name} czeka na zgodę na uruchomienie."
+targets.error.plugin_starting:
+  en: "The %{name} plugin is starting. Try again in a moment."
+  pl: "Wtyczka %{name} się uruchamia. Spróbuj za chwilę."
+targets.error.plugin_stopped:
+  en: "The %{name} plugin is not running."
+  pl: "Wtyczka %{name} nie działa."
+targets.error.plugin_crashed:
+  en: "The %{name} plugin stopped working."
+  pl: "Wtyczka %{name} przestała działać."
+targets.error.plugin_installation:
+  en: "The plugin is not installed correctly. Reinstall Neruvik."
+  pl: "Wtyczka jest źle zainstalowana. Zainstaluj Neruvika ponownie."
+targets.stop.stopping:
+  en: "Stopping the program in its target…"
+  pl: "Zatrzymywanie programu w miejscu uruchomienia…"
+targets.stop.may_run:
+  en: "The program could not be stopped in its target. It may still be running there."
+  pl: "Nie udało się zatrzymać programu w miejscu uruchomienia. Może tam nadal działać."
+targets.local:
+  en: "Local"
+  pl: "Lokalnie"
+targets.local.short:
+  en: "local"
+  pl: "lokalnie"
+targets.this_computer:
+  en: "This computer"
+  pl: "Ten komputer"
+targets.caption:
+  en: "RUN TARGETS"
+  pl: "MIEJSCA URUCHOMIENIA"
+targets.title:
+  en: "Run targets"
+  pl: "Miejsca uruchomienia"
+targets.add:
+  en: "New run target"
+  pl: "Nowe miejsce uruchomienia"
+targets.new.crumb:
+  en: "New target"
+  pl: "Nowe miejsce"
+targets.new.subtitle:
+  en: "The kinds of targets come from plugins. Each has its own settings."
+  pl: "Rodzaje miejsc pochodzą z wtyczek. Każda ma własne ustawienia."
+targets.new.installed:
+  en: "INSTALLED PLUGINS"
+  pl: "ZAINSTALOWANE WTYCZKI"
+targets.new.to_install:
+  en: "TO INSTALL"
+  pl: "DO ZAINSTALOWANIA"
+targets.new.none:
+  en: "No plugin provides run targets."
+  pl: "Żadna wtyczka nie dodaje miejsc uruchomienia."
+targets.new.more:
+  en: "More plugins in Settings → Plugins. A target is saved in the project, hosts and keys only on this computer."
+  pl: "Więcej wtyczek w Ustawienia → Wtyczki. Miejsce zapisuje się w projekcie, a hosty i klucze tylko na tym komputerze."
+targets.new.add:
+  en: "Add"
+  pl: "Dodaj"
+targets.new.add_kind:
+  en: "Add %{name}"
+  pl: "Dodaj: %{name}"
+targets.install:
+  en: "Install"
+  pl: "Zainstaluj"
+targets.install_named:
+  en: "Install %{name}"
+  pl: "Zainstaluj: %{name}"
+targets.allow_run:
+  en: "Allow and run"
+  pl: "Zezwól i uruchom"
+targets.start:
+  en: "Start plugin"
+  pl: "Uruchom wtyczkę"
+targets.enable:
+  en: "Enable plugin"
+  pl: "Włącz wtyczkę"
+targets.local.subtitle:
+  en: "Programs start on this computer, without a plugin"
+  pl: "Programy uruchamiają się na tym komputerze, bez wtyczki"
+targets.kept:
+  en: "The settings are kept"
+  pl: "Ustawienia są zachowane"
+targets.not_run:
+  en: "%{problem} Configurations of this target will not run."
+  pl: "%{problem} Konfiguracje z tego miejsca się nie uruchomią."
+targets.read_only:
+  en: "Saved values, read only"
+  pl: "Zapisane wartości, tylko do odczytu"
+targets.no_values:
+  en: "No values"
+  pl: "Brak wartości"
+targets.from_plugin:
+  en: "Settings from the %{name} plugin"
+  pl: "Ustawienia z wtyczki %{name}"
+targets.loading:
+  en: "Reading the settings…"
+  pl: "Odczytywanie ustawień…"
+targets.loading_choices:
+  en: "Reading the choices…"
+  pl: "Odczytywanie list…"
+targets.check:
+  en: "Check connection"
+  pl: "Sprawdź połączenie"
+targets.check_again:
+  en: "Check again"
+  pl: "Sprawdź ponownie"
+targets.checking:
+  en: "Checking…"
+  pl: "Sprawdzanie…"
+targets.skipped:
+  en: "%{message} Not checked: %{names}."
+  pl: "%{message} Nie sprawdzono: %{names}."
+targets.open:
+  en: "Open %{name}"
+  pl: "Otwórz %{name}"
+targets.state.unknown:
+  en: "%{name}: not checked"
+  pl: "%{name}: nie sprawdzono"
+targets.state.checking:
+  en: "%{name}: checking"
+  pl: "%{name}: sprawdzanie"
+targets.state.ok:
+  en: "%{name}: ready"
+  pl: "%{name}: gotowe"
+targets.state.failed:
+  en: "%{name}: failed"
+  pl: "%{name}: błąd"
+targets.paths:
+  en: "Paths"
+  pl: "Ścieżki"
+targets.paths.note:
+  en: "Neruvik opens files from results in the project"
+  pl: "Neruvik otwiera pliki z wyników w projekcie"
+targets.paths.by_hand:
+  en: "by hand"
+  pl: "ręcznie"
+targets.paths.add:
+  en: "Add a pair of paths"
+  pl: "Dodaj parę ścieżek"
+targets.paths.edit:
+  en: "Edit the path %{path}"
+  pl: "Edytuj ścieżkę %{path}"
+targets.paths.remove:
+  en: "Remove the path %{path}"
+  pl: "Usuń ścieżkę %{path}"
+targets.paths.project:
+  en: "In the project, such as . or src"
+  pl: "W projekcie, np. . albo src"
+targets.paths.target:
+  en: "In the target, such as /app"
+  pl: "W miejscu uruchomienia, np. /app"
+targets.paths.done:
+  en: "Done"
+  pl: "Gotowe"
+targets.paths.error.project:
+  en: "Enter a path inside the project, relative to its directory and with / between names"
+  pl: "Podaj ścieżkę wewnątrz projektu, względem jego katalogu i z / między nazwami"
+targets.paths.error.target:
+  en: "Enter an absolute path in the target, such as /app"
+  pl: "Podaj bezwzględną ścieżkę w miejscu uruchomienia, np. /app"
+targets.secret.set:
+  en: "Set. Type to replace it"
+  pl: "Ustawiony. Wpisz, aby zmienić"
+targets.secret.removed:
+  en: "Removed when you save"
+  pl: "Zostanie usunięty po zapisaniu"
+targets.secret.keep:
+  en: "Keep the saved secret %{field}"
+  pl: "Zachowaj zapisany sekret %{field}"
+targets.secret.clear:
+  en: "Remove the secret %{field}"
+  pl: "Usuń sekret %{field}"
+targets.through:
+  en: "through %{name}"
+  pl: "przez %{name}"
+targets.remove.title:
+  en: "Delete the target %{name}?"
+  pl: "Usunąć miejsce %{name}?"
+targets.remove.targets:
+  en: "Targets that run through it: %{names}."
+  pl: "Uruchamiają przez nie miejsca: %{names}."
+targets.remove.configurations:
+  en: "Configurations that run in it: %{names}."
+  pl: "Uruchamiają się w nim konfiguracje: %{names}."
+targets.remove.text:
+  en: "They will not run until you choose another target for them."
+  pl: "Nie uruchomią się, dopóki nie wybierzesz dla nich innego miejsca."
+targets.remove.confirm:
+  en: "Delete anyway"
+  pl: "Usuń mimo to"
+targets.name:
+  en: "Target name"
+  pl: "Nazwa miejsca"
+targets.error.name_required:
+  en: "Enter a target name"
+  pl: "Podaj nazwę miejsca uruchomienia"
+targets.error.name_duplicate:
+  en: "The target name “%{name}” is repeated"
+  pl: "Nazwa miejsca „%{name}” się powtarza"
+runs.where:
+  en: "Where"
+  pl: "Gdzie"
+runs.where.target:
+  en: "Run target"
+  pl: "Miejsce uruchomienia"
+runs.where.hint:
+  en: "From the list on the left. Each has its own settings from a plugin."
+  pl: "Z listy po lewej. Każde ma własne ustawienia z wtyczki."
+runs.where.missing:
+  en: "Missing target"
+  pl: "Brak miejsca"
+runs.what:
+  en: "What"
+  pl: "Co"
+runs.subtitle.local:
+  en: "Runs on this computer"
+  pl: "Uruchamia się na tym komputerze"
+runs.subtitle.detected:
+  en: "Detected in the project"
+  pl: "Wykryta w projekcie"
+runs.subtitle.gone:
+  en: "Its run target no longer exists, so it does not run"
+  pl: "Jej miejsce uruchomienia już nie istnieje, więc się nie uruchomi"
+runs.subtitle.target:
+  en: "Runs in %{name}"
+  pl: "Uruchamia się w miejscu %{name}"
+runs.command:
+  en: "Command"
+  pl: "Polecenie"
+runs.command.note:
+  en: "Neruvik will run this"
+  pl: "To uruchomi Neruvik"
+runs.command.loading:
+  en: "Preparing the command…"
+  pl: "Przygotowywanie polecenia…"
+runs.run:
+  en: "Run"
+  pl: "Uruchom"
+runs.add:
+  en: "New configuration"
+  pl: "Nowa konfiguracja"
+runs.more:
+  en: "More actions"
+  pl: "Więcej działań"
+runs.close.title:
+  en: "Unsaved run configurations"
+  pl: "Niezapisane konfiguracje uruchamiania"
+runs.close.text:
+  en: "Save the changes before closing the tab?"
+  pl: "Zapisać zmiany przed zamknięciem karty?"
+targets.absence.missing:
+  en: "Not installed"
+  pl: "Nie jest zainstalowana"
+targets.absence.disabled:
+  en: "Disabled"
+  pl: "Wyłączona"
+targets.absence.starting:
+  en: "Starting…"
+  pl: "Uruchamianie…"
+targets.absence.stopped:
+  en: "Not running"
+  pl: "Nie działa"
+targets.absence.waiting:
+  en: "Waits for your permission"
+  pl: "Czeka na zgodę"
+runs.form.several:
+  en: "Allow several runs"
+  pl: "Pozwól na kilka uruchomień"
+runs.form.several.hint:
+  en: "Starts another one beside it, without asking."
+  pl: "Uruchamia kolejne obok, bez pytania."
+runs.restart.title:
+  en: "%{name} is already running"
+  pl: "%{name} już działa"
+runs.restart.text:
+  en: "It will be stopped, and started again once it has ended."
+  pl: "Działające uruchomienie zostanie zatrzymane, a nowe ruszy, gdy tamto się zakończy."
+runs.restart.hint:
+  en: "To run it several times at once, turn on Allow several runs in its configuration."
+  pl: "Aby uruchamiać kilka naraz, włącz w konfiguracji „Pozwól na kilka uruchomień”."
+runs.restart.confirm:
+  en: "Restart"
+  pl: "Uruchom ponownie"
+runs.restart.refused:
+  en: "%{name} was not started again, because it may still be running."
+  pl: "%{name} nie uruchomiono ponownie, bo może nadal działać."

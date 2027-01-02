@@ -1,0 +1,59 @@
+{
+  "name": "The Runs panel keeps the list beside the output and remembers how runs ended",
+  "feature": "run.panel",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "files": {
+    "Makefile": "# Checks the style\nlint:\n\tcheck src\n\n# All checks\ntest: lint\n\nserve:\n\tserver\n\nrelease:\n\tship it\n"
+  },
+  "commands": {
+    "make": [
+      {"args": ["test"], "stdout": "src/main.rs:2:5: error: unused variable: total\nmake: *** [Makefile:3: lint] Error 2\n", "code": 2},
+      {"args": ["serve"], "stdout": "Listening on http://localhost:8080\n", "waits_for": "never"},
+      {"args": ["release"], "stdout": "shipped\n"},
+      {"args": ["lint", "V=1"], "stdout": "loud\n"},
+      {"args": ["lint"], "stdout": "fine\n"}
+    ]
+  },
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"click": "Runs"},
+    {"click": "test"},
+    {"expect": {"visible": "Order"}},
+    {"click": "Run test"},
+    {"expect": {"visible": "test (failed)"}},
+    {"expect": {"visible": "Failed in lint"}},
+    {"click": "src/main.rs:2"},
+    {"expect": {"active": "src/main.rs", "cursor": [2, 5]}},
+    {"click": "serve"},
+    {"click": "Run serve"},
+    {"expect": {"visible": "http://localhost:8080"}},
+    {"click": "lint"},
+    {"keys": "Space"},
+    {"expect": {"visible": "Pinned"}},
+    {"keys": "Enter"},
+    {"expect": {"visible": "lint (succeeded)"}},
+    {"expect": {"visible": "serve (running)"}},
+    {"click": "More for this command"},
+    {"click": "Run with arguments…"},
+    {"type": "V=1"},
+    {"keys": "Enter"},
+    {"expect": {"visible": "loud"}},
+    {"click": "serve (running)"},
+    {"click": "Stop serve"},
+    {"expect": {"visible": "serve (stopped)"}},
+    {"click": "More for this command"},
+    {"click": "Clear the output"},
+    {"expect": {"visible": "Last runs"}},
+    {"click": "release"},
+    {"click": "More for this command"},
+    {"click": "Ask before running"},
+    {"click": "Run release"},
+    {"expect": {"visible": "Run make release?"}},
+    {"keys": "Escape"},
+    {"expect": {"visible": "release", "hidden": "Run make release?"}},
+    {"click": "Find a command…"},
+    {"type": "lin"},
+    {"expect": {"hidden": "serve (stopped)"}}
+  ]
+}

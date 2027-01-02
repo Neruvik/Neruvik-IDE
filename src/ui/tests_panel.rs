@@ -1,274 +1,397 @@
-//! The Testy tab of the dock: the project's tests, their results, and the actions.
+//! The Tests tab of the dock: the tests of the project with their results. It also does what the
+//! person asks for in the results of a run configuration, which the Output tab shows.
 
-use crate::{
-    App, Context, RichText, Ui, pal,
-    testing::{Case, Status},
-};
+use super::results::{Act, Facts, fold};
+use crate::button::ActionButton;
+use crate::drop_down::{Choice, DropDown};
+use crate::empty_state::EmptyState;
+use crate::message::Message;
+use crate::section::SectionHeader;
+use crate::testing::{List, Page, Pick, Place, Runner, Source};
+use crate::ui::menu_icons::MenuIcon;
+use crate::{App, Context, RichText, Ui, pal};
 
-/// What was clicked in the test list.
+/// What was clicked above the results.
 enum Click {
     Discover,
-    RunAll,
-    RunFailed,
+    Runner(Runner),
+    Place(Place),
+    Targets,
+    Said,
     Stop,
-    Run(String),
-    Open(String),
-    Fix(String),
+    Results(Act),
 }
 
 impl App {
     pub(super) fn tests_view(&mut self, ui: &mut Ui, ctx: &Context) {
-        if !self.tests.loaded && self.workspace.is_some() {
-            self.discover_tests(ctx);
+        if self.workspace.is_some() {
+            self.open_tests(ctx);
         }
         let mut click = self.tests_toolbar(ui);
-        if let Some(error) = &self.tests.error {
-            egui::ScrollArea::vertical()
-                .id_salt("tests-error")
-                .max_height(140.0)
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(error)
-                                .monospace()
-                                .size(11.5)
-                                .color(pal().amber),
-                        )
-                        .selectable(true)
-                        .wrap(),
-                    );
-                });
-        }
-        egui::ScrollArea::vertical()
-            .id_salt("tests-list")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if let Some(clicked) = self.test_rows(ui) {
-                    click = Some(clicked);
-                }
-            });
+        self.test_messages(ui);
+        click = self.test_results(ui).or(click);
         match click {
-            Some(Click::Discover) => self.discover_tests(ctx),
-            Some(Click::RunAll) => self.run_tests(Vec::new(), ctx),
-            Some(Click::RunFailed) => {
-                let failed = failed_ids(&self.tests.cases);
-                self.run_tests(failed, ctx);
-            }
-            Some(Click::Stop) => self.stop_tests(),
-            Some(Click::Run(id)) => self.run_tests(vec![id], ctx),
-            Some(Click::Open(id)) => self.open_test(&id),
-            Some(Click::Fix(id)) => self.fix_test(&id, ctx),
             None => {}
+            Some(Click::Discover) => self.discover_tests(ctx),
+            Some(Click::Stop) => self.stop_tests(),
+            Some(Click::Runner(runner)) => {
+                self.tests.view.changed();
+                self.choose_runner(runner, ctx);
+            }
+            Some(Click::Place(place)) => self.choose_test_place(place, ctx),
+            Some(Click::Targets) => self.open_run_editor(),
+            Some(Click::Said) => self.tests.said = !self.tests.said,
+            Some(Click::Results(act)) => self.act_on_tests(Source::Explorer, act, ctx),
         }
     }
 
+    /// Does what the person asked for in the results.
+    pub(super) fn act_on_tests(&mut self, source: Source, act: Act, ctx: &Context) {
+        match (act, source) {
+            (Act::RunAll, Source::Explorer) => self.run_tests(Vec::new(), ctx),
+            (Act::RunAll, Source::Run(id)) => self.run_again(id, ctx),
+            (Act::RunFailed, _) => {
+                let list = match source {
+                    Source::Explorer => self.tests.list(),
+                    Source::Run(id) => {
+                        let tab = self.execution.runs.tab(id);
+                        tab.and_then(|tab| Some(&tab.tests.as_ref()?.list))
+                    }
+                };
+                let failed = list.map_or_default(List::failed);
+                self.run_picked(source, failed, ctx);
+            }
+            (Act::Run(picks), _) => self.run_picked(source, picks, ctx),
+            (Act::Stop, Source::Explorer) => self.stop_tests(),
+            (Act::Stop, Source::Run(id)) => self.execution.runs.stop_for_good(id),
+            (Act::Open(id), _) => self.open_test(source, &id),
+            (Act::Link(link), _) => {
+                let there = match source {
+                    Source::Explorer => {
+                        let runner = self.tests.runner;
+                        let list = runner.and_then(|runner| self.tests.lists.get_mut(&runner));
+                        let links = list.and_then(List::links);
+                        links.is_some_and(|links| links.leads(&link))
+                    }
+                    Source::Run(id) => {
+                        let tab = self.execution.runs.tab_mut(id);
+                        let links = tab.and_then(|tab| tab.console.linked().1);
+                        links.is_some_and(|links| links.leads(&link))
+                    }
+                };
+                self.open_link(&link, there);
+            }
+            (Act::CopyConsole, Source::Explorer) => {}
+            (Act::CopyConsole, Source::Run(id)) => {
+                if let Some(tab) = self.execution.runs.tab(id) {
+                    ctx.copy_text(tab.console.log().to_owned());
+                }
+            }
+            (Act::Fix((id, set)), _) => self.fix_test(source, (&id, set.as_deref()), ctx),
+        }
+    }
+
+    fn run_picked(&mut self, source: Source, picks: Vec<Pick>, ctx: &Context) {
+        // Without any it would run all.
+        if picks.is_empty() {
+            return;
+        }
+        match source {
+            Source::Explorer => self.run_tests(picks, ctx),
+            Source::Run(id) => self.run_picked_again(id, picks, ctx),
+        }
+    }
+
+    fn explorer_facts(&self) -> Option<Facts> {
+        let runner = self.tests.runner?;
+        let target = match self.test_place(runner) {
+            Place::Local => None,
+            Place::Target(id) => Some(id),
+        };
+        Some(Facts {
+            runner,
+            busy: self.tests.busy(),
+            running: self.tests.running_tests() == Some(runner),
+            stopping: self.tests.stopping(),
+            place: self.place_name(target.as_deref()),
+        })
+    }
+
+    /// Where tests run, in one word.
+    pub(super) fn place_name(&self, target: Option<&str>) -> String {
+        let Some(id) = target else {
+            return t!("targets.local").into_owned();
+        };
+        let target = self.run_targets.iter().find(|it| it.saved.id == id);
+        target.map_or_else(
+            || t!("runs.where.missing").into_owned(),
+            |target| target.saved.kind_name.clone(),
+        )
+    }
+
+    /// Which tests are shown, and where they run.
     fn tests_toolbar(&mut self, ui: &mut Ui) -> Option<Click> {
         let mut click = None;
         let busy = self.tests.busy();
-        let (passed, failed, skipped) = self.tests.counts();
-        ui.horizontal(|ui| {
-            if let Some(runner) = self.tests.runner {
-                ui.label(RichText::new(runner.name()).strong());
-            }
-            if ui
-                .add_enabled(!busy, egui::Button::new(t!("tests_panel.run_all")))
-                .clicked()
-            {
-                click = Some(Click::RunAll);
-            }
-            if ui
-                .add_enabled(
-                    !busy && failed > 0,
-                    egui::Button::new(t!("tests_panel.run_failed", count = failed)),
-                )
-                .clicked()
-            {
-                click = Some(Click::RunFailed);
-            }
-            if ui
-                .add_enabled(!busy, egui::Button::new(t!("tests_panel.refresh")))
-                .clicked()
-            {
-                click = Some(Click::Discover);
-            }
-            if busy {
-                ui.spinner();
-                if ui.button(t!("common.stop")).clicked() {
-                    click = Some(Click::Stop);
-                }
-            }
-            ui.label(RichText::new(format!("✓ {passed}")).color(pal().green));
-            ui.label(RichText::new(format!("✗ {failed}")).color(pal().error));
-            if skipped > 0 {
-                ui.label(RichText::new(format!("○ {skipped}")).color(pal().muted));
-            }
-            ui.add(
-                crate::theme::input(&mut self.tests.filter)
-                    .hint_text(t!("tests_panel.filter.hint"))
-                    .desired_width(180.0),
-            );
-        });
-        ui.add_space(4.0);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(12, 5))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    click = self.runner_choice(ui);
+                    click = self.place_choice(ui).or(click.take());
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            ActionButton::secondary(t!("tests_panel.refresh")).toolbar(),
+                        )
+                        .clicked()
+                    {
+                        click = Some(Click::Discover);
+                    }
+                    if self.said_by_runner().is_some()
+                        && let Some(runner) = self.tests.runner
+                    {
+                        let label = t!("tests_panel.said", runner = runner.name());
+                        if fold(ui, self.tests.said, &label, "").clicked() {
+                            click = Some(Click::Said);
+                        }
+                    }
+                    let facts = self.explorer_facts();
+                    // What runs besides the shown tests: a list, or the tests of another runner.
+                    if busy && facts.is_none_or(|facts| !facts.running) {
+                        ui.spinner();
+                        if self.tests.running() != self.tests.runner
+                            && let Some(runner) = self.tests.running()
+                        {
+                            ui.label(t!("tests_panel.running", runner = runner.name()));
+                        }
+                        if self.tests.stopping() {
+                            let text = RichText::new(t!("tests_panel.stopping"));
+                            ui.label(text.color(pal().muted));
+                        }
+                        if ui
+                            .add(ActionButton::secondary(t!("common.stop")).toolbar())
+                            .clicked()
+                        {
+                            click = Some(Click::Stop);
+                        }
+                    }
+                });
+            });
         click
     }
 
-    fn test_rows(&self, ui: &mut Ui) -> Option<Click> {
+    /// The name of the runner, or a list to choose from in a project with several.
+    fn runner_choice(&self, ui: &mut Ui) -> Option<Click> {
+        let shown = self.tests.runner?;
+        if self.tests.runners.len() < 2 {
+            ui.label(RichText::new(shown.name()).strong());
+            return None;
+        }
         let mut click = None;
-        let busy = self.tests.busy();
-        let mut group = None;
-        for case in visible(&self.tests.cases, &self.tests.filter) {
-            if group != Some(case.group()) {
-                group = Some(case.group());
-                ui.add_space(4.0);
-                ui.label(RichText::new(case.group()).size(11.0).color(pal().muted));
-            }
-            if let Some(clicked) = test_row(ui, case, busy) {
-                click = Some(clicked);
-            }
-        }
-        if self.tests.cases.is_empty() && !busy && self.tests.error.is_none() {
-            ui.label(RichText::new(t!("tests_panel.empty")).color(pal().muted));
+        let label = t!("tests_panel.runner");
+        let runners = self.tests.runners.iter();
+        let options = runners.map(|runner| (*runner, runner.name()));
+        let list = DropDown::new(&*label, options).toolbar().draw(ui, &shown);
+        list.response.on_hover_text(label);
+        if let Some(runner) = list.picked.filter(|runner| *runner != shown) {
+            click = Some(Click::Runner(runner));
         }
         click
     }
-}
 
-/// The cases whose id contains the filter, ignoring case; all of them for an empty one.
-fn visible<'a>(cases: &'a [Case], filter: &str) -> impl Iterator<Item = &'a Case> {
-    let filter = filter.to_lowercase();
-    cases
-        .iter()
-        .filter(move |case| filter.is_empty() || case.id.to_lowercase().contains(&filter))
-}
-
-/// The ids of the cases that failed, in list order, for "run failed".
-fn failed_ids(cases: &[Case]) -> Vec<String> {
-    cases
-        .iter()
-        .filter(|case| case.status == Status::Failed)
-        .map(|case| case.id.clone())
-        .collect()
-}
-
-/// The glyph and color that mark a case's status in the list.
-fn status_glyph(status: Status) -> (&'static str, egui::Color32) {
-    match status {
-        Status::Passed => ("✓", pal().green),
-        Status::Failed => ("✗", pal().error),
-        Status::Skipped => ("○", pal().muted),
-        Status::Running => ("◌", pal().accent),
-        Status::Unknown => ("·", pal().muted),
-    }
-}
-
-fn test_row(ui: &mut Ui, case: &Case, busy: bool) -> Option<Click> {
-    let mut click = None;
-    ui.horizontal(|ui| {
-        let (glyph, color) = status_glyph(case.status);
-        if case.status == Status::Running {
-            ui.spinner();
-        } else {
-            ui.label(RichText::new(glyph).color(color).strong());
+    /// Where the tests run. Only some runners can run in a target; for the others the panel says
+    /// that they stay here when the project has targets.
+    fn place_choice(&self, ui: &mut Ui) -> Option<Click> {
+        let runner = self.tests.runner?;
+        let here = t!("tests_panel.here");
+        let place = self.test_place(runner);
+        if !runner.travels() || self.run_targets.is_empty() && place == Place::Local {
+            if runner.travels() || !self.run_targets.is_empty() {
+                ui.label(RichText::new(here).color(pal().muted));
+            }
+            return None;
         }
-        if ui
-            .link(RichText::new(case.name()).color(pal().ink))
-            .on_hover_text(t!("tests_panel.open.tooltip", id = case.id))
-            .clicked()
-        {
-            click = Some(Click::Open(case.id.clone()));
-        }
-        if ui
-            .add_enabled(!busy, egui::Button::new("▶").small())
-            .on_hover_text(t!("tests_panel.run_one.tooltip"))
-            .clicked()
-        {
-            click = Some(Click::Run(case.id.clone()));
-        }
-        if case.status == Status::Failed
-            && ui
-                .small_button(t!("tests_panel.fix"))
-                .on_hover_text(t!("tests_panel.fix.tooltip"))
-                .clicked()
-        {
-            click = Some(Click::Fix(case.id.clone()));
-        }
-    });
-    if case.status == Status::Failed && !case.output.is_empty() {
-        egui::CollapsingHeader::new(
-            RichText::new(t!("tests_panel.output"))
-                .size(11.5)
-                .color(pal().muted),
-        )
-        .id_salt(("test-output", &case.id))
-        .show(ui, |ui| {
-            ui.add(
-                egui::Label::new(RichText::new(&case.output).monospace().size(11.5))
-                    .selectable(true)
-                    .wrap(),
-            );
+        let shown = match &place {
+            Place::Local => t!("targets.local").into_owned(),
+            Place::Target(id) => {
+                let target = self.run_targets.iter().find(|it| it.saved.id == *id);
+                target.map_or_else(
+                    || t!("runs.where.missing").into_owned(),
+                    |target| format!("{} · {}", target.saved.name, target.saved.kind_name),
+                )
+            }
+        };
+        let label = t!("runs.where.target");
+        // Without a place it opens the page with the targets.
+        let targets = self.run_targets.iter().map(|target| {
+            let name = format!("{} · {}", target.saved.name, target.saved.kind_name);
+            Choice::new(Some(Place::Target(target.saved.id.clone())), name)
         });
-    }
-    click
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn case(id: &str, status: Status) -> Case {
-        Case {
-            id: id.into(),
-            status,
-            output: String::new(),
+        let options = std::iter::once(Choice::new(Some(Place::Local), t!("targets.local")))
+            .chain(targets)
+            .chain([Choice::new(None, t!("tests_panel.targets")).apart()]);
+        let list = DropDown::new(&*label, options).shown(shown).toolbar();
+        let busy = self.tests.busy();
+        let list = ui
+            .add_enabled_ui(!busy, |ui| list.draw(ui, &Some(place.clone())))
+            .inner;
+        list.response.on_hover_text(label);
+        match list.picked? {
+            None => Some(Click::Targets),
+            Some(picked) if picked != place => Some(Click::Place(picked)),
+            Some(_) => None,
         }
     }
 
-    fn ids<'a>(cases: impl Iterator<Item = &'a Case>) -> Vec<&'a str> {
-        cases.map(|case| case.id.as_str()).collect()
+    /// What went wrong, and what the runner wrote.
+    fn test_messages(&self, ui: &mut Ui) {
+        let list = self.tests.list();
+        let error = list.and_then(|list| list.error.as_ref());
+        if let Some(error) = error.or(self.tests.error.as_ref()) {
+            padded(ui, |ui| {
+                Message::error(error).code().highest(HIGHEST).show(ui)
+            });
+        }
+        // What the list does not have stays said after runs too. In a low panel only its
+        // heading shows at first, so that the tests can be seen.
+        if let Some(note) = list.and_then(|list| list.note.as_ref()) {
+            let open = ui.available_height() > 300.0;
+            SectionHeader::new(t!("tests_panel.note")).fold(ui, "tests-note", open, |ui| {
+                Message::warning(note).code().highest(HIGHEST).show(ui)
+            });
+        }
+        if let Some(said) = self.said_by_runner().filter(|_| self.tests.said) {
+            padded(ui, |ui| {
+                egui::ScrollArea::both()
+                    .id_salt("tests-said")
+                    .max_height(140.0)
+                    .show(ui, |ui| {
+                        let text = RichText::new(said)
+                            .monospace()
+                            .size(crate::theme::text::SMALL);
+                        ui.add(egui::Label::new(text).selectable(true).extend());
+                    });
+            });
+        }
     }
 
-    #[test]
-    fn filter_matches_any_part_of_the_id_ignoring_case() {
-        let cases = [
-            case("parser::reads_numbers", Status::Passed),
-            case("Parser::Reads_Strings", Status::Failed),
-            case("lexer::skips_comments", Status::Unknown),
+    /// What the runner wrote, for one that writes more than its results.
+    fn said_by_runner(&self) -> Option<&str> {
+        let said = self.tests.list()?.said.trim();
+        (!said.is_empty() && self.tests.runner?.travels()).then_some(said)
+    }
+
+    fn test_results(&mut self, ui: &mut Ui) -> Option<Click> {
+        let facts = self.explorer_facts()?;
+        let there = self.test_place(facts.runner) != Place::Local;
+        let waits = !facts.busy && (there || !self.tests.entered());
+        let empty = List::default();
+        let list = self.tests.lists.get(&facts.runner).unwrap_or(&empty);
+        let act = self.tests.view.bar(ui, list, &facts, None);
+        if list.cases.is_empty() {
+            if !facts.busy && list.error.is_none() {
+                let button = t!("tests_panel.refresh");
+                let about = match (waits && !list.loaded, there) {
+                    (true, true) => t!("tests_panel.ask", button = button),
+                    (true, false) => t!("tests_panel.ask_here", button = button),
+                    (false, _) => "".into(),
+                };
+                let title = if about.is_empty() {
+                    t!("tests_panel.empty")
+                } else {
+                    t!("tests_panel.unlisted")
+                };
+                EmptyState::new(MenuIcon::List, title).about(about).show(ui);
+            }
+            return act.map(Click::Results);
+        }
+        let list = self.tests.lists.get_mut(&facts.runner)?;
+        // The rows of the list are read while its links are asked.
+        let mut linked = list.links.take();
+        let links = linked.as_mut().map(|linked| &mut linked.links);
+        let act = self.tests.view.body(ui, list, links, &facts).or(act);
+        list.links = linked;
+        act.map(Click::Results)
+    }
+
+    /// The bar and the results of a run that runs tests. Returns the page that is shown; for the
+    /// console the output comes below.
+    pub(super) fn run_results(&mut self, ui: &mut Ui, ctx: &Context) -> Option<Page> {
+        let tab = self.execution.runs.shown()?;
+        let (id, active) = (tab.id, tab.console.is_active());
+        let runner = tab.tests.as_ref()?.runner;
+        let facts = Facts {
+            runner,
+            busy: active || self.is_being_fixed(id),
+            running: active,
+            stopping: tab.console.state() == crate::execution::State::Stopping,
+            place: self.place_name(tab.what.config.target.as_deref()),
+        };
+        let tab = self.execution.runs.tab_mut(id)?;
+        let tests = tab.tests.as_mut()?;
+        let shown = tests.page();
+        let mut page = shown;
+        let mut act = tests.view.bar(ui, &tests.list, &facts, Some(&mut page));
+        if page != shown {
+            tests.show(page);
+        }
+        if shown == Page::Tests {
+            if let Some(error) = &tests.list.error {
+                padded(ui, |ui| {
+                    Message::error(error).code().highest(HIGHEST).show(ui)
+                });
+            }
+            if !tests.list.cases.is_empty() {
+                let links = tab.console.linked().1;
+                act = tests.view.body(ui, &tests.list, links, &facts).or(act);
+            } else if active {
+                padded(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new(t!("results.waiting")).color(pal().muted));
+                    });
+                });
+            } else {
+                EmptyState::new(MenuIcon::List, t!("results.none"))
+                    .about(t!("results.none.about"))
+                    .show(ui);
+            }
+        }
+        if let Some(act) = act {
+            self.act_on_tests(Source::Run(id), act, ctx);
+        }
+        Some(shown)
+    }
+
+    /// Why a run has no results, when it ended without any.
+    pub(super) fn no_results(&self) -> Option<String> {
+        let tab = self.execution.runs.shown()?;
+        let tests = tab.tests.as_ref()?;
+        if tests.is_active() || tests.list.has_results() || !tab.console.blames_project() {
+            return None;
+        }
+        let log = tab.console.log();
+        let unbuilt = [
+            "error: could not compile",
+            "[build failed]",
+            "[setup failed]",
         ];
-        assert_eq!(ids(visible(&cases, "")).len(), 3);
-        assert_eq!(
-            ids(visible(&cases, "PARSER::reads")),
-            ["parser::reads_numbers", "Parser::Reads_Strings"]
-        );
-        assert_eq!(ids(visible(&cases, "comments")), ["lexer::skips_comments"]);
-        assert_eq!(ids(visible(&cases, "missing")), Vec::<&str>::new());
+        let text = if unbuilt.iter().any(|sign| log.contains(sign)) {
+            t!("results.not_compiled")
+        } else {
+            t!("results.ended_early")
+        };
+        Some(text.into_owned())
     }
+}
 
-    #[test]
-    fn failed_ids_keep_list_order_and_skip_the_rest() {
-        let cases = [
-            case("a::one", Status::Failed),
-            case("a::two", Status::Passed),
-            case("b::three", Status::Failed),
-            case("b::four", Status::Running),
-        ];
-        assert_eq!(failed_ids(&cases), ["a::one", "b::three"]);
-        assert_eq!(failed_ids(&[]), Vec::<String>::new());
-    }
+/// What a runner wrote scrolls when it is higher.
+const HIGHEST: f32 = 140.0;
 
-    #[test]
-    fn every_status_has_its_own_glyph() {
-        let glyphs: Vec<_> = [
-            Status::Passed,
-            Status::Failed,
-            Status::Skipped,
-            Status::Running,
-            Status::Unknown,
-        ]
-        .into_iter()
-        .map(|status| status_glyph(status).0)
-        .collect();
-        assert_eq!(glyphs, ["✓", "✗", "○", "◌", "·"]);
-        assert_eq!(status_glyph(Status::Failed).1, pal().error);
-        assert_eq!(status_glyph(Status::Passed).1, pal().green);
-    }
+/// Text that does not reach the edges.
+fn padded<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let margin = egui::Margin::symmetric(12, 6);
+    let frame = egui::Frame::new().inner_margin(margin);
+    frame.show(ui, add).inner
 }

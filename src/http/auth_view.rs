@@ -4,9 +4,14 @@
 use super::{
     Scope, is_http_file,
     oauth::{self, Force, Grant, Kept, Used},
-    script_view::{SIDE, heading, note, rule},
+    script_view::{SIDE, heading, rule},
     ui::{TokenRead, TokenRow, TokenStatus},
 };
+use crate::button::ActionButton;
+use crate::empty_state::EmptyState;
+use crate::message::Message;
+use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Context, Frame, PathBuf, RichText, Ui, pal};
 use egui::{FontId, vec2};
 use std::{
@@ -200,7 +205,7 @@ impl App {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if used.is_empty() {
-                    note(ui, &t!("http.auth.none"));
+                    EmptyState::new(MenuIcon::ShieldCheck, t!("http.auth.none")).show(ui);
                     return;
                 }
                 for entry in &used {
@@ -231,26 +236,26 @@ impl App {
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new(&entry.name)
-                                .size(13.0)
+                                .size(text::BODY)
                                 .strong()
                                 .color(pal().ink),
                         );
                         ui.add_space(3.0);
                         let line = grant_line(entry.grant, entry.pkce, &entry.scope);
-                        ui.label(RichText::new(line).size(12.0).color(pal().muted));
+                        ui.label(RichText::new(line).size(text::SMALL).color(pal().muted));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        let forget = crate::theme::compact(t!("http.auth.forget"));
+                        let forget = ActionButton::secondary(t!("http.auth.forget")).row();
                         if ui.add_enabled(!busy, forget).clicked() {
                             asked = Some(TokenAction::Forget);
                         }
-                        let refresh = crate::theme::compact(t!("http.auth.refresh"));
+                        let refresh = ActionButton::secondary(t!("http.auth.refresh")).row();
                         if ui.add_enabled(!busy, refresh).clicked() {
                             asked = Some(TokenAction::Refresh);
                         }
-                        let get = egui::Button::new(RichText::new(t!("http.auth.get")).strong());
-                        if ui.add_enabled(!busy, crate::theme::primary(get)).clicked() {
+                        let get = ActionButton::primary(t!("http.auth.get")).row();
+                        if ui.add(get.enabled(!busy)).clicked() {
                             asked = Some(TokenAction::Get);
                         }
                         if busy {
@@ -260,12 +265,10 @@ impl App {
                 });
                 ui.add_space(8.0);
                 let status = validity(entry.validity, entry.kept);
-                ui.label(RichText::new(status).size(12.0).color(pal().muted));
+                ui.label(RichText::new(status).size(text::SMALL).color(pal().muted));
                 if let Some(error) = &entry.error {
                     ui.add_space(4.0);
-                    ui.add(
-                        egui::Label::new(RichText::new(error).size(12.0).color(pal().error)).wrap(),
-                    );
+                    Message::error(error).show(ui);
                 }
                 ui.add_space(14.0);
                 heading(ui, t!("http.auth.log"));
@@ -373,7 +376,7 @@ impl App {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(t!("http.tokens.empty"))
-                    .size(12.0)
+                    .size(text::SMALL)
                     .color(pal().muted),
             );
             return;
@@ -399,14 +402,14 @@ impl App {
                 egui::pos2(rect.left() + 26.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 &row.name,
-                FontId::proportional(12.0),
+                FontId::proportional(text::SMALL),
                 pal().ink,
             );
             painter.text(
                 egui::pos2(rect.left() + 116.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 &text,
-                FontId::proportional(11.0),
+                FontId::proportional(text::CAPTION),
                 pal().muted,
             );
             let button = egui::Rect::from_center_size(
@@ -424,7 +427,7 @@ impl App {
                 ("⤓", t!("http.auth.get"), TokenAction::Get, pal().accent)
             };
             if busy.as_deref() == Some(row.name.as_str()) {
-                ui.put(button, egui::Spinner::new().size(12.0));
+                ui.put(button, egui::Spinner::new().size(text::SMALL));
             } else {
                 let hit = ui
                     .interact(
@@ -437,7 +440,7 @@ impl App {
                     button.center(),
                     egui::Align2::CENTER_CENTER,
                     icon,
-                    FontId::proportional(13.0),
+                    FontId::proportional(text::BODY),
                     color,
                 );
                 if hit.clicked() && busy.is_none() {
@@ -469,7 +472,7 @@ fn event_row(ui: &mut Ui, event: &oauth::Event) {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.label(
                     RichText::new(&event.at)
-                        .font(FontId::monospace(11.0))
+                        .font(FontId::monospace(text::CAPTION))
                         .color(pal().muted),
                 );
                 ui.add_space(24.0);
@@ -482,12 +485,16 @@ fn event_row(ui: &mut Ui, event: &oauth::Event) {
                 ui.add_space(16.0);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new(&event.title).size(13.0).color(pal().ink));
+                    ui.label(
+                        RichText::new(&event.title)
+                            .size(text::BODY)
+                            .color(pal().ink),
+                    );
                     if !event.detail.is_empty() {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(&event.detail)
-                                    .font(FontId::monospace(11.0))
+                                    .font(FontId::monospace(text::CAPTION))
                                     .color(pal().muted),
                             )
                             .wrap(),

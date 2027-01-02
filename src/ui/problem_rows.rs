@@ -1,8 +1,14 @@
 //! The rows of the Problems tab: a summary line, then for each problem its icon, its
 //! message, where it is, and the buttons of what can be done about it.
 
-use crate::{RichText, Ui, pal};
-use egui::{Color32, FontId, Pos2, Sense, Stroke, vec2};
+use crate::button::ActionButton;
+use crate::list_row::ListRow;
+use crate::theme::{row, text};
+use crate::{RichText, Ui, chrome, pal};
+use egui::{
+    Align, Color32, FontId, Layout, Pos2, Rect, Role, Sense, Stroke, UiBuilder, WidgetInfo, pos2,
+    vec2,
+};
 
 /// What the person did to a row.
 pub(super) struct RowClick {
@@ -45,9 +51,13 @@ pub(super) fn summary(
         ui.spacing_mut().item_spacing.x = 0.0;
         for (at, part) in parts.iter().enumerate() {
             if at > 0 {
-                ui.label(RichText::new("   ·   ").size(12.5).color(pal().muted));
+                ui.label(
+                    RichText::new("   ·   ")
+                        .size(text::SMALL)
+                        .color(pal().muted),
+                );
             }
-            let text = RichText::new(part).size(12.5);
+            let text = RichText::new(part).size(text::SMALL);
             ui.label(if at == 0 {
                 text.strong().color(pal().ink)
             } else {
@@ -57,9 +67,7 @@ pub(super) fn summary(
         if let Some((label, enabled)) = button {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(16.0);
-                let button = egui::Button::new(RichText::new(label).size(12.5))
-                    .corner_radius(6)
-                    .min_size(vec2(0.0, 26.0));
+                let button = ActionButton::secondary(label).toolbar();
                 clicked = ui.add_enabled(enabled, button).clicked();
             });
         }
@@ -82,60 +90,45 @@ pub(super) fn row(
     detail: &str,
     fixes: &[&str],
 ) -> RowClick {
+    let (rect, title) = ListRow::new().height(row::TALL).show(ui, message);
     let mut fix = None;
-    let mut title = None;
-    ui.horizontal(|ui| {
-        ui.set_min_height(50.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(16.0);
-            ui.spacing_mut().item_spacing.x = 8.0;
-            for (at, label) in fixes.iter().enumerate().rev() {
-                let button = egui::Button::new(RichText::new(shortened(label)).size(12.5))
-                    .corner_radius(6)
-                    .min_size(vec2(0.0, 28.0));
-                if ui.add(button).on_hover_text(*label).clicked() {
-                    fix = Some(at);
-                }
-            }
-            // What is left of the buttons: the icon, the message and the place, cut short.
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.set_min_height(50.0);
-                ui.add_space(16.0);
-                ui.spacing_mut().item_spacing.x = 12.0;
-                let (icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                paint_icon(ui, icon.center() - vec2(0.0, 1.0), severity);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add_space(8.0);
-                    let name = egui::Label::new(
-                        RichText::new(message).size(13.0).strong().color(pal().ink),
-                    )
-                    .truncate()
-                    .sense(Sense::click());
-                    let name = ui.add(name);
-                    let place = egui::Label::new(
-                        RichText::new(detail)
-                            .font(FontId::monospace(11.0))
-                            .color(pal().muted),
-                    )
-                    .truncate()
-                    .sense(Sense::click());
-                    let place = ui.add(place);
-                    title = Some(name.union(place));
-                });
-            });
-        });
-    });
-    let bottom = ui.cursor().top();
-    ui.painter().hline(
-        ui.max_rect().x_range(),
-        bottom,
-        Stroke::new(1.0, pal().soft_line),
+    let mut buttons = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(row::PADDING, 0.0)))
+            .layout(Layout::right_to_left(Align::Center)),
     );
-    RowClick {
-        title: title.unwrap_or_else(|| ui.label("")),
-        fix,
+    buttons.spacing_mut().item_spacing.x = 8.0;
+    let mut right = rect.right() - row::PADDING;
+    for (at, label) in fixes.iter().enumerate().rev() {
+        let button = ActionButton::secondary(shortened(label)).row();
+        let button = buttons.add(button).on_hover_text(*label);
+        right = button.rect.left() - 8.0;
+        if button.clicked() {
+            fix = Some(at);
+        }
     }
+    // What is left of the buttons: the icon, the message and the place, cut short.
+    paint_icon(ui, pos2(rect.left() + 18.0, rect.center().y), severity);
+    let left = rect.left() + 34.0;
+    let line = |top: f32| {
+        let size = vec2(rect.width(), 18.0);
+        Rect::from_min_size(rect.min + vec2(0.0, top), size)
+    };
+    let font = FontId::proportional(text::BODY);
+    let room = (left, right - left);
+    let cut = chrome::text_cell(ui, line(5.0), room, (message, font, pal().ink));
+    let font = FontId::monospace(text::CAPTION);
+    chrome::text_cell(ui, line(23.0), room, (detail, font, pal().muted));
+    // The place has a node of its own, which does not take the clicks of the row.
+    let place = Rect::from_min_max(pos2(left, line(23.0).top()), pos2(right, rect.bottom()));
+    let place = ui.interact(place, title.id.with("place"), Sense::hover());
+    place.widget_info(|| WidgetInfo::labeled(Role::Label, true, detail));
+    let title = if cut {
+        title.on_hover_text(message)
+    } else {
+        title
+    };
+    RowClick { title, fix }
 }
 
 /// A triangle with a mark for a warning, a circle with a cross for an error.

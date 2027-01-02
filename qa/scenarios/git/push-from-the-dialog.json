@@ -23,8 +23,8 @@
   ],
   "steps": [
     {"keys": "Mod+J"},
-    {"click": "Git"},
-    {"click": "↑ 1"},
+    {"click": "main"},
+    {"click": "Push 1"},
     {"expect": {"visible": "Push branch"}},
     {"click": "Push"},
     {"expect": {"visible": "Fetch and rebase"}},

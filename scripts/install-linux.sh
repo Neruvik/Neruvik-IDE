@@ -2,15 +2,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 cargo build --release --locked -p neruvik
-cargo build --release --locked -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
+cargo build --release --locked -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-debugger -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust -p neruvik-debug-php --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker,neruvik-debugger/worker
 bin="${HOME}/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 sh scripts/stage-licenses.sh "$data/doc/neruvik"
 install -Dm755 target/release/neruvik "$bin/neruvik"
-install -Dm755 target/release/neruvik-elastic "$bin/neruvik-elastic"
 install -Dm755 target/release/neruvik-http-script "$bin/neruvik-http-script"
-sh scripts/stage-elastic-plugin.sh "$bin"
-for worker in neruvik-framework neruvik-watch neruvik-http-client neruvik-sqlite neruvik-postgres neruvik-mysql; do
+for worker in neruvik-framework neruvik-watch neruvik-debugger neruvik-docker neruvik-docker-compose neruvik-ssh neruvik-wsl neruvik-debug-go neruvik-debug-python neruvik-debug-rust neruvik-debug-php neruvik-http-client neruvik-sqlite neruvik-postgres neruvik-mysql; do
     install -Dm755 "target/release/$worker" "$bin/$worker"
 done
 sh scripts/stage-optional-plugins.sh "$bin"

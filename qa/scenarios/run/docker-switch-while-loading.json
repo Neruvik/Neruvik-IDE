@@ -1,0 +1,27 @@
+{
+  "name": "A Docker target that is changed while its containers are still listed gets the paths of the new settings",
+  "feature": "run.docker",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_targets\": [{\"id\": \"docker1\", \"name\": \"php-cli\", \"plugin\": \"neruvik.docker\", \"kind\": \"docker\", \"kind_name\": \"Docker\", \"settings\": {\"mode\": \"running\", \"container\": \"neruvik-php-cli-1\", \"directory\": \"/app\"}}]}"
+  },
+  "modes": ["headless"],
+  "notes": "The list of containers ends only once the networks are listed, which the form for a new container does.",
+  "commands": {
+    "docker": [
+      {"args": ["context", "ls"], "stdout": [{"Name": "default", "Current": true, "DockerEndpoint": "unix:///var/run/docker.sock"}]},
+      {"args": ["version"], "stdout": {"Client": {"Version": "29.0.0"}, "Server": {"Version": "29.0.0"}}},
+      {"args": ["ps"], "stdout": [{"Names": "neruvik-php-cli-1"}], "waits_for": "networks"},
+      {"args": ["inspect", "neruvik-php-cli-1"], "stdout": {"status": "running", "directory": "/srv", "mounts": [{"Type": "bind", "Source": "${PROJECT}", "Destination": "/app"}]}},
+      {"args": ["network", "ls"], "stdout": [{"Name": "bridge"}], "marks": "networks"}
+    ]
+  },
+  "steps": [
+    {"click": "Cargo · Tests"},
+    {"click": "Edit configurations…"},
+    {"click": "php-cli (Docker)"},
+    {"expect": {"values": {"Container": "neruvik-php-cli-1"}, "hidden": "mounted by Neruvik", "timeout_ms": 20000}},
+    {"click": "New from an image"},
+    {"expect": {"visible": "mounted by Neruvik", "values": {"Directory": "/app"}, "timeout_ms": 20000}}
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "name": "Remote files of a Compose project are read only when the person checks or runs",
+  "feature": "run.docker-compose",
+  "fixture": "rust-basic",
+  "files": {".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"PHPUnit\", \"program\": \"php\", \"args\": \"vendor/bin/phpunit --testdox\", \"target\": \"docker1\"}], \"run_targets\": [{\"id\": \"docker1\", \"name\": \"app\", \"plugin\": \"neruvik.docker-compose\", \"kind\": \"compose\", \"kind_name\": \"Docker Compose\", \"settings\": {\"service\": \"app\", \"directory\": \"/app\"}}]}"},
+  "modes": ["headless"],
+  "notes": "The stand-in answers without the switches that keep Compose from remote files only after it was asked with them. So the scenario fails when only looking at the target could contact an address.",
+  "commands": {
+    "docker": [
+      {"args": ["context", "ls"], "stdout": [{"Name": "default", "Current": true, "DockerEndpoint": "unix:///var/run/docker.sock"}]},
+      {"args": ["compose", "version"], "stdout": "Docker Compose version v5.0.0\n"},
+      {"args": ["version"], "stdout": {"Client": {"Version": "29.0.0"}, "Server": {"Version": "29.0.0"}}},
+      {"args": ["compose", "config", "--services"], "env": {"COMPOSE_EXPERIMENTAL_GIT_REMOTE": "false", "COMPOSE_EXPERIMENTAL_OCI_REMOTE": "false"}, "marks": "looked", "stderr": "git remote resource is disabled by \"COMPOSE_EXPERIMENTAL_GIT_REMOTE\"\n", "code": 1},
+      {"args": ["compose", "config"], "env": {"COMPOSE_EXPERIMENTAL_GIT_REMOTE": "false", "COMPOSE_EXPERIMENTAL_OCI_REMOTE": "false"}, "stderr": "git remote resource is disabled by \"COMPOSE_EXPERIMENTAL_GIT_REMOTE\"\n", "code": 1},
+      {"args": ["compose", "ps"], "env": {"COMPOSE_EXPERIMENTAL_GIT_REMOTE": "false", "COMPOSE_EXPERIMENTAL_OCI_REMOTE": "false"}, "stderr": "git remote resource is disabled by \"COMPOSE_EXPERIMENTAL_GIT_REMOTE\"\n", "code": 1},
+      {"args": ["compose", "exec"], "env": {"COMPOSE_EXPERIMENTAL_GIT_REMOTE": "false", "COMPOSE_EXPERIMENTAL_OCI_REMOTE": "false"}, "stderr": "git remote resource is disabled by \"COMPOSE_EXPERIMENTAL_GIT_REMOTE\"\n", "code": 1},
+      {"args": ["compose", "config", "--services"], "after": "looked", "stdout": "app\ndb\n"},
+      {"args": ["compose", "config", "--variables"], "stdout": "NAME REQUIRED DEFAULT\n"},
+      {"args": ["compose", "ps", "app"], "after": "looked", "stdout": {"ID": "c0ffee", "State": "running", "Labels": "com.docker.compose.oneoff=False"}},
+      {"args": ["inspect", "c0ffee"], "stdout": {"id": "feedface", "name": "/shop-app-1", "status": "running", "directory": "/srv", "number": "1", "mounts": []}},
+      {"args": ["compose", "exec", "app", "php", "vendor/bin/phpunit", "--testdox"], "after": "looked", "stdout": "Tests: 3 with remote files\n"},
+      {"args": ["compose", "exec", "app", "sh", "-c"], "after": "looked", "stdout": ""}
+    ]
+  },
+  "steps": [
+    {"click": "PHPUnit"},
+    {"click": "Edit configurations…"},
+    {"expect": {"visible": "docker compose exec -T -w /app app php vendor/bin/phpunit --testdox", "timeout_ms": 20000}},
+    {"click": "app (Docker Compose)"},
+    {"expect": {"visible": "app: failed", "timeout_ms": 20000}},
+    {"expect": {"visible": "The Compose files use files from a remote address. Neruvik reads those only when you check the connection or start a run.", "timeout_ms": 20000}},
+    {"click": "Check again"},
+    {"expect": {"visible": "app: ready", "timeout_ms": 20000}},
+    {"click": "PHPUnit (app)"},
+    {"click": "Run"},
+    {"expect": {"visible": "Tests: 3 with remote files", "timeout_ms": 20000}}
+  ]
+}

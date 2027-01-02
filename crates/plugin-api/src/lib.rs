@@ -2,8 +2,11 @@
 use neruvik_locales::_rust_i18n_try_translate;
 use rust_i18n::_tr as _rust_i18n_t;
 
+pub mod debuggers;
 pub mod elastic;
 pub mod frame;
+pub mod paths;
+pub mod targets;
 pub mod ui;
 
 use elastic::Config;

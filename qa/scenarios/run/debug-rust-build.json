@@ -1,0 +1,23 @@
+{
+  "name": "A Rust project is built before it is debugged, and its errors are shown",
+  "feature": "run.debugger",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "commands": {
+    "lldb-dap": [{"args": ["--version"], "stdout": "lldb-dap 20.1.0\n"}],
+    "lldb-vscode": [{"args": ["--version"], "stderr": "gone\n", "code": 1}],
+    "gdb": [{"args": ["--version"], "stdout": "GNU gdb (GDB) 13.1\n"}],
+    "cargo": [
+      {"args": ["build"], "stderr": "warning: unused variable: `rate`\n\nerror[E0425]: cannot find value `total` in this scope\n", "code": 101}
+    ]
+  },
+  "steps": [
+    {"keys": "Mod+K"},
+    {"type": "Show debugger"},
+    {"frames": 30},
+    {"click": "Show debugger"},
+    {"expect": {"visible": "Debug the project", "timeout_ms": 20000}},
+    {"click": "Debug the project"},
+    {"expect": {"visible": "The build failed:\nerror[E0425]: cannot find value `total` in this scope", "timeout_ms": 20000}}
+  ]
+}

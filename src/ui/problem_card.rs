@@ -1,6 +1,9 @@
 //! The card that stands in for the editor when a file cannot be opened.
 
-use egui::{Align2, Button, Color32, FontId, RichText, Stroke, Ui, vec2};
+use crate::badge::{Badge, Tone};
+use crate::button::ActionButton;
+use crate::theme::text;
+use egui::{Align2, Color32, FontId, RichText, Stroke, Ui, vec2};
 
 use crate::file_kind::paint_outline;
 use crate::large_file::MAX_LARGE_FILE;
@@ -69,7 +72,7 @@ fn illustration(ui: &mut Ui, kind: Kind) {
             badge,
             Align2::CENTER_CENTER,
             text,
-            FontId::proportional(16.0),
+            FontId::proportional(text::HEADING),
             color,
         );
     } else {
@@ -82,17 +85,9 @@ fn illustration(ui: &mut Ui, kind: Kind) {
 }
 
 const DESCRIPTION_WIDTH: f32 = 420.0;
-const CHIP_PADDING: f32 = 8.0;
-const CHIP_MARGIN: i8 = 8;
-const CHIP_MAX_TEXT: f32 = 260.0;
+/// A longer name of a file is cut.
+const BADGE_WIDEST: f32 = 276.0;
 const ROW_GAP: f32 = 6.0;
-
-fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
-    ui.painter()
-        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER)
-        .size()
-        .x
-}
 
 /// Put a row of items in the middle of the width left, whatever they say: the row's own
 /// width is measured first, since egui lays a row out from its left edge.
@@ -104,61 +99,16 @@ fn centered_row(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn chip_font() -> FontId {
-    FontId::proportional(11.0)
-}
-
-fn chip_width(ui: &Ui, text: &str) -> f32 {
-    text_width(ui, text, chip_font()).min(CHIP_MAX_TEXT) + 2.0 * CHIP_PADDING
-}
-
-fn chip(ui: &mut Ui, text: &str) {
-    egui::Frame::new()
-        .fill(pal().soft_line)
-        .corner_radius(10.0)
-        .inner_margin(egui::Margin::symmetric(CHIP_MARGIN, 2))
-        .show(ui, |ui| {
-            ui.set_max_width(CHIP_MAX_TEXT);
-            ui.add(
-                egui::Label::new(RichText::new(text).font(chip_font()).color(pal().muted))
-                    .truncate(),
-            );
-        });
-}
-
-fn button_font() -> FontId {
-    FontId::proportional(12.5)
-}
-
-fn button_width(ui: &Ui, text: &str) -> f32 {
-    text_width(ui, text, button_font()) + 2.0 * ui.spacing().button_padding.x
-}
-
-fn button(ui: &mut Ui, text: &str, primary: bool) -> bool {
-    let (fill, ink) = if primary {
-        (pal().accent, pal().on_accent)
-    } else {
-        (pal().card, pal().ink)
-    };
-    let stroke = if primary { pal().accent } else { pal().line };
-    ui.add(
-        Button::new(RichText::new(text).font(button_font()).strong().color(ink))
-            .fill(fill)
-            .stroke(Stroke::new(1.0_f32, stroke))
-            .corner_radius(6.0)
-            .min_size(vec2(0.0, 32.0)),
-    )
-    .clicked()
-}
-
-fn chips(ui: &mut Ui, problem: &OpenProblem) {
+/// The name of the file and its size.
+fn facts(ui: &mut Ui, problem: &OpenProblem) {
     let mut texts = vec![name(&problem.path)];
     texts.extend(problem.size.map(human_size));
-    let width = texts.iter().map(|text| chip_width(ui, text)).sum::<f32>()
+    let badge = |text: &String| Badge::new(text, Tone::Neutral).widest(BADGE_WIDEST);
+    let width = texts.iter().map(|text| badge(text).width(ui)).sum::<f32>()
         + ROW_GAP * texts.len().saturating_sub(1) as f32;
     centered_row(ui, width, |ui| {
         for text in &texts {
-            chip(ui, text);
+            ui.add(badge(text));
         }
     });
 }
@@ -168,15 +118,20 @@ fn actions(ui: &mut Ui, kind: Kind) -> Option<Choice> {
         .into_iter()
         .map(|choice| (choice, label(choice)))
         .collect();
-    let width = labels
-        .iter()
-        .map(|(_, text)| button_width(ui, text))
-        .sum::<f32>()
+    let buttons = labels.iter().enumerate().map(|(index, (_, text))| {
+        if index == 0 {
+            ActionButton::primary(text)
+        } else {
+            ActionButton::secondary(text)
+        }
+    });
+    let buttons: Vec<_> = buttons.collect();
+    let width = buttons.iter().map(|button| button.width(ui)).sum::<f32>()
         + ROW_GAP * labels.len().saturating_sub(1) as f32;
     let mut chosen = None;
     centered_row(ui, width, |ui| {
-        for (index, (choice, text)) in labels.iter().enumerate() {
-            if button(ui, text, index == 0) {
+        for ((choice, _), button) in labels.iter().zip(buttons) {
+            if ui.add(button).clicked() {
                 chosen = Some(*choice);
             }
         }
@@ -199,7 +154,7 @@ impl App {
             ui.add_space(14.0);
             ui.label(
                 RichText::new(problem.kind.title())
-                    .size(18.0)
+                    .size(text::TITLE)
                     .strong()
                     .color(pal().ink),
             );
@@ -209,14 +164,14 @@ impl App {
                 ui.add(
                     egui::Label::new(
                         RichText::new(problem.kind.description(&limit, &size))
-                            .size(13.0)
+                            .size(text::BODY)
                             .color(pal().muted),
                     )
                     .halign(egui::Align::Center),
                 );
             });
             ui.add_space(10.0);
-            chips(ui, &problem);
+            facts(ui, &problem);
             ui.add_space(12.0);
             chosen = actions(ui, problem.kind);
         });
@@ -352,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn the_description_chips_and_buttons_are_centered_on_the_card() {
+    fn the_description_facts_and_buttons_are_centered_on_the_card() {
         let (dir, mut app, ctx) = project();
         let long = "A very long name of a presentation about the school application.psd";
         fs::write(dir.path().join(long), [0, 1, 2]).expect("file");

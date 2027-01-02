@@ -3,8 +3,16 @@
 
 use super::remote::{self, Failure, Outgoing, PullStrategy, PushOptions, Rejection};
 use super::{Action, App, Context, Path, RichText, Status, pal};
+use crate::button::{ActionButton, IconButton};
+use crate::card::Card;
+use crate::checkbox::Checkbox;
+use crate::dialog;
+use crate::drop_down::DropDown;
+use crate::message::Message;
+use crate::text_field::TextField;
+use crate::theme::text;
+use crate::tool_window::ToolWindow;
 use crate::ui::menu_icons::{self, MenuIcon};
-use egui::Color32;
 
 /// Where the dialog is in its life.
 #[derive(Debug, Eq, PartialEq)]
@@ -151,57 +159,47 @@ impl Dialog {
     }
 
     fn show(&mut self, ctx: &Context) -> Option<Event> {
-        let mut event = None;
-        let frame = egui::Frame::new()
-            .fill(pal().card)
-            .stroke(egui::Stroke::new(1.0, pal().line))
-            .corner_radius(12)
-            .shadow(ctx.global_style().visuals.window_shadow);
-        egui::Window::new(t!("git.push.title"))
-            .id(egui::Id::unique("git-push-dialog"))
-            .title_bar(false)
-            .collapsible(false)
-            .resizable(false)
-            .frame(frame)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.set_width(WIDTH);
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
-                if self.header(ui) {
-                    event = Some(Event::Close);
-                }
-                if let State::Done(log) = &self.state {
-                    padded(ui, 12, |ui| {
-                        ui.label(RichText::new(t!("git.push.done")).color(pal().green));
-                        output(ui, log, &self.hooks);
-                        ui.add_space(8.0);
-                        if ui.button(t!("common.close")).clicked() {
-                            event = Some(Event::Close);
-                        }
-                    });
-                    return;
-                }
-                if let Some(chosen) = self.problem(ui) {
-                    event = Some(chosen);
-                }
-                padded(ui, 16, |ui| {
-                    self.target_row(ui);
-                    ui.add_space(12.0);
-                    self.commit_list(ui);
-                    ui.add_space(12.0);
-                    self.options_block(ui);
+        let surface = dialog::Surface::new("git-push-dialog", WIDTH)
+            .flush()
+            .sticky();
+        surface.show(ctx, Event::Close, |ui, form| {
+            let mut event = None;
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+            if self.header(ui) {
+                event = Some(Event::Close);
+            }
+            if let State::Done(log) = &self.state {
+                padded(ui, 12, |ui| {
+                    let done = Message::success(self.hooks_note()).title(t!("git.push.done"));
+                    done.show_with(ui, |ui| output(ui, log));
+                    ui.add_space(8.0);
+                    if ui
+                        .add(ActionButton::secondary(t!("common.close")))
+                        .clicked()
+                    {
+                        event = Some(Event::Close);
+                    }
                 });
-                let line = ui.available_rect_before_wrap();
-                ui.painter().hline(
-                    line.x_range(),
-                    ui.cursor().top(),
-                    egui::Stroke::new(1.0, pal().line),
-                );
-                if let Some(chosen) = padded(ui, 12, |ui| self.footer(ui)) {
-                    event = Some(chosen);
-                }
+                return event;
+            }
+            if let Some(chosen) = self.problem(ui) {
+                event = Some(chosen);
+            }
+            padded(ui, 16, |ui| {
+                self.target_row(ui);
+                ui.add_space(12.0);
+                self.commit_list(ui);
+                ui.add_space(12.0);
+                self.options_block(ui);
             });
-        event
+            let line = ui.available_rect_before_wrap();
+            ui.painter().hline(
+                line.x_range(),
+                ui.cursor().top(),
+                egui::Stroke::new(1.0, pal().line),
+            );
+            self.footer(ui, form).or(event)
+        })
     }
 
     /// The icon badge, the title with the number of commits, and the close button.
@@ -223,94 +221,64 @@ impl Dialog {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(
                         RichText::new(t!("git.push.title"))
-                            .size(15.0)
+                            .size(text::HEADING)
                             .strong()
                             .color(pal().ink),
                     );
                     ui.label(
                         RichText::new(t!("git.push.count", count = self.outgoing.len()))
-                            .size(12.0)
+                            .size(text::SMALL)
                             .color(pal().muted),
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
-                    let color = if response.hovered() {
-                        pal().ink
-                    } else {
-                        pal().muted
-                    };
-                    menu_icons::paint(ui, rect, MenuIcon::X, color);
-                    close = response.clicked();
+                    close = ui.add(IconButton::close(t!("common.close"))).clicked();
                 });
             });
         });
         close
     }
 
+    /// Names the hooks that ran, whose output follows.
+    fn hooks_note(&self) -> String {
+        if self.hooks.is_empty() {
+            return String::new();
+        }
+        t!("git.push.hook_output", name = self.hooks.join(", ")).into_owned()
+    }
+
     /// The rejection, a failure, or the note after joining the remote's commits.
     fn problem(&mut self, ui: &mut egui::Ui) -> Option<Event> {
         let mut event = None;
-        let tint = pal().error.gamma_multiply(0.12);
-        let banner = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
-            egui::Frame::new()
-                .fill(tint)
-                .inner_margin(egui::Margin::symmetric(20, 12))
-                .show(ui, |ui| {
-                    ui.set_width(WIDTH - 40.0);
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    add(ui);
-                });
-        };
-        let headline = |ui: &mut egui::Ui, text: String| {
-            ui.horizontal(|ui| {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                menu_icons::paint(ui, rect, MenuIcon::CircleAlert, pal().error);
-                ui.label(RichText::new(text).size(12.0).strong().color(pal().error));
-            });
-        };
         match &self.state {
             State::Rejected { reason, detail } => {
                 let title = match reason {
                     Rejection::Behind => t!("git.push.rejected_behind"),
                     Rejection::Stale => t!("git.push.rejected_stale"),
                 };
-                banner(ui, &mut |ui| {
-                    headline(ui, title.to_string());
-                    ui.label(RichText::new(detail).size(11.0).color(pal().muted));
-                    ui.horizontal(|ui| {
-                        if icon_button(
-                            ui,
-                            MenuIcon::GitRebase,
-                            &t!("git.push.fetch_rebase"),
-                            Look::Plain,
-                            true,
-                        ) {
+                let message = Message::error(detail).title(title);
+                let ways = |ui: &mut egui::Ui| {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let button = ActionButton::secondary(t!("git.push.fetch_rebase")).toolbar();
+                        if ui.add(button.icon(MenuIcon::GitRebase)).clicked() {
                             event = Some(Event::Integrate(PullStrategy::Rebase));
                         }
-                        if icon_button(
-                            ui,
-                            MenuIcon::GitMerge,
-                            &t!("git.push.fetch_merge"),
-                            Look::Plain,
-                            true,
-                        ) {
+                        let button = ActionButton::secondary(t!("git.push.fetch_merge")).toolbar();
+                        if ui.add(button.icon(MenuIcon::GitMerge)).clicked() {
                             event = Some(Event::Integrate(PullStrategy::Merge));
                         }
                     });
-                });
+                };
+                padded(ui, 12, |ui| message.show_with(ui, ways));
             }
             State::Failed(message) => {
-                banner(ui, &mut |ui| {
-                    headline(ui, t!("git.push.failed").to_string());
-                    output(ui, message, &self.hooks);
-                });
+                let failed = Message::error(self.hooks_note()).title(t!("git.push.failed"));
+                padded(ui, 12, |ui| failed.show_with(ui, |ui| output(ui, message)));
             }
             State::Integrated => {
                 padded(ui, 12, |ui| {
-                    ui.label(RichText::new(t!("git.push.integrated")).color(pal().green));
+                    Message::success(t!("git.push.integrated")).show(ui)
                 });
             }
             State::Running => {
@@ -328,149 +296,126 @@ impl Dialog {
 
     fn target_row(&mut self, ui: &mut egui::Ui) {
         let label = |ui: &mut egui::Ui, text: String| {
-            ui.label(RichText::new(text).size(11.0).strong().color(pal().muted));
+            ui.label(
+                RichText::new(text)
+                    .size(text::CAPTION)
+                    .strong()
+                    .color(pal().muted),
+            );
             ui.add_space(5.0);
         };
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             ui.vertical(|ui| {
                 label(ui, t!("git.push.remote").to_string());
-                let before = ui.cursor().min;
-                egui::ComboBox::from_id_salt("git-push-remote")
+                let names = self.remotes.iter().map(|name| (name.clone(), name));
+                DropDown::new(t!("git.push.remote"), names)
+                    .icon(MenuIcon::Cloud, pal().muted)
+                    .shown(&*self.remote)
                     .width(140.0)
-                    .selected_text(format!("\u{2003}\u{2002}{}", self.remote))
-                    .show_ui(ui, |ui| {
-                        for name in &self.remotes {
-                            ui.selectable_value(&mut self.remote, name.clone(), name);
-                        }
-                    });
-                let icon = egui::Rect::from_min_size(
-                    before + egui::vec2(10.0, 9.0),
-                    egui::vec2(14.0, 14.0),
-                );
-                menu_icons::paint(ui, icon, MenuIcon::Cloud, pal().muted);
+                    .show(ui, &mut self.remote);
             });
             ui.vertical(|ui| {
                 label(ui, t!("git.push.branch").to_string());
-                let response = ui.add(
-                    crate::theme::input(&mut self.branch)
-                        .margin(egui::Margin {
-                            left: 32,
-                            right: 9,
-                            top: 6,
-                            bottom: 6,
-                        })
-                        .desired_width(ui.available_width()),
-                );
-                let icon = egui::Rect::from_min_size(
-                    response.rect.min + egui::vec2(10.0, 9.0),
-                    egui::vec2(14.0, 14.0),
-                );
-                menu_icons::paint(ui, icon, MenuIcon::GitBranch, pal().muted);
+                ui.add(TextField::new(&mut self.branch).icon(MenuIcon::GitBranch));
             });
         });
         if self.remotes.is_empty() {
             ui.add_space(6.0);
-            ui.label(RichText::new(t!("git.push.no_remote")).color(pal().error));
+            Message::error(t!("git.push.no_remote")).show(ui);
         }
     }
 
     fn commit_list(&self, ui: &mut egui::Ui) {
-        egui::Frame::new()
-            .stroke(egui::Stroke::new(1.0, pal().line))
-            .corner_radius(8)
-            .show(ui, |ui| {
-                ui.set_width(WIDTH - 42.0);
-                ui.spacing_mut().item_spacing.y = 0.0;
+        Card::new().flush().show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            egui::Frame::new()
+                .fill(pal().rail)
+                .corner_radius(egui::CornerRadius {
+                    nw: 7,
+                    ne: 7,
+                    sw: 0,
+                    se: 0,
+                })
+                .inner_margin(egui::Margin::symmetric(12, 7))
+                .show(ui, |ui| {
+                    ui.set_width(INNER - 26.0);
+                    ui.label(
+                        RichText::new(t!("git.push.to_push"))
+                            .size(text::CAPTION)
+                            .strong()
+                            .color(pal().muted),
+                    );
+                });
+            if let Some(error) = &self.outgoing_error {
                 egui::Frame::new()
-                    .fill(pal().rail)
-                    .corner_radius(egui::CornerRadius {
-                        nw: 7,
-                        ne: 7,
-                        sw: 0,
-                        se: 0,
-                    })
-                    .inner_margin(egui::Margin::symmetric(12, 7))
-                    .show(ui, |ui| {
-                        ui.set_width(WIDTH - 66.0);
-                        ui.label(
-                            RichText::new(t!("git.push.to_push"))
-                                .size(11.0)
-                                .strong()
-                                .color(pal().muted),
+                    .inner_margin(8.0)
+                    .show(ui, |ui| Message::error(error).show(ui));
+            } else if self.outgoing.is_empty() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(t!("git.push.nothing")).color(pal().muted));
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("git-push-commits")
+                .max_height(150.0)
+                .show(ui, |ui| {
+                    for commit in &self.outgoing {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(INNER - 2.0, 32.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.add_space(12.0);
+                                ui.label(
+                                    RichText::new(&commit.when)
+                                        .size(text::CAPTION)
+                                        .color(pal().muted),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.add_space(12.0);
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(12.0, 12.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        menu_icons::paint(ui, rect, MenuIcon::ArrowUp, pal().green);
+                                        ui.label(
+                                            RichText::new(&commit.hash)
+                                                .monospace()
+                                                .size(text::SMALL)
+                                                .color(pal().accent),
+                                        );
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&commit.subject)
+                                                    .size(text::SMALL)
+                                                    .color(pal().ink),
+                                            )
+                                            .truncate(),
+                                        );
+                                    },
+                                );
+                            },
                         );
-                    });
-                if let Some(error) = &self.outgoing_error {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(error).color(pal().error).size(12.0));
-                } else if self.outgoing.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(t!("git.push.nothing")).color(pal().muted));
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt("git-push-commits")
-                    .max_height(150.0)
-                    .show(ui, |ui| {
-                        for commit in &self.outgoing {
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(WIDTH - 42.0, 32.0),
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.add_space(12.0);
-                                    ui.label(
-                                        RichText::new(&commit.when).size(11.0).color(pal().muted),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.add_space(12.0);
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                egui::vec2(12.0, 12.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            menu_icons::paint(
-                                                ui,
-                                                rect,
-                                                MenuIcon::ArrowUp,
-                                                pal().green,
-                                            );
-                                            ui.label(
-                                                RichText::new(&commit.hash)
-                                                    .monospace()
-                                                    .size(11.5)
-                                                    .color(pal().accent),
-                                            );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&commit.subject)
-                                                        .size(12.0)
-                                                        .color(pal().ink),
-                                                )
-                                                .truncate(),
-                                            );
-                                        },
-                                    );
-                                },
-                            );
-                        }
-                    });
-            });
+                    }
+                });
+        });
     }
 
     fn options_block(&mut self, ui: &mut egui::Ui) {
         let hint = |ui: &mut egui::Ui, text: String| {
             ui.horizontal(|ui| {
-                ui.add_space(26.0);
-                ui.label(RichText::new(text).size(11.0).color(pal().muted));
+                ui.add_space(crate::theme::checkbox::TEXT);
+                ui.label(RichText::new(text).size(text::CAPTION).color(pal().muted));
             });
         };
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.spacing_mut().interact_size.y = 16.0;
         ui.spacing_mut().button_padding.y = 0.0;
-        ui.checkbox(
+        ui.add(Checkbox::new(
             &mut self.set_upstream,
-            RichText::new(t!("git.push.upstream")).size(12.0),
-        );
+            t!("git.push.upstream"),
+        ));
         hint(
             ui,
             t!(
@@ -479,27 +424,21 @@ impl Dialog {
             )
             .to_string(),
         );
-        ui.checkbox(
-            &mut self.tags,
-            RichText::new(t!("git.push.tags")).size(12.0),
-        );
-        ui.checkbox(
-            &mut self.lease,
-            RichText::new(t!("git.push.lease")).size(12.0),
-        );
+        ui.add(Checkbox::new(&mut self.tags, t!("git.push.tags")));
+        ui.add(Checkbox::new(&mut self.lease, t!("git.push.lease")));
         hint(ui, t!("git.push.lease_hint").to_string());
     }
 
-    fn footer(&mut self, ui: &mut egui::Ui) -> Option<Event> {
+    fn footer(&self, ui: &mut egui::Ui, form: &mut dialog::Form) -> Option<Event> {
         let mut event = None;
-        ui.horizontal(|ui| {
+        dialog::footer(ui, |ui| {
             if !self.hooks.is_empty() {
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
                 menu_icons::paint(ui, rect, MenuIcon::ShieldCheck, pal().green);
                 ui.label(
                     RichText::new(t!("git.push.hook", name = self.hooks.join(", ")))
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                 );
             }
@@ -509,17 +448,22 @@ impl Dialog {
                 } else {
                     t!("git.push.button")
                 };
-                if icon_button(
-                    ui,
-                    MenuIcon::ArrowUpFromLine,
-                    &label,
-                    Look::Primary,
-                    self.can_push(),
-                ) {
-                    event = Some(Event::Push(self.options()));
-                }
-                if icon_button(ui, MenuIcon::X, &t!("common.cancel"), Look::Plain, true) {
-                    event = Some(Event::Close);
+                for push in dialog::from_right(ui.ctx(), [true, false]) {
+                    if push {
+                        let button = ActionButton::primary(label.as_ref())
+                            .icon(MenuIcon::ArrowUpFromLine)
+                            .enabled(self.can_push());
+                        let response = ui.add(button);
+                        form.first(&response);
+                        if response.clicked() {
+                            event = Some(Event::Push(self.options()));
+                        }
+                    } else {
+                        let button = ActionButton::secondary(t!("common.cancel"));
+                        if ui.add(button.icon(MenuIcon::X)).clicked() {
+                            event = Some(Event::Close);
+                        }
+                    }
                 }
             });
         });
@@ -529,96 +473,39 @@ impl Dialog {
 
 const WIDTH: f32 = 600.0;
 
-/// Content inset 20 points from the sides of the dialog.
+/// The width inside the padding of the dialog.
+const INNER: f32 = WIDTH - 2.0 * dialog::PADDING as f32;
+
+/// Content inset from the sides of the dialog.
 fn padded<R>(ui: &mut egui::Ui, vertical: i8, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(20, vertical))
+        .inner_margin(egui::Margin::symmetric(dialog::PADDING, vertical))
         .show(ui, |ui| {
-            ui.set_width(WIDTH - 40.0);
+            ui.set_width(INNER);
             add(ui)
         })
         .inner
 }
 
-#[derive(Clone, Copy)]
-enum Look {
-    Plain,
-    Primary,
-}
-
-/// A 32 point high button with an icon before its text, as the design draws them.
-fn icon_button(ui: &mut egui::Ui, icon: MenuIcon, text: &str, look: Look, enabled: bool) -> bool {
-    let p = pal();
-    let (fill, border, ink) = match look {
-        Look::Plain => (p.card, p.line, p.ink),
-        Look::Primary => (p.accent, p.accent, p.on_accent),
-    };
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), egui::FontId::proportional(12.0), ink);
-    let size = egui::vec2(48.0 + galley.size().x, 32.0);
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(size, sense);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
-    let fill = if enabled && response.hovered() {
-        match look {
-            Look::Plain => p.hover,
-            Look::Primary => p.accent.lerp_to_gamma(Color32::WHITE, 0.16),
-        }
-    } else {
-        fill
-    };
-    let fade = |color: Color32| {
-        if enabled {
-            color
-        } else {
-            color.gamma_multiply(0.45)
-        }
-    };
-    ui.painter().rect_filled(rect, 6.0, fade(fill));
-    ui.painter().rect_stroke(
-        rect,
-        6.0,
-        egui::Stroke::new(1.0, fade(border)),
-        egui::StrokeKind::Inside,
-    );
-    menu_icons::paint(
-        ui,
-        egui::Rect::from_min_size(rect.min + egui::vec2(14.0, 9.0), egui::vec2(14.0, 14.0)),
-        icon,
-        fade(ink),
-    );
-    ui.painter().galley(
-        egui::pos2(rect.min.x + 34.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        fade(ink),
-    );
-    enabled && response.clicked()
-}
-
-/// What a command printed, in a box that scrolls; the hooks that ran are named above it.
-fn output(ui: &mut egui::Ui, text: &str, hooks: &[String]) {
-    if !hooks.is_empty() {
-        ui.label(
-            RichText::new(t!("git.push.hook_output", name = hooks.join(", ")))
-                .size(11.5)
-                .color(pal().muted),
-        );
-    }
+/// What a command printed, in a box that scrolls.
+fn output(ui: &mut egui::Ui, text: &str) {
     egui::ScrollArea::vertical()
         .id_salt("git-push-output")
         .max_height(160.0)
         .show(ui, |ui| {
             ui.add(
-                egui::Label::new(RichText::new(text).monospace().size(11.5))
+                egui::Label::new(RichText::new(text).monospace().size(text::SMALL))
                     .selectable(true)
                     .wrap(),
             );
         });
+}
+
+impl super::Panel {
+    /// True when the output of hooks was open.
+    pub(crate) fn close_hook_output(&mut self) -> bool {
+        self.hook_output.take().is_some()
+    }
 }
 
 impl App {
@@ -723,13 +610,11 @@ impl App {
             return;
         };
         let mut open = true;
-        egui::Window::new(t!("git.hooks.title"))
-            .id(egui::Id::unique("git-hook-output"))
-            .collapsible(false)
-            .open(&mut open)
-            .default_width(520.0)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| output(ui, text, &[]));
+        ToolWindow::new("git-hook-output", t!("git.hooks.title"), 552.0).show(
+            ctx,
+            &mut open,
+            |ui| output(ui, text),
+        );
         if !open {
             self.git.hook_output = None;
         }

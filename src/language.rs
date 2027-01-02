@@ -812,10 +812,6 @@ fn open_log(path: &Path) -> Option<fs::File> {
     options.open(path).ok()
 }
 
-pub(crate) fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
-    Ok(serde_json::from_slice(&read_body(reader)?)?)
-}
-
 fn read_body(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
     let mut length = None;
     loop {
@@ -875,8 +871,8 @@ mod tests {
     #[test]
     fn reads_consecutive_lsp_frames() {
         let mut messages = &b"Content-Length: 2\r\n\r\n{}content-length: 4\r\n\r\nnull"[..];
-        assert_eq!(read_message(&mut messages).unwrap(), json!({}));
-        assert_eq!(read_message(&mut messages).unwrap(), Value::Null);
+        assert_eq!(read_body(&mut messages).unwrap(), b"{}");
+        assert_eq!(read_body(&mut messages).unwrap(), b"null");
     }
 
     /// A server in `sh` that starts a helper process, logs to stderr and writes the

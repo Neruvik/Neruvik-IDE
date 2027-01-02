@@ -1,9 +1,9 @@
 //! The bar over a file that changed or went away outside the editor.
 
 use super::Outside;
+use crate::editor_banner::EditorBanner;
 use crate::ui::editor::{FileClose, TabActions};
-use crate::{App, Context, Ui, pal};
-use egui::RichText;
+use crate::{App, Context, Ui};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
@@ -31,7 +31,7 @@ fn content(outside: &Outside) -> (String, &'static [Choice]) {
     match outside {
         Outside::Changed(_) => (
             t!("watch.changed").into_owned(),
-            &[Choice::Reload, Choice::Keep, Choice::Compare],
+            &[Choice::Compare, Choice::Reload, Choice::Keep],
         ),
         Outside::Deleted => (
             t!("watch.deleted").into_owned(),
@@ -58,21 +58,11 @@ impl App {
             return false;
         };
         let (text, choices) = content(outside);
-        let mut chosen = None;
-        egui::Frame::new()
-            .fill(pal().amber.gamma_multiply(0.12))
-            .inner_margin(egui::Margin::symmetric(12, 6))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(text).size(12.0).color(pal().ink));
-                    for choice in choices {
-                        if ui.button(choice.label()).clicked() {
-                            chosen = Some(*choice);
-                        }
-                    }
-                });
-            });
+        let mut notice = EditorBanner::warning(text);
+        for choice in choices {
+            notice = notice.action(choice.label());
+        }
+        let chosen = notice.show(ui).map(|at| choices[at]);
         match chosen {
             Some(Choice::Reload) => self.reload_outside(index, ctx),
             Some(Choice::Keep) => self.keep_mine(index),

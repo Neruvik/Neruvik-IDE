@@ -42,7 +42,7 @@ conflicts.work_label:
   en: "Resolve conflicts: %{name}"
   pl: "Rozwiąż konflikty: %{name}"
 conflicts.agent:
-  en: "Agent: Resolve All"
+  en: "Agent: Resolve all"
   pl: "Agent: rozwiąż wszystkie"
 conflicts.agent.tooltip:
   en: "The agent merges both sides in Execute mode; you review the result piece by piece"
@@ -81,7 +81,7 @@ hunks.status.revert_error:
   en: "Reverting hunk: %{error}"
   pl: "Cofanie fragmentu: %{error}"
 hunks.title:
-  en: "Agent Changes Review"
+  en: "Agent changes review"
   pl: "Przegląd zmian agenta"
 hunks.summary:
   en: "%{count} · %{open} to review · %{kept} kept · %{reverted} reverted"
@@ -90,7 +90,7 @@ hunks.noting:
   en: "Agent is describing the changes…"
   pl: "Agent opisuje zmiany…"
 hunks.keep_rest:
-  en: "Keep the Rest"
+  en: "Keep the rest"
   pl: "Zostaw pozostałe"
 hunks.revert:
   en: "Revert"
@@ -123,7 +123,7 @@ history.ago.days:
   en: "%{n} days ago"
   pl: "%{n} dni temu"
 history.all_branches:
-  en: "All Branches"
+  en: "All branches"
   pl: "Wszystkie gałęzie"
 history.branch.tooltip:
   en: "Branch shown in the graph"
@@ -162,14 +162,14 @@ history.refresh:
   en: "Refresh"
   pl: "Odśwież"
 history.no_match:
-  en: "No matching commits."
-  pl: "Brak pasujących commitów."
+  en: "No matching commits"
+  pl: "Brak pasujących commitów"
 history.load_older:
-  en: "Load Older Commits"
+  en: "Load older commits"
   pl: "Wczytaj starsze commity"
 history.empty:
-  en: "No commits."
-  pl: "Brak commitów."
+  en: "No commits"
+  pl: "Brak commitów"
 history.loading:
   en: "Loading history…"
   pl: "Wczytywanie historii…"
@@ -177,7 +177,7 @@ history.author:
   en: "Author"
   pl: "Autor"
 history.all_authors:
-  en: "All Authors"
+  en: "All authors"
   pl: "Wszyscy autorzy"
 history.author.tooltip:
   en: "Show only commits by one author"
@@ -189,19 +189,19 @@ history.date.tooltip:
   en: "Show only recent commits"
   pl: "Pokaż tylko niedawne commity"
 history.period.any:
-  en: "Any Time"
+  en: "Any time"
   pl: "Dowolny czas"
 history.period.day:
-  en: "Last 24 Hours"
+  en: "Last 24 hours"
   pl: "Ostatnie 24 godziny"
 history.period.week:
-  en: "Last 7 Days"
+  en: "Last 7 days"
   pl: "Ostatnie 7 dni"
 history.period.month:
-  en: "Last 30 Days"
+  en: "Last 30 days"
   pl: "Ostatnie 30 dni"
 history.period.year:
-  en: "Last Year"
+  en: "Last year"
   pl: "Ostatni rok"
 history.select:
   en: "Select a commit to see what it changed."
@@ -209,6 +209,9 @@ history.select:
 history.compare_work:
   en: "Compare with working dir"
   pl: "Porównaj z katalogiem roboczym"
+history.view:
+  en: "File layout"
+  pl: "Układ plików"
 history.view.list:
   en: "List"
   pl: "Lista"
@@ -269,9 +272,6 @@ shelves.status.not_opened:
 shelves.title:
   en: "Shelves"
   pl: "Półki"
-shelves.shelve_caption:
-  en: "SHELVE OPEN FILES"
-  pl: "ODŁÓŻ OTWARTE PLIKI"
 shelves.name.hint:
   en: "Name (optional)"
   pl: "Nazwa (opcjonalnie)"
@@ -282,14 +282,20 @@ shelves.shelve.tooltip:
   en: "Saves the tabs with unsaved changes and the cursor position, then closes them"
   pl: "Zapisuje karty z niezapisanymi zmianami i pozycją kursora, potem je zamyka"
 shelves.saved_caption:
-  en: "SAVED SHELVES"
+  en: "Saved"
   pl: "ZAPISANE PÓŁKI"
 shelves.empty:
-  en: "No shelves in .neruvik/shelves."
-  pl: "Brak półek w .neruvik/shelves."
+  en: "Shelved changes are kept in .neruvik/shelves."
+  pl: "Odłożone zmiany trafiają do .neruvik/shelves."
 shelves.summary:
   en: "%{date} · %{count}, %{edited} modified"
   pl: "%{date} · %{count}, %{edited} ze zmianami"
+shelves.delete.title:
+  en: "Delete the shelf “%{name}”?"
+  pl: "Usunąć półkę „%{name}”?"
+shelves.delete.text:
+  en: "Its unsaved changes are kept nowhere else."
+  pl: "Jej niezapisanych zmian nie ma nigdzie indziej."
 shelves.delete:
   en: "Delete"
   pl: "Usuń"
@@ -321,7 +327,7 @@ git.diff.file:
   en: "File changes"
   pl: "Zmiany w pliku"
 git.diff.open_file:
-  en: "Open File"
+  en: "Open file"
   pl: "Otwórz plik"
 git.diff.empty:
   en: "No differences"
@@ -335,26 +341,23 @@ git.status.pushed:
 git.status.pulled:
   en: "Changes pulled"
   pl: "Pobrano zmiany"
-git.open_project:
-  en: "Open a project."
-  pl: "Otwórz projekt."
 git.shelve_open:
-  en: "Shelve Open Files…"
+  en: "Shelve open files…"
   pl: "Odłóż otwarte pliki…"
 git.shelve_open.tooltip:
   en: "Shelves: save tabs with unsaved changes for later (⌘/Ctrl+Shift+S)"
   pl: "Półki: zapisz karty z niezapisanymi zmianami na później (⌘/Ctrl+Shift+S)"
 git.guard.title_push:
-  en: "Guard: Review Before Pushing"
+  en: "Guard: Review before pushing"
   pl: "Strażnik: sprawdź przed wypchnięciem"
 git.guard.title_commit:
-  en: "Guard: Review Before Committing"
+  en: "Guard: Review before committing"
   pl: "Strażnik: sprawdź przed commitem"
 git.guard.push_anyway:
-  en: "Push Anyway"
+  en: "Push anyway"
   pl: "Wypchnij mimo to"
 git.guard.commit_anyway:
-  en: "Commit Anyway"
+  en: "Commit anyway"
   pl: "Commituj mimo to"
 git.guard.intro:
   en: "These changes look like secrets or risky operations. Review them before they leave this computer."
@@ -366,16 +369,16 @@ git.commit.hint:
   en: "Commit message"
   pl: "Wiadomość commita"
 git.discard.title:
-  en: "Discard Changes?"
+  en: "Discard changes?"
   pl: "Odrzucić zmiany?"
 git.discard.body:
   en: "Changes in %{path} will go back to the index state (last staged or committed). This cannot be undone."
   pl: "Zmiany w %{path} wrócą do stanu z indeksu (ostatnio dodanego lub z commita). Tej operacji nie można cofnąć."
 git.discard.confirm:
-  en: "Discard Changes"
+  en: "Discard changes"
   pl: "Odrzuć zmiany"
 git.discard.menu:
-  en: "Discard Changes…"
+  en: "Discard changes…"
   pl: "Odrzuć zmiany…"
 git.change.stage:
   en: "Stage"
@@ -384,23 +387,11 @@ git.change.unstage:
   en: "Unstage"
   pl: "Cofnij dodanie"
 git.no_repository:
-  en: "Git could not read this project's repository."
-  pl: "Git nie odczytał repozytorium tego projektu."
+  en: "Git could not read this project's repository"
+  pl: "Git nie odczytał repozytorium tego projektu"
 git.detached_head:
   en: "detached HEAD"
   pl: "odłączony HEAD"
-git.push.hint:
-  en: "git push to %{upstream}"
-  pl: "git push do %{upstream}"
-git.push.hint_first:
-  en: "git push -u origin HEAD (first push of the branch)"
-  pl: "git push -u origin HEAD (pierwsze wypchnięcie gałęzi)"
-git.push.tooltip:
-  en: "Push · %{hint}"
-  pl: "Wypchnij · %{hint}"
-git.pull.tooltip:
-  en: "Pull · git pull %{flags} (%{strategy}) · right-click to change the strategy"
-  pl: "Pobierz · git pull %{flags} (%{strategy}) · prawy przycisk zmienia strategię"
 git.pull.disabled:
   en: "The branch does not track a remote branch"
   pl: "Gałąź nie śledzi gałęzi zdalnej"
@@ -467,9 +458,6 @@ git.filter.tooltip:
 git.filter.hint:
   en: "Filter files"
   pl: "Filtruj pliki"
-git.branch.switch:
-  en: "Switch branch"
-  pl: "Przełącz gałąź"
 git.amend:
   en: "Amend previous commit"
   pl: "Popraw poprzedni commit"
@@ -608,9 +596,6 @@ git.compare.menu.commit:
 git.compare.menu.copy_hash:
   en: "Copy hash"
   pl: "Kopiuj hash"
-git.compare.branch:
-  en: "Compare %{branch} with the working directory"
-  pl: "Porównaj %{branch} z katalogiem roboczym"
 git.compare.with:
   en: "Compare with"
   pl: "Porównaj z"
@@ -647,6 +632,9 @@ git.ago.days:
 git.ago.months:
   en: "%{count} mo ago"
   pl: "%{count} mies. temu"
+diff.layout:
+  en: "Diff layout"
+  pl: "Układ różnic"
 diff.inline:
   en: "Inline"
   pl: "W linii"
@@ -925,17 +913,17 @@ git.export.scope:
   en: "Export scope"
   pl: "Zakres eksportu"
 git.export.all:
-  en: "All changes (%{count})"
-  pl: "Wszystkie zmiany (%{count})"
+  en: "All changes"
+  pl: "Wszystkie zmiany"
 git.export.staged:
-  en: "Staged only (%{count})"
-  pl: "Tylko w poczekalni (%{count})"
+  en: "Staged only"
+  pl: "Tylko w poczekalni"
 git.export.selected:
-  en: "Selected files (%{count})"
-  pl: "Zaznaczone pliki (%{count})"
+  en: "Selected files"
+  pl: "Zaznaczone pliki"
 git.export.current:
-  en: "Current file: %{name}"
-  pl: "Bieżący plik: %{name}"
+  en: "Current file"
+  pl: "Bieżący plik"
 git.export.untracked:
   en: "Include untracked files"
   pl: "Dołącz nieśledzone pliki"
@@ -1642,6 +1630,15 @@ git.branches.push:
 git.branches.delete:
   en: "Delete…"
   pl: "Usuń…"
+git.branches.off.here:
+  en: "This is the branch you are on."
+  pl: "To gałąź, na której jesteś."
+git.branches.off.not_local:
+  en: "Only a local branch can be renamed or pushed."
+  pl: "Nazwę można zmienić tylko gałęzi lokalnej i tylko ją wypchnąć."
+git.branches.off.busy:
+  en: "Finish the Git operation in progress first."
+  pl: "Najpierw zakończ trwającą operację Gita."
 git.branches.copy_name:
   en: "Copy name"
   pl: "Kopiuj nazwę"
@@ -1669,6 +1666,9 @@ git.branches.tag:
 git.branches.files:
   en: "Files"
   pl: "Pliki"
+git.branches.shown:
+  en: "Show from the comparison"
+  pl: "Pokaż z porównania"
 git.branches.commits:
   en: "Commits"
   pl: "Commity"
@@ -1750,3 +1750,33 @@ git.branches.compare_work_tooltip:
 git.branches.manage:
   en: "Manage branches…"
   pl: "Zarządzaj gałęziami…"
+diff.ws.name:
+  en: "Whitespace"
+  pl: "Białe znaki"
+compare.left.name:
+  en: "Version on the left"
+  pl: "Wersja po lewej"
+compare.right.name:
+  en: "Version on the right"
+  pl: "Wersja po prawej"
+history.failed:
+  en: "Could not read the history"
+  pl: "Nie udało się odczytać historii"
+history.retry:
+  en: "Try again"
+  pl: "Spróbuj ponownie"
+history.clear_search:
+  en: "Clear search"
+  pl: "Wyczyść wyszukiwanie"
+shelves.none:
+  en: "Nothing is shelved"
+  pl: "Nic nie jest odłożone"
+git.reading:
+  en: "Reading the repository…"
+  pl: "Odczytywanie repozytorium…"
+git.compare.reading:
+  en: "Comparing…"
+  pl: "Porównywanie…"
+git.pull.strategy_now:
+  en: "Pull strategy: %{strategy}"
+  pl: "Sposób pobierania: %{strategy}"

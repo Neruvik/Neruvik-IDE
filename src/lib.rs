@@ -52,6 +52,32 @@ pub const DATA_DIR: &str = ".neruvik";
 pub const LEGACY_DATA_DIR: &str = ".kern";
 
 impl Project {
+    /// The root of the project that opening `path` would give, and the folder with its data, which
+    /// can still have its old name or be missing. Nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the path is not a directory, or when its data folder is not a real one.
+    pub fn look(path: impl AsRef<Path>) -> io::Result<(PathBuf, PathBuf)> {
+        let root = real_directory(path.as_ref())?;
+        let kind = |path: &Path| match fs::symlink_metadata(path) {
+            Ok(metadata) => Ok(Some(metadata.is_dir())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        };
+        let (data, legacy) = (root.join(DATA_DIR), root.join(LEGACY_DATA_DIR));
+        let folder = match kind(&data)? {
+            None if kind(&legacy)? == Some(true) => legacy,
+            _ => data,
+        };
+        for directory in [folder.clone(), folder.join("scratches")] {
+            if kind(&directory)? == Some(false) {
+                return Err(not_a_folder());
+            }
+        }
+        Ok((root, folder))
+    }
+
     /// Open a directory and initialize the project-local scratch directory.
     ///
     /// # Errors
@@ -62,22 +88,14 @@ impl Project {
     /// Fails when the path is not a directory, when `.neruvik` or `.neruvik/scratches` exists
     /// but is not a real directory, or when they cannot be created or the old folder moved.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        let root = dunce::canonicalize(path.as_ref())?;
-        if !root.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "project is not a directory",
-            ));
-        }
+        let root = real_directory(path.as_ref())?;
         let moved_legacy_folder = move_legacy_folder(&root)?;
         let config = root.join(DATA_DIR);
         for directory in [config.clone(), config.join("scratches")] {
             match fs::symlink_metadata(&directory) {
                 Ok(metadata) if metadata.is_dir() => {}
                 Ok(_) => {
-                    return Err(io::Error::other(
-                        "Neruvik requires a real configuration directory",
-                    ));
+                    return Err(not_a_folder());
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     match fs::create_dir(&directory) {
@@ -251,6 +269,21 @@ impl Project {
             .open(&path)?;
         Ok(path)
     }
+}
+
+fn real_directory(path: &Path) -> io::Result<PathBuf> {
+    let root = dunce::canonicalize(path)?;
+    if root.is_dir() {
+        return Ok(root);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "project is not a directory",
+    ))
+}
+
+fn not_a_folder() -> io::Error {
+    io::Error::other("Neruvik requires a real configuration directory")
 }
 
 /// Rename `.kern` to `.neruvik` when only the old folder exists. Returns whether it moved.

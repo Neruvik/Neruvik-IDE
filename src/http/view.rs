@@ -1,33 +1,28 @@
-//! The response of the last request, drawn in the dock: the status line, the headers
-//! folded under it, the body, and the notes about what was captured, saved and kept.
+//! The response of the last request, drawn in the dock: the body, and the notes about what was
+//! captured and saved. What stands above it is in `head.rs`.
 
 use super::{
     body_file,
     graphql::{self, Errors},
+    head::{Facts, PageButton},
     response_body,
     tabs::Tab,
 };
+use crate::badge::{Badge, Tone};
+use crate::empty_state::EmptyState;
+use crate::message::Message;
+use crate::tabs;
+use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Frame, RichText, Ui, pal};
 use egui::{FontId, TextFormat, text::LayoutJob};
 
-/// What the buttons of the status row ask for.
+/// What the buttons beside the pages do with the body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowAction {
     OpenInEditor,
-    ShowFile,
     CopyBody,
     Search,
-}
-
-/// What decides which buttons the status row has and which of them work.
-#[derive(Clone, Copy)]
-struct RowState {
-    /// There is a file to show: the body's, or the history entry's.
-    has_file: bool,
-    /// The body can be opened in an editor tab.
-    can_edit: bool,
-    /// The response has a body to search.
-    can_search: bool,
 }
 
 /// The first line of a response: `HTTP 200 OK · 142 ms · 188 B`.
@@ -90,11 +85,6 @@ pub(super) fn parse(text: &str) -> Parsed<'_> {
     }
 }
 
-/// The body of a response as the dock keeps it (name, status line, headers, body).
-pub(super) fn response_body(text: &str) -> &str {
-    parse(text).body
-}
-
 /// The errors of a GraphQL response as the dock shows it (name, status line, headers, body);
 /// none for a body too large to read.
 pub(super) fn graphql_errors(text: &str) -> Option<Errors> {
@@ -113,6 +103,14 @@ pub(super) fn status_color(code: u16) -> Color32 {
     }
 }
 
+fn status_tone(code: u16) -> Tone {
+    match code {
+        200..=299 => Tone::Success,
+        500.. => Tone::Error,
+        _ => Tone::Warning,
+    }
+}
+
 /// The media type of the response, without its parameters.
 fn content_type<'a>(headers: &[(&'a str, &'a str)]) -> Option<&'a str> {
     headers
@@ -124,11 +122,6 @@ fn content_type<'a>(headers: &[(&'a str, &'a str)]) -> Option<&'a str> {
 
 pub(super) fn mono(size: f32) -> FontId {
     FontId::monospace(size)
-}
-
-/// One line of a body that is not colored, set in from the edge.
-pub(super) fn plain_line(line: &str, size: f32) -> LayoutJob {
-    plain_line_indented(line, size, ROW_INDENT)
 }
 
 /// One line of a body that is not colored, its first character set in by `indent`.
@@ -144,18 +137,36 @@ pub(super) fn plain_line_indented(line: &str, size: f32, indent: f32) -> LayoutJ
 }
 
 /// `Headers 7`: the name in the text color, the count muted.
-pub(super) fn headers_title(count: usize) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    let name = format!("{} ", t!("http.response.headers"));
-    for (text, color) in [(name, pal().ink), (count.to_string(), pal().muted)] {
-        let format = TextFormat {
-            font_id: FontId::proportional(12.0),
-            color,
-            ..TextFormat::default()
-        };
-        job.append(&text, 0.0, format);
-    }
-    job
+/// A message between the sections of a response.
+pub(super) fn framed(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 8))
+        .show(ui, add);
+}
+
+/// The line of a low panel in place of a message: a badge with a text.
+fn brief(ui: &mut Ui, badge: Badge, text: &str) {
+    Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 4))
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = crate::theme::badge::HEIGHT;
+            ui.horizontal(|ui| {
+                ui.add(badge);
+                let text = RichText::new(text).monospace().size(text::SMALL);
+                ui.add(egui::Label::new(text.color(pal().ink)).truncate());
+            });
+        });
+}
+
+/// The headers of a response, one below the other.
+pub(super) fn header_lines(ui: &mut Ui, headers: &[(impl AsRef<str>, impl AsRef<str>)]) {
+    Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 0))
+        .show(ui, |ui| {
+            for (name, value) in headers {
+                ui.add(egui::Label::new(header_line(name.as_ref(), value.as_ref())).extend());
+            }
+        });
 }
 
 /// A header as one label: its name in blue, then its value.
@@ -166,7 +177,7 @@ pub(super) fn header_line(name: &str, value: &str) -> LayoutJob {
         (value.to_owned(), pal().ink),
     ] {
         let format = TextFormat {
-            font_id: mono(12.0),
+            font_id: mono(text::SMALL),
             color,
             ..TextFormat::default()
         };
@@ -176,17 +187,13 @@ pub(super) fn header_line(name: &str, value: &str) -> LayoutJob {
 }
 
 /// Below this height the dock drops what it can do without.
-const LOW_DOCK: f32 = 260.0;
+pub(super) const LOW_DOCK: f32 = 260.0;
 
 /// How far the body is set in from the dock's edge.
-const ROW_INDENT: f32 = 16.0;
+pub(super) const ROW_INDENT: f32 = 16.0;
 
-/// One line of a JSON body: keys, strings, numbers and words in their own colors.
-pub(super) fn json_line(line: &str, size: f32) -> LayoutJob {
-    json_line_indented(line, size, ROW_INDENT)
-}
-
-/// A line of a JSON body, its first token set in by `indent`.
+/// One line of a JSON body: keys, strings, numbers and words in their own colors. Its first token
+/// is set in by `indent`.
 pub(super) fn json_line_indented(line: &str, size: f32, indent: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut indent = indent;
@@ -241,6 +248,54 @@ fn string_end(text: &str) -> usize {
     text.len()
 }
 
+impl Parsed<'_> {
+    /// `200 OK`, with the time, the size and the kind of the body. None without a status.
+    pub(super) fn state(&self) -> Option<Facts> {
+        let status = self.status.as_ref()?;
+        let mut more: Vec<String> = status.facts.iter().map(|fact| (*fact).to_owned()).collect();
+        if let Some(kind) = content_type(&self.headers) {
+            let name = match response_body::format_name(kind) {
+                "" if kind.contains("json") => "JSON",
+                "" => kind,
+                name => name,
+            };
+            more.push(name.to_owned());
+        }
+        let line = status.line.strip_prefix("HTTP ").unwrap_or(status.line);
+        Some(Facts {
+            lead: line.to_owned(),
+            tone: status_tone(status.code),
+            more,
+        })
+    }
+
+    fn owned_headers(&self) -> Vec<(String, String)> {
+        let owned = |(name, value): &(&str, &str)| ((*name).to_owned(), (*value).to_owned());
+        self.headers.iter().map(owned).collect()
+    }
+}
+
+/// The space above the first line of a body.
+pub(super) const ABOVE: f32 = 4.0;
+
+/// How wide the numbers of the lines are, with the space around them.
+pub(super) fn gutter(ui: &Ui, lines: usize) -> f32 {
+    let digits = lines.max(10).ilog10() + 1;
+    let digit = ui.fonts_mut(|fonts| fonts.glyph_width(&mono(text::SMALL), '0'));
+    12.0 + digit * digits as f32 + 14.0
+}
+
+/// Paints the number of the line `at`, counted from zero, left of the text in `row`.
+pub(super) fn line_number(ui: &Ui, at: usize, row: egui::Rect, gutter: f32) {
+    ui.painter().text(
+        egui::pos2(ui.max_rect().left() + gutter - 14.0, row.center().y),
+        egui::Align2::RIGHT_CENTER,
+        at + 1,
+        mono(text::SMALL),
+        pal().muted,
+    );
+}
+
 impl App {
     /// The dock's view of the last response, or of the results of a run.
     pub(crate) fn http_response(&mut self, ui: &mut Ui) {
@@ -261,9 +316,10 @@ impl App {
     }
 
     fn single_response(&mut self, ui: &mut Ui, text: &str) {
+        self.http.low = ui.available_height() < LOW_DOCK;
+        self.http_facts_row(ui);
         if self.http.socket.is_some() {
-            let ctx = ui.ctx().clone();
-            self.socket_response(ui, &ctx);
+            self.socket_response(ui, text);
             return;
         }
         if self.http.stream.is_some() {
@@ -271,47 +327,46 @@ impl App {
             return;
         }
         if text.is_empty() {
-            let message = RichText::new(t!("dock.http.empty")).color(pal().muted);
-            Frame::new()
-                .inner_margin(egui::Margin::symmetric(16, 10))
-                .show(ui, |ui| ui.label(message));
+            EmptyState::new(MenuIcon::Cloud, t!("dock.http.none"))
+                .about(t!("dock.http.empty"))
+                .show(ui);
             return;
         }
         let parsed = parse(text);
-        let tabs = self.http.has_tabs();
-        let Some(status) = &parsed.status else {
-            if tabs {
-                self.tab_strip(ui);
-            }
-            if tabs && self.http.tab != Tab::Response {
-                self.http_tab_content(ui);
+        if parsed.status.is_none() && !self.http.has_tabs() {
+            self.http_message(ui, &parsed);
+            return;
+        }
+        let buttons = if parsed.status.is_some() {
+            let info = self.http.response.info.as_ref();
+            let text = info.is_none_or(|info| info.kind == body_file::Kind::Text);
+            PageButton::of_body(text, text)
+        } else {
+            Vec::new()
+        };
+        let headers = parsed.owned_headers();
+        let (page, pressed) = self.http_pages(ui, headers.len(), true, &buttons);
+        let ctx = ui.ctx().clone();
+        self.http_does(&ctx, pressed, text);
+        tabs::panel(ui, page, |ui| {
+            if self.http.tab != Tab::Response {
+                self.http_tab_content(ui, &headers);
+            } else if parsed.status.is_some() {
+                self.response_page(ui, &parsed);
             } else {
                 self.http_message(ui, &parsed);
             }
-            return;
-        };
-        let info = self.http.response.info.as_ref();
-        let state = RowState {
-            has_file: info.is_some() || self.http.history_file.is_some(),
-            can_edit: info.is_none_or(|info| info.kind == body_file::Kind::Text),
-            can_search: info.is_none_or(|info| info.kind == body_file::Kind::Text),
-        };
-        let action = Self::status_row(ui, &parsed, status, state);
-        self.apply_row_action(ui.ctx(), action, &parsed);
-        if tabs {
-            self.tab_strip(ui);
-        }
-        if tabs && self.http.tab != Tab::Response {
-            self.http_tab_content(ui);
-            return;
-        }
-        Self::header_rows(ui, &parsed);
+        });
+    }
+
+    /// The body of the response, with what was wrong with it above and the notes below.
+    fn response_page(&mut self, ui: &mut Ui, parsed: &Parsed<'_>) {
         self.response_foot(ui);
         let errors = self.http.graphql_errors.take();
         if let Some(errors) = &errors {
-            Self::error_banner(ui, errors);
+            Self::error_message(ui, errors, self.http.low);
         }
-        self.response_body_section(ui, &parsed, errors.as_ref());
+        self.response_body_section(ui, parsed, errors.as_ref());
         self.http.graphql_errors = errors;
     }
 
@@ -330,51 +385,37 @@ impl App {
             )
             .show(ui, |ui| {
                 for note in notes {
-                    let note = RichText::new(note).monospace().size(11.5);
+                    let note = RichText::new(note).monospace().size(text::SMALL);
                     ui.add(egui::Label::new(note.color(pal().muted)).extend());
                 }
             });
     }
 
-    /// `1 GraphQL error: Cannot read field owner`, on a red band above the body.
-    fn error_banner(ui: &mut Ui, errors: &Errors) {
-        let text = format!(
-            "{}: {}",
-            crate::i18n::plural("http.graphql.errors", errors.count),
-            errors.message
-        );
-        Frame::new()
-            .fill(pal().error.gamma_multiply(0.18))
-            .inner_margin(egui::Margin::symmetric(16, 6))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let text = RichText::new(text).monospace().size(12.5).strong();
-                ui.add(egui::Label::new(text.color(pal().error)).truncate());
-            });
+    /// `1 GraphQL error` and the first of them, above the body.
+    /// In a low panel they share one line, to leave room for the body.
+    fn error_message(ui: &mut Ui, errors: &Errors, low: bool) {
+        let count = crate::i18n::plural("http.graphql.errors", errors.count);
+        if low {
+            brief(ui, Badge::new(count, Tone::Error), &errors.message);
+            return;
+        }
+        framed(ui, |ui| {
+            Message::error(&errors.message).title(count).code().show(ui);
+        });
     }
 
-    /// Opens the body in a scratch tab, or the file of the history in a tab.
+    /// Copies or searches the body, or opens it in a tab.
     pub(super) fn apply_row_action(
         &mut self,
         ctx: &egui::Context,
-        action: Option<RowAction>,
+        action: RowAction,
         parsed: &Parsed<'_>,
     ) {
-        let info = self.http.response.info.clone();
-        match (action, info) {
-            (Some(RowAction::Search), _) => self.http.response.find.toggle(),
-            (Some(RowAction::CopyBody), _) => self.copy_response_body(ctx, parsed),
-            (Some(RowAction::OpenInEditor), Some(info)) => self.open_response_file(&info),
-            (Some(RowAction::ShowFile), Some(info)) => {
-                self.apply_card(Some(response_body::Card::Reveal), &info);
-            }
-            (Some(RowAction::OpenInEditor), None) => self.open_body_as_scratch(parsed),
-            (Some(RowAction::ShowFile), None) => {
-                if let Some(file) = self.http.history_file.clone() {
-                    self.open_tab(&file);
-                }
-            }
-            (None, _) => {}
+        match (action, self.http.response.info.clone()) {
+            (RowAction::Search, _) => self.http.response.find.toggle(),
+            (RowAction::CopyBody, _) => self.copy_response_body(ctx, parsed),
+            (RowAction::OpenInEditor, Some(info)) => self.open_response_file(&info),
+            (RowAction::OpenInEditor, None) => self.open_body_as_scratch(parsed),
         }
     }
 
@@ -424,219 +465,62 @@ impl App {
             });
     }
 
-    /// `HTTP 200 OK · 142 ms · 188 B · application/json` and the buttons that copy the body,
-    /// open it in an editor tab, show its file and search it. In a narrow dock the buttons
-    /// go to a row of their own, so that they never cover the facts.
-    fn status_row(
-        ui: &mut Ui,
-        parsed: &Parsed<'_>,
-        status: &Status<'_>,
-        state: RowState,
-    ) -> Option<RowAction> {
-        let mut action = None;
-        let buttons = [
-            (RowAction::CopyBody, t!("common.copy"), true),
-            (
-                RowAction::OpenInEditor,
-                t!("http.response.open_editor"),
-                state.can_edit,
-            ),
-            (
-                RowAction::ShowFile,
-                t!("http.response.show_file"),
-                state.has_file,
-            ),
-            (
-                RowAction::Search,
-                t!("http.response.find"),
-                state.can_search,
-            ),
-        ];
-        let row = Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 7))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                // The buttons keep their room on the right; the facts take what is left and are
-                // cut with an ellipsis, so that the two never cover each other.
-                let size = egui::vec2(ui.available_width(), 23.0);
-                let layout = egui::Layout::right_to_left(egui::Align::Center);
-                ui.allocate_ui_with_layout(size, layout, |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    for (kind, label, enabled) in buttons.iter().rev() {
-                        if ui
-                            .add_enabled(*enabled, crate::theme::compact(label.as_ref()))
-                            .clicked()
-                        {
-                            action = Some(*kind);
-                        }
-                    }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(Self::status_facts(parsed, status)).truncate());
-                    });
-                });
-            });
-        crate::chrome::bottom_border(ui, row.response.rect, pal().soft_line);
-        action
-    }
-
-    /// `HTTP 200 OK · 142 ms · 188 B · application/json`, as one line of colored text.
-    fn status_facts(parsed: &Parsed<'_>, status: &Status<'_>) -> LayoutJob {
-        let mut job = LayoutJob::default();
-        let size = 12.5;
-        let mut add = |text: &str, color: Color32| {
-            let format = TextFormat {
-                font_id: mono(size),
-                color,
-                ..TextFormat::default()
-            };
-            job.append(text, 0.0, format);
-        };
-        add(status.line, status_color(status.code));
-        for fact in status
-            .facts
-            .iter()
-            .copied()
-            .chain(content_type(&parsed.headers))
-        {
-            add(" · ", pal().muted);
-            add(fact, pal().muted);
-        }
-        job
-    }
-
-    /// What stands under the body: the card of a body that is too long to lay out, the path of
-    /// its file with the link that opens it, and the notes about what was captured, saved and kept.
-    /// One panel holds all of it, so that a low dock gives the body as much room as it can.
+    /// What stands under the body: the card of a body that is too long to lay out, and the notes
+    /// about what was captured and saved.
     fn response_foot(&mut self, ui: &mut Ui) {
-        let Some(info) = self.http.response.info.clone() else {
-            Self::notes_panel(ui, self.http.notes.iter());
+        Self::notes_panel(ui, self.http.notes.iter());
+        let large =
+            |info: &body_file::Info| info.preview_only && info.kind == body_file::Kind::Text;
+        let Some(info) = self.http.response.info.clone().filter(large) else {
             return;
         };
-        let mut card = None;
-        let notes = &self.http.notes;
-        let low = ui.available_height() < LOW_DOCK;
-        egui::Panel::bottom("http-response-foot")
+        let low = self.http.low;
+        let card = egui::Panel::bottom("http-response-foot")
             .resizable(false)
             .frame(Frame::new())
             .show(ui, |ui| {
-                let large = info.preview_only && info.kind == body_file::Kind::Text;
-                if large {
-                    let shown = (body_file::PREVIEW_LIMIT as u64).min(info.size);
-                    card = response_body::large_card(ui, &info, shown, low);
-                }
-                let band = Frame::new()
-                    .fill(pal().terminal)
-                    .inner_margin(egui::Margin::symmetric(16, 6))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        // The card of a large body has the buttons that open the file already.
-                        if !(low && large)
-                            && let Some(clicked) = Self::file_row(ui, &info)
-                        {
-                            card = Some(clicked);
-                        }
-                        Self::note_lines(ui, notes, low);
-                    });
-                let _ = band;
-            });
+                let shown = (body_file::PREVIEW_LIMIT as u64).min(info.size);
+                response_body::large_card(ui, &info, shown, low)
+            })
+            .inner;
         self.apply_card(card, &info);
-    }
-
-    /// The notes, a line each; in a low dock all on one line, cut where it does not fit.
-    fn note_lines(ui: &mut Ui, notes: &[String], low: bool) {
-        if low && notes.len() > 1 {
-            let text = RichText::new(notes.join("  ·  ")).monospace().size(11.5);
-            ui.add(egui::Label::new(text.color(pal().muted)).truncate());
-            return;
-        }
-        for note in notes {
-            let note = RichText::new(note).monospace().size(11.5);
-            ui.add(egui::Label::new(note.color(pal().muted)).extend());
-        }
-    }
-
-    /// The path of the file of the body, and the link that opens it.
-    fn file_row(ui: &mut Ui, info: &body_file::Info) -> Option<response_body::Card> {
-        let mut card = None;
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.link(t!("http.response.open_file")).clicked() {
-                    card = Some(if info.kind == body_file::Kind::Text {
-                        response_body::Card::OpenInEditor
-                    } else {
-                        response_body::Card::OpenWithSystem
-                    });
-                }
-                let path = RichText::new(info.file.display().to_string())
-                    .monospace()
-                    .size(11.5);
-                ui.add(egui::Label::new(path.color(pal().muted)).truncate());
-            });
-        });
-        card
-    }
-
-    /// The headers, folded under their count.
-    fn header_rows(ui: &mut Ui, parsed: &Parsed<'_>) {
-        if parsed.headers.is_empty() {
-            return;
-        }
-        let title = headers_title(parsed.headers.len());
-        let section = Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, 4))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                egui::CollapsingHeader::new(title)
-                    .id_salt("http-response-headers")
-                    .show(ui, |ui| {
-                        egui::ScrollArea::both()
-                            .id_salt("http-response-header-list")
-                            .max_height(ui.available_height() * 0.5)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                for (name, value) in &parsed.headers {
-                                    ui.add(egui::Label::new(header_line(name, value)).extend());
-                                }
-                            });
-                    });
-            });
-        crate::chrome::bottom_border(ui, section.response.rect, pal().soft_line);
     }
 
     /// The body in rows: only the ones in view are laid out.
     pub(super) fn body_rows(ui: &mut Ui, parsed: &Parsed<'_>, errors: Option<&Errors>) {
-        let size = 12.5;
+        let size = text::SMALL;
         let json = content_type(&parsed.headers).is_none_or(|kind| kind.contains("json"));
         let lines: Vec<&str> = parsed.body.lines().collect();
         let row = ui.fonts_mut(|fonts| fonts.row_height(&mono(size)));
-        egui::ScrollArea::both()
+        let area = egui::ScrollArea::both()
             .id_salt("http-response-body")
             .min_scrolled_height(0.0)
-            .auto_shrink([false, false])
-            .show_rows(ui, row, lines.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.add_space(0.0);
-                for (at, line) in range.clone().zip(&lines[range]) {
-                    let job = if json {
-                        json_line(line, size)
-                    } else {
-                        plain_line(line, size)
-                    };
-                    // The errors of a GraphQL response stand out on a band the width of the view.
-                    let band = errors
-                        .is_some_and(|errors| errors.lines.contains(&at))
-                        .then(|| ui.painter().add(egui::Shape::Noop));
-                    let label = ui.add(egui::Label::new(job).extend());
-                    if let Some(band) = band {
-                        let clip = ui.clip_rect();
-                        let rect =
-                            egui::Rect::from_x_y_ranges(clip.x_range(), label.rect.y_range());
-                        let fill = pal().error.gamma_multiply(0.18);
-                        ui.painter()
-                            .set(band, egui::Shape::rect_filled(rect, 0.0, fill));
-                    }
+            .auto_shrink([false, false]);
+        ui.add_space(ABOVE);
+        let gutter = gutter(ui, lines.len());
+        crate::chrome::show_rows(ui, area, row, lines.len(), |ui, range| {
+            ui.add_space(0.0);
+            for (at, line) in range.clone().zip(&lines[range]) {
+                let job = if json {
+                    json_line_indented(line, size, gutter)
+                } else {
+                    plain_line_indented(line, size, gutter)
+                };
+                // The errors of a GraphQL response stand out on a band the width of the view.
+                let band = errors
+                    .is_some_and(|errors| errors.lines.contains(&at))
+                    .then(|| ui.painter().add(egui::Shape::Noop));
+                let label = ui.add(egui::Label::new(job).extend());
+                line_number(ui, at, label.rect, gutter);
+                if let Some(band) = band {
+                    let clip = ui.clip_rect();
+                    let rect = egui::Rect::from_x_y_ranges(clip.x_range(), label.rect.y_range());
+                    let fill = pal().error.gamma_multiply(0.18);
+                    ui.painter()
+                        .set(band, egui::Shape::rect_filled(rect, 0.0, fill));
                 }
-            });
+            }
+        });
     }
 }
 
@@ -682,9 +566,9 @@ mod tests {
     #[test]
     fn json_tokens_keep_every_character() {
         let line = r#"  "a\"b": [1, -2.5e3, true, null, "x"],"#;
-        let job = json_line(line, 12.0);
+        let job = json_line_indented(line, 12.0, 0.0);
         assert_eq!(job.text, line);
-        assert_eq!(plain_line(line, 12.0).text, line);
+        assert_eq!(plain_line_indented(line, 12.0, 0.0).text, line);
         assert_eq!(header_line("a", "b").text, "a: b");
         assert_eq!(string_end(r#""a\"b": 1"#), 6);
     }

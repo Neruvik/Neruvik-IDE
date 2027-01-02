@@ -1,0 +1,15 @@
+PHPUnit Started (PHPUnit 11.5.58 using PHP 8.4.29 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/app/vendor/autoload.php)
+Event Facade Sealed
+Test Suite Loaded (3 tests)
+Test Runner Started
+Test Suite Sorted
+Test Runner Execution Started (3 tests)
+Test Suite Started (ExitTest, 3 tests)
+Test Preparation Started (ExitTest::testOne)
+Test Prepared (ExitTest::testOne)
+Test Passed (ExitTest::testOne)
+Test Finished (ExitTest::testOne)
+Test Preparation Started (ExitTest::testExits)
+Test Prepared (ExitTest::testExits)

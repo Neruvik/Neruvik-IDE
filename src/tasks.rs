@@ -8,14 +8,19 @@ use crate::{
     App, Context,
     agent::{self, Access, Engine},
     execution::{self, AgentTurn},
-    git, guard, images, map, permission, specs, tools, usage,
+    git, guard, images, map, permission,
+    preview::Answer,
+    review::{self, Changed},
+    specs, tools, usage,
     workspace::{self, Job},
     worktree::{self, Place},
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
+    time::Duration,
 };
 
 /// Tasks working at once unless the project says otherwise, and the most it may say.
@@ -92,12 +97,19 @@ impl State {
 /// Work Neruvik does for a task on a thread of its own.
 enum Step {
     Prepared(Result<Place, String>),
-    /// Whether there is anything to review, and what the guard found in it.
-    Committed(Result<(bool, Vec<guard::Finding>), String>),
+    /// The work, or nothing when no file changed.
+    Committed(Result<Option<Recorded>, String>),
     Delivered(Result<State, String>),
     Discarded(Result<(), String>),
     /// The merge with conflicts was given up.
     Aborted(Result<(), String>),
+}
+
+/// The work of a task as a commit, for the review.
+struct Recorded {
+    hash: String,
+    files: Vec<Changed>,
+    findings: Vec<guard::Finding>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -116,7 +128,16 @@ pub struct Task {
     /// The agent's last answer.
     pub answer: String,
     pub cost: f64,
-    /// What went wrong last, shown on the card while the task stays where it was.
+    /// How long the agent worked, in seconds, without a run that still goes on.
+    #[serde(default)]
+    pub worked: u64,
+    /// The commit with the work.
+    #[serde(default)]
+    pub commit: String,
+    /// The files that the work changes.
+    #[serde(default)]
+    pub files: Vec<Changed>,
+    /// What went wrong last, shown on the page while the task stays where it was.
     pub error: Option<String>,
     #[serde(skip)]
     pub turn: Option<AgentTurn>,
@@ -129,11 +150,17 @@ pub struct Task {
     /// The person opened the changes since the last run: delivering is allowed.
     #[serde(skip)]
     pub reviewed: bool,
+    /// The files that the person opened since the last run.
     #[serde(skip)]
+    pub seen: BTreeSet<String>,
+    #[serde(default)]
     pub findings: Vec<guard::Finding>,
-    /// The follow-up being typed on the card.
+    /// The follow-up being typed on the page.
     #[serde(skip)]
     pub follow_up: String,
+    /// The answer as it is drawn.
+    #[serde(skip)]
+    pub shown: Answer,
     #[serde(skip)]
     stopping: bool,
     /// Work left in the checkout by an earlier run of Neruvik is committed once.
@@ -142,10 +169,43 @@ pub struct Task {
 }
 
 impl Task {
-    /// The last thing the agent did, for the card.
-    pub fn last_step(&self) -> Option<&str> {
-        self.turn.as_ref()?.steps.last().map(String::as_str)
+    /// How long the agent worked, with the run that goes on.
+    pub fn time(&self) -> Duration {
+        let now = self.turn.as_ref().filter(|_| self.state == State::Working);
+        let now = now.map_or(Duration::ZERO, |turn| turn.started.elapsed());
+        Duration::from_secs(self.worked) + now
     }
+
+    /// The person opened one of the changed files. With the last one, all is reviewed.
+    fn see(&mut self, path: &str) {
+        self.seen.insert(path.to_owned());
+        self.reviewed |= self.files.iter().all(|file| self.seen.contains(&file.path));
+    }
+
+    /// What the task needs from the person.
+    pub fn group(&self) -> Group {
+        match self.state {
+            State::Queued => Group::Queued,
+            State::Working if self.ask.is_some() => Group::Waiting,
+            State::Merged | State::Proposed(_) => Group::Delivered,
+            _ if self.state.running() => Group::Working,
+            _ => Group::Waiting,
+        }
+    }
+}
+
+/// How the list of tasks is divided.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Group {
+    /// The person has to answer, review, resolve or decide.
+    Waiting,
+    Working,
+    Queued,
+    Delivered,
+}
+
+impl Group {
+    pub const ALL: [Self; 4] = [Self::Waiting, Self::Working, Self::Queued, Self::Delivered];
 }
 
 /// The background tasks of the open project.
@@ -153,8 +213,12 @@ impl Task {
 pub struct Board {
     pub tasks: Vec<Task>,
     next: u64,
-    /// The list being pasted in the panel.
+    /// The list being typed in the dialog for new tasks.
     pub paste: String,
+    /// That dialog is open.
+    pub adding: bool,
+    /// The task whose work is to be thrown away, once the person says yes.
+    pub discarding: Option<u64>,
     /// Where new tasks' work goes.
     pub outcome: Outcome,
     /// Why queued tasks do not start, such as the daily budget.
@@ -197,6 +261,14 @@ impl Board {
                 .as_ref()
                 .is_some_and(|item| item.spec == source.spec && item.text == source.text)
                 && !matches!(task.state, State::Failed(_))
+        })
+    }
+
+    /// The last task on the board that came from this one of a spec.
+    pub fn of(&self, source: &specs::TaskRef) -> Option<&Task> {
+        self.tasks.iter().rev().find(|task| {
+            let from = task.source.as_ref();
+            from.is_some_and(|item| item.spec == source.spec && item.text == source.text)
         })
     }
 
@@ -305,12 +377,15 @@ fn commit_step(task: &mut Task, root: &Path, ctx: &Context) {
     task.step = Some(background(ctx, move || {
         Step::Committed(
             worktree::commit(&place.top(&root), &place.target, &message).and_then(|changed| {
-                let findings = if changed {
-                    guard::scan(&worktree::patch(&root, &place)?)
-                } else {
-                    Vec::new()
-                };
-                Ok((changed, findings))
+                if !changed {
+                    return Ok(None);
+                }
+                let patch = worktree::patch(&root, &place)?;
+                Ok(Some(Recorded {
+                    hash: worktree::head(&place.top(&root))?,
+                    files: review::changed(&patch),
+                    findings: guard::scan(&patch),
+                }))
             }),
         )
     }));
@@ -352,6 +427,7 @@ fn poll_agent(task: &mut Task, root: &Path, dir: &Path, ctx: &Context, polled: &
     agent::finish_feed(turn, dir);
     task.ask = None;
     task.answer.clone_from(&turn.answer);
+    task.worked += turn.started.elapsed().as_secs();
     if turn.thread.is_some() {
         task.thread.clone_from(&turn.thread);
     }
@@ -386,9 +462,11 @@ fn poll_step(task: &mut Task, polled: &mut Polled) {
             polled.launch = true;
         }
         Step::Prepared(Err(error)) => task.state = State::Failed(error),
-        Step::Committed(Ok((changed, findings))) => {
-            task.findings = findings;
+        Step::Committed(Ok(recorded)) => {
             task.settled = true;
+            let changed = recorded.is_some();
+            (task.commit, task.files, task.findings) = recorded
+                .map_or_default(|recorded| (recorded.hash, recorded.files, recorded.findings));
             task.state = if changed {
                 if task.stopping {
                     task.error = Some(t!("tasks.error.stopped_for_review").into_owned());
@@ -439,7 +517,7 @@ fn poll_step(task: &mut Task, polled: &mut Polled) {
     }
 }
 
-/// What the person did on a task's card.
+/// What the person did with a task.
 #[derive(Clone, Copy)]
 pub enum Action {
     Stop,
@@ -447,6 +525,8 @@ pub enum Action {
     Remove,
     /// Open the changes in the diff view.
     Review,
+    /// Open the changes of one file, by its place among the files.
+    ReviewFile(usize),
     /// Merge or open the pull request, as the task's outcome says.
     Deliver,
     /// Take the checkout and the branch away with the work in them.
@@ -457,7 +537,7 @@ pub enum Action {
     Retry,
     Outcome(Outcome),
     Answer(permission::Answer),
-    /// Open this file of the merge's conflicts, by its place on the card.
+    /// Open this file of the merge's conflicts, by its place among them.
     Resolve(usize),
     /// The conflicts are resolved: the merge goes on.
     ContinueMerge,
@@ -466,7 +546,7 @@ pub enum Action {
 }
 
 impl App {
-    fn tasks_limit(&self) -> usize {
+    pub(super) fn tasks_limit(&self) -> usize {
         match self
             .workspace
             .as_ref()
@@ -649,6 +729,7 @@ impl App {
         });
         task.state = State::Working;
         task.reviewed = false;
+        task.seen.clear();
         task.error = None;
         self.tasks.dirty = true;
     }
@@ -672,7 +753,8 @@ impl App {
         };
         self.tasks.dirty = true;
         match action {
-            Action::Review => self.review_task(id, &root),
+            Action::Review => self.review_task(id, None, &root),
+            Action::ReviewFile(index) => self.review_task(id, Some(index), &root),
             Action::FollowUp => {
                 let Some(task) = self.tasks.find_mut(id) else {
                     return;
@@ -712,7 +794,8 @@ impl App {
         }
     }
 
-    fn review_task(&mut self, id: u64, root: &Path) {
+    /// Shows the changes of a task, of one file or of all, which is what a review takes.
+    fn review_task(&mut self, id: u64, file: Option<usize>, root: &Path) {
         let Some(task) = self.tasks.find_mut(id) else {
             return;
         };
@@ -721,9 +804,21 @@ impl App {
         };
         match worktree::patch(root, place) {
             Ok(patch) => {
-                task.reviewed = true;
+                let file = file.and_then(|index| task.files.get(index));
+                let file = file.map(|file| file.path.clone());
+                let one = file
+                    .as_ref()
+                    .and_then(|path| review::patch_of(&patch, path));
+                if let (Some(path), Some(_)) = (&file, one) {
+                    task.see(path);
+                } else {
+                    task.reviewed = true;
+                    task.seen
+                        .extend(task.files.iter().map(|file| file.path.clone()));
+                }
                 let title = t!("tasks.review.diff_title", title = task.title).into_owned();
-                self.set_diff(git::patch_diff(&title, &patch));
+                let shown = git::patch_diff(&title, one.unwrap_or(&patch));
+                self.set_diff(shown);
                 self.show_tool(tools::Tool::Diff);
             }
             Err(error) => task.error = Some(error),
@@ -771,11 +866,12 @@ impl App {
     }
 }
 
-/// The card actions that change only the task; a message for the status bar.
+/// The actions that change only the task; a message for the status bar.
 fn change_task(task: &mut Task, action: Action, root: &Path, ctx: &Context) -> Option<String> {
     match action {
         Action::Stop if task.state == State::Working => {
             // Dropping the job stops the agent; what it did so far is kept as a commit.
+            task.worked = task.time().as_secs();
             task.job = None;
             task.ask = None;
             task.stopping = true;
@@ -966,6 +1062,47 @@ mod tests {
             "task\nmain\n"
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_review_is_done_with_the_last_file() {
+        let file = |path: &str| Changed {
+            path: path.into(),
+            ..Changed::default()
+        };
+        let mut task = Task {
+            files: vec![file("a.rs"), file("b.rs")],
+            state: State::Review,
+            ..Task::default()
+        };
+        task.see("a.rs");
+        assert!(!task.reviewed);
+        task.see("b.rs");
+        assert!(task.reviewed);
+    }
+
+    #[test]
+    fn what_needs_the_person_is_apart_from_what_goes_on() {
+        let group = |state| {
+            Task {
+                state,
+                ..Task::default()
+            }
+            .group()
+        };
+        for waits in [
+            State::Review,
+            State::Conflicts(Vec::new()),
+            State::Failed(String::new()),
+            State::Stopped,
+        ] {
+            assert_eq!(group(waits), Group::Waiting);
+        }
+        for works in [State::Preparing, State::Working, State::Delivering] {
+            assert_eq!(group(works), Group::Working);
+        }
+        assert_eq!(group(State::Queued), Group::Queued);
+        assert_eq!(group(State::Proposed("PR".into())), Group::Delivered);
     }
 
     #[test]

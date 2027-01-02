@@ -81,6 +81,16 @@ impl Protocol {
         }
     }
 
+    /// What a list shows as the method: `GQL` for a GraphQL request, `SSE` for a stream.
+    pub fn label(self, method: &str) -> &str {
+        match self {
+            Self::GraphQl => "GQL",
+            Self::Sse => "SSE",
+            Self::WebSocket => "WS",
+            Self::Http => method,
+        }
+    }
+
     /// The protocol a history file names; anything unknown is an ordinary request.
     pub fn from_name(name: &str) -> Self {
         [Self::GraphQl, Self::Sse, Self::WebSocket]
@@ -120,6 +130,31 @@ pub struct Origin {
     pub line: usize,
     pub name: String,
     pub environment: Option<String>,
+    /// For a request without a name, its method and address as they are written, with the
+    /// variables not filled in: `name` is then made of the address that was sent, which is
+    /// another one in another environment. Empty for a request with a name, and in entries of
+    /// older versions.
+    pub template: String,
+}
+
+impl Origin {
+    /// What the request is called: its name, or the line it is written as.
+    pub fn title(&self) -> &str {
+        if self.template.is_empty() {
+            &self.name
+        } else {
+            &self.template
+        }
+    }
+
+    /// Whether both came from the same request of the same file, whatever the environment, the
+    /// variables and the body were.
+    pub fn is_same_request(&self, other: &Self) -> bool {
+        !self.title().is_empty()
+            && self.file == other.file
+            && self.title() == other.title()
+            && self.template.is_empty() == other.template.is_empty()
+    }
 }
 
 impl Request {
@@ -418,22 +453,38 @@ pub(super) fn split(block: &Block<'_>) -> Option<Parts> {
 
 /// The requests of a file, in order.
 pub fn summaries(text: &str) -> Vec<Summary> {
+    summaries_from(text).map(|(_, summary)| summary).collect()
+}
+
+/// The request that is sent from `line`, as [`super::request_at`] finds it.
+pub fn summary_at(text: &str, line: usize) -> Option<Summary> {
+    let mut all: Vec<_> = summaries_from(text).collect();
+    let at = all.iter().rposition(|(start, _)| *start <= line);
+    (!all.is_empty()).then(|| all.swap_remove(at.unwrap_or(0)).1)
+}
+
+/// The requests of a file, each with the line its block starts at.
+fn summaries_from(text: &str) -> impl Iterator<Item = (usize, Summary)> {
     blocks(text)
-        .iter()
-        .filter_map(|block| split(block).map(|parts| (block, parts)))
+        .into_iter()
+        .filter_map(|block| split(&block).map(|parts| (block, parts)))
         .enumerate()
-        .map(|(index, (block, parts))| Summary {
-            name: if block.name.is_empty() {
-                parts.target.clone()
-            } else {
-                block.name.clone()
-            },
-            method: parts.method,
-            target: parts.target,
-            line: parts.line,
-            index: index + 1,
+        .map(|(index, (block, parts))| {
+            (
+                block.start,
+                Summary {
+                    name: if block.name.is_empty() {
+                        parts.target.clone()
+                    } else {
+                        block.name
+                    },
+                    method: parts.method,
+                    target: parts.target,
+                    line: parts.line,
+                    index: index + 1,
+                },
+            )
         })
-        .collect()
 }
 
 /// The lines (from zero) of every request line in a file.
@@ -452,6 +503,16 @@ pub fn variables(text: &str) -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_request_of_a_line_is_the_one_of_its_block() {
+        let text = "### One\nGET /one\n\n### Two\n# a note\nPOST /two\n";
+        let target = |line| summary_at(text, line).map(|request| request.target);
+        for (line, wanted) in [(0, "/one"), (2, "/one"), (4, "/two"), (9, "/two")] {
+            assert_eq!(target(line).as_deref(), Some(wanted), "{line}");
+        }
+        assert!(summary_at("# nothing\n", 0).is_none());
+    }
 
     #[test]
     fn requests_read_methods_urls_and_continuation_lines() {

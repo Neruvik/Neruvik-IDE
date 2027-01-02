@@ -1,11 +1,14 @@
 //! The context menu of the project tree and the field that names a new or renamed entry.
 
+use crate::menu::{self, Item};
+use crate::theme::text;
 use std::path::{Path, PathBuf};
 
-use egui::{Button, Key, Sense, Stroke, TextEdit, Ui, vec2};
+use egui::{Key, Sense, Stroke, TextEdit, Ui};
 
-use super::menu_icons::{self, MenuIcon};
+use super::menu_icons::MenuIcon;
 
+use crate::dialog::{Answer, Confirm};
 use crate::shortcuts::{CommandId, Scope, tree};
 use crate::tree_ops::{NameError, PathStyle};
 use crate::{FontId, TreeAction, chrome, pal};
@@ -272,275 +275,117 @@ fn file_manager() -> String {
     }
 }
 
-/// Where a label starts, from the left edge of its row: the icon column of the design.
-pub(super) const LABEL_INSET: f32 = 28.0;
-/// The widths of the menu and of its submenus, as in the design.
-pub(super) const MENU_WIDTH: f32 = 220.0;
-const SUBMENU_WIDTH: f32 = 190.0;
-/// The height of a row of the menu, as in the design.
-pub(super) const ROW_HEIGHT: f32 = 26.0;
-
-/// Style a menu, or a submenu, like the design: rows of 26 points with room for an icon on
-/// the left, the active color under the pointer, and thin separators. Each submenu is a
-/// new `Ui`, so it has to be styled again.
-pub(super) fn style_menu(ui: &mut Ui, width: f32) {
-    // A fixed width: rows and separators fill what is available, so without one the popup
-    // would grow to the width of the window.
-    ui.set_width(width);
-    let spacing = ui.spacing_mut();
-    spacing.button_padding = vec2(LABEL_INSET, 0.0);
-    spacing.interact_size.y = ROW_HEIGHT;
-    spacing.item_spacing.y = 0.0;
-    let palette = pal();
-    let visuals = ui.visuals_mut();
-    visuals.widgets.hovered.weak_bg_fill = palette.active;
-    visuals.widgets.hovered.bg_stroke = Stroke::NONE;
-    visuals.widgets.hovered.fg_stroke.color = palette.active_ink;
-    visuals.widgets.active.weak_bg_fill = palette.active;
-    visuals.widgets.active.bg_stroke = Stroke::NONE;
-    visuals.widgets.active.fg_stroke.color = palette.active_ink;
-    visuals.widgets.open.weak_bg_fill = palette.active;
-    visuals.widgets.open.fg_stroke.color = palette.active_ink;
-    for widget in [
-        &mut visuals.widgets.hovered,
-        &mut visuals.widgets.active,
-        &mut visuals.widgets.open,
-    ] {
-        widget.corner_radius = egui::CornerRadius::same(5);
+/// An entry with the shortcut its command has when the tree has the focus.
+fn keyed(ui: &Ui, target: &Target<'_>, command: &CommandId, label: impl Into<String>) -> Item {
+    let item = Item::new(label);
+    match target.shortcuts.shortcut_of(Scope::Tree, command) {
+        Some(shortcut) => item.shortcut(ui.ctx().format_shortcut(&shortcut)),
+        None => item,
     }
-}
-
-/// A thin line between groups, with room above and below it.
-pub(super) fn separator(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-    ui.painter().hline(
-        rect.x_range().shrink(2.0),
-        rect.center().y,
-        Stroke::new(1.0_f32, pal().soft_line),
-    );
-}
-
-pub(super) fn mark(ui: &Ui, response: &egui::Response, icon: Option<MenuIcon>, enabled: bool) {
-    if let Some(icon) = icon {
-        let center = egui::pos2(response.rect.left() + 14.0, response.rect.center().y);
-        let color = if enabled {
-            pal().muted
-        } else {
-            pal().muted.gamma_multiply(0.5)
-        };
-        menu_icons::paint(
-            ui,
-            egui::Rect::from_center_size(center, vec2(14.0, 14.0)),
-            icon,
-            color,
-        );
-    }
-}
-
-pub(super) fn entry(ui: &mut Ui, label: &str, icon: Option<MenuIcon>, enabled: bool) -> bool {
-    shortcut_entry(ui, label, icon, enabled, None)
-}
-
-/// An entry of the tree menu with the shortcut its command has when the tree has the focus.
-fn keyed(
-    ui: &mut Ui,
-    target: &Target<'_>,
-    command: &CommandId,
-    label: &str,
-    icon: Option<MenuIcon>,
-    enabled: bool,
-) -> bool {
-    let keys = target
-        .shortcuts
-        .shortcut_of(Scope::Tree, command)
-        .map(|shortcut| ui.ctx().format_shortcut(&shortcut));
-    shortcut_entry(ui, label, icon, enabled, keys)
-}
-
-fn shortcut_entry(
-    ui: &mut Ui,
-    label: &str,
-    icon: Option<MenuIcon>,
-    enabled: bool,
-    shortcut: Option<String>,
-) -> bool {
-    let mut button = Button::new(label);
-    if let Some(shortcut) = shortcut {
-        button = button.shortcut_text(shortcut);
-    }
-    let response = ui.add_enabled(enabled, button);
-    // The name of the entry stays its label, whatever shortcut is drawn beside it.
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    mark(ui, &response, icon, enabled);
-    let clicked = response.clicked();
-    if clicked {
-        ui.close();
-    }
-    clicked
-}
-
-pub(super) fn submenu(
-    ui: &mut Ui,
-    label: String,
-    icon: Option<MenuIcon>,
-    add: impl FnOnce(&mut Ui),
-) {
-    let response = ui
-        .menu_button(label, |ui| {
-            style_menu(ui, SUBMENU_WIDTH);
-            add(ui);
-        })
-        .response;
-    mark(ui, &response, icon, true);
 }
 
 /// Draw the menu of a tree row and return what the person chose.
 pub(crate) fn context_menu(ui: &mut Ui, target: &Target<'_>) -> Option<MenuAction> {
-    style_menu(ui, MENU_WIDTH);
     let mut action = None;
     let container = target.container();
-    submenu(
-        ui,
-        t!("tree.menu.new").into_owned(),
-        Some(MenuIcon::FilePlus),
-        |ui| {
-            if entry(
-                ui,
-                &t!("tree.menu.new_folder"),
-                Some(MenuIcon::FolderPlus),
-                true,
-            ) {
+    let new = Item::new(t!("tree.menu.new")).icon(MenuIcon::FilePlus);
+    menu::submenu(ui, new, |ui| {
+        for (directory, label, icon) in [
+            (true, t!("tree.menu.new_folder"), MenuIcon::FolderPlus),
+            (false, t!("tree.menu.new_file"), MenuIcon::FilePlus),
+        ] {
+            if Item::new(label).icon(icon).chosen(ui) {
                 action = Some(MenuAction::New {
                     parent: container.clone(),
-                    directory: true,
+                    directory,
                 });
             }
-            if entry(
-                ui,
-                &t!("tree.menu.new_file"),
-                Some(MenuIcon::FilePlus),
-                true,
-            ) {
-                action = Some(MenuAction::New {
-                    parent: container.clone(),
-                    directory: false,
-                });
-            }
-        },
-    );
-    separator(ui);
+        }
+    });
+    menu::separator(ui);
     if !target.is_root() {
         action = clipboard_entries(ui, target).or(action);
     }
-    if keyed(
-        ui,
-        target,
-        &tree::PASTE,
-        &t!("tree.menu.paste"),
-        Some(MenuIcon::Paste),
-        target.can_paste,
-    ) {
+    let paste = keyed(ui, target, &tree::PASTE, t!("tree.menu.paste"))
+        .icon(MenuIcon::Paste)
+        .unless((!target.can_paste).then(|| t!("tree.menu.paste.off").into_owned()));
+    if paste.chosen(ui) {
         action = Some(MenuAction::Paste(container));
     }
-    separator(ui);
+    menu::separator(ui);
     if !target.is_root() {
-        action = edit_entries(ui, target).or(action);
-        separator(ui);
+        let rename = keyed(ui, target, &tree::RENAME, t!("tree.menu.rename"));
+        if rename.icon(MenuIcon::Pencil).chosen(ui) {
+            action = Some(MenuAction::Rename(target.path.to_path_buf()));
+        }
+        action = mark_entries(ui, target).or(action);
     }
-    submenu(ui, t!("tree.menu.open_in").into_owned(), None, |ui| {
-        if entry(ui, &file_manager(), Some(MenuIcon::Folder), true) {
+    menu::submenu(ui, t!("tree.menu.open_in"), |ui| {
+        let reveal = Item::new(file_manager()).icon(MenuIcon::Folder);
+        if reveal.chosen(ui) {
             action = Some(MenuAction::Reveal(target.path.to_path_buf()));
         }
     });
-    separator(ui);
-    if entry(ui, &t!("tree.menu.reload"), Some(MenuIcon::Refresh), true) {
+    let reload = Item::new(t!("tree.menu.reload")).icon(MenuIcon::Refresh);
+    if reload.chosen(ui) {
         action = Some(MenuAction::Reload(target.path.to_path_buf()));
     }
     if !target.is_root() {
-        let label = if target.directory {
-            t!("tree.menu.mark_as")
-        } else {
-            t!("tree.menu.mark_file_as")
-        };
-        submenu(ui, label.into_owned(), None, |ui| {
-            let mut excluded = target.excluded;
-            if ui
-                .checkbox(&mut excluded, t!("tree.menu.mark_as.excluded"))
-                .changed()
-            {
-                action = Some(MenuAction::SetExcluded(target.path.to_path_buf(), excluded));
-                ui.close();
-            }
-            if entry(ui, &t!("tree.menu.show_exclusions"), None, true) {
-                action = Some(MenuAction::ShowExclusions);
-            }
-        });
+        menu::separator(ui);
+        let delete = keyed(ui, target, &tree::DELETE, t!("tree.menu.delete"));
+        if delete.icon(MenuIcon::Trash).danger().chosen(ui) {
+            action = Some(MenuAction::Delete {
+                path: target.path.to_path_buf(),
+                directory: target.directory,
+            });
+        }
     }
+    action
+}
+
+/// Whether the project leaves the entry out.
+fn mark_entries(ui: &mut Ui, target: &Target<'_>) -> Option<MenuAction> {
+    let label = if target.directory {
+        t!("tree.menu.mark_as")
+    } else {
+        t!("tree.menu.mark_file_as")
+    };
+    let mut action = None;
+    menu::submenu(ui, label, |ui| {
+        let excluded = Item::new(t!("tree.menu.mark_as.excluded")).option(target.excluded);
+        if excluded.chosen(ui) {
+            let path = target.path.to_path_buf();
+            action = Some(MenuAction::SetExcluded(path, !target.excluded));
+        }
+        menu::separator(ui);
+        if Item::new(t!("tree.menu.show_exclusions")).chosen(ui) {
+            action = Some(MenuAction::ShowExclusions);
+        }
+    });
     action
 }
 
 /// Cut, Copy and Copy Path, which only an entry of the project has.
 fn clipboard_entries(ui: &mut Ui, target: &Target<'_>) -> Option<MenuAction> {
     let mut action = None;
-    if keyed(
-        ui,
-        target,
-        &tree::CUT,
-        &t!("tree.menu.cut"),
-        Some(MenuIcon::Scissors),
-        true,
-    ) {
+    let cut = keyed(ui, target, &tree::CUT, t!("tree.menu.cut"));
+    if cut.icon(MenuIcon::Scissors).chosen(ui) {
         action = Some(MenuAction::Cut(target.path.to_path_buf()));
     }
-    if keyed(
-        ui,
-        target,
-        &tree::COPY,
-        &t!("tree.menu.copy"),
-        Some(MenuIcon::Copy),
-        true,
-    ) {
+    let copy = keyed(ui, target, &tree::COPY, t!("tree.menu.copy"));
+    if copy.icon(MenuIcon::Copy).chosen(ui) {
         action = Some(MenuAction::Copy(target.path.to_path_buf()));
     }
-    submenu(ui, t!("tree.menu.copy_path").into_owned(), None, |ui| {
+    menu::submenu(ui, t!("tree.menu.copy_path"), |ui| {
         for (style, label) in [
             (PathStyle::Absolute, t!("tree.menu.copy_path.absolute")),
             (PathStyle::Relative, t!("tree.menu.copy_path.relative")),
         ] {
-            if entry(ui, &label, None, true) {
+            if Item::new(label).chosen(ui) {
                 action = Some(MenuAction::CopyPath(target.path.to_path_buf(), style));
             }
         }
     });
-    action
-}
-
-/// Rename and Delete.
-fn edit_entries(ui: &mut Ui, target: &Target<'_>) -> Option<MenuAction> {
-    let mut action = None;
-    if keyed(
-        ui,
-        target,
-        &tree::RENAME,
-        &t!("tree.menu.rename"),
-        None,
-        true,
-    ) {
-        action = Some(MenuAction::Rename(target.path.to_path_buf()));
-    }
-    if keyed(
-        ui,
-        target,
-        &tree::DELETE,
-        &t!("tree.menu.delete"),
-        Some(MenuIcon::Trash),
-        true,
-    ) {
-        action = Some(MenuAction::Delete {
-            path: target.path.to_path_buf(),
-            directory: target.directory,
-        });
-    }
     action
 }
 
@@ -603,37 +448,26 @@ pub(crate) fn delete_dialog(
     directory: bool,
 ) -> Option<MenuAction> {
     let name = crate::name(path);
-    let mut choice = None;
-    egui::Window::new(t!("tree.delete.title"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
-            ui.set_max_width(340.0);
-            let message = if directory {
-                t!("tree.delete.directory", name = name)
-            } else {
-                t!("tree.delete.file", name = name)
-            };
-            ui.label(message);
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                let delete = egui::Button::new(
-                    egui::RichText::new(t!("tree.delete.confirm")).color(pal().on_accent),
-                )
-                .fill(pal().error);
-                if ui.add(delete).clicked() {
-                    choice = Some(MenuAction::ConfirmDelete(path.to_path_buf()));
-                }
-                if ui.button(t!("tree.delete.cancel")).clicked() {
-                    choice = Some(MenuAction::Cancel);
-                }
-            });
-        });
-    if ctx.input(|input| input.key_pressed(Key::Escape)) {
-        choice = Some(MenuAction::Cancel);
-    }
-    choice
+    let message = if directory {
+        t!("tree.delete.directory", name = name)
+    } else {
+        t!("tree.delete.file", name = name)
+    };
+    let answer = Confirm::new(
+        "tree-delete",
+        t!("tree.delete.title"),
+        t!("tree.delete.confirm"),
+    )
+    .danger()
+    .cancel(t!("tree.delete.cancel"))
+    .show(ctx, |ui| {
+        ui.label(message);
+    })?;
+    Some(if answer == Answer::Confirm {
+        MenuAction::ConfirmDelete(path.to_path_buf())
+    } else {
+        MenuAction::Cancel
+    })
 }
 
 /// The explanation of a name that cannot be used.
@@ -656,7 +490,10 @@ pub(crate) fn edit_row(
     directory: bool,
     edit: &mut Edit,
 ) -> Option<MenuAction> {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), crate::theme::row::DENSE),
+        Sense::hover(),
+    );
     let x = rect.left() + 14.0 + depth.min(12) as f32 * 15.0;
     if directory {
         chrome::paint_icon(
@@ -680,17 +517,19 @@ pub(crate) fn edit_row(
         egui::pos2(rect.right() - 4.0, rect.bottom() - 3.0),
     );
     let id = ui.make_persistent_id(("tree-name", directory));
-    let response = ui.put(
-        field,
-        TextEdit::singleline(&mut edit.text)
-            .id(id)
-            .font(FontId::proportional(13.0))
-            .hint_text(if directory {
-                t!("tree.edit.folder_hint")
-            } else {
-                t!("tree.edit.file_hint")
-            }),
-    );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a name edited in its row, lower than a field"
+    )]
+    let name = TextEdit::singleline(&mut edit.text)
+        .id(id)
+        .font(FontId::proportional(text::BODY))
+        .hint_text(if directory {
+            t!("tree.edit.folder_hint")
+        } else {
+            t!("tree.edit.file_hint")
+        });
+    let response = ui.put(field, name);
     if edit.error.is_some() {
         ui.painter().rect_stroke(
             field,
@@ -704,7 +543,11 @@ pub(crate) fn edit_row(
         select_stem(ui.ctx(), id, &edit.text);
     }
     if let Some(message) = &edit.error {
-        ui.label(egui::RichText::new(message).size(11.0).color(pal().error));
+        ui.label(
+            egui::RichText::new(message)
+                .size(text::CAPTION)
+                .color(pal().error),
+        );
     }
     if response.changed() {
         edit.error = None;

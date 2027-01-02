@@ -1,0 +1,47 @@
+PHPUnit 10.5.67 by Sebastian Bergmann and contributors.
+
+<?xml version="1.0"?>
+<tests>
+ <testCaseClass name="App\Tests\Other\CalcTest">
+  <testCaseMethod id="App\Tests\Other\CalcTest::testInherited" name="testInherited" groups="default"/>
+  <testCaseMethod id="App\Tests\Other\CalcTest::testAdd" name="testAdd" groups="default"/>
+  <testCaseMethod id="App\Tests\Other\CalcTest::testFromTrait" name="testFromTrait" groups="default"/>
+ </testCaseClass>
+ <testCaseClass name="SetupTest">
+  <testCaseMethod id="SetupTest::testA" name="testA" groups="default"/>
+  <testCaseMethod id="SetupTest::testB" name="testB" groups="default"/>
+ </testCaseClass>
+ <testCaseClass name="ShapeTest">
+  <testCaseMethod id="ShapeTest::testExpect" name="testExpect" groups="default"/>
+  <testCaseMethod id="ShapeTest::testMock" name="testMock" groups="default"/>
+  <testCaseMethod id="ShapeTest::testDiff" name="testDiff" groups="default"/>
+  <testCaseMethod id="ShapeTest::testBin" name="testBin" groups="default"/>
+  <testCaseMethod id="ShapeTest::testNested" name="testNested" groups="default"/>
+  <testCaseMethod id="ShapeTest::testEcho" name="testEcho" groups="default"/>
+  <testCaseMethod id="ShapeTest::testStderr" name="testStderr" groups="default"/>
+  <testCaseMethod id="ShapeTest::testDepends" name="testDepends" groups="default"/>
+ </testCaseClass>
+ <testCaseClass name="App\Tests\Unit\CalcTest">
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testAdd" name="testAdd" groups="default"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testAddMore" name="testAddMore" groups="default"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testError" name="testError" groups="default"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSkipped" name="testSkipped" groups="default"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testIncomplete" name="testIncomplete" groups="default"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testRisky" name="testRisky" groups="default"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testWarning" name="testWarning" groups="default"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testUserDeprecated" name="testUserDeprecated" groups="default"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::it_works" name="it_works" groups="default"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets#0" name="testSets" groups="default" dataSet="#0"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets#1" name="testSets" groups="default" dataSet="#1"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets#named" name="testSets" groups="default" dataSet="&quot;named&quot;"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets#with &quot;quote&quot; and 'single'" name="testSets" groups="default" dataSet="&quot;with &quot;quote&quot; and 'single'&quot;"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets#za&#x17C;&#xF3;&#x142;&#x107; #1 @x" name="testSets" groups="default" dataSet="&quot;za&#x17C;&#xF3;&#x142;&#x107; #1 @x&quot;"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets#new&#10;line" name="testSets" groups="default" dataSet="&quot;new&#10;line&quot;"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets#a.*b (x) [y] | /z/" name="testSets" groups="default" dataSet="&quot;a.*b (x) [y] | /z/&quot;"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets#a.*b" name="testSets" groups="default" dataSet="&quot;a.*b&quot;"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets#has::colons" name="testSets" groups="default" dataSet="&quot;has::colons&quot;"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets# with data set &quot;x&quot;" name="testSets" groups="default" dataSet="&quot;&quot;x&quot;&quot;"/>
+  <testCaseMethod id="App\Tests\Unit\CalcTest::testSets#back\slash" name="testSets" groups="default" dataSet="&quot;back\slash&quot;"/>
+ </testCaseClass>
+</tests>
+Wrote list of tests that would have been run to php://stdout

@@ -25,6 +25,9 @@
   ],
   "steps": [
     {
+      "click": "Agent panel"
+    },
+    {
       "click": "Ask about the code…"
     },
     {

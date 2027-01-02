@@ -1,0 +1,30 @@
+
+Deprecated: PHPUnit\Framework\Test::run(): Implicitly marking parameter $result as nullable is deprecated, the explicit nullable type must be used instead in /app/vendor/codeception/phpunit-wrapper/src/phpunit7-interfaces.php on line 8
+
+Deprecated: Codeception\Application::run(): Implicitly marking parameter $input as nullable is deprecated, the explicit nullable type must be used instead in /app/vendor/codeception/codeception/src/Codeception/Application.php on line 107
+
+Deprecated: Codeception\Application::run(): Implicitly marking parameter $output as nullable is deprecated, the explicit nullable type must be used instead in /app/vendor/codeception/codeception/src/Codeception/Application.php on line 107
+
+Deprecated: Codeception\Codecept::run(): Implicitly marking parameter $config as nullable is deprecated, the explicit nullable type must be used instead in /app/vendor/codeception/codeception/src/Codeception/Codecept.php on line 149
+Codeception PHP Testing Framework v4.2.2 https://helpukrainewin.org
+Powered by PHPUnit 9.6.39 by Sebastian Bergmann and contributors.
+
+Deprecated: Constant E_STRICT is deprecated in /app/vendor/codeception/codeception/src/Codeception/Subscriber/ErrorHandler.php on line 46
+
+Deprecated: Codeception\PHPUnit\NonFinal\TestRunner::__construct(): Implicitly marking parameter $loader as nullable is deprecated, the explicit nullable type must be used instead in /app/vendor/codeception/phpunit-wrapper/src/NonFinal/TestRunner.php on line 137
+
+Deprecated: Codeception\PHPUnit\NonFinal\TestRunner::__construct(): Implicitly marking parameter $filter as nullable is deprecated, the explicit nullable type must be used instead in /app/vendor/codeception/phpunit-wrapper/src/NonFinal/TestRunner.php on line 137
+
+Deprecated: Codeception\Event\SuiteEvent::__construct(): Implicitly marking parameter $result as nullable is deprecated, the explicit nullable type must be used instead in /app/vendor/codeception/codeception/src/Codeception/Event/SuiteEvent.php on line 24
+
+Deprecated: Constant E_STRICT is deprecated in /app/vendor/codeception/codeception/src/Codeception/Subscriber/ErrorHandler.php(58) : eval()'d code on line 1
+
+Tests.Unit Tests (1) ---------------------------------------
+
+Fatal error: Allowed memory size of 33554432 bytes exhausted (tried to allocate 67112960 bytes) in /app/tests/Unit/FatalTest.php on line 10
+
+
+
+FATAL ERROR. TESTS NOT FINISHED.
+Allowed memory size of 33554432 bytes exhausted (tried to allocate 67112960 bytes) 
+in /app/tests/Unit/FatalTest.php:10

@@ -45,3 +45,12 @@ stage neruvik-postgres database neruvik.database.postgres PostgreSQL neruvik.dat
 stage neruvik-mysql database neruvik.database.mysql MySQL neruvik.database.v1
 stage neruvik-framework framework neruvik.framework "Framework Integration" neruvik.framework.v1
 stage neruvik-watch watch neruvik.watch "File Watcher" neruvik.watch.v1
+stage neruvik-debugger debugger neruvik.debugger "Debugger" neruvik.debugger.v1
+stage neruvik-docker docker neruvik.docker Docker neruvik.run-targets.v1
+stage neruvik-docker-compose docker neruvik.docker-compose "Docker Compose" neruvik.run-targets.v1
+stage neruvik-ssh ssh neruvik.ssh SSH neruvik.run-targets.v1
+stage neruvik-wsl wsl neruvik.wsl WSL neruvik.run-targets.v1
+stage neruvik-debug-go debug-go neruvik.debug-go "Go debugger" neruvik.debuggers.v1
+stage neruvik-debug-python debug-python neruvik.debug-python "Python debugger" neruvik.debuggers.v1
+stage neruvik-debug-rust debug-rust neruvik.debug-rust "Rust debugger" neruvik.debuggers.v1
+stage neruvik-debug-php debug-php neruvik.debug-php "PHP debugger" neruvik.debuggers.v1

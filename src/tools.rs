@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use super::{App, Frame, elastic_workspace, pal};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Tool {
     Agent,
     Settings,
@@ -18,10 +18,18 @@ pub enum Tool {
     Elasticsearch,
     HttpHistory,
     HttpCompare,
+    Map,
+    /// A background task, by its id.
+    Task(u64),
+    /// A plan, by its place among those that were opened.
+    Plan(usize),
+    /// A table of a database, by the id of its page.
+    Table(u64),
 }
 
 impl Tool {
-    /// Identifier for egui state that does not depend on the displayed title.
+    /// Identifier for egui state that does not depend on the displayed title. Tasks, plans and
+    /// tables have a tab each, so the tool itself tells their tabs apart.
     pub fn id(self) -> &'static str {
         match self {
             Self::Agent => "agent",
@@ -38,6 +46,10 @@ impl Tool {
             Self::Elasticsearch => "elasticsearch",
             Self::HttpHistory => "http-history",
             Self::HttpCompare => "http-compare",
+            Self::Map => "map",
+            Self::Task(_) => "task",
+            Self::Plan(_) => "plan",
+            Self::Table(_) => "table",
         }
     }
 
@@ -62,6 +74,10 @@ impl Tool {
             Self::Elasticsearch => Cow::Borrowed("Elasticsearch"),
             Self::HttpHistory => t!("http.history.title"),
             Self::HttpCompare => t!("http.compare.tab"),
+            Self::Map => t!("map.title"),
+            Self::Task(_) => t!("tasks_panel.task"),
+            Self::Plan(_) => t!("specs.plan"),
+            Self::Table(_) => t!("database.table.title"),
         }
     }
 }
@@ -99,6 +115,10 @@ impl App {
             Tool::Elasticsearch => self.elastic_workspace.is_open(),
             Tool::HttpHistory => self.http.history.is_some(),
             Tool::HttpCompare => self.http.compare.is_some(),
+            Tool::Map => self.views.map_open && self.workspace.is_some(),
+            Tool::Task(id) => self.tasks.find(id).is_some(),
+            Tool::Plan(at) => self.specs.opened(at).is_some(),
+            Tool::Table(id) => self.table_open(id),
         }
     }
 
@@ -128,7 +148,7 @@ impl App {
         match tool {
             Tool::Agent => self.tools.retain(|item| *item != Tool::Agent),
             Tool::Settings => self.preferences_open = false,
-            Tool::Runs => self.run_editor = None,
+            Tool::Runs => self.close_run_editor(),
             Tool::Review => self.reviews.review = None,
             Tool::Trace => self.trace.open = false,
             Tool::Proposal => self.proposal_open = false,
@@ -137,12 +157,15 @@ impl App {
             Tool::Compare => self.compare = None,
             Tool::Hunks => {}
             Tool::Conflicts => self.conflict = None,
+            Tool::Table(id) => self.close_table(id),
             Tool::Elasticsearch => {
                 self.close_elastic_views();
                 self.elastic_workspace = elastic_workspace::Panel::default();
             }
             Tool::HttpHistory => self.http.history = None,
             Tool::HttpCompare => self.http.compare = None,
+            Tool::Map => self.views.map_open = false,
+            Tool::Task(_) | Tool::Plan(_) => self.tools.retain(|item| *item != tool),
         }
         self.prune_tools();
     }
@@ -153,6 +176,29 @@ impl App {
             && let Some(title) = self.compare_title()
         {
             return title;
+        }
+        if tool == Tool::Review
+            && let Some(title) = self.review_title()
+        {
+            return title;
+        }
+        match tool {
+            Tool::Task(id) => {
+                if let Some(task) = self.tasks.find(id) {
+                    return task.title.clone();
+                }
+            }
+            Tool::Plan(at) => {
+                if let Some(plan) = self.specs.opened(at) {
+                    return self.specs.title_of(plan);
+                }
+            }
+            Tool::Table(id) => {
+                if let Some(title) = self.table_title(id) {
+                    return title;
+                }
+            }
+            _ => {}
         }
         let file = match tool {
             Tool::Diff => self.git.diff.as_ref().and_then(|diff| diff.path.as_deref()),
@@ -174,6 +220,11 @@ impl App {
         tool: Tool,
         margin: f32,
     ) -> Option<egui::Window<'static>> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the page of a tab is as large as the tab"
+        )]
+        let window = egui::Window::new(tool.title());
         if self.tool != Some(tool) {
             return None;
         }
@@ -181,7 +232,7 @@ impl App {
         // The window's size is its content's: the frame's margin comes on top of it, so the
         // content gets the editor area less the margin and the window fits the area exactly.
         Some(
-            egui::Window::new(tool.title())
+            window
                 .id(tool.window())
                 .title_bar(false)
                 .fixed_pos(rect.min)

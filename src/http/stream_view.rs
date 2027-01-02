@@ -1,34 +1,30 @@
-//! The dock's view of an event stream: a status row with a Stop button, then one row for each
-//! event with its time, its type, its data and its id.
+//! The dock's view of an event stream: one row for each event with its time, its type, its data and its id.
 //!
 //! The events are kept as they arrive (see [`live::View`]) and only the rows in sight are laid
 //! out, so a long stream costs no more to draw than a short one.
 
 use super::{
+    head::{Does, Facts, PageButton},
     live::{self, Down, Reason, State, Up},
     tabs::Tab,
-    view::{self, RowAction},
-    websocket,
+    view, websocket,
 };
-use crate::{App, Color32, Dock, Frame, RichText, Ui, pal};
+use crate::badge::{Badge, Tone};
+use crate::message::Message;
+use crate::tabs;
+use crate::theme::text;
+use crate::{App, Dock, Frame, RichText, Ui, pal};
 use egui::{FontId, text::LayoutJob};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The height of an event row.
 const ROW: f32 = 30.0;
 
-/// The columns of an event row, from the left edge: the time, then the type's pill.
+/// The columns of an event row, from the left edge: the time, then the type of the event.
 const TIME_X: f32 = 16.0;
-const PILL_X: f32 = 116.0;
+const NAME_X: f32 = 116.0;
 /// The width of the column on the right that holds the id.
 const ID_WIDTH: f32 = 90.0;
-
-/// What the buttons of the status row ask for.
-enum Action {
-    Stop,
-    Row(RowAction),
-    Copy,
-}
 
 impl App {
     /// Takes in what the thread of a followed stream has said since the last frame.
@@ -37,7 +33,9 @@ impl App {
             return;
         };
         for message in handle.drain() {
-            if let Up::Socket(websocket::Event::Connecting(url)) = &message {
+            if let Up::Sent(sent) = message {
+                self.http.sent = Some(sent);
+            } else if let Up::Socket(websocket::Event::Connecting(url)) = &message {
                 self.http.socket = Some(websocket::View::new(url.clone()));
                 self.panels.show(Dock::Http);
             } else if let Some(socket) = &mut self.http.socket {
@@ -64,102 +62,37 @@ impl App {
         let Some(view) = self.http.stream.take() else {
             return;
         };
-        let tabs = self.http.has_tabs() && !view.is_open();
-        let action = Self::stream_status(ui, &view, self.http.history_file.is_some());
-        match action {
-            Some(Action::Stop) => self.stop_http_stream(),
-            Some(Action::Copy) => ui.ctx().copy_text(view::response_body(text).to_owned()),
-            Some(Action::Row(row)) => {
-                self.apply_row_action(ui.ctx(), Some(row), &view::parse(text));
-            }
-            None => {}
-        }
-        if tabs {
-            self.tab_strip(ui);
-        }
-        if tabs && self.http.tab != Tab::Response {
-            self.http_tab_content(ui);
+        let open = view.is_open();
+        let buttons = if open {
+            vec![PageButton::text(Does::Stop, t!("http.stream.stop"))]
         } else {
-            Self::stream_headers(ui, &view);
-            Self::notes_panel(ui, view.notes.iter().chain(&self.http.notes));
-            Self::stream_body(ui, &view);
-        }
+            PageButton::of_body(true, false)
+        };
+        let headers = &view.response.headers;
+        // The pages of the scripts that ran for the request show once the stream is over.
+        let (page, pressed) = self.http_pages(ui, headers.len(), !open, &buttons);
+        self.http_does(&ui.ctx().clone(), pressed, text);
+        tabs::panel(ui, page, |ui| {
+            if self.http.tab == Tab::Response {
+                Self::notes_panel(ui, view.notes.iter().chain(&self.http.notes));
+                Self::stream_body(ui, &view);
+            } else {
+                self.http_tab_content(ui, headers);
+            }
+        });
         if view.is_open() {
-            // The clock in the status row moves.
+            // The clock in the header moves.
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         self.http.stream = Some(view);
     }
 
-    /// `Receiving stream · 12 events · 4.1 KB · 00:18`, and the buttons.
-    fn stream_status(ui: &mut Ui, view: &live::View, has_file: bool) -> Option<Action> {
-        let mut action = None;
-        let (label, color) = status_label(view);
-        let row = Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 7))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let size = 12.5;
-                    if view.is_open() {
-                        ui.label(
-                            RichText::new(spinner(view))
-                                .monospace()
-                                .size(size)
-                                .color(color),
-                        );
-                    }
-                    ui.label(
-                        RichText::new(label)
-                            .monospace()
-                            .size(size)
-                            .strong()
-                            .color(color),
-                    );
-                    for fact in facts(view) {
-                        let separator = RichText::new("·").monospace().size(size);
-                        ui.label(separator.color(pal().muted));
-                        let fact = RichText::new(fact).monospace().size(size);
-                        ui.label(fact.color(pal().muted));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        action = buttons(ui, view, has_file);
-                    });
-                });
-            });
-        crate::chrome::bottom_border(ui, row.response.rect, pal().soft_line);
-        action
-    }
-
-    /// The headers of the response, folded under their count.
-    fn stream_headers(ui: &mut Ui, view: &live::View) {
-        let headers = &view.response.headers;
-        if headers.is_empty() {
-            return;
-        }
-        let section = Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, 4))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                egui::CollapsingHeader::new(view::headers_title(headers.len()))
-                    .id_salt("http-stream-headers")
-                    .show(ui, |ui| {
-                        for (name, value) in headers {
-                            ui.add(egui::Label::new(view::header_line(name, value)).extend());
-                        }
-                    });
-            });
-        crate::chrome::bottom_border(ui, section.response.rect, pal().soft_line);
-    }
-
     /// The rows of the events, the newest at the bottom, or what to say when there are none.
     fn stream_body(ui: &mut Ui, view: &live::View) {
         if let State::Closed(Reason::Failed(error)) = &view.state {
-            let text = RichText::new(error).monospace().color(pal().error);
-            Frame::new()
-                .inner_margin(egui::Margin::symmetric(16, 10))
-                .show(ui, |ui| ui.add(egui::Label::new(text).wrap()));
+            view::framed(ui, |ui| {
+                Message::error(error).code().show(ui);
+            });
         }
         if view.events.is_empty() {
             if matches!(view.state, State::Closed(Reason::Server)) {
@@ -176,32 +109,36 @@ impl App {
                 shown = view.events.len(),
                 n = view.count
             );
-            let text = RichText::new(text).size(11.5).color(pal().muted);
+            let text = RichText::new(text).size(text::SMALL).color(pal().muted);
             Frame::new()
                 .inner_margin(egui::Margin::symmetric(16, 4))
                 .show(ui, |ui| ui.label(text));
         }
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt("http-stream-events")
             .auto_shrink([false, false])
-            .stick_to_bottom(view.is_open())
-            .show_rows(ui, ROW, view.events.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for received in view.events.range(range) {
-                    event_row(ui, received);
-                }
-            });
+            .stick_to_bottom(view.is_open());
+        crate::chrome::show_rows(ui, area, ROW, view.events.len(), |ui, range| {
+            for received in view.events.range(range) {
+                event_row(ui, received);
+            }
+        });
     }
 }
 
-/// The word that says where the stream is, and its color.
-fn status_label(view: &live::View) -> (String, Color32) {
-    match &view.state {
-        State::Waiting => (t!("http.stream.waiting").into_owned(), pal().accent),
-        State::Receiving => (t!("http.stream.receiving").into_owned(), pal().accent),
-        State::Closed(Reason::Server) => (t!("http.stream.closed").into_owned(), pal().green),
-        State::Closed(Reason::Stopped) => (t!("http.stream.stopped").into_owned(), pal().amber),
-        State::Closed(Reason::Failed(_)) => (t!("http.stream.error").into_owned(), pal().error),
+/// `Receiving stream`, with the events, the size and the time.
+pub(super) fn state_of(view: &live::View) -> Facts {
+    let (lead, tone) = match &view.state {
+        State::Waiting => (t!("http.stream.waiting"), Tone::Accent),
+        State::Receiving => (t!("http.stream.receiving"), Tone::Accent),
+        State::Closed(Reason::Server) => (t!("http.stream.closed"), Tone::Success),
+        State::Closed(Reason::Stopped) => (t!("http.stream.stopped"), Tone::Warning),
+        State::Closed(Reason::Failed(_)) => (t!("http.stream.error"), Tone::Error),
+    };
+    Facts {
+        lead: lead.into_owned(),
+        tone,
+        more: facts(view).into(),
     }
 }
 
@@ -212,36 +149,6 @@ fn facts(view: &live::View) -> [String; 3] {
         size_text(view.bytes),
         clock_text(view.duration()),
     ]
-}
-
-/// A quarter turn four times a second, so that the person sees the stream is alive.
-fn spinner(view: &live::View) -> &'static str {
-    const FRAMES: [&str; 4] = ["◜", "◝", "◞", "◟"];
-    FRAMES[(view.duration().as_millis() / 250) as usize % FRAMES.len()]
-}
-
-/// Stop while the stream is open; Copy, Open in editor and Show file after it.
-fn buttons(ui: &mut Ui, view: &live::View, has_file: bool) -> Option<Action> {
-    if view.is_open() {
-        let stop = ui.add(crate::theme::compact(t!("http.stream.stop")));
-        return stop.clicked().then_some(Action::Stop);
-    }
-    let mut action = None;
-    let show = ui.add_enabled(
-        has_file,
-        crate::theme::compact(t!("http.response.show_file")),
-    );
-    if show.clicked() {
-        action = Some(Action::Row(RowAction::ShowFile));
-    }
-    let open = ui.add(crate::theme::compact(t!("http.response.open_editor")));
-    if open.clicked() {
-        action = Some(Action::Row(RowAction::OpenInEditor));
-    }
-    if ui.add(crate::theme::compact(t!("common.copy"))).clicked() {
-        action = Some(Action::Copy);
-    }
-    action
 }
 
 /// `4.1 KB`, `812 B`.
@@ -273,14 +180,14 @@ pub(super) fn time_text(at: SystemTime) -> String {
     format!("{hour:02}:{minute:02}:{second:02}.{millis:03}")
 }
 
-/// The color of an event type's pill: `message` is green, `error` red, the rest blue.
-fn pill_color(name: &str) -> Color32 {
+/// What the color of an event says: `message` is green, `error` red, the rest blue.
+fn event_tone(name: &str) -> Tone {
     if name == super::sse::DEFAULT_EVENT {
-        pal().green
+        Tone::Success
     } else if name == "error" {
-        pal().error
+        Tone::Error
     } else {
-        pal().accent
+        Tone::Accent
     }
 }
 
@@ -317,28 +224,19 @@ fn event_row(ui: &mut Ui, received: &live::Received) {
         egui::pos2(rect.left() + TIME_X, middle),
         egui::Align2::LEFT_CENTER,
         time_text(received.at),
-        FontId::monospace(11.5),
+        FontId::monospace(text::SMALL),
         pal().muted,
     );
-    let color = pill_color(&event.name);
-    let name = painter.layout_no_wrap(event.name.clone(), FontId::proportional(11.5), color);
-    let pill = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + PILL_X, middle - 10.0),
-        egui::vec2(name.size().x.max(46.0) + 20.0, 20.0),
-    );
-    painter.rect(
-        pill,
-        10.0,
-        color.gamma_multiply(0.16),
-        egui::Stroke::new(1.0, color.gamma_multiply(0.45)),
-        egui::StrokeKind::Inside,
-    );
-    let text_at = pill.center() - name.size() / 2.0;
-    painter.galley(text_at, name, color);
-    let data_x = pill.right() + 14.0;
+    let name = Badge::new(&event.name, event_tone(&event.name)).lay_out(painter);
+    let name = name.paint(painter, rect.left() + NAME_X, middle);
+    // After short names the data begins in one column.
+    let data_x = name.left() + name.width().max(66.0) + 14.0;
     let data_width = (rect.right() - ID_WIDTH - data_x).max(40.0);
-    let mut job =
-        LayoutJob::simple_singleline(one_line(&event.data), FontId::monospace(12.5), pal().ink);
+    let mut job = LayoutJob::simple_singleline(
+        one_line(&event.data),
+        FontId::monospace(text::SMALL),
+        pal().ink,
+    );
     job.wrap = egui::text::TextWrapping {
         max_width: data_width,
         max_rows: 1,
@@ -356,7 +254,7 @@ fn event_row(ui: &mut Ui, received: &live::Received) {
             egui::pos2(rect.right() - 16.0, middle),
             egui::Align2::RIGHT_CENTER,
             t!("http.stream.id", id = id),
-            FontId::monospace(11.5),
+            FontId::monospace(text::SMALL),
             pal().muted,
         );
     }

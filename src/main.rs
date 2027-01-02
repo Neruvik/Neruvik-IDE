@@ -9,14 +9,23 @@ extern crate rust_i18n;
 mod agent;
 mod app;
 mod autosave;
+mod badge;
+mod bars;
 mod blame;
+mod button;
 use neruvik_editor::brackets;
+mod card;
 mod carets;
+mod checkbox;
+mod chip;
+mod choice;
+mod choose;
 mod chrome;
 mod code_actions;
 mod commit;
 mod compare;
 mod completion;
+
 mod conflicts;
 mod credentials;
 mod database;
@@ -25,12 +34,16 @@ mod marketplace;
 use neruvik_editor::dataflow;
 mod debugger;
 mod diagnostics;
+mod dialog;
 mod diff_view;
 mod documentation;
 mod drop;
+mod drop_down;
 mod editing;
+mod editor_banner;
 mod elastic_workspace;
 mod elasticsearch;
+mod empty_state;
 mod encoding;
 mod exclusions;
 mod execution;
@@ -53,17 +66,26 @@ mod images;
 mod inline_agent;
 mod language;
 mod large_file;
+mod leaving;
+mod link;
+mod list_row;
 mod make;
 mod map;
 mod map_graph;
+mod menu;
 mod merge;
+mod message;
 mod native_plugins;
+mod number_field;
 mod open_problem;
+mod output_links;
+mod panel_header;
 mod panes;
 mod permission;
 mod phpdoc;
 mod picture;
 mod plugin_ui;
+mod plugins;
 mod preferences;
 mod preview;
 mod problems;
@@ -71,21 +93,35 @@ mod proposal;
 mod pty;
 mod qa;
 mod query_files;
+mod radio;
 mod recipes;
 mod review;
+mod roving;
+mod run_targets;
 mod runs;
 mod runtime;
 mod save;
 mod search;
+mod section;
+mod segmented;
 mod shelves;
 mod shortcuts;
 mod single;
+mod slider;
 mod specs;
 mod suggest;
+mod table;
+mod tabs;
 mod tasks;
 mod testing;
+mod toolbar;
+mod tooltip;
 use neruvik_editor::text_edit;
+mod text_field;
 mod theme;
+#[cfg(test)]
+mod timing;
+mod tool_window;
 mod tool_windows;
 mod tools;
 mod trace;
@@ -110,7 +146,7 @@ use egui::{
     Color32, Context, FontId, Frame, Key, RichText, Stroke, TextFormat, Ui,
     text::{CCursor, CCursorRange, LayoutJob},
 };
-use execution::{AgentTurn, Attachment, Execution, Stream};
+use execution::{AgentTurn, Attachment, Execution};
 use language::{Client, Location, Range};
 use neruvik::Project;
 use serde_json::{Value, json};
@@ -160,8 +196,10 @@ struct Workspace {
     claude_settings: bool,
     plugins: Vec<neruvik_framework::Detected>,
     framework_probe: Option<Receiver<Vec<neruvik_framework::Detected>>>,
-    restore_framework_run: Option<String>,
+    /// The configurations of the person, then the detected ones.
     runs: Vec<RunConfig>,
+    /// What the project has to run, also what is hidden or taken over by the person.
+    detected: Vec<RunConfig>,
 }
 
 struct Document {
@@ -206,7 +244,6 @@ enum Sidebar {
     Project,
     Git,
     Specs,
-    Plugins,
     Scratches,
     Reviews,
     Databases,
@@ -215,15 +252,17 @@ enum Sidebar {
 enum Dock {
     History,
     Branches,
+    Search,
     Usages,
     Problems,
     Elasticsearch,
     Http,
     Sql,
-    Make,
+    /// What can be run, and the output of what ran.
+    Run,
     Tests,
     Debug,
-    Process(Stream),
+    Terminal,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Operation {
@@ -285,7 +324,11 @@ enum Closing {
         start: usize,
         revisions: Vec<(PathBuf, u64)>,
     },
-    /// The user chose to close without saving.
+    /// The project is closed, and asks first because programs run.
+    Project(leaving::Way),
+    /// The user chose to close, and what ran is being ended.
+    Ending,
+    /// The window closes.
     Allowed,
 }
 
@@ -375,8 +418,11 @@ struct App {
     task: usize,
     environment: String,
     execution: Execution,
+    /// Programs of the closed window or project that are being ended.
+    leaving: leaving::Leaving,
     command_line: String,
     command_history: execution::History,
+    run_panel: ui::RunPanel,
     make: Option<Vec<make::Target>>,
     preferences: preferences::Preferences,
     preferences_path: Option<PathBuf>,
@@ -385,6 +431,8 @@ struct App {
     preferences_search: String,
     exclusion_form: exclusions::Form,
     shelves_open: bool,
+    /// The shelf whose deletion waits for an answer.
+    shelf_to_delete: Option<usize>,
     shelves: Vec<shelves::Stored>,
     shelf_name: String,
     window_changed: Option<Instant>,
@@ -409,6 +457,8 @@ struct App {
     http_host: neruvik_plugin_host::Host,
     framework_host: neruvik_plugin_host::Host,
     watch_host: neruvik_plugin_host::Host,
+    /// The plugin that runs the adapters and the debugged programs.
+    debugger_host: neruvik_plugin_host::Host,
     watch: watch::Watch,
     reviews: review::Panel,
     db: database::Panel,
@@ -419,6 +469,7 @@ struct App {
     tool_rect: Option<egui::Rect>,
     commit_view: Option<commit::View>,
     status: String,
+    status_age: ui::statusbar::Age,
     clients: HashMap<String, Client>,
     failed_servers: HashSet<String>,
     /// How many times each server stopped on its own since the project opened; quiet
@@ -428,10 +479,11 @@ struct App {
     /// A request waiting for its server to finish starting.
     queued: Option<Waiting>,
     next_id: u64,
-    usages: Vec<Location>,
+    usages: Vec<ui::references::Hit>,
     references: Option<ui::references::Peek>,
     diagnostics: diagnostics::LanguageServers,
     extensions: extension_host::Extensions,
+    plugins_page: plugins::Page,
     markdown: egui_commonmark::CommonMarkCache,
     focus_editor: bool,
     /// The egui pass in which the editor that commands act on was last prepared: another
@@ -443,10 +495,22 @@ struct App {
     closing: Closing,
     search: search::Panel,
     run_editor: Option<runs::Editor>,
+    /// The configuration that is chosen but not in the list now.
+    wanted_run: Option<runs::Chosen>,
+    detection: runs::follow::Detection,
+    /// Secrets of deleted targets on their way out of the credential store.
+    old_secrets: Vec<Receiver<Result<(), String>>>,
+    /// The plugins that provide run targets.
+    target_plugins: run_targets::plugins::Registry,
+    debug_plugins: run_targets::plugins::Registry,
+    target_storage: run_targets::Storage,
+    /// The run targets of the project, with the values of this computer.
+    run_targets: Vec<run_targets::Target>,
     shift_tap: Option<Instant>,
     shift_down: bool,
     elastic: elasticsearch::Panel,
     elastic_host: neruvik_plugin_host::Host,
+    elastic_fixture: bool,
     #[cfg(feature = "marketplace")]
     marketplace: marketplace::Marketplace,
     elastic_workspace: elastic_workspace::Panel,
@@ -496,11 +560,9 @@ impl App {
         preferences_path: Option<PathBuf>,
     ) -> Self {
         let recent_path = workspace::recent_path();
+        let target_storage = run_targets::Storage::beside(preferences_path.as_deref());
         let preferences = preferences::Preferences::load(preferences_path.as_deref());
-        let elastic_host = native_plugins::bundled(
-            neruvik_plugin_host::BundledPlugin::elastic(),
-            preferences.elasticsearch_enabled,
-        );
+        let elastic_host = elasticsearch::uninstalled();
         #[cfg(feature = "marketplace")]
         let marketplace = marketplace::Marketplace::new(
             if cfg!(test) {
@@ -553,8 +615,10 @@ impl App {
             task: 0,
             environment: String::new(),
             execution: Execution::default(),
+            leaving: leaving::Leaving::default(),
             command_line: String::new(),
             command_history: execution::History::default(),
+            run_panel: ui::RunPanel::default(),
             make: None,
             preferences,
             preferences_path,
@@ -563,6 +627,7 @@ impl App {
             preferences_search: String::new(),
             exclusion_form: exclusions::Form::default(),
             shelves_open: false,
+            shelf_to_delete: None,
             shelves: Vec::new(),
             shelf_name: String::new(),
             window_changed: None,
@@ -583,6 +648,7 @@ impl App {
             http_host: http::transport_host(),
             framework_host: workspace::framework_host(),
             watch_host: watch::host(),
+            debugger_host: debugger::link::host(),
             watch: watch::Watch::default(),
             reviews: review::Panel::default(),
             db: database::Panel::default(),
@@ -593,6 +659,7 @@ impl App {
             tool_rect: None,
             commit_view: None,
             status: String::new(),
+            status_age: ui::statusbar::Age::default(),
             clients: HashMap::new(),
             failed_servers: HashSet::new(),
             server_crashes: HashMap::new(),
@@ -603,6 +670,7 @@ impl App {
             references: None,
             diagnostics: diagnostics::LanguageServers::default(),
             extensions: extension_host::Extensions::default(),
+            plugins_page: plugins::Page::default(),
             markdown: egui_commonmark::CommonMarkCache::default(),
             focus_editor: false,
             front_pass: None,
@@ -615,10 +683,18 @@ impl App {
             pane_rects: Vec::new(),
             search: search::Panel::default(),
             run_editor: None,
+            wanted_run: None,
+            detection: runs::follow::Detection::default(),
+            old_secrets: Vec::new(),
+            target_plugins: run_targets::plugins::Registry::default(),
+            debug_plugins: run_targets::plugins::Registry::debuggers(),
+            target_storage,
+            run_targets: Vec::new(),
             shift_tap: None,
             shift_down: false,
             elastic: elasticsearch::Panel::default(),
             elastic_host,
+            elastic_fixture: false,
             #[cfg(feature = "marketplace")]
             marketplace,
             elastic_workspace: elastic_workspace::Panel::default(),
@@ -652,67 +728,14 @@ impl App {
             .map_or_default(|workspace| workspace.settings.variables(&self.environment))
     }
 
-    fn run_task(&mut self, ctx: &Context) {
-        self.launch_config(RunTarget::Configured(self.task), ctx);
-    }
-
-    fn launch_config(&mut self, target: RunTarget, ctx: &Context) {
-        if self.execution.active.is_some() {
-            return;
-        }
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        let script;
-        let config = match target {
-            RunTarget::Configured(index) => {
-                let Some(config) = workspace.runs.get(index) else {
-                    return;
-                };
-                config
-            }
-            RunTarget::ActiveFile => {
-                let Some(config) = self
-                    .active
-                    .and_then(|i| self.tabs.get(i))
-                    .filter(|tab| !tab.dirty() && !tab.saving())
-                    .and_then(|tab| runs::script(&tab.relative))
-                else {
-                    return;
-                };
-                script = config;
-                &script
-            }
-        };
-        match runs::launch(workspace.root(), config, &self.variables(), ctx) {
-            Ok(job) => {
-                self.execution.start(Stream::Output, job, &config.name);
-                self.panels.show(Dock::Process(Stream::Output));
-            }
-            Err(error) => self.status = format!("{}: {error}", config.name),
-        }
-    }
-
-    fn run_make(&mut self, target: &str, ctx: &Context) {
-        if self.execution.active.is_some() {
-            return;
-        }
-        let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
-            return;
-        };
-        let config = RunConfig {
-            name: format!("make {target}"),
-            program: "make".into(),
-            args: runs::quote(target),
-            directory: ".".into(),
-            ..RunConfig::default()
-        };
-        match runs::launch(&root, &config, &self.variables(), ctx) {
-            Ok(job) => {
-                self.execution.start(Stream::Output, job, "");
-                self.panels.show(Dock::Process(Stream::Output));
-            }
-            Err(error) => self.status = format!("make {target}: {error}"),
+    /// What it takes to run programs of the project in its targets.
+    fn launcher(&self, workspace: &Workspace) -> run_targets::Launcher {
+        run_targets::Launcher {
+            root: workspace.root().to_path_buf(),
+            targets: self.run_targets.clone(),
+            plugins: self.target_plugins.plugins(),
+            secrets: self.target_storage.secrets.clone(),
+            typed: run_targets::Typed::new(),
         }
     }
 
@@ -756,6 +779,7 @@ impl App {
     }
 
     fn clear_completions(&mut self) {
+        self.dismiss_sql_completion();
         if let Some(view) = self.editor_view_mut() {
             view.completion.items.clear();
             view.completion.documented = None;
@@ -773,8 +797,12 @@ impl App {
         self.poll_http(ctx);
         self.refresh_problems();
         self.poll_database();
-        self.poll_frameworks();
+        self.poll_tables(ctx);
+        self.poll_sql_catalog(ctx);
+        self.poll_frameworks(ctx);
+        self.poll_detection(ctx);
         self.poll_runtimes(ctx);
+        self.poll_run_editor(ctx);
         self.poll_reviews(ctx);
         self.poll_indexing(ctx);
         self.poll_tree_job(ctx);
@@ -786,22 +814,7 @@ impl App {
         #[cfg(feature = "marketplace")]
         self.poll_marketplace(ctx);
         self.complete_after_pause(ctx);
-        let running = self.execution.active.is_some();
-        self.execution.poll();
-        self.git.wanted |= running && self.execution.active.is_none();
-        if let Some((stream, result)) = self.execution.finished.take() {
-            match stream {
-                Stream::Output => self.run_finished(&result, ctx),
-                Stream::Terminal => {
-                    self.views.failed_command = self
-                        .command_history
-                        .entries()
-                        .last()
-                        .filter(|_| !result.success())
-                        .cloned();
-                }
-            }
-        }
+        self.poll_programs(ctx);
         self.poll_agent(ctx);
         self.send_queued(ctx);
         self.poll_tasks(ctx);
@@ -858,7 +871,9 @@ impl App {
             return;
         };
         agent::finish_feed(turn, &root);
+        turn.asks.clear();
         turn.result = Some(result);
+        turn.took = Some(turn.started.elapsed());
         if let Some(run) = turn.usage {
             match usage::record(&root, &run) {
                 Ok(total) => self.usage_today = total,
@@ -885,6 +900,14 @@ impl App {
         }
         // The rest of the list goes with it, below.
         let item = tab.view.completion.items.swap_remove(index);
+        if tab
+            .relative
+            .extension()
+            .is_some_and(|extension| extension == "sql")
+        {
+            tab.undo
+                .checkpoint(&undo::Snapshot::new(&tab.text, tab.view.carets.list()));
+        }
         let selection = item.apply(tab);
         tab.changes += 1;
         tab.queue_jump(selection);
@@ -943,7 +966,12 @@ fn bar(fill: Color32) -> Frame {
 }
 
 fn caption(ui: &mut Ui, title: &str) {
-    ui.label(RichText::new(title).color(pal().muted).size(11.0).strong());
+    ui.label(
+        RichText::new(title)
+            .color(pal().muted)
+            .size(theme::text::CAPTION)
+            .strong(),
+    );
 }
 
 impl App {
@@ -959,8 +987,11 @@ impl App {
 
     fn close_requires_confirmation(&self) -> bool {
         self.tabs.iter().any(Document::dirty)
+            || self.runs_dirty()
+            || self.tables_dirty()
             || self.single.as_ref().is_some_and(single::File::dirty)
             || self.tasks.running() > 0
+            || !self.going().is_empty()
     }
 }
 
@@ -993,8 +1024,14 @@ impl eframe::App for App {
 impl App {
     /// Stop the extension host and the language servers.
     fn shutdown(&mut self) {
+        self.leave_programs();
+        self.leaving.wait();
+        self.target_plugins.stop();
+        self.debug_plugins.stop();
         self.elastic_host.stop();
         self.watch_host.stop();
+        self.debugger.session = None;
+        self.debugger_host.stop();
         self.extensions.stop();
         language::stop_all(self.clients.drain().map(|(_, client)| client));
     }
@@ -1004,16 +1041,22 @@ impl App {
         self.track_window(ctx);
         if self.closing != Closing::Allowed && ctx.input(|input| input.viewport().close_requested())
         {
-            if self.saving_files() {
+            if self.closing == Closing::Ending {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if self.saving_files() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.status = t!("app.status.saving").into_owned();
                 self.closing = Closing::AfterSave;
             } else if self.close_needs_asking() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.closing = Closing::Asking;
+            } else if self.has_programs() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.end_and_close(ctx);
             }
         }
         self.poll(ctx);
+        self.poll_leaving(ctx);
         if self.closing == Closing::AfterSave && !self.saving_files() {
             if self.close_needs_asking() {
                 self.closing = Closing::Asking;
@@ -1027,6 +1070,8 @@ impl App {
     /// Draw one frame of the whole window.
     fn draw(&mut self, root: &mut Ui) {
         let ctx = &root.ctx().clone();
+        dialog::give_keyboard_back(ctx);
+        self.ending_window(ctx);
         // Before drawing: the project tree's rows are the ones drawn last frame.
         self.handle_drops(ctx);
         if self.workspace.is_none() && self.single.is_some() {
@@ -1055,30 +1100,40 @@ impl App {
             self.workbench(root);
         }
         self.covering_panels(ctx, center);
+        self.restart_window(ctx);
+        self.run_dialogs(ctx);
         self.dialogs(ctx);
         self.editing_dialogs(ctx);
         self.project_search(ctx);
-        self.run_editor_window(ctx);
         self.shelves_window(ctx);
         self.proposal_window(ctx);
         self.trace_window(ctx);
-        self.review_window(ctx);
         self.commit_window(ctx);
         self.prune_tools();
         if self.tool.is_some_and(|tool| {
             !matches!(
                 tool,
                 tools::Tool::Elasticsearch
+                    | tools::Tool::Table(_)
                     | tools::Tool::Agent
                     | tools::Tool::Settings
+                    | tools::Tool::Runs
                     | tools::Tool::Compare
                     | tools::Tool::Diff
+                    | tools::Tool::Review
+                    | tools::Tool::HttpHistory
+                    | tools::Tool::HttpCompare
+                    | tools::Tool::Map
+                    | tools::Tool::Task(_)
+                    | tools::Tool::Plan(_)
             )
         }) && self.tool_rect.is_none()
             && !(self.panels.is_open(tool_windows::Edge::Bottom) && self.panels.maximized)
         {
             ctx.request_repaint();
         }
+        self.tasks_dialogs(ctx);
+        self.database_dialogs(ctx);
         self.compare_window(ctx);
         self.stash_branch_window(ctx);
         self.rewrite_window(ctx);
@@ -1091,7 +1146,6 @@ impl App {
         self.hunks_window(ctx);
         self.conflict_window(ctx);
         self.agent_windows(ctx);
-        self.permission_window(ctx);
         self.inline_window(ctx);
         self.poll_git(ctx);
         self.auto_save_tabs(ctx);

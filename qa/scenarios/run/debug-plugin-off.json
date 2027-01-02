@@ -1,0 +1,80 @@
+{
+  "name": "Go has a debugger once its plugin is turned on",
+  "feature": "run.debugger",
+  "fixture": "rust-basic",
+  "files": {
+    "main.go": "package main\n\nfunc main() {}\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "main.go"
+    },
+    {
+      "keys": "Mod+K"
+    },
+    {
+      "type": "Show debugger"
+    },
+    {
+      "frames": 30
+    },
+    {
+      "click": "Show debugger"
+    },
+    {
+      "frames": 30
+    },
+    {
+      "expect": {
+        "visible": "Debug the project",
+        "hidden": "Debug main.go",
+        "timeout_ms": 20000
+      }
+    },
+    {
+      "keys": "Mod+K"
+    },
+    {
+      "keys": "Mod+A"
+    },
+    {
+      "type": "Manage plugins"
+    },
+    {
+      "frames": 30
+    },
+    {
+      "click": "Manage plugins"
+    },
+    {
+      "frames": 10
+    },
+    {
+      "expect": {
+        "values": {
+          "Enable Go debugger": "false"
+        }
+      }
+    },
+    {
+      "click": "Enable Go debugger"
+    },
+    {
+      "open": "main.go"
+    },
+    {
+      "expect": {
+        "visible": "Debug main.go",
+        "timeout_ms": 20000
+      }
+    }
+  ],
+  "preferences": {
+    "disabled_plugins": [
+      "neruvik.debug-go"
+    ]
+  }
+}

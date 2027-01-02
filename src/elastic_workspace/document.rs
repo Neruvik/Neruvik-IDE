@@ -1,4 +1,7 @@
 use super::{App, Context, DocumentEdit, RichText, Stroke, Ui, Value, card, pal};
+use crate::button::ActionButton;
+use crate::tabs::{self, TabStrip};
+use crate::theme::text;
 use crate::ui::editor::{Highlight, Source, syntax_for};
 use egui::{Align, FontId, Frame, Label, Layout, Margin, ScrollArea, WidgetText};
 use std::path::Path;
@@ -56,7 +59,7 @@ impl Preview {
             .title
             .as_deref()
             .map_or_else(|| t!("es.preview.document", id = self.id), Into::into);
-        ui.label(RichText::new(title).strong().size(24.0));
+        ui.label(RichText::new(&*title).strong().size(text::TITLE));
         ui.label(
             RichText::new(format!("{} / {}", self.index, self.id))
                 .monospace()
@@ -65,15 +68,15 @@ impl Preview {
         ui.add_space(12.0);
         let width = ui.available_width();
         if compact {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.metadata, false, "_source");
-                ui.selectable_value(&mut self.metadata, true, t!("es.preview.metadata"));
+            let tabs = [(false, "_source".into()), (true, t!("es.preview.metadata"))];
+            let tab = TabStrip::new(title, tabs).show(ui, &mut self.metadata);
+            tabs::panel(ui, tab.selected, |ui| {
+                if self.metadata {
+                    self.metadata_card(ui);
+                } else {
+                    self.source_card(ui, highlighting);
+                }
             });
-            if self.metadata {
-                self.metadata_card(ui);
-            } else {
-                self.source_card(ui, highlighting);
-            }
         } else if width >= 740.0 {
             ui.horizontal_top(|ui| {
                 let source_width = (width - ui.spacing().item_spacing.x) * 0.67;
@@ -97,7 +100,10 @@ impl Preview {
                 ui.label(RichText::new("_source").monospace().color(pal().muted));
                 if let Some(source) = &self.source {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button(t!("es.preview.copy_json")).clicked() {
+                        if ui
+                            .add(ActionButton::secondary(t!("es.preview.copy_json")).row())
+                            .clicked()
+                        {
                             ui.ctx().copy_text(source.text.clone());
                         }
                     });
@@ -179,22 +185,34 @@ impl SourceJson {
                     .auto_shrink([false, true])
                     .max_height(340.0)
                     .show(ui, |ui| {
-                        ui.horizontal_top(|ui| {
-                            ui.add(
-                                Label::new(
-                                    RichText::new(&self.line_numbers)
-                                        .font(highlighting.font.clone())
-                                        .color(pal().muted),
-                                )
-                                .selectable(false)
-                                .extend(),
-                            );
-                            ui.separator();
-                            let galley = self.highlight.galley(ui, &self.text, highlighting);
-                            ui.add(Label::new(WidgetText::Galley(galley)).selectable(true));
-                        });
+                        self.lines(ui, highlighting, true);
                     });
             });
+    }
+
+    /// The same in all the room there is, without a frame.
+    pub(super) fn fill(&mut self, ui: &mut Ui, highlighting: &Source<'_>, numbers: bool) {
+        ScrollArea::both()
+            .id_salt("elastic-json-fill")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let inside = Frame::new().inner_margin(Margin::symmetric(12, 8));
+                inside.show(ui, |ui| self.lines(ui, highlighting, numbers));
+            });
+    }
+
+    fn lines(&mut self, ui: &mut Ui, highlighting: &Source<'_>, numbers: bool) {
+        ui.horizontal_top(|ui| {
+            if numbers {
+                let numbers = RichText::new(&self.line_numbers)
+                    .font(highlighting.font.clone())
+                    .color(pal().muted);
+                ui.add(Label::new(numbers).selectable(false).extend());
+                ui.separator();
+            }
+            let galley = self.highlight.galley(ui, &self.text, highlighting);
+            ui.add(Label::new(WidgetText::Galley(galley)).selectable(true));
+        });
     }
 }
 
@@ -203,7 +221,10 @@ impl App {
         let panel = &mut self.elastic_workspace;
         let busy = panel.job.is_some();
         if ui
-            .add_enabled(!busy, egui::Button::new(t!("es.preview.back")))
+            .add_enabled(
+                !busy,
+                ActionButton::secondary(t!("es.preview.back")).toolbar(),
+            )
             .clicked()
         {
             panel.close_document();
@@ -226,7 +247,7 @@ impl App {
             return;
         };
         ui.add_space(8.0);
-        let font = FontId::monospace(13.0);
+        let font = FontId::monospace(text::CODE);
         let highlighting = Source {
             syntax: syntax_for(&self.syntax, Path::new("document.json")),
             syntax_set: &self.syntax,
@@ -244,7 +265,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     let mut edit = ui.add_enabled(
                         panel.can_save_selected(),
-                        egui::Button::new(t!("es.document.edit")),
+                        ActionButton::secondary(t!("es.document.edit")).toolbar(),
                     );
                     if !panel.can_save_selected() {
                         edit = edit.on_disabled_hover_text(t!("es.document.incomplete_source"));
@@ -261,14 +282,15 @@ impl App {
                     if ui
                         .add_enabled(
                             panel.seq.is_some(),
-                            egui::Button::new(t!("es.document.delete_selected")),
+                            ActionButton::danger_outlined(t!("es.document.delete_selected"))
+                                .toolbar(),
                         )
                         .clicked()
                     {
                         panel.pending = Some("document".into());
                     }
                 });
-                panel.document_confirmation(ui)
+                panel.document_confirmation(ui.ctx())
             })
             .inner;
         if let Some((method, path, body, mode)) = call {

@@ -1,0 +1,11 @@
+[package]
+name = "neruvik-xtask"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+description = "Tasks of this repository that take more than one Cargo command"
+
+[lints]
+workspace = true

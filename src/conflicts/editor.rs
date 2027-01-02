@@ -2,14 +2,21 @@
 
 use super::columns::{self, Editor};
 use super::{Click, Info, Labels, shorten};
-use crate::diff_view::Icon;
-use crate::diff_view::bars::{counter, whitespace_picker};
+use crate::badge::{Badge, Tone};
+use crate::button::ActionButton;
+use crate::diff_view::bars::{counter, picker_width, whitespace_picker};
+use crate::menu::{self, Item};
 use crate::merge::{Column, Look, Side, Which};
+use crate::theme::control;
+use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, FontId, Path, Stroke, Ui, pal};
 use egui::{Align2, Rect, Sense, pos2, vec2};
 
 const BAR: f32 = 44.0;
 const OPTIONS: f32 = 42.0;
+/// The row of the legend where it does not fit beside the options.
+const LEGEND: f32 = 26.0;
 const HEADERS: f32 = 44.0;
 const FOOTER: f32 = 54.0;
 
@@ -64,21 +71,6 @@ fn text_at(ui: &Ui, x: f32, y: f32, value: &str, font: FontId, color: Color32) -
     width
 }
 
-/// A rounded label such as the counts next to the file name.
-pub(super) fn chip(ui: &Ui, x: f32, y: f32, value: &str, fill: Color32, ink: Color32) -> f32 {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(value.to_owned(), FontId::proportional(11.5), ink);
-    let rect = Rect::from_min_size(pos2(x, y - 10.0), vec2(galley.size().x + 16.0, 20.0));
-    ui.painter().rect_filled(rect, 10, fill);
-    ui.painter().galley(
-        pos2(rect.left() + 8.0, y - galley.size().y / 2.0),
-        galley,
-        ink,
-    );
-    rect.width()
-}
-
 pub(super) fn conflict_badge(ui: &Ui, center: egui::Pos2) {
     let color = pal().error;
     let rect = Rect::from_center_size(center, vec2(19.0, 19.0));
@@ -93,7 +85,7 @@ pub(super) fn conflict_badge(ui: &Ui, center: egui::Pos2) {
         center,
         Align2::CENTER_CENTER,
         "U",
-        FontId::monospace(11.0),
+        FontId::monospace(text::CAPTION),
         color,
     );
 }
@@ -109,7 +101,7 @@ pub(super) fn bar_start(ui: &mut Ui, path: &Path) -> (Rect, f32) {
         x,
         rect.center().y,
         &dir,
-        FontId::monospace(12.0),
+        FontId::monospace(text::SMALL),
         pal().muted,
     );
     x += text_at(
@@ -117,7 +109,7 @@ pub(super) fn bar_start(ui: &mut Ui, path: &Path) -> (Rect, f32) {
         x,
         rect.center().y,
         &name,
-        FontId::monospace(13.5),
+        FontId::monospace(text::BODY),
         pal().ink,
     );
     (rect, x + 10.0)
@@ -131,9 +123,21 @@ fn file_bar(ui: &mut Ui, editor: &mut Editor, path: &Path, info: &Info, clicks: 
         crate::i18n::plural("conflicts.stats.conflicts", merge.conflict_count()),
         crate::i18n::plural("conflicts.stats.changes", merge.plain_change_count()),
     );
-    let after = x + chip(ui, x, rect.center().y, &stats, pal().soft_line, pal().ink) + 8.0;
+    let stats = Badge::new(stats, Tone::Neutral).lay_out(ui.painter());
+    let after = stats.paint(ui.painter(), x, rect.center().y).right() + 8.0;
     if info.agent_available {
-        agent_pill(ui, pos2(after, rect.center().y - 14.0), info, clicks);
+        let button = ActionButton::secondary(t!("conflicts.agent")).toolbar();
+        let size = vec2(button.width(ui).ceil(), control::TOOLBAR);
+        let place = Rect::from_min_size(pos2(after, rect.center().y - size.y / 2.0), size);
+        let id = ui.make_persistent_id("conflicts-agent");
+        let tip = t!("conflicts.agent.tooltip");
+        let response = button.enabled(info.agent_idle).show_at(ui, id, place);
+        let response = response
+            .on_hover_text(tip.clone())
+            .on_disabled_hover_text(tip);
+        if response.clicked() {
+            clicks.push(Click::Agent);
+        }
     }
     let count = merge.conflict_count();
     if count > 0 {
@@ -159,110 +163,21 @@ fn file_bar(ui: &mut Ui, editor: &mut Editor, path: &Path, info: &Info, clicks: 
     }
 }
 
-/// The button that has the agent resolve the file.
-fn agent_pill(ui: &mut Ui, at: egui::Pos2, info: &Info, clicks: &mut Vec<Click>) {
-    let label = t!("conflicts.agent");
-    let width = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), FontId::proportional(12.5), pal().ink)
-        .size()
-        .x
-        + 28.0;
-    let rect = Rect::from_min_size(at, vec2(width, 28.0));
-    let response = ui.interact(
-        rect,
-        ui.make_persistent_id("conflicts-agent"),
-        Sense::click(),
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, info.agent_idle, label.to_string())
-    });
-    let fill = if response.hovered() {
-        pal().hover
-    } else {
-        pal().card
-    };
-    ui.painter().rect(
-        rect,
-        6,
-        fill,
-        Stroke::new(1.0_f32, pal().line),
-        egui::StrokeKind::Inside,
-    );
-    let ink = if info.agent_idle {
-        pal().ink
-    } else {
-        pal().muted
-    };
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        &label,
-        FontId::proportional(12.5),
-        ink,
-    );
-    if response
-        .on_hover_text(t!("conflicts.agent.tooltip"))
-        .clicked()
-        && info.agent_idle
-    {
-        clicks.push(Click::Agent);
-    }
-}
-
 fn options_bar(ui: &mut Ui, editor: &mut Editor, clicks: &mut Vec<Click>) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), OPTIONS), Sense::hover());
-    let top = rect.top() + 6.0;
+    let top = rect.center().y - control::TOOLBAR / 2.0;
     let mut x = rect.left() + 14.0;
     // Apply non-conflicting changes.
-    let label = t!("conflicts.apply_plain");
-    let width = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), FontId::proportional(12.5), pal().ink)
-        .size()
-        .x
-        + 62.0;
-    let apply = Rect::from_min_size(pos2(x, top), vec2(width, 30.0));
-    let response = ui.interact(
-        apply,
-        ui.make_persistent_id("conflicts-apply-plain"),
-        Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_string()));
-    let open = editor.merge.open_plain_count(Which::All);
-    let fill = if response.hovered() {
-        pal().active.gamma_multiply(1.25)
-    } else {
-        pal().active
-    };
-    ui.painter().rect(
-        apply,
-        6,
-        fill,
-        Stroke::new(1.0_f32, pal().accent_line),
-        egui::StrokeKind::Inside,
-    );
-    Icon::Check.paint(
-        ui,
-        pos2(apply.left() + 16.0, apply.center().y),
-        pal().active_ink,
-    );
-    ui.painter().text(
-        pos2(apply.left() + 30.0, apply.center().y),
-        Align2::LEFT_CENTER,
-        &label,
-        FontId::proportional(12.5),
-        pal().active_ink,
-    );
-    chevron_down(
-        ui,
-        pos2(apply.right() - 13.0, apply.center().y),
-        pal().active_ink,
-    );
-    egui::Popup::menu(&response)
+    let button = ActionButton::secondary(t!("conflicts.apply_plain"))
+        .toolbar()
+        .icon(MenuIcon::Check);
+    let size = vec2(button.width(ui).ceil(), control::TOOLBAR);
+    let apply = Rect::from_min_size(pos2(x, top), size);
+    let id = ui.make_persistent_id("conflicts-apply-plain");
+    let response = button.show_at(ui, id, apply);
+    menu::below(&response)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
         .show(|ui| {
-            ui.set_min_width(230.0);
             let entries = [
                 (Which::All, t!("conflicts.apply_plain.all")),
                 (Which::Local, t!("conflicts.apply_plain.left")),
@@ -270,119 +185,79 @@ fn options_bar(ui: &mut Ui, editor: &mut Editor, clicks: &mut Vec<Click>) {
             ];
             for (which, title) in entries {
                 let count = editor.merge.open_plain_count(which);
-                let text = format!("{title} ({count})");
-                if ui.add_enabled(count > 0, egui::Button::new(text)).clicked() {
+                let entry = Item::new(title).note(count.to_string());
+                if ui.add_enabled(count > 0, entry).clicked() {
                     clicks.push(Click::ApplyPlain(which));
                 }
             }
         });
-    let _ = open;
-    x = apply.right() + 8.0;
-    // Show base.
-    let label = t!("conflicts.show_base");
-    let width = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), FontId::proportional(12.5), pal().ink)
-        .size()
-        .x
-        + 46.0;
-    let base = Rect::from_min_size(pos2(x, top), vec2(width, 30.0));
-    let response = ui.interact(
-        base,
-        ui.make_persistent_id("conflicts-show-base"),
-        Sense::click(),
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::Button,
-            true,
-            editor.show_base,
-            label.to_string(),
-        )
-    });
-    let fill = if editor.show_base {
-        pal().active
-    } else if response.hovered() {
-        pal().hover
-    } else {
-        pal().card
-    };
-    ui.painter().rect(
-        base,
-        6,
-        fill,
-        Stroke::new(1.0_f32, pal().line),
-        egui::StrokeKind::Inside,
-    );
-    layers_icon(ui, pos2(base.left() + 16.0, base.center().y), pal().ink);
-    ui.painter().text(
-        pos2(base.left() + 30.0, base.center().y),
-        Align2::LEFT_CENTER,
-        &label,
-        FontId::proportional(12.5),
-        pal().ink,
-    );
-    if response.clicked() {
+    x = apply.right() + control::GAP;
+    let button = ActionButton::toggle(t!("conflicts.show_base"), editor.show_base)
+        .toolbar()
+        .icon(MenuIcon::Layers);
+    let size = vec2(button.width(ui).ceil(), control::TOOLBAR);
+    let base = Rect::from_min_size(pos2(x, top), size);
+    let id = ui.make_persistent_id("conflicts-show-base");
+    if button.show_at(ui, id, base).clicked() {
         clicks.push(Click::ToggleBase);
     }
-    x = base.right() + 8.0;
+    x = base.right() + control::GAP;
     // Whitespace.
     let mut mode = editor.merge.mode();
-    whitespace_picker(ui, pos2(x, top), 220.0, &mut mode, None, None);
+    let room = 220.0;
+    whitespace_picker(ui, pos2(x, rect.top() + 6.0), room, &mut mode, None, None);
     if mode != editor.merge.mode() {
         clicks.push(Click::Whitespace(mode));
     }
-    legend(ui, rect);
-}
-
-fn chevron_down(ui: &Ui, at: egui::Pos2, color: Color32) {
-    ui.painter().add(egui::Shape::line(
-        vec![
-            at + vec2(-3.5, -1.5),
-            at + vec2(0.0, 2.0),
-            at + vec2(3.5, -1.5),
-        ],
-        Stroke::new(1.3_f32, color),
-    ));
-}
-
-fn layers_icon(ui: &Ui, at: egui::Pos2, color: Color32) {
-    let stroke = Stroke::new(1.2_f32, color);
-    for (shift, extra) in [(-3.5_f32, 0.0_f32), (0.0, 0.0), (3.5, 0.0)] {
-        let _ = extra;
-        ui.painter().add(egui::Shape::line(
-            vec![
-                at + vec2(-6.0, shift),
-                at + vec2(0.0, shift - 3.0),
-                at + vec2(6.0, shift),
-                at + vec2(0.0, shift + 3.0),
-                at + vec2(-6.0, shift),
-            ],
-            stroke,
-        ));
+    let taken = x + picker_width(ui, mode, room) + control::GAP;
+    if rect.right() - legend_width(ui) >= taken {
+        legend(ui, rect);
+    } else {
+        let size = vec2(ui.available_width(), LEGEND);
+        let (below, _) = ui.allocate_exact_size(size, Sense::hover());
+        legend(ui, below);
     }
+}
+
+/// What the legend explains, from the right edge.
+const LEGEND_ENTRIES: [(Look, &str); 4] = [
+    (Look::Conflict, "conflicts.legend.conflict"),
+    (Look::Deleted, "conflicts.legend.deleted"),
+    (Look::Added, "conflicts.legend.added"),
+    (Look::Changed, "conflicts.legend.changed"),
+];
+/// Between the right edge and the legend, from the swatch to its label, and between two entries.
+const LEGEND_EDGE: f32 = 16.0;
+const LEGEND_SWATCH: f32 = 20.0;
+const LEGEND_GAP: f32 = 12.0;
+
+fn legend_label(ui: &Ui, key: &str) -> std::sync::Arc<egui::Galley> {
+    let font = FontId::proportional(crate::theme::text::SMALL);
+    ui.painter()
+        .layout_no_wrap(t!(key).into_owned(), font, pal().muted)
+}
+
+/// The room the legend takes from the right edge.
+fn legend_width(ui: &Ui) -> f32 {
+    let entries = LEGEND_ENTRIES
+        .iter()
+        .map(|(_, key)| legend_label(ui, key).size().x + LEGEND_SWATCH + LEGEND_GAP)
+        .sum::<f32>();
+    LEGEND_EDGE + entries
 }
 
 /// The colours of the legend, from the right edge.
 fn legend(ui: &Ui, rect: Rect) {
-    let mut right = rect.right() - 16.0;
-    for (look, key) in [
-        (Look::Conflict, "conflicts.legend.conflict"),
-        (Look::Deleted, "conflicts.legend.deleted"),
-        (Look::Added, "conflicts.legend.added"),
-        (Look::Changed, "conflicts.legend.changed"),
-    ] {
-        let label = t!(key);
-        let galley =
-            ui.painter()
-                .layout_no_wrap(label.to_string(), FontId::proportional(12.0), pal().muted);
+    let mut right = rect.right() - LEGEND_EDGE;
+    for (look, key) in LEGEND_ENTRIES {
+        let galley = legend_label(ui, key);
         right -= galley.size().x;
         ui.painter().galley(
             pos2(right, rect.center().y - galley.size().y / 2.0),
             galley,
             pal().muted,
         );
-        right -= 20.0;
+        right -= LEGEND_SWATCH;
         let swatch = Rect::from_min_size(pos2(right, rect.center().y - 6.0), vec2(14.0, 12.0));
         let color = match look {
             Look::Changed => pal().blue,
@@ -391,7 +266,7 @@ fn legend(ui: &Ui, rect: Rect) {
             Look::Conflict => pal().error,
         };
         ui.painter().rect_filled(swatch, 3, tint(color, 0.6));
-        right -= 12.0;
+        right -= LEGEND_GAP;
     }
 }
 
@@ -433,7 +308,7 @@ fn header(ui: &Ui, area: Rect, dot: Color32, title: &str, note: &str) {
         x + 16.0,
         area.top() + 14.0,
         &shorten(title, area.width() / 7.5),
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         pal().ink,
     );
     text_at(
@@ -441,7 +316,7 @@ fn header(ui: &Ui, area: Rect, dot: Color32, title: &str, note: &str) {
         x + 16.0,
         area.top() + 31.0,
         &shorten(note, area.width() / 6.5),
-        FontId::proportional(11.5),
+        FontId::proportional(text::SMALL),
         pal().muted,
     );
 }
@@ -456,12 +331,12 @@ fn footer(ui: &mut Ui, editor: &Editor, clicks: &mut Vec<Click>) {
         [
             (
                 t!("conflicts.accept_left"),
-                Icon::PullRight,
+                MenuIcon::PullRight,
                 Some(Click::Accept(Side::Local)),
             ),
             (
                 t!("conflicts.accept_right"),
-                Icon::Pull,
+                MenuIcon::PullLeft,
                 Some(Click::Accept(Side::Incoming)),
             ),
         ],
@@ -475,7 +350,7 @@ pub(super) fn footer_buttons(
     ui: &mut Ui,
     rect: Rect,
     hint: &str,
-    secondary: impl IntoIterator<Item = (std::borrow::Cow<'static, str>, Icon, Option<Click>)>,
+    secondary: impl IntoIterator<Item = (std::borrow::Cow<'static, str>, MenuIcon, Option<Click>)>,
     can_apply: bool,
     clicks: &mut Vec<Click>,
 ) {
@@ -491,74 +366,20 @@ pub(super) fn footer_buttons(
     ui.painter()
         .circle_filled(mark + vec2(0.0, -3.2), 0.9, pal().muted);
     let mut right = rect.right() - 14.0;
-    let apply_label = t!("conflicts.apply");
-    let width = button_width(ui, &apply_label);
-    let apply = Rect::from_min_size(pos2(right - width, y - 15.0), vec2(width, 30.0));
-    right = apply.left() - 8.0;
-    let response = ui.interact(
-        apply,
-        ui.make_persistent_id("conflicts-apply"),
-        Sense::click(),
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, can_apply, apply_label.to_string())
-    });
-    let (fill, ink) = if can_apply {
-        (
-            if response.hovered() {
-                pal().accent.gamma_multiply(0.9)
-            } else {
-                pal().accent
-            },
-            pal().on_accent,
-        )
-    } else {
-        (pal().active, pal().active_ink.gamma_multiply(0.75))
+    let mut place = |ui: &mut Ui, button: ActionButton, id: egui::Id| {
+        let size = vec2(button.width(ui).ceil(), control::HEIGHT);
+        let place = Rect::from_min_size(pos2(right - size.x, y - size.y / 2.0), size);
+        right = place.left() - control::GAP;
+        button.show_at(ui, id, place).clicked()
     };
-    ui.painter().rect_filled(apply, 6, fill);
-    Icon::Check.paint(ui, pos2(apply.left() + 16.0, y), ink);
-    ui.painter().text(
-        pos2(apply.left() + 30.0, y),
-        Align2::LEFT_CENTER,
-        &apply_label,
-        FontId::proportional(12.5),
-        ink,
-    );
-    if response.clicked() && can_apply {
+    let apply = ActionButton::primary(t!("conflicts.apply")).icon(MenuIcon::Check);
+    let id = ui.make_persistent_id("conflicts-apply");
+    if place(ui, apply.enabled(can_apply), id) {
         clicks.push(Click::Save);
     }
     for (label, icon, click) in secondary.into_iter().collect::<Vec<_>>().into_iter().rev() {
-        let width = button_width(ui, &label);
-        let rect2 = Rect::from_min_size(pos2(right - width, y - 15.0), vec2(width, 30.0));
-        right = rect2.left() - 8.0;
-        let response = ui.interact(
-            rect2,
-            ui.make_persistent_id(("conflicts-footer", label.to_string())),
-            Sense::click(),
-        );
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_string()));
-        let fill = if response.hovered() {
-            pal().hover
-        } else {
-            pal().card
-        };
-        ui.painter().rect(
-            rect2,
-            6,
-            fill,
-            Stroke::new(1.0_f32, pal().line),
-            egui::StrokeKind::Inside,
-        );
-        icon.paint(ui, pos2(rect2.left() + 16.0, y), pal().ink);
-        ui.painter().text(
-            pos2(rect2.left() + 30.0, y),
-            Align2::LEFT_CENTER,
-            &label,
-            FontId::proportional(12.5),
-            pal().ink,
-        );
-        if response.clicked()
+        let id = ui.make_persistent_id(("conflicts-footer", label.to_string()));
+        if place(ui, ActionButton::secondary(label).icon(icon), id)
             && let Some(click) = click
         {
             clicks.push(click);
@@ -567,7 +388,7 @@ pub(super) fn footer_buttons(
     let room = (right - rect.left() - 52.0).max(80.0);
     let galley = ui.painter().layout(
         hint.to_owned(),
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         pal().muted,
         room,
     );
@@ -576,12 +397,4 @@ pub(super) fn footer_buttons(
         galley,
         pal().muted,
     );
-}
-
-fn button_width(ui: &Ui, label: &str) -> f32 {
-    ui.painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), pal().ink)
-        .size()
-        .x
-        + 46.0
 }

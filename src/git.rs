@@ -1,7 +1,9 @@
 use super::{
     App, Color32, Context, FontId, Key, Path, PathBuf, Receiver, RichText, Stroke, TryRecvError,
-    Ui, chrome, diff_view, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
+    Ui, diff_view, fs, guard, history, io, mpsc, name, pal, proposal, tools, workspace,
 };
+use crate::dialog::{Answer, Confirm};
+use crate::theme::text;
 use std::process::{Command, Stdio};
 
 pub mod branches;
@@ -21,6 +23,8 @@ mod rewrite_ui;
 mod snapshot;
 pub mod stash;
 mod status;
+mod title;
+pub(crate) use title::Standing;
 
 pub use commands::{
     base_text, blame, branches, commit_meta, commits_since, diff, discard, file_patch, head,
@@ -98,8 +102,6 @@ enum Action {
         strategy: PullStrategy,
         from: Option<(String, String)>,
     },
-    /// Open the push dialog.
-    OpenPush,
     StashSave {
         message: String,
         untracked: bool,
@@ -113,7 +115,6 @@ enum Action {
         index: usize,
         name: String,
     },
-    Checkout(String),
     /// A change to a branch or tag from the Branches tab.
     Branch(branches::Job),
     /// Cherry-pick, revert, reset, branch, tag or rewrite history from a commit's menu.
@@ -248,6 +249,8 @@ pub struct Panel {
     queued: Option<Action>,
     /// The running job pushes, so its failure may be a rejected push.
     pushing: bool,
+    /// The title bar asked for what runs or waits.
+    from_title: bool,
     /// The push dialog, while it is open.
     push_dialog: Option<push::Dialog>,
     /// What hooks printed, shown until dismissed.
@@ -379,7 +382,7 @@ impl App {
         std::thread::spawn(move || {
             let mut log = String::new();
             let (outcome, done) = match &action {
-                Action::Refresh | Action::OpenPush => (Ok(()), None),
+                Action::Refresh => (Ok(()), None),
                 Action::Discard(change) => (discard(&root, change), None),
                 Action::StageMany(changes) => (stage_many(&root, changes), None),
                 Action::UnstageMany(changes) => (unstage_many(&root, changes), None),
@@ -416,7 +419,6 @@ impl App {
                 Action::StashBranch { index, name } => {
                     (stash::branch(&root, *index, name), Some(Done::Switched))
                 }
-                Action::Checkout(branch) => (stash::checkout(&root, branch), Some(Done::Switched)),
                 Action::Branch(job) => (
                     branches::run_job(&root, job),
                     Some(Done::Branch(job.done())),
@@ -632,6 +634,7 @@ impl App {
             self.git.job = None;
             self.git.loaded = true;
             let (result, error, done, history, stashes, log, listed) = reply;
+            let asked = !std::mem::take(&mut self.git.refreshing);
             let pushed = std::mem::take(&mut self.git.pushing);
             let committed = matches!(done, Some(Done::Commit | Done::CommitPush));
             let error = self.route_remote_result(pushed, committed, error, log);
@@ -665,6 +668,9 @@ impl App {
                     }
                     self.git.error = Some(error);
                 }
+            }
+            if asked && std::mem::take(&mut self.git.from_title) && self.git.error.is_some() {
+                self.panels.show(super::Sidebar::Git);
             }
             self.git_done(done, ctx);
             // A move that failed leaves nothing to undo or to show again.
@@ -757,10 +763,6 @@ impl App {
 
     /// Run a git action, but first show what the guard finds in a commit or push.
     fn guarded_git(&mut self, action: Action, ctx: &Context) {
-        if matches!(action, Action::OpenPush) {
-            self.open_push_dialog();
-            return;
-        }
         let Some(root) = self.workspace.as_ref().map(|w| w.root().to_path_buf()) else {
             return;
         };
@@ -789,12 +791,9 @@ impl App {
             Action::Push(_) => (t!("git.guard.title_push"), t!("git.guard.push_anyway")),
             _ => (t!("git.guard.title_commit"), t!("git.guard.commit_anyway")),
         };
-        let mut decision = None;
-        egui::Window::new(title)
-            .id(egui::Id::unique("guard"))
-            .collapsible(false)
-            .default_width(620.0)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        let answer = Confirm::new("guard", title, go)
+            .danger()
+            .width(620.0)
             .show(ctx, |ui| {
                 ui.label(t!("git.guard.intro"));
                 ui.add_space(6.0);
@@ -804,26 +803,17 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(t!("git.guard.allow_hint"))
-                        .size(11.5)
+                        .size(text::SMALL)
                         .color(pal().muted),
                 );
-                ui.horizontal(|ui| {
-                    if ui.button(t!("common.cancel")).clicked() {
-                        decision = Some(false);
-                    }
-                    if ui.button(RichText::new(go).color(pal().error)).clicked() {
-                        decision = Some(true);
-                    }
-                });
             });
-        match decision {
-            Some(true) => {
-                if let Some((action, _)) = self.git.guard.take() {
-                    self.run_git(action, ctx);
-                }
-            }
-            Some(false) => self.git.guard = None,
-            None => {}
+        let Some(answer) = answer else {
+            return;
+        };
+        if let Some((action, _)) = self.git.guard.take()
+            && answer == Answer::Confirm
+        {
+            self.run_git(action, ctx);
         }
     }
 
@@ -831,34 +821,22 @@ impl App {
         let Some(change) = self.git.confirm.clone() else {
             return;
         };
-        let mut decision = None;
-        egui::Window::new(t!("git.discard.title"))
-            .id(egui::Id::unique("discard_changes"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(t!("git.discard.body", path = change.path.display()));
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(RichText::new(t!("git.discard.confirm")).color(pal().error))
-                        .clicked()
-                    {
-                        decision = Some(true);
-                    }
-                    if ui.button(t!("common.cancel")).clicked() {
-                        decision = Some(false);
-                    }
-                });
-            });
-        match decision {
-            Some(true) => {
-                self.git.confirm = None;
-                self.git.reload.push(change.path.clone());
-                self.run_git(Action::Discard(change), ctx);
-            }
-            Some(false) => self.git.confirm = None,
-            None => {}
+        let answer = Confirm::new(
+            "discard_changes",
+            t!("git.discard.title"),
+            t!("git.discard.confirm"),
+        )
+        .danger()
+        .show(ctx, |ui| {
+            ui.label(t!("git.discard.body", path = change.path.display()));
+        });
+        let Some(answer) = answer else {
+            return;
+        };
+        self.git.confirm = None;
+        if answer == Answer::Confirm {
+            self.git.reload.push(change.path.clone());
+            self.run_git(Action::Discard(change), ctx);
         }
     }
 

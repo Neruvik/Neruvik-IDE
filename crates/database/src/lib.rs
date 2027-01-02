@@ -101,6 +101,8 @@ pub struct Source {
     /// Missing in sources saved before the encryption setting existed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tls: Option<Tls>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
 }
 
 impl Source {

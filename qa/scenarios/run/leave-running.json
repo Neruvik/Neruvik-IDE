@@ -1,0 +1,35 @@
+{
+  "name": "Closing the project names what runs, and ends it only after a confirmation",
+  "feature": "run.several",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"Server\", \"program\": \"server\", \"args\": \"listen\"}, {\"name\": \"Worker\", \"program\": \"server\", \"args\": \"work\"}]}"
+  },
+  "modes": ["headless"],
+  "commands": {
+    "server": [
+      {"args": ["listen"], "stdout": "Listening\n", "waits_for": "never"},
+      {"args": ["work"], "stdout": "Working\n", "waits_for": "never"}
+    ]
+  },
+  "steps": [
+    {"click": "Server"},
+    {"click": "Run Server once"},
+    {"expect": {"visible": "Listening", "timeout_ms": 20000}},
+    {"click": "Server"},
+    {"click": "Run Worker once"},
+    {"expect": {"visible": "Working", "timeout_ms": 20000}},
+    {"keys": "Mod+K"},
+    {"type": "Close project"},
+    {"click": "Close project"},
+    {"expect": {"visible": "• Server"}},
+    {"expect": {"visible": "• Worker"}},
+    {"click": "Back to Neruvik"},
+    {"expect": {"visible": "Server (running)", "hidden": "• Server"}},
+    {"expect": {"visible": "Worker (running)"}},
+    {"keys": "Mod+K"},
+    {"click": "Close project"},
+    {"click": "Stop and close"},
+    {"expect": {"hidden": "Run configuration", "timeout_ms": 20000}}
+  ]
+}

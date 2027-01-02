@@ -16,6 +16,11 @@ use super::{
     ui::{Finished, Outcome, Stage, run},
     vars::substitute,
 };
+use crate::button::ActionButton;
+use crate::list_row::ListRow;
+use crate::theme::row;
+use crate::theme::text;
+use crate::ui::menu_icons::MenuIcon;
 use crate::{App, Color32, Context, Dock, Frame, PathBuf, RichText, Ui, mpsc, pal};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -96,6 +101,8 @@ pub struct Row {
     pub protocol: super::Protocol,
     /// The file of the body of the response, and how the view shows it.
     pub body: Option<super::body_file::Info>,
+    /// What was sent; none when nothing was.
+    pub sent: Option<std::sync::Arc<super::sent::Sent>>,
 }
 
 /// The requests of one run and what came of them.
@@ -120,6 +127,11 @@ pub struct Batch {
 }
 
 impl Batch {
+    /// Whether the response view holds the row that is open.
+    pub(super) fn is_shown(&self) -> bool {
+        self.opened.is_some() && self.opened == self.shown
+    }
+
     fn new(title: String, steps: Vec<Step>, multi: bool, environment: Option<String>) -> Self {
         Self {
             title,
@@ -158,6 +170,7 @@ impl Batch {
             auth: Vec::new(),
             protocol: super::Protocol::default(),
             body: None,
+            sent: None,
         });
     }
 
@@ -195,6 +208,7 @@ impl Batch {
                 super::Protocol::default()
             },
             body: None,
+            sent: None,
         });
         self.skipped_live |= socket;
     }
@@ -468,6 +482,7 @@ impl App {
         let batch = Batch::new(title, steps, multi, selected.map(str::to_owned));
         self.http.batch = Some(batch);
         self.http.notes.clear();
+        self.http.sent = None;
         self.http.stream = None;
         self.http.socket = None;
         self.panels.show(Dock::Http);
@@ -743,6 +758,7 @@ impl App {
 
     /// Adds the finished request to the results, then goes on or ends the run.
     pub(super) fn finish_http_request(&mut self, finished: Finished, ctx: &Context) {
+        self.http.past.expire();
         self.refresh_http_history();
         let Some(batch) = self.http.batch.as_mut() else {
             return;
@@ -782,6 +798,7 @@ impl App {
             auth: finished.effects.auth,
             protocol: meta.protocol,
             body: finished.body,
+            sent: finished.sent,
         });
         if transport_error {
             let error = match &batch.rows.last().map(|row| &row.state) {
@@ -852,7 +869,12 @@ impl App {
             let back = ui
                 .horizontal(|ui| {
                     ui.add_space(12.0);
-                    ui.link(format!("← {}", t!("http.run.results"))).clicked()
+                    ui.add(
+                        ActionButton::quiet(t!("http.run.results"))
+                            .toolbar()
+                            .icon(MenuIcon::ArrowLeft),
+                    )
+                    .clicked()
                 })
                 .inner;
             if back {
@@ -866,6 +888,7 @@ impl App {
                 self.http.response = super::response_body::Shown::new(row.body.clone());
                 let protocol = row.protocol;
                 self.http.notes = row.notes.clone();
+                self.http.sent.clone_from(&row.sent);
                 self.http.tab =
                     super::script_view::failed_tab(&scripts).unwrap_or(super::tabs::Tab::Response);
                 self.http.scripts = scripts;
@@ -883,7 +906,7 @@ impl App {
                 .resizable(false)
                 .frame(Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
                 .show(ui, |ui| {
-                    let note = RichText::new(t!("http.run.live_skipped")).size(12.0);
+                    let note = RichText::new(t!("http.run.live_skipped")).size(text::SMALL);
                     ui.label(note.color(pal().muted));
                 });
         }
@@ -902,7 +925,7 @@ impl App {
                     let note = t!("http.run.stopped");
                     ui.horizontal(|ui| {
                         ui.add_space(16.0);
-                        ui.label(RichText::new(note).size(12.0).color(pal().muted));
+                        ui.label(RichText::new(note).size(text::SMALL).color(pal().muted));
                     });
                 }
             });
@@ -977,6 +1000,7 @@ fn send_one(
                 meta: Meta::default(),
                 effects,
                 refused: true,
+                sent: None,
                 history: None,
                 body: None,
             },
@@ -990,6 +1014,7 @@ fn send_one(
         meta: outcome.meta,
         effects: outcome.effects,
         refused: outcome.refused,
+        sent: outcome.sent,
         history: outcome.history,
         body: outcome.body,
     }
@@ -1029,7 +1054,7 @@ fn batch_header(ui: &mut Ui, batch: &Batch) {
                     ui.spinner();
                 }
                 let title = t!("http.run.title", done = batch.sent(), total = total);
-                ui.label(RichText::new(title).strong().size(12.5));
+                ui.label(RichText::new(title).strong().size(text::SMALL));
                 let errors = batch.errors();
                 let mut facts = Vec::new();
                 if errors > 0 {
@@ -1044,15 +1069,19 @@ fn batch_header(ui: &mut Ui, batch: &Batch) {
                 let elapsed = batch.elapsed.unwrap_or_else(|| batch.started.elapsed());
                 facts.push((format!("{:.1} s", elapsed.as_secs_f32()), pal().muted));
                 for (text, color) in facts {
-                    ui.label(RichText::new("·").size(12.5).color(pal().muted));
-                    ui.label(RichText::new(text).size(12.5).color(color));
+                    ui.label(RichText::new("·").size(text::SMALL).color(pal().muted));
+                    ui.label(RichText::new(text).size(text::SMALL).color(color));
                 }
             });
             ui.horizontal(|ui| {
-                ui.label(RichText::new(t!("http.run.results")).strong().size(12.0));
+                ui.label(
+                    RichText::new(t!("http.run.results"))
+                        .strong()
+                        .size(text::SMALL),
+                );
                 ui.label(
                     RichText::new(batch.rows.len().to_string())
-                        .size(11.5)
+                        .size(text::SMALL)
                         .color(pal().muted),
                 );
             });
@@ -1064,9 +1093,9 @@ fn batch_header(ui: &mut Ui, batch: &Batch) {
 fn row_view(ui: &mut Ui, row: &Row) -> bool {
     let failed = matches!(row.state, State::Failed(_));
     let height = if failed && !row.method.is_empty() {
-        50.0
+        row::TALL
     } else {
-        34.0
+        row::NORMAL
     };
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
@@ -1081,12 +1110,17 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
             format!("{} {}", row.method, row.name),
         )
     });
-    if clickable && response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().hover);
+    if clickable {
+        ListRow::new().surface(ui, &response);
     }
     let painter = ui.painter();
     let width = rect.width();
-    let mid = rect.top() + 17.0;
+    let mid = rect.top()
+        + if height > row::NORMAL {
+            14.0
+        } else {
+            height / 2.0
+        };
     let cell = |x: f32, text: &str, font: egui::FontId, color: Color32| {
         let at = egui::pos2(rect.left() + x, mid);
         painter.text(at, egui::Align2::LEFT_CENTER, text, font, color);
@@ -1100,20 +1134,25 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
         State::Done { .. } => ("✓", pal().green),
         State::Skipped => ("—", pal().muted),
     };
-    let proportional = egui::FontId::proportional(12.5);
+    let proportional = egui::FontId::proportional(text::SMALL);
     cell(16.0, icon, proportional.clone(), color);
     let method = if skipped {
         pal().muted
     } else {
         method_color(&row.method)
     };
-    cell(50.0, &row.method, egui::FontId::monospace(10.5), method);
+    cell(
+        50.0,
+        &row.method,
+        egui::FontId::monospace(text::CAPTION),
+        method,
+    );
     let name = if skipped { pal().muted } else { pal().ink };
     cell(110.0, &row.name, proportional.clone(), name);
     cell(
         width * 0.33,
         &row.target,
-        egui::FontId::monospace(11.5),
+        egui::FontId::monospace(text::SMALL),
         pal().muted,
     );
     let (status, time) = match &row.state {
@@ -1134,13 +1173,13 @@ fn row_view(ui: &mut Ui, row: &Row) -> bool {
             egui::pos2(rect.right() - 16.0, mid),
             egui::Align2::RIGHT_CENTER,
             note,
-            egui::FontId::proportional(11.5),
+            egui::FontId::proportional(text::SMALL),
             pal().muted,
         );
     }
     if let State::Failed(error) = &row.state {
-        let at = egui::pos2(rect.left() + 110.0, rect.top() + 36.0);
-        let font = egui::FontId::proportional(11.5);
+        let at = egui::pos2(rect.left() + 110.0, rect.top() + 31.0);
+        let font = egui::FontId::proportional(text::SMALL);
         let first = error.lines().next().unwrap_or("");
         painter.text(at, egui::Align2::LEFT_CENTER, first, font, pal().error);
     }

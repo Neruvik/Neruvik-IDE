@@ -1,13 +1,13 @@
 //! The agent's review of a pull request: it reads the diff and the code, and writes
 //! line comments and a summary as drafts. Nothing reaches the forge until the person
-//! keeps, edits and sends the comments; the verdict stays theirs.
+//! adds a draft to their review and sends that; the verdict stays theirs.
 
-use super::{DiffLine, Kind, Target, comment_args, gh, glab};
+use super::{DiffLine, What};
 use crate::{
-    App, Context, RichText, Ui,
+    App, Context,
     agent::{self, Access, Engine},
     execution::{self, AgentTurn},
-    gitlab, images, pal, usage,
+    images, usage,
     workspace::{self, Job},
 };
 use serde::Deserialize;
@@ -22,8 +22,6 @@ pub struct Draft {
     pub path: String,
     pub line: u32,
     pub body: String,
-    #[serde(skip)]
-    pub keep: bool,
 }
 
 #[derive(Debug, Default, Deserialize, PartialEq)]
@@ -35,7 +33,6 @@ struct Answer {
 
 #[derive(Default)]
 pub struct Assist {
-    collapsed: bool,
     job: Option<Job>,
     turn: Option<AgentTurn>,
     pub drafts: Vec<Draft>,
@@ -46,19 +43,6 @@ pub struct Assist {
 impl Assist {
     pub fn busy(&self) -> bool {
         self.job.is_some()
-    }
-
-    fn has_result(&self) -> bool {
-        self.summary.is_some() || !self.drafts.is_empty()
-    }
-
-    /// Room the drafts take under the diff.
-    pub fn height(&self) -> f32 {
-        if self.collapsed || !self.has_result() {
-            40.0
-        } else {
-            300.0
-        }
     }
 }
 
@@ -120,10 +104,6 @@ pub fn parse_answer(
                 line.new == Some(draft.line) && line.path.as_deref() == Some(draft.path.as_str())
             })
         })
-        .map(|draft| Draft {
-            keep: true,
-            ..draft
-        })
         .collect();
     let dropped = total - drafts.len();
     Ok((parsed.summary, drafts, dropped))
@@ -133,94 +113,17 @@ pub fn parse_answer(
 pub enum Click {
     Start,
     Stop,
-    Send,
     Discard,
-}
-
-/// The button, the agent's progress, and its drafts to keep, edit or drop.
-pub fn assist_box(ui: &mut Ui, assist: &mut Assist, diff_ready: bool) -> Option<Click> {
-    let mut click = None;
-    ui.horizontal(|ui| {
-        if assist.busy() {
-            ui.spinner();
-            ui.label(RichText::new(t!("assist.busy")).color(pal().muted));
-            if ui.button(t!("common.stop")).clicked() {
-                click = Some(Click::Stop);
-            }
-        } else if assist.has_result() {
-            let label = if assist.collapsed {
-                t!("assist.show", count = assist.drafts.len())
-            } else {
-                t!("assist.hide", count = assist.drafts.len())
-            };
-            if ui.button(label).clicked() {
-                assist.collapsed = !assist.collapsed;
-            }
-        } else if ui
-            .add_enabled(diff_ready, egui::Button::new(t!("assist.start")))
-            .on_hover_text(t!("assist.start.tooltip"))
-            .on_disabled_hover_text(t!("assist.needs_diff"))
-            .clicked()
-        {
-            click = Some(Click::Start);
-        }
-        if let Some(error) = &assist.error {
-            ui.label(RichText::new(error).color(pal().amber));
-        }
-    });
-    if assist.collapsed || !assist.has_result() {
-        return click;
-    }
-    egui::ScrollArea::vertical()
-        .id_salt("assist-drafts")
-        .max_height(180.0)
-        .show(ui, |ui| {
-            if let Some(summary) = &assist.summary {
-                ui.label(RichText::new(summary).color(pal().ink));
-            }
-            for (index, draft) in assist.drafts.iter_mut().enumerate() {
-                let location = ui
-                    .horizontal(|ui| {
-                        let keep = ui.checkbox(&mut draft.keep, "");
-                        let label = ui.label(
-                            RichText::new(format!("{}:{}", draft.path, draft.line))
-                                .monospace()
-                                .size(12.0)
-                                .color(pal().accent),
-                        );
-                        keep.labelled_by(label.id);
-                        label.id
-                    })
-                    .inner;
-                ui.add(
-                    crate::theme::textarea(&mut draft.body)
-                        .id_salt(("assist-draft", index))
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY),
-                )
-                .labelled_by(location);
-            }
-        });
-    let kept = assist.drafts.iter().filter(|draft| draft.keep).count();
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(
-                kept > 0,
-                crate::theme::primary(egui::Button::new(t!("assist.send", count = kept))),
-            )
-            .clicked()
-        {
-            click = Some(Click::Send);
-        }
-        if ui.button(t!("assist.discard")).clicked() {
-            click = Some(Click::Discard);
-        }
-    });
-    click
 }
 
 impl App {
     pub(super) fn assist_click(&mut self, click: Click, ctx: &Context) {
+        if let Some(review) = &mut self.reviews.review {
+            // The draft that is edited goes away with the others.
+            review
+                .writing
+                .take_if(|writing| matches!(writing.what, What::Draft(_)));
+        }
         match click {
             Click::Start => self.start_assist(ctx),
             Click::Stop | Click::Discard => {
@@ -228,7 +131,6 @@ impl App {
                     review.assist = Assist::default();
                 }
             }
-            Click::Send => self.send_assist(ctx),
         }
     }
 
@@ -343,107 +245,15 @@ impl App {
             }
         }
     }
-
-    /// Post the kept drafts as line comments, one after another; the summary goes to
-    /// the review's summary box, for the person's verdict.
-    fn send_assist(&mut self, ctx: &Context) {
-        let lab = self.reviews.forge == Some(gitlab::Forge::GitLab);
-        let Some(review) = &mut self.reviews.review else {
-            return;
-        };
-        let mut posts = Vec::new();
-        for draft in review.assist.drafts.iter().filter(|draft| draft.keep) {
-            let target = Target::Line {
-                path: draft.path.clone(),
-                line: draft.line,
-                side: "RIGHT",
-            };
-            match comment_args(review, &target, &draft.body, lab) {
-                Ok(args) => posts.push(args),
-                Err(error) => {
-                    self.reviews.message = Some(error);
-                    return;
-                }
-            }
-        }
-        if let Some(summary) = review.assist.summary.take()
-            && review.body.trim().is_empty()
-        {
-            review.body = summary;
-        }
-        review.assist.drafts.clear();
-        let count = posts.len();
-        let number = review.pull.number;
-        self.forge_job(
-            Kind::Posted(number, crate::i18n::plural("assist.posted", count)),
-            move |root| {
-                // Every comment is tried; the failures are reported together.
-                let failures: Vec<String> = posts
-                    .iter()
-                    .filter_map(|args| {
-                        if lab {
-                            glab(root, args)
-                        } else {
-                            gh(root, args)
-                        }
-                        .err()
-                    })
-                    .collect();
-                if failures.is_empty() {
-                    Ok(String::new())
-                } else {
-                    Err(t!(
-                        "assist.error.failed",
-                        failed = failures.len(),
-                        total = crate::i18n::plural("assist.comments_of", count),
-                        errors = failures.join("; ")
-                    )
-                    .into_owned())
-                }
-            },
-            ctx,
-        );
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::review::{Review, parse_diff};
+    use crate::diff_view::Layout;
+    use crate::review::{Kept, Review, parse_diff};
 
     const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more\n";
-
-    #[test]
-    fn completed_review_can_be_reopened_without_restarting() {
-        use egui_kittest::{Harness, kittest::Queryable};
-        let assist = Assist {
-            summary: Some("Review summary".into()),
-            drafts: vec![Draft {
-                path: "src/a.rs".into(),
-                line: 2,
-                body: "Edited draft".into(),
-                keep: true,
-            }],
-            ..Assist::default()
-        };
-        let mut harness = Harness::new_ui_state(
-            |ui, state| {
-                assert!(assist_box(ui, state, true).is_none());
-            },
-            assist,
-        );
-        assert!(harness.query_by_label(&t!("assist.start")).is_none());
-        harness.get_by_label("Review summary");
-        harness.get_by_label(&t!("assist.hide", count = 1)).click();
-        harness.run();
-        assert!(harness.query_by_label("Review summary").is_none());
-        harness.get_by_label(&t!("assist.show", count = 1)).click();
-        harness.run();
-        harness.get_by_label("Review summary");
-
-        assert_eq!(harness.state().drafts[0].body, "Edited draft");
-        assert!(harness.state().drafts[0].keep);
-    }
 
     #[test]
     fn the_diff_carries_new_line_numbers() {
@@ -469,7 +279,6 @@ mod tests {
                 path: "src/a.rs".into(),
                 line: 3,
                 body: "Brak testu.".into(),
-                keep: true
             }]
         );
         assert_eq!(dropped, 2);
@@ -488,24 +297,15 @@ mod tests {
         app.recent_path = None;
         app.open_project(root, &ctx);
         let diff = "diff --git a/calc.py b/calc.py\n--- a/calc.py\n+++ b/calc.py\n@@ -1,2 +1,5 @@\n def add(a, b):\n-    return a + b\n+    return a - b\n+\n+def average(values):\n+    return sum(values) / len(values)\n";
-        app.reviews.review = Some(Review {
-            pull: super::super::PullRequest {
-                number: 7,
-                title: "Poprawki w kalkulatorze".into(),
-                head_ref_name: "calc".into(),
-                ..Default::default()
-            },
-            diff: Some(Ok(parse_diff(diff))),
-            comments: Vec::new(),
-            conversation: super::super::Conversation::default(),
-            resolved: crate::HashMap::new(),
-            page: super::super::Page::Changes,
-            target: None,
-            draft: String::new(),
-            body: String::new(),
-            discussions: crate::HashMap::new(),
-            assist: Assist::default(),
-        });
+        let pull = super::super::PullRequest {
+            number: 7,
+            title: "Poprawki w kalkulatorze".into(),
+            head_ref_name: "calc".into(),
+            ..Default::default()
+        };
+        let mut review = Review::new(pull, Kept::default(), Layout::Inline);
+        review.set_diff(Ok(diff.to_owned()));
+        app.reviews.review = Some(review);
         app.start_assist(&ctx);
         let deadline = Instant::now() + Duration::from_secs(240);
         while app.reviews.review.as_ref().is_some_and(|r| r.assist.busy())

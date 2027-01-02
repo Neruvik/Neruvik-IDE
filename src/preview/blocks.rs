@@ -8,15 +8,19 @@ mod scrolling;
 
 use super::pictures::{self, Files, Pictures};
 use super::rich::{self, Content, Image, Paragraph};
+use crate::button::IconButton;
 use crate::documentation::{self, Part};
 use crate::grammars::grammar;
 use crate::panes::PaneId;
+use crate::theme::{radius, text as size};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{Ui, pal};
 use egui::text::LayoutJob;
 use egui::{FontId, Rect, TextBuffer, TextFormat, TextStyle};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Parser, Tag, TagEnd};
 use scrolling::{Anchor, Height, View};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
@@ -36,6 +40,20 @@ const SPACING: f32 = 6.0;
 /// milliseconds, and half a second for the largest files.
 const MEASURED_PER_FRAME: usize = 16 * 1024;
 
+/// The height of the bar above code that has a title.
+const CODE_BAR: f32 = 30.0;
+
+/// What can be done with the code in a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum CodeUse {
+    /// Copy it, with a button in its corner.
+    #[default]
+    Copy,
+    /// Copy it or put it into the open file, in a bar that names its language or its file.
+    /// Without an open file, `insert` is false.
+    Titled { insert: bool },
+}
+
 /// A text made ready to be drawn, for as long as it stays the same.
 #[derive(Default)]
 pub(crate) struct Prepared {
@@ -45,6 +63,9 @@ pub(crate) struct Prepared {
     /// What each pane shows.
     views: Vec<View>,
     pictures: Pictures,
+    code_use: CodeUse,
+    /// Code that is to be put into the open file.
+    taken: Rc<RefCell<Option<String>>>,
 }
 
 /// What the height of a block and the colors of its code depend on, other than the width.
@@ -135,26 +156,46 @@ impl Block {
         &self,
         ui: &mut Ui,
         cache: &mut CommonMarkCache,
-        colored: Rc<[Rc<LayoutJob>]>,
+        colored: &Rc<[Rc<LayoutJob>]>,
         (pictures, files): (&Pictures, Files<'_>),
+        (code_use, taken): (CodeUse, &Rc<RefCell<Option<String>>>),
     ) {
         let size = TextStyle::Monospace.resolve(ui.style()).size;
-        let draw_code = move |ui: &mut Ui, code: String| {
-            let code = code.strip_suffix('\n').unwrap_or(&code);
-            match colored.iter().find(|job| job.text == code) {
-                Some(job) => code_block(ui, code, job),
-                None => code_block(ui, code, &plain(code, size)),
+        let draw_code = |fence: &str| {
+            let colored = Rc::clone(colored);
+            let taken = Rc::clone(taken);
+            let title = title(fence).to_owned();
+            move |ui: &mut Ui, code: String| {
+                let code = code.strip_suffix('\n').unwrap_or(&code);
+                let known = colored.iter().find(|job| job.text == code);
+                let plain = known.is_none().then(|| plain(code, size));
+                let Some(job) = known.map(|job| &**job).or(plain.as_ref()) else {
+                    return;
+                };
+                match code_use {
+                    CodeUse::Copy => code_block(ui, code, job),
+                    CodeUse::Titled { insert } => {
+                        if titled_code(ui, (&title, code), job, insert) {
+                            *taken.borrow_mut() = Some(code.to_owned());
+                        }
+                    }
+                }
             }
         };
+        let draws: Vec<_> = self
+            .code
+            .iter()
+            .map(|code| draw_code(&code.fence))
+            .collect();
         match &self.shown {
             Some(Kind::Viewer(part)) => {
                 ui.spacing_mut().item_spacing.y = SPACING;
-                let viewer = self
-                    .code
-                    .iter()
-                    .fold(CommonMarkViewer::new(), |viewer, code| {
-                        viewer.render_codeblock_fn(code.fence.as_str(), Some(&draw_code))
-                    });
+                let viewer = self.code.iter().zip(&draws).fold(
+                    CommonMarkViewer::new(),
+                    |viewer, (code, draw)| {
+                        viewer.render_codeblock_fn(code.fence.as_str(), Some(draw))
+                    },
+                );
                 part.draw(ui, cache, viewer);
             }
             Some(Kind::Rich(paragraphs)) => {
@@ -249,6 +290,16 @@ impl Prepared {
         self.blocks.iter().all(|block| block.shown.is_none())
     }
 
+    /// Sets what can be done with code. The blocks are as high as before only with the same use.
+    pub(super) fn use_code(&mut self, code_use: CodeUse) {
+        self.code_use = code_use;
+    }
+
+    /// The code whose button to put it into the open file was pressed.
+    pub(super) fn take_code(&mut self) -> Option<String> {
+        self.taken.borrow_mut().take()
+    }
+
     /// Takes over the text. Blocks before and after an edit are kept with their heights.
     pub(super) fn update(&mut self, text: &str) {
         if self.text == text {
@@ -331,7 +382,8 @@ impl Prepared {
             }
             let colored = block.colored(colors, self.look.code_size);
             let drawn = ui.push_id(index, |ui| {
-                block.draw(ui, cache, colored, (&self.pictures, files));
+                let code = (self.code_use, &self.taken);
+                block.draw(ui, cache, &colored, (&self.pictures, files), code);
             });
             let place = drawn.response.rect;
             if clip.intersects(place.y_range()) {
@@ -437,7 +489,14 @@ impl Prepared {
             let builder = egui::UiBuilder::new().id_salt(*index).max_rect(place);
             let mut hidden = ui.new_child(builder);
             // The colors of code do not change its height.
-            block.draw(&mut hidden, cache, Rc::default(), (&self.pictures, files));
+            let code = (self.code_use, &self.taken);
+            block.draw(
+                &mut hidden,
+                cache,
+                &Rc::default(),
+                (&self.pictures, files),
+                code,
+            );
             block.set_height(Height {
                 pane,
                 points: hidden.min_rect().height(),
@@ -474,20 +533,87 @@ fn plain(code: &str, size: f32) -> LayoutJob {
     job
 }
 
-/// Code in a frame, with text that can be selected and a button that copies it.
-fn code_block(ui: &mut Ui, code: &str, job: &LayoutJob) {
-    let frame = ui.painter().add(egui::Shape::Noop);
+/// What to call the code after this fence: its file, if the fence names one, or its language.
+fn title(fence: &str) -> &str {
+    let mut words = fence.split([' ', ':', ',']).filter(|word| !word.is_empty());
+    let language = words.next().unwrap_or_default();
+    let mut all = std::iter::once(language).chain(words);
+    all.find(|word| word.contains(['/', '.']) && !word.contains(['{', '}', '=']))
+        .unwrap_or(language)
+}
+
+/// Code below a bar with its title and what can be done with it; true when it is to be put into
+/// the open file.
+fn titled_code(ui: &mut Ui, (title, code): (&str, &str), job: &LayoutJob, insert: bool) -> bool {
+    let line = ui.visuals().widgets.noninteractive.bg_stroke;
+    let frame = egui::Frame::new()
+        .fill(ui.visuals().extreme_bg_color)
+        .stroke(line)
+        .corner_radius(radius::CONTROL);
+    let mut pressed = false;
+    // The viewer lays its blocks out in a row that wraps.
+    let column = egui::Layout::top_down(egui::Align::Min);
+    let draw = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        let bar = egui::vec2(ui.available_width(), CODE_BAR);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        let bar = ui.allocate_ui_with_layout(bar, layout, |ui| {
+            ui.add_space(3.0);
+            let button = IconButton::new(MenuIcon::InsertText, t!("editor.preview.insert_code"));
+            pressed = ui.add(button.row().enabled(insert)).clicked();
+            let button = IconButton::new(MenuIcon::Copy, t!("editor.preview.copy_code"));
+            if ui.add(button.row()).clicked() {
+                ui.copy_text(code.to_owned());
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add_space(12.0);
+                let name = egui::RichText::new(title).monospace().size(size::CAPTION);
+                ui.add(egui::Label::new(name.color(pal().muted)).truncate());
+            });
+        });
+        let rect = bar.response.rect;
+        ui.painter().hline(rect.x_range(), rect.bottom(), line);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| code_text(ui, code, job, false));
+    };
+    ui.with_layout(column, |ui| frame.show(ui, draw));
+    pressed
+}
+
+/// Text of code that can be selected.
+fn code_text(
+    ui: &mut Ui,
+    code: &str,
+    job: &LayoutJob,
+    framed: bool,
+) -> egui::text_edit::TextEditOutput {
     let mut layouter = |ui: &Ui, _: &dyn TextBuffer, width: f32| {
         let mut job = job.clone();
         job.wrap.max_width = width;
         ui.fonts_mut(|fonts| fonts.layout_job(job))
     };
     let mut text = code;
-    let output = egui::TextEdit::multiline(&mut text)
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "code to read and select, not a field"
+    )]
+    let edit = egui::TextEdit::multiline(&mut text)
         .layouter(&mut layouter)
         .desired_width(ui.available_width())
-        .desired_rows(1)
-        .show(ui);
+        .desired_rows(1);
+    let edit = if framed {
+        edit
+    } else {
+        edit.frame(egui::Frame::NONE)
+    };
+    edit.show(ui)
+}
+
+/// Code in a frame, with text that can be selected and a button that copies it.
+fn code_block(ui: &mut Ui, code: &str, job: &LayoutJob) {
+    let frame = ui.painter().add(egui::Shape::Noop);
+    let output = code_text(ui, code, job, true);
     let area = output.response.rect;
     ui.painter().set(
         frame,
@@ -505,7 +631,7 @@ fn code_block(ui: &mut Ui, code: &str, job: &LayoutJob) {
             .cursor_range
             .map(|range| range.as_sorted_char_range())
             .filter(|range| !range.is_empty())
-            .map(|range| text.char_range(range).to_owned());
+            .map(|range| code.char_range(range).to_owned());
         ui.copy_text(selected.unwrap_or_else(|| code.to_owned()));
     }
 }
@@ -1076,6 +1202,16 @@ mod tests {
     }
 
     #[test]
+    fn the_samples_of_one_block_are_one_block() {
+        for sample in crate::timing::samples() {
+            let one = ["one list", "footnote", "one line"]
+                .iter()
+                .any(|name| sample.name.starts_with(name));
+            assert_eq!(split(&sample.text).len() == 1, one, "{}", sample.name);
+        }
+    }
+
+    #[test]
     fn a_picture_in_a_link_can_be_clicked() {
         let (_folder, root) = folder_with("a.png", [40, 40]);
         let mut harness = Harness::unopened("[![Logo](a.png)](guide.md)\n", &root);
@@ -1121,5 +1257,90 @@ mod tests {
         assert_eq!(after[100], Some(300.0));
         harness.scroll(1e6);
         assert!(harness.picture().is_some());
+    }
+}
+
+/// The stages between a text and its preview, timed one by one. See [`crate::timing`].
+#[cfg(test)]
+pub(crate) mod timings {
+    use super::{Block, Colors, Files, Prepared, split};
+    use crate::RunUiQuiet as _;
+    use crate::panes::PaneId;
+    use crate::timing::{self, Times};
+    use egui::{Pos2, RawInput, Rect, vec2};
+    use egui_commonmark::CommonMarkCache;
+    use std::hint::black_box;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+    use syntect::{highlighting::ThemeSet, parsing::SyntaxSet};
+
+    pub(crate) const STAGES: [&str; 3] = ["Split", "Prepare", "First view"];
+
+    /// The times of [`STAGES`] for a text that was not shown before, in a column as wide as
+    /// the preview makes it at most.
+    pub(crate) fn stages(text: &str) -> [Times; 3] {
+        let (syntaxes, themes) = (
+            SyntaxSet::load_defaults_newlines(),
+            ThemeSet::load_defaults(),
+        );
+        let colors = Colors {
+            syntax: &syntaxes,
+            theme: &themes.themes["base16-ocean.dark"],
+        };
+        let files = Files {
+            root: None,
+            from: Path::new("sample.md"),
+        };
+        let input = || RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860.0, 900.0))),
+            ..Default::default()
+        };
+        let ctx = timing::context();
+        let mut cache = CommonMarkCache::default();
+        timing::measure(|| {
+            let start = Instant::now();
+            let sources = split(text);
+            let parsed = start.elapsed();
+            let start = Instant::now();
+            let blocks: Vec<_> = sources.into_iter().map(Block::new).collect();
+            let made = start.elapsed();
+            let mut prepared = Prepared {
+                blocks,
+                ..Prepared::default()
+            };
+            // egui forgets layouts that a frame did not use.
+            for _ in 0..2 {
+                let _ = ctx.run_ui_quiet(input(), |_| {});
+            }
+            let mut drawn = Duration::ZERO;
+            let output = ctx.run_ui_quiet(input(), |ui| {
+                let start = Instant::now();
+                let salt = egui::IdSalt::new("preview");
+                prepared.show(ui, (salt, PaneId::FIRST), |ui, prepared| {
+                    prepared.draw(ui, &mut cache, PaneId::FIRST, (&colors, files));
+                });
+                // A first table makes egui draw the frame twice.
+                drawn += start.elapsed();
+            });
+            black_box(output);
+            [parsed, made, drawn]
+        })
+    }
+
+    /// Whether every block was laid out in the first pane.
+    pub(crate) fn is_measured(prepared: &Prepared) -> bool {
+        let mut blocks = prepared.blocks.iter();
+        blocks.all(|block| block.shown.is_none() || block.height(PaneId::FIRST).is_some())
+    }
+
+    #[test]
+    #[ignore = "measures the stages of drawing a preview; run it alone in release mode"]
+    fn preview_stage_timings() {
+        timing::print_head("Preview stages");
+        for sample in timing::documents() {
+            for (stage, times) in STAGES.iter().zip(&stages(&sample.text)) {
+                timing::print_row(&sample.name, stage, times);
+            }
+        }
     }
 }

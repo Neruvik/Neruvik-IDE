@@ -10,6 +10,9 @@ use super::{
     save::{SaveSnapshot, SaveTrigger},
     ui::editor,
 };
+use crate::button::ActionButton;
+use crate::dialog::{Answer, Confirm};
+use crate::theme::text;
 use std::{
     io,
     sync::mpsc::{Receiver, TryRecvError},
@@ -268,14 +271,14 @@ impl App {
             ui.label(RichText::new(format!("{mark}{}", crate::name(&file.path))).strong());
             ui.label(
                 RichText::new(crate::welcome::display_path(&file.path))
-                    .size(12.0)
+                    .size(text::SMALL)
                     .color(pal().muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add_enabled(
                         !file.dirty() && !file.saving(),
-                        egui::Button::new(t!("common.close")),
+                        ActionButton::secondary(t!("common.close")).toolbar(),
                     )
                     .on_disabled_hover_text(t!("single.close.tooltip"))
                     .clicked()
@@ -283,14 +286,20 @@ impl App {
                     click = Some(Click::Close);
                 }
                 if ui
-                    .add_enabled(!file.saving(), egui::Button::new(t!("single.reload")))
+                    .add_enabled(
+                        !file.saving(),
+                        ActionButton::secondary(t!("single.reload")).toolbar(),
+                    )
                     .on_hover_text(t!("single.reload.tooltip"))
                     .clicked()
                 {
                     click = Some(Click::Reload);
                 }
                 if ui
-                    .add_enabled(file.dirty(), egui::Button::new(t!("common.save")))
+                    .add_enabled(
+                        file.dirty(),
+                        ActionButton::secondary(t!("common.save")).toolbar(),
+                    )
                     .on_hover_text("Ctrl+S")
                     .clicked()
                 {
@@ -343,17 +352,15 @@ impl App {
                 .galley(ui, text.as_str(), &source)
         };
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            if egui::TextEdit::multiline(&mut file.text)
+            #[expect(clippy::disallowed_methods, reason = "the editor of a single file")]
+            let edit = egui::TextEdit::multiline(&mut file.text)
                 .id(egui::Id::unique("single-file"))
                 .code_editor()
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
                 .desired_width(f32::INFINITY)
                 .font(font.clone())
-                .layouter(&mut layout)
-                .show(ui)
-                .response
-                .changed()
-            {
+                .layouter(&mut layout);
+            if edit.show(ui).response.changed() {
                 file.changes += 1;
             }
         });
@@ -370,32 +377,28 @@ impl App {
         } else {
             t!("shell.closing.confirm_title")
         };
-        egui::Window::new(title)
-            .id(egui::Id::unique("unsaved_changes"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(if unsaved {
-                    t!("single.unsaved.message")
-                } else {
-                    t!("shell.closing.confirm")
-                });
-                ui.horizontal(|ui| {
-                    if ui.button(t!("single.unsaved.back")).clicked() {
-                        self.closing = Closing::No;
-                    }
-                    let close = if unsaved {
-                        t!("single.unsaved.close")
-                    } else {
-                        t!("shell.closing.quit")
-                    };
-                    if ui.button(close).clicked() {
-                        self.closing = Closing::Allowed;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
+        let close = if unsaved {
+            t!("single.unsaved.close")
+        } else {
+            t!("shell.closing.quit")
+        };
+        let mut question =
+            Confirm::new("unsaved_changes", title, close).cancel(t!("single.unsaved.back"));
+        if unsaved {
+            question = question.danger();
+        }
+        let answer = question.show(ctx, |ui| {
+            ui.label(if unsaved {
+                t!("single.unsaved.message")
+            } else {
+                t!("shell.closing.confirm")
             });
+        });
+        match answer {
+            Some(Answer::Confirm) => self.end_and_close(ctx),
+            Some(_) => self.closing = Closing::No,
+            None => {}
+        }
     }
 }
 

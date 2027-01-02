@@ -1,18 +1,22 @@
-//! The dock's view of a WebSocket session: a status row with a button that closes the
-//! connection (or opens it again), one row for each message with its time, direction, text and
+//! The dock's view of a WebSocket session: one row for each message with its time, direction, text and
 //! size, and a field with a Send button at the bottom.
 //!
 //! The messages are kept as they arrive (see [`websocket::View`]) and only the rows in sight
 //! are laid out, so a long session costs no more to draw than a short one.
 
 use super::{
+    head::{Does, Facts, PageButton},
     live::Down,
     runner::Step,
     stream_view::{clock_text, time_text},
     tabs::Tab,
-    view,
     websocket::{self, Close, Direction, Item, Kind, State, View},
 };
+use crate::badge::Tone;
+use crate::button::ActionButton;
+use crate::tabs;
+use crate::text_field::TextField;
+use crate::theme::text;
 use crate::{App, Color32, Context, Frame, RichText, Ui, pal};
 use egui::{FontId, text::LayoutJob};
 use std::time::Duration;
@@ -27,14 +31,6 @@ const TEXT_X: f32 = 146.0;
 /// The width of the column on the right that holds the size.
 const SIZE_WIDTH: f32 = 90.0;
 
-/// What the status row and the field ask for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Action {
-    Close,
-    Reconnect,
-    Send(String),
-}
-
 /// Where a request that was sent can be sent again from: its file and line, and the environment.
 #[derive(Clone, Debug)]
 pub(super) struct Origin {
@@ -45,35 +41,36 @@ pub(super) struct Origin {
 
 impl App {
     /// The session in `self.http.socket`, with the notes of the request under it.
-    pub(super) fn socket_response(&mut self, ui: &mut Ui, ctx: &Context) {
+    pub(super) fn socket_response(&mut self, ui: &mut Ui, text: &str) {
         let Some(mut view) = self.http.socket.take() else {
             return;
         };
-        // The tabs of the scripts that ran for the request show once the session is over.
-        let tabs = self.http.has_tabs() && !view.is_live();
-        let mut action = Self::socket_input(ui, &mut view);
+        let sent = Self::socket_input(ui, &mut view);
         Self::notes_panel(ui, view.notes.iter().chain(&self.http.notes));
-        action = Self::socket_status(ui, &view, self.http.job.is_some()).or(action);
-        if tabs {
-            self.tab_strip(ui);
-        }
-        if tabs && self.http.tab != Tab::Response {
-            self.http_tab_content(ui);
-        } else {
-            Self::socket_headers(ui, &view);
-            Self::socket_rows(ui, &view);
-        }
+        let none = Vec::new();
+        let headers = view
+            .response
+            .as_ref()
+            .map_or(&none, |answer| &answer.headers);
+        let buttons: Vec<_> = button(&view, self.http.job.is_some()).into_iter().collect();
+        // The pages of the scripts that ran for the request show once the session is over.
+        let (page, pressed) = self.http_pages(ui, headers.len(), !view.is_live(), &buttons);
+        tabs::panel(ui, page, |ui| {
+            if self.http.tab == Tab::Response {
+                Self::socket_rows(ui, &view);
+            } else {
+                self.http_tab_content(ui, headers);
+            }
+        });
         if view.is_live() {
-            // The clock in the status row moves.
+            // The clock in the header moves.
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         self.http.socket = Some(view);
-        match action {
-            Some(Action::Close) => self.stop_http_stream(),
-            Some(Action::Send(text)) => self.send_http_socket(&text),
-            Some(Action::Reconnect) => self.reconnect_http_socket(ctx),
-            None => {}
+        if let Some(message) = sent {
+            self.send_http_socket(&message);
         }
+        self.http_does(&ui.ctx().clone(), pressed, text);
     }
 
     /// Hands a message the person typed to the session, and empties the field.
@@ -101,73 +98,28 @@ impl App {
         );
     }
 
-    /// `● Connected · ws://host/chat · 00:42 · 6 messages`, and the button.
-    fn socket_status(ui: &mut Ui, view: &View, busy: bool) -> Option<Action> {
-        let mut action = None;
-        let (label, color) = status_label(view);
-        let row = Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 7))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    // The button sits at the right edge; what remains to its left holds the
-                    // facts, and a fact that does not fit is cut, with the whole of it on hover.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        action = button(ui, view, busy);
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            status_facts(ui, view, &label, color);
-                        });
-                    });
-                });
-            });
-        crate::chrome::bottom_border(ui, row.response.rect, pal().soft_line);
-        action
-    }
-
-    /// The headers of the server's answer to the handshake, folded under their count.
-    fn socket_headers(ui: &mut Ui, view: &View) {
-        let Some(response) = view.response.as_ref().filter(|r| !r.headers.is_empty()) else {
-            return;
-        };
-        let section = Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, 4))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                egui::CollapsingHeader::new(view::headers_title(response.headers.len()))
-                    .id_salt("http-socket-headers")
-                    .show(ui, |ui| {
-                        for (name, value) in &response.headers {
-                            ui.add(egui::Label::new(view::header_line(name, value)).extend());
-                        }
-                    });
-            });
-        crate::chrome::bottom_border(ui, section.response.rect, pal().soft_line);
-    }
-
     /// The rows of the messages, the newest at the bottom.
     fn socket_rows(ui: &mut Ui, view: &View) {
         if view.dropped() > 0 {
             let text = t!("http.ws.dropped", shown = view.items.len(), n = view.count);
-            let text = RichText::new(text).size(11.5).color(pal().muted);
+            let text = RichText::new(text).size(text::SMALL).color(pal().muted);
             Frame::new()
                 .inner_margin(egui::Margin::symmetric(16, 4))
                 .show(ui, |ui| ui.label(text));
         }
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt("http-socket-messages")
             .auto_shrink([false, false])
-            .stick_to_bottom(view.is_live())
-            .show_rows(ui, ROW, view.items.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for item in view.items.range(range) {
-                    message_row(ui, item);
-                }
-            });
+            .stick_to_bottom(view.is_live());
+        crate::chrome::show_rows(ui, area, ROW, view.items.len(), |ui, range| {
+            for item in view.items.range(range) {
+                message_row(ui, item);
+            }
+        });
     }
 
     /// The field and the Send button at the bottom. A disconnected session cannot send.
-    fn socket_input(ui: &mut Ui, view: &mut View) -> Option<Action> {
+    fn socket_input(ui: &mut Ui, view: &mut View) -> Option<String> {
         let mut action = None;
         let open = view.is_open();
         egui::Panel::bottom("http-socket-input")
@@ -176,22 +128,20 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 80.0).max(60.0);
+                    let id = ui.make_persistent_id("http-socket-draft");
                     let field = ui.add_enabled(
                         open,
-                        egui::TextEdit::singleline(&mut view.draft)
-                            .id_salt("http-socket-draft")
-                            .hint_text(t!("http.ws.draft"))
-                            .desired_width(width),
+                        TextField::new(&mut view.draft)
+                            .id(id)
+                            .hint(t!("http.ws.draft"))
+                            .width(width),
                     );
                     let entered =
                         field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let ready = open && !view.draft.is_empty();
-                    let send = ui.add_enabled(
-                        ready,
-                        crate::theme::primary(crate::theme::compact(t!("http.ws.send"))),
-                    );
+                    let send = ui.add_enabled(ready, ActionButton::primary(t!("http.ws.send")));
                     if ready && (send.clicked() || entered) {
-                        action = Some(Action::Send(view.draft.clone()));
+                        action = Some(view.draft.clone());
                         field.request_focus();
                     }
                 });
@@ -200,38 +150,24 @@ impl App {
     }
 }
 
-/// `● Connected · ws://host/chat · 00:42 · 6 messages`, as far as it fits.
-fn status_facts(ui: &mut Ui, view: &View, label: &str, color: Color32) {
-    let size = 12.5;
-    ui.label(RichText::new("●").size(size).color(color));
-    ui.label(
-        RichText::new(label)
-            .monospace()
-            .size(size)
-            .strong()
-            .color(color),
-    );
-    for fact in facts(view) {
-        // What does not fit is left out, so that nothing runs under the button.
-        if ui.available_width() < 64.0 {
-            break;
-        }
-        let separator = RichText::new("·").monospace().size(size);
-        ui.label(separator.color(pal().muted));
-        let text = RichText::new(&fact).monospace().size(size);
-        ui.add(egui::Label::new(text.color(pal().muted)).truncate())
-            .on_hover_text(fact);
+/// `Connected`, with the address, the clock and the number of messages. The address is left out
+/// when it is `beside` the pages.
+pub(super) fn state_of(view: &View, beside: bool) -> Facts {
+    let (lead, tone) = match &view.state {
+        State::Connecting => (t!("http.ws.connecting"), Tone::Accent),
+        State::Connected => (t!("http.ws.connected"), Tone::Success),
+        State::Waiting(..) => (t!("http.ws.waiting"), Tone::Warning),
+        State::Disconnected(_) => (t!("http.ws.disconnected"), Tone::Neutral),
+        State::Failed(_) => (t!("http.ws.failed_state"), Tone::Error),
+    };
+    let mut more = facts(view);
+    if beside {
+        more.retain(|fact| *fact != view.url);
     }
-}
-
-/// The word that says where the session is, and its color.
-fn status_label(view: &View) -> (String, Color32) {
-    match &view.state {
-        State::Connecting => (t!("http.ws.connecting").into_owned(), pal().accent),
-        State::Connected => (t!("http.ws.connected").into_owned(), pal().green),
-        State::Waiting(..) => (t!("http.ws.waiting").into_owned(), pal().amber),
-        State::Disconnected(_) => (t!("http.ws.disconnected").into_owned(), pal().muted),
-        State::Failed(_) => (t!("http.ws.failed_state").into_owned(), pal().error),
+    Facts {
+        lead: lead.into_owned(),
+        tone,
+        more,
     }
 }
 
@@ -271,26 +207,18 @@ fn facts(view: &View) -> Vec<String> {
 }
 
 /// Close while the connection is up, and a way back to it after it is not.
-fn button(ui: &mut Ui, view: &View, busy: bool) -> Option<Action> {
-    match view.state {
-        State::Connecting => None,
-        State::Connected | State::Waiting(..) => ui
-            .add(crate::theme::compact(t!("http.ws.close")))
-            .clicked()
-            .then_some(Action::Close),
-        State::Disconnected(_) | State::Failed(_) => {
-            let label = if matches!(view.state, State::Failed(_)) {
-                t!("http.ws.retry")
-            } else {
-                t!("http.ws.reconnect")
-            };
-            // The request that ran the session is still being kept in the history.
-            let again = crate::theme::primary(crate::theme::compact(label));
-            ui.add_enabled(!busy, again)
-                .clicked()
-                .then_some(Action::Reconnect)
+fn button(view: &View, busy: bool) -> Option<PageButton> {
+    let again = match view.state {
+        State::Connecting => return None,
+        State::Connected | State::Waiting(..) => {
+            return Some(PageButton::text(Does::Close, t!("http.ws.close")));
         }
-    }
+        State::Disconnected(_) => t!("http.ws.reconnect"),
+        State::Failed(_) => t!("http.ws.retry"),
+    };
+    // The request that ran the session is still being kept in the history.
+    let again = PageButton::text(Does::Reconnect, again);
+    Some(again.primary().enabled(!busy))
 }
 
 /// The arrow of a row and its color: up for what was sent, down for what came.
@@ -326,7 +254,7 @@ pub(super) fn message_row(ui: &mut Ui, item: &Item) {
         egui::pos2(rect.left() + TIME_X, middle),
         egui::Align2::LEFT_CENTER,
         time_text(item.at),
-        FontId::monospace(11.5),
+        FontId::monospace(text::SMALL),
         pal().muted,
     );
     let (symbol, color) = arrow(item);
@@ -334,7 +262,7 @@ pub(super) fn message_row(ui: &mut Ui, item: &Item) {
         egui::pos2(rect.left() + ARROW_X, middle),
         egui::Align2::CENTER_CENTER,
         symbol,
-        FontId::proportional(14.0),
+        FontId::proportional(text::BODY),
         color,
     );
     let text_color = if matches!(item.kind, Kind::Text | Kind::Binary) {
@@ -343,8 +271,11 @@ pub(super) fn message_row(ui: &mut Ui, item: &Item) {
         pal().muted
     };
     let width = (rect.width() - SIZE_WIDTH - TEXT_X).max(40.0);
-    let mut job =
-        LayoutJob::simple_singleline(item.preview.clone(), FontId::monospace(12.5), text_color);
+    let mut job = LayoutJob::simple_singleline(
+        item.preview.clone(),
+        FontId::monospace(text::SMALL),
+        text_color,
+    );
     job.wrap = egui::text::TextWrapping {
         max_width: width,
         max_rows: 1,
@@ -361,7 +292,7 @@ pub(super) fn message_row(ui: &mut Ui, item: &Item) {
         egui::pos2(rect.right() - 16.0, middle),
         egui::Align2::RIGHT_CENTER,
         websocket::size_text(item.size),
-        FontId::monospace(11.5),
+        FontId::monospace(text::SMALL),
         pal().muted,
     );
     painter.hline(

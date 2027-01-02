@@ -1,0 +1,6 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
+     Running unittests src/lib.rs (target/debug/build/my-probe/8f4b3f18b5ce5da1/out/my_probe-8f4b3f18b5ce5da1)
+     Running unittests src/main.rs (target/debug/build/my-probe/8d50ae3622de8be0/out/my_probe-8d50ae3622de8be0)
+     Running tests/custom.rs (target/debug/build/my-probe/5a5e84d3cb866960/out/custom-5a5e84d3cb866960)
+     Running tests/it.rs (target/debug/build/my-probe/5290b2473ea181e1/out/it-5290b2473ea181e1)
+   Doc-tests my_probe

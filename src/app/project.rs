@@ -1,18 +1,20 @@
 //! Opening, indexing, closing and restoring a project, and the list of recent ones.
 
 use crate::exclusions::{Form, Found};
+use crate::leaving::Way;
+use crate::tool_windows::Panel;
+use crate::workspace::RunConfig;
 use crate::{
-    App, Closing, Dock, Document, Execution, Project, Session, Settings, Stream, Tree, Workspace,
-    agent, database, elastic_workspace, elasticsearch, execution, extension_host, git, http,
-    recipes, review, runs, search, specs, tasks, testing, trace, trust, usage, watch, welcome,
-    workspace, worktree,
+    App, Closing, Dock, Document, Execution, Project, Session, Settings, Tree, Workspace, agent,
+    elastic_workspace, elasticsearch, execution, extension_host, git, http, recipes, review, runs,
+    search, specs, tasks, testing, trace, trust, usage, watch, welcome, workspace, worktree,
 };
 use egui::Context;
 use std::{
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::mpsc::{self, Receiver},
 };
 
 /// What reading the project gives. The branch comes with the Git status, so the tree never
@@ -131,6 +133,63 @@ fn read_recent_without(path: Option<&Path>, temp_dir: &Path) -> Vec<PathBuf> {
     kept
 }
 
+/// How the background tasks were taken over from the old name of the project's own folder, when it
+/// had one.
+type Moved = Option<Result<(), String>>;
+
+/// Reads what a project keeps in its folder. Nothing is written: the person may still stay in the
+/// project that is open.
+fn look_at_project(path: &Path) -> io::Result<(PathBuf, Settings, Session)> {
+    let (root, folder) = Project::look(path)?;
+    let settings = read_named(&root, &folder.join("config.json"))?;
+    let path = folder.join("session.json");
+    let mut session: Session = read_named(&root, &path)?;
+    if session.agent.is_none() && path.exists() {
+        // The agent was always open before this was kept.
+        session.agent = Some(true);
+    }
+    Ok((root, settings, session))
+}
+
+/// Reads a file of the project. The error names it and, when its text is wrong, the place in it.
+fn read_named<T: Default + serde::de::DeserializeOwned>(root: &Path, path: &Path) -> io::Result<T> {
+    workspace::read_json(path).map_err(|error| {
+        let file = path.strip_prefix(root).unwrap_or(path);
+        let file = file.to_string_lossy().replace('\\', "/");
+        let wrong = error.get_ref().and_then(|inner| inner.downcast_ref());
+        let message = if let Some(wrong) = wrong {
+            let wrong: &serde_json::Error = wrong;
+            let (line, column) = (wrong.line(), wrong.column());
+            let reason = wrong.to_string();
+            let place = format!(" at line {line} column {column}");
+            let reason = reason.strip_suffix(&place).unwrap_or(&reason);
+            t!(
+                "app.error.file_place",
+                file = file,
+                line = line,
+                column = column,
+                reason = reason
+            )
+        } else {
+            t!("app.error.file", file = file, reason = error)
+        };
+        io::Error::new(error.kind(), message.into_owned())
+    })
+}
+
+/// Prepares the folder of a project that the person opens.
+fn enter_project(root: &Path, settings: &Settings) -> io::Result<(Project, Moved)> {
+    let project = Project::open(root)?;
+    let moved = project
+        .moved_legacy_folder()
+        .then(|| worktree::reattach_moved(project.root()));
+    let settings_path = project.root().join(".neruvik/config.json");
+    if !settings_path.exists() {
+        workspace::write_json(&settings_path, settings)?;
+    }
+    Ok((project, moved))
+}
+
 impl App {
     /// Open what Neruvik was started with: a folder as a project, a file on its own.
     pub(crate) fn open_argument(&mut self, path: &Path, ctx: &Context) {
@@ -141,36 +200,11 @@ impl App {
         }
     }
 
-    pub(crate) fn poll_frameworks(&mut self) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        let Some(probe) = &workspace.framework_probe else {
-            return;
-        };
-        let found = match probe.try_recv() {
-            Ok(found) => found,
-            Err(TryRecvError::Disconnected) => Vec::new(),
-            Err(TryRecvError::Empty) => return,
-        };
-        workspace.framework_probe = None;
-        let selected = workspace.restore_framework_run.take().or_else(|| {
-            workspace
-                .runs
-                .get(self.task)
-                .map(|config| config.name.clone())
-        });
-        workspace.plugins = found;
-        workspace.runs =
-            runs::configurations(workspace.root(), &workspace.plugins, &workspace.settings);
-        self.task = selected
-            .and_then(|name| workspace.runs.iter().position(|config| config.name == name))
-            .unwrap_or(0);
-    }
-
     fn reset_project(&mut self) {
         self.exclusion_form = Form::default();
-        if matches!(self.closing, Closing::Files { .. }) {
+        // Before anything else: tests and runs of this project end, and nobody waits for them.
+        self.leave_programs();
+        if matches!(self.closing, Closing::Files { .. } | Closing::Project(_)) {
             self.closing = Closing::No;
         }
         self.recipe_library = recipes::Library::default();
@@ -180,7 +214,7 @@ impl App {
         self.clients.clear();
         #[cfg(feature = "marketplace")]
         self.reset_marketplace_project();
-        self.extensions = extension_host::Extensions::default();
+        self.extensions = self.installed_extensions();
         self.failed_servers.clear();
         self.server_crashes.clear();
         self.custom_lsp = false;
@@ -191,9 +225,11 @@ impl App {
         self.references = None;
         self.last_edit = std::time::Instant::now();
         self.execution = Execution::default();
+        self.tests = testing::Explorer::default();
         self.agent_job = None;
         self.command_line.clear();
         self.command_history = execution::History::default();
+        self.run_panel = crate::ui::RunPanel::default();
         self.shell.terminal = None;
         self.shell.error = None;
         self.prompt.clear();
@@ -206,16 +242,26 @@ impl App {
         self.task = 0;
         self.search = search::Panel::default();
         self.run_editor = None;
+        self.wanted_run = None;
+        self.detection = runs::follow::Detection::default();
         self.elastic_host.close_project();
         self.elastic = elasticsearch::Panel::default();
         self.elastic_workspace = elastic_workspace::Panel::default();
         self.git = git::Panel::default();
-        self.fix = None;
+        // The output is gone.
+        let kept = |chip: &agent::Chip| matches!(chip, agent::Chip::File(_));
+        self.agent_chips.retain(kept);
         self.views = agent::Views::default();
         self.specs = specs::Panel::new();
         self.reviews = review::Panel::default();
+        // The program of the project before ends with its session.
+        self.debugger = crate::debugger::Debugger::default();
+        self.debugger_host.close_project();
         self.http_host.close_project();
         self.framework_host.close_project();
+        self.target_plugins.close_project();
+        self.debug_plugins.close_project();
+        self.run_targets.clear();
         self.watch_host.close_project();
         self.watch = watch::Watch::default();
         self.http = http::Panel::default();
@@ -227,7 +273,33 @@ impl App {
         self.prune_tools();
     }
 
+    /// Whether files, run configurations or tables have unsaved changes, which leaving the project would
+    /// lose. Then the status bar says so.
+    fn keeps_unsaved(&mut self, message: &str) -> bool {
+        let runs = self.runs_dirty();
+        let table =
+            self.tools.iter().copied().find(
+                |tool| matches!(tool, crate::tools::Tool::Table(id) if self.table_dirty(*id)),
+            );
+        if !runs && table.is_none() && !self.tabs.iter().any(Document::dirty) {
+            return false;
+        }
+        if let Some(table) = table {
+            self.show_tool(table);
+        }
+        if runs {
+            self.show_tool(crate::tools::Tool::Runs);
+        }
+        message.clone_into(&mut self.status);
+        true
+    }
+
+    /// Closes the project. While something runs in it, asks first.
     pub(crate) fn close_project(&mut self) {
+        self.leave_project(false);
+    }
+
+    fn leave_project(&mut self, sure: bool) {
         if self.workspace.is_none() {
             return;
         }
@@ -235,8 +307,10 @@ impl App {
             self.status = t!("app.status.saving").into_owned();
             return;
         }
-        if self.tabs.iter().any(Document::dirty) {
-            self.status = t!("app.status.save_before_close").into_owned();
+        if self.keeps_unsaved(&t!("app.status.save_before_close")) {
+            return;
+        }
+        if !sure && self.asks_about_programs(Way::Close) {
             return;
         }
         self.persist_session();
@@ -248,6 +322,24 @@ impl App {
         self.welcome = welcome::Screen::default();
     }
 
+    /// Whether something runs. Then the window asks whether to end it and go this way.
+    fn asks_about_programs(&mut self, way: Way) -> bool {
+        let asks = !self.going().is_empty();
+        if asks {
+            self.closing = Closing::Project(way);
+        }
+        asks
+    }
+
+    /// Leaves the project after the person agreed that what runs in it ends.
+    pub(crate) fn go_way(&mut self, way: Way, ctx: &Context) {
+        self.closing = Closing::No;
+        match way {
+            Way::Close => self.leave_project(true),
+            Way::Open(path) => self.switch_project(&path, true, ctx),
+        }
+    }
+
     pub(crate) fn open_single_recent(&mut self, ctx: &Context) {
         if let [only] = self.recent.as_slice()
             && only.is_dir()
@@ -257,23 +349,25 @@ impl App {
         }
     }
 
-    fn configure_optional_integrations(&mut self, settings: &Settings) {
-        let disabled = &settings.disabled_plugins;
-        self.http_host.set_enabled(
-            !disabled
-                .iter()
-                .any(|id| id == neruvik_http::transport::PLUGIN_ID),
-        );
-        for kind in neruvik_database::Kind::ENGINES {
-            self.db.enable_engine(
-                kind,
-                database::plugin::enabled(kind)
-                    && !disabled.iter().any(|id| id == kind.plugin_id()),
-            );
+    /// Applies the switches of the bundled plugins.
+    pub(crate) fn configure_plugins(&mut self) {
+        let disabled = &self.preferences.disabled_plugins;
+        self.target_plugins.configure(disabled);
+        self.debug_plugins.configure(disabled);
+        let http = neruvik_http::transport::PLUGIN_ID;
+        let on = !disabled.iter().any(|id| id == http);
+        if on == (self.http_host.status() == neruvik_plugin_host::Status::Disabled) {
+            self.http_host.set_enabled(on);
         }
     }
 
-    fn start_framework_discovery(
+    /// The extensions that the person installed from files, all of them stopped.
+    pub(crate) fn installed_extensions(&self) -> extension_host::Extensions {
+        let preferences = self.preferences_path.as_deref();
+        extension_host::Extensions::load(preferences.map(|path| path.with_file_name("extensions")))
+    }
+
+    pub(crate) fn start_framework_discovery(
         &self,
         root: &Path,
         ctx: &Context,
@@ -288,46 +382,52 @@ impl App {
         receiver
     }
 
+    /// Opens a project in place of the open one. While something runs in that, asks first.
     pub(crate) fn open_project(&mut self, path: &Path, ctx: &Context) {
+        self.switch_project(path, false, ctx);
+    }
+
+    fn switch_project(&mut self, path: &Path, sure: bool, ctx: &Context) {
+        if self.closing == Closing::Ending {
+            return;
+        }
         if self.saving_files() {
             self.status = t!("app.status.saving").into_owned();
             return;
         }
-        if self.tabs.iter().any(Document::dirty) {
-            self.status = t!("app.status.save_before_switch").into_owned();
+        if self.keeps_unsaved(&t!("app.status.save_before_switch")) {
             return;
         }
         if self.tasks.running() > 0 {
             self.status = t!("app.status.tasks_running").into_owned();
             return;
         }
-        self.make = None;
-        self.http.collection = None;
-        self.runtimes.clear();
-        let result = (|| -> io::Result<_> {
-            let project = Project::open(path)?;
-            let moved = project
-                .moved_legacy_folder()
-                .then(|| worktree::reattach_moved(project.root()));
-            let settings_path = project.root().join(".neruvik/config.json");
-            let settings: Settings = workspace::read_json(&settings_path)?;
-            if !settings_path.exists() {
-                workspace::write_json(&settings_path, &settings)?;
-            }
-            let session: Session =
-                workspace::read_json(&project.root().join(".neruvik/session.json"))?;
-            Ok((project, settings, session, moved))
-        })();
-        let (project, settings, session, moved) = match result {
-            Ok(project) => project,
+        let (root, settings, session) = match look_at_project(path) {
+            Ok(found) => found,
             Err(error) => {
                 self.status = t!("app.status.open_failed", error = error).into_owned();
                 return;
             }
         };
+        if !sure && self.asks_about_programs(Way::Open(path.to_path_buf())) {
+            return;
+        }
+        // Before anything is closed: its folder may refuse to be written.
+        let (project, moved) = match enter_project(&root, &settings) {
+            Ok(entered) => entered,
+            Err(error) => {
+                self.status = t!("app.status.open_failed", error = error).into_owned();
+                return;
+            }
+        };
+        self.make = None;
+        self.http.collection = None;
+        self.runtimes.clear();
         self.reset_project();
-        self.configure_optional_integrations(&settings);
-        self.panels.show_at_bottom(Dock::Process(Stream::Terminal));
+        self.configure_plugins();
+        #[cfg(feature = "marketplace")]
+        self.enable_engines();
+        self.first_panels(session.agent == Some(true));
         self.status = match moved {
             None => String::new(),
             Some(Ok(())) => t!("app.status.kern_moved").into_owned(),
@@ -336,10 +436,16 @@ impl App {
         let root = project.root().to_path_buf();
         self.usage_today = usage::load_today(&root);
         self.tasks = tasks::Board::load(&root);
-        self.tests = testing::Explorer::default();
         let framework_probe = self.start_framework_discovery(&root, ctx);
-        self.extensions = extension_host::Extensions::load(&root);
-        let runs = runs::configurations(&root, &[], &settings);
+        // Once on this thread, so that the project opens with its configurations. Later the
+        // files are read on another one.
+        let detected = runs::detected(&root, &[], &self.preferences.disabled_plugins);
+        let listed = runs::compose(
+            &settings.run_configurations,
+            &detected,
+            &settings.hidden_runs,
+        );
+        self.run_targets = self.target_storage.load(&root, &settings.run_targets);
         let trust = trust::load(trust::path().as_deref(), &root);
         let mut opened = Workspace {
             project,
@@ -348,8 +454,8 @@ impl App {
             claude_settings: trust::has_claude_settings(&root),
             plugins: Vec::new(),
             framework_probe: Some(framework_probe),
-            restore_framework_run: session.run.clone(),
-            runs,
+            runs: listed,
+            detected,
             files: Vec::new(),
             tree: Tree::default(),
             indexing: None,
@@ -370,15 +476,14 @@ impl App {
             .filter(|name| environments.contains(name))
             .unwrap_or_else(|| environments[0].clone());
         self.http.choices.clone_from(&session.http_environments);
-        self.task = session
-            .run
-            .as_ref()
-            .and_then(|name| opened.runs.iter().position(|config| &config.name == name))
-            .unwrap_or(0);
+        self.tests = testing::Explorer::new(session.tests.clone());
+        self.restore_choice(&session, &opened.runs);
         self.workspace = Some(opened);
         self.start_watch(ctx);
         self.load_map();
         self.command_history = execution::History::from_entries(session.terminal_history);
+        self.run_panel.memory = session.programs;
+        self.reviews.memory = session.reviews;
         // Every file that did not open is reported, after what opening the project said.
         let notice = std::mem::take(&mut self.status);
         let mut failed = Vec::new();
@@ -409,6 +514,28 @@ impl App {
         self.remember_recent(root);
     }
 
+    /// The panels that a project opens with: the agent only if it was open in it before.
+    fn first_panels(&mut self, agent: bool) {
+        self.panels.show_at_bottom(Dock::Terminal);
+        if agent {
+            self.panels.show(Panel::Agent);
+        } else {
+            self.panels.hide(Panel::Agent);
+        }
+    }
+
+    /// Chooses the configuration that was chosen when the project was closed.
+    fn restore_choice(&mut self, session: &Session, list: &[RunConfig]) {
+        let chosen = session.run.clone().map(|name| runs::Chosen {
+            name,
+            detected: session.run_detected.clone(),
+        });
+        let found = chosen.as_ref().and_then(|chosen| chosen.position(list));
+        self.task = found.unwrap_or(0);
+        // A framework or a script may turn up later.
+        self.wanted_run = chosen.filter(|_| found.is_none());
+    }
+
     /// Puts the project first in the list of recent ones.
     fn remember_recent(&mut self, root: PathBuf) {
         // A project in a temporary folder is not worth coming back to: one already in the
@@ -423,6 +550,10 @@ impl App {
 
     pub(crate) fn persist_session(&mut self) {
         if let Some(workspace) = &self.workspace {
+            let chosen = self.wanted_run.clone().or_else(|| {
+                let config = workspace.runs.get(self.task)?;
+                Some(runs::Chosen::of(config))
+            });
             let session = Session {
                 tabs: self
                     .tabs
@@ -442,11 +573,16 @@ impl App {
                 }),
                 environment: Some(self.environment.clone()),
                 http_environments: self.http.choices.clone(),
-                run: workspace
-                    .runs
-                    .get(self.task)
-                    .map(|config| config.name.clone()),
+                run: chosen.as_ref().map(|chosen| chosen.name.clone()),
+                run_detected: chosen.and_then(|chosen| chosen.detected),
+                tests: self.tests.choice.clone(),
+                agent: Some(
+                    self.panels.shows(Panel::Agent)
+                        || self.tools.contains(&crate::tools::Tool::Agent),
+                ),
                 terminal_history: self.command_history.entries().to_vec(),
+                programs: self.run_panel.memory.clone(),
+                reviews: self.reviews.memory.clone(),
             };
             if let Err(error) =
                 workspace::write_json(&workspace.root().join(".neruvik/session.json"), &session)
@@ -484,7 +620,8 @@ impl App {
                 self.git.wanted = true;
                 self.make = None;
                 self.http.collection = None;
-                if self.search.open {
+                self.request_detection(ctx);
+                if self.search.open || self.panels.shows(crate::Dock::Search) {
                     self.restart_search(ctx);
                 }
             }
@@ -497,6 +634,38 @@ impl App {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn the_agent_is_hidden_in_a_new_project_and_kept_as_it_was_later() -> io::Result<()> {
+        let (new, old) = (tempfile::tempdir()?, tempfile::tempdir()?);
+        // One that was closed by a version that always had the agent open.
+        fs::create_dir_all(old.path().join(".neruvik"))?;
+        fs::write(old.path().join(".neruvik/session.json"), "{}")?;
+        let ctx = Context::default();
+        let mut editor = App::new(&ctx, None);
+        editor.recent_path = None;
+        editor.preferences_path = None;
+        editor.language_servers = false;
+        editor.open_project(old.path(), &ctx);
+        assert!(editor.panels.shows(Panel::Agent));
+        editor.open_project(new.path(), &ctx);
+        assert!(!editor.panels.shows(Panel::Agent));
+        for open in [true, false] {
+            if open {
+                editor.panels.show(Panel::Agent);
+            } else {
+                editor.panels.hide(Panel::Agent);
+            }
+            editor.persist_session();
+            let mut again = App::new(&ctx, None);
+            again.recent_path = None;
+            again.preferences_path = None;
+            again.language_servers = false;
+            again.open_project(new.path(), &ctx);
+            assert_eq!(again.panels.shows(Panel::Agent), open);
+        }
+        Ok(())
+    }
 
     #[test]
     fn scratch_and_open_tabs_survive_reopening_the_project() -> io::Result<()> {

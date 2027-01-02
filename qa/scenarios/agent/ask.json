@@ -17,6 +17,9 @@
   ],
   "steps": [
     {
+      "click": "Agent panel"
+    },
+    {
       "open": "src/lib.rs"
     },
     {

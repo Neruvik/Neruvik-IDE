@@ -1,0 +1,189 @@
+{
+  "name": "Load more hits of a search, and keep the chosen one",
+  "feature": "data.elasticsearch",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\n  \"elasticsearch\": {\n    \"Local\": {\n      \"url\": \"${HTTP}\",\n      \"username\": \"\",\n      \"auth\": \"none\"\n    }\n  }\n}\n"
+  },
+  "http": {
+    "GET /": {
+      "body": {
+        "cluster_name": "qa-cluster"
+      }
+    },
+    "GET /_cluster/health": {
+      "body": {
+        "cluster_name": "qa-cluster",
+        "status": "green"
+      }
+    },
+    "GET /_cat/indices": {
+      "body": [
+        {
+          "index": "products",
+          "status": "open"
+        }
+      ]
+    },
+    "GET /_cat/shards": {
+      "body": []
+    },
+    "GET /_nodes/stats/os,jvm,fs,indices/shard_stats": {
+      "body": {
+        "nodes": {}
+      }
+    },
+    "POST /*/_search": {
+      "body": {
+        "took": 3,
+        "timed_out": false,
+        "_shards": {
+          "total": 1,
+          "successful": 1,
+          "failed": 0
+        },
+        "hits": {
+          "total": {
+            "value": 12,
+            "relation": "eq"
+          },
+          "hits": [
+            {
+              "_index": "products",
+              "_id": "p-1",
+              "_score": 1.0,
+              "_source": {
+                "name": "Item 1"
+              }
+            },
+            {
+              "_index": "products",
+              "_id": "p-2",
+              "_score": 1.0,
+              "_source": {
+                "name": "Item 2"
+              }
+            },
+            {
+              "_index": "products",
+              "_id": "p-3",
+              "_score": 1.0,
+              "_source": {
+                "name": "Item 3"
+              }
+            },
+            {
+              "_index": "products",
+              "_id": "p-4",
+              "_score": 1.0,
+              "_source": {
+                "name": "Item 4"
+              }
+            },
+            {
+              "_index": "products",
+              "_id": "p-5",
+              "_score": 1.0,
+              "_source": {
+                "name": "Item 5"
+              }
+            },
+            {
+              "_index": "products",
+              "_id": "p-6",
+              "_score": 1.0,
+              "_source": {
+                "name": "Item 6"
+              }
+            },
+            {
+              "_index": "products",
+              "_id": "p-7",
+              "_score": 1.0,
+              "_source": {
+                "name": "Item 7"
+              }
+            },
+            {
+              "_index": "products",
+              "_id": "p-8",
+              "_score": 1.0,
+              "_source": {
+                "name": "Item 8"
+              }
+            },
+            {
+              "_index": "products",
+              "_id": "p-9",
+              "_score": 1.0,
+              "_source": {
+                "name": "Item 9"
+              }
+            },
+            {
+              "_index": "products",
+              "_id": "p-10",
+              "_score": 1.0,
+              "_source": {
+                "name": "Item 10"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Data"
+    },
+    {
+      "click": "Open Elasticsearch"
+    },
+    {
+      "expect": {
+        "visible": "products"
+      }
+    },
+    {
+      "click": "Queries"
+    },
+    {
+      "click": "Run"
+    },
+    {
+      "expect": {
+        "visible": "10 of 12"
+      }
+    },
+    {
+      "expect": {
+        "visible": "12 hits"
+      }
+    },
+    {
+      "click": "p-2"
+    },
+    {
+      "expect": {
+        "visible": "products / p-2"
+      }
+    },
+    {
+      "click": "Load more"
+    },
+    {
+      "expect": {
+        "hidden": "Load more",
+        "visible": "products / p-2"
+      }
+    }
+  ],
+  "notes": "The stand-in gives the same hits again, fewer than were asked for, so nothing is left to load."
+}

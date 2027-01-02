@@ -23,7 +23,6 @@
     {"click": "High"},
     {"click": "Explain once"},
     {"expect": {"answer_contains": "One-time explanation"}},
-    {"expect": {"visible": "↑"}},
     {"click": "Explain"},
     {"expect": {"answer_contains": "Default explanation"}}
   ]

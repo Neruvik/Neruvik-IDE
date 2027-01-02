@@ -85,7 +85,10 @@
       "keys": "Mod+J"
     },
     {
-      "click": "Elastic"
+      "click": "Data"
+    },
+    {
+      "click": "Open Elasticsearch"
     },
     {
       "expect": {
@@ -96,7 +99,7 @@
       "click": "Indices"
     },
     {
-      "click": "Refresh List"
+      "click": "Refresh list"
     },
     {
       "expect": {
@@ -104,7 +107,7 @@
       }
     },
     {
-      "click": "Query Analysis"
+      "click": "Query analysis"
     },
     {
       "click": "Profile"
@@ -118,7 +121,7 @@
       }
     },
     {
-      "click": "Explain Document"
+      "click": "Explain document"
     },
     {
       "expect": {

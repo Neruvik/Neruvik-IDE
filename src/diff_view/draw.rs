@@ -2,10 +2,15 @@
 
 use super::model::{Cell, Kind, Row, Shown};
 use super::{
-    Built, Caps, Colors, Entry, Event, Icon, Layout, Line, Move, ROW, State, double_chevron,
-    enter_arrow, pill, pill_width, pull_arrow,
+    Built, Caps, Colors, Entry, Event, Layout, Line, Move, ROW, State, double_chevron, enter_arrow,
+    pull_arrow,
 };
+use crate::button::{ActionButton, focus_ring};
+use crate::empty_state::EmptyState;
 use crate::git::Diff;
+use crate::theme::text;
+use crate::theme::{control, radius};
+use crate::ui::menu_icons::MenuIcon;
 use crate::{Color32, FontId, Stroke, Ui, pal};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align2, Rect, Sense, pos2, vec2};
@@ -34,11 +39,44 @@ struct Paint<'a> {
     shown: &'a [Shown],
     /// The hunk of the change the person jumped to.
     current: Option<usize>,
-    selected: &'a HashSet<Line>,
+    selected: Option<&'a HashSet<Line>>,
     moves: Option<Move>,
     /// A comparison: numbers and the move arrow in the middle, changed lines tinted as such.
     gutter: bool,
     pairs: &'a [Vec<(Cell, Cell)>],
+}
+
+/// The rows of a diff for a view that lays them out itself, with something between them.
+pub(crate) struct Rows<'a>(Paint<'a>);
+
+impl<'a> Rows<'a> {
+    pub(crate) fn new(shown: &'a [Shown], pairs: &'a [Vec<(Cell, Cell)>], h_offset: f32) -> Self {
+        Self(Paint {
+            colors: Colors::changes(),
+            show_chars: false,
+            char_width: 0.0,
+            h_offset,
+            caps: Caps::default(),
+            state_look: super::Look::default(),
+            diff_serial: 0,
+            shown,
+            current: None,
+            selected: None,
+            moves: None,
+            gutter: false,
+            pairs,
+        })
+    }
+
+    /// Paints a row, by its hunk and its place there: one line, or a pair of them where there are
+    /// pairs.
+    pub(crate) fn paint(&self, ui: &Ui, rect: Rect, at: (usize, usize)) {
+        if self.0.pairs.is_empty() {
+            inline_row(ui, rect, &self.0, at, None, &mut Vec::new());
+        } else {
+            plain_pair_row(ui, rect, &self.0, at);
+        }
+    }
 }
 
 pub(super) fn body(
@@ -51,17 +89,14 @@ pub(super) fn body(
     let Some(built) = state.built.take() else {
         return;
     };
-    let font = FontId::monospace(13.0);
+    let font = FontId::monospace(text::CODE);
     let char_width = ui
         .painter()
         .layout_no_wrap("0".into(), font, pal().ink)
         .size()
         .x;
     if built.entries.is_empty() {
-        ui.add_space(20.0);
-        ui.vertical_centered(|ui| {
-            ui.label(egui::RichText::new(t!("git.diff.empty")).color(pal().muted));
-        });
+        EmptyState::new(MenuIcon::GitCompare, t!("git.diff.empty")).show(ui);
         state.built = Some(built);
         return;
     }
@@ -95,7 +130,7 @@ pub(super) fn body(
         diff_serial: diff.serial,
         shown: &built.shown,
         current: built.changes.get(state.current).copied(),
-        selected: &state.selected,
+        selected: Some(&state.selected),
         moves: caps.move_changes,
         pairs: &built.pairs,
     };
@@ -156,7 +191,7 @@ pub(super) fn body(
                             rect.center(),
                             Align2::CENTER_CENTER,
                             t!("diff.binary"),
-                            FontId::proportional(13.0),
+                            FontId::proportional(text::BODY),
                             pal().muted,
                         );
                     }
@@ -198,10 +233,10 @@ fn apply_clicks(
 }
 
 impl Move {
-    fn icon(self) -> Icon {
+    fn icon(self) -> MenuIcon {
         match self {
-            Self::ToWork { .. } => Icon::Pull,
-            Self::Apply => Icon::Enter,
+            Self::ToWork { .. } => MenuIcon::PullLeft,
+            Self::Apply => MenuIcon::Enter,
         }
     }
 
@@ -337,6 +372,7 @@ fn gutter_arrow(
             egui::StrokeKind::Outside,
         );
     }
+    focus_ring(ui, &response, radius::CHECKBOX);
     let stroke = Stroke::new(1.5_f32, pal().on_accent);
     match (kind, paint.state_look.layout) {
         (Move::ToWork { work_left }, Layout::Split) => {
@@ -356,7 +392,7 @@ fn file_row(ui: &Ui, rect: Rect, diff: &Diff, file: usize) {
         pos2(rect.left() + 14.0, rect.center().y),
         Align2::LEFT_CENTER,
         &diff.files[file].path,
-        FontId::monospace(12.5),
+        FontId::monospace(text::SMALL),
         pal().ink,
     );
 }
@@ -405,7 +441,7 @@ fn hunk_header(
         result = Some(hunk);
     }
     let mut cursor = rect.left() + 38.0;
-    let mono = FontId::monospace(12.0);
+    let mono = FontId::monospace(text::SMALL);
     let galley = ui
         .painter()
         .layout_no_wrap(shown.header_range(), mono, pal().muted);
@@ -425,7 +461,7 @@ fn hunk_header(
         pos2(cursor, rect.center().y),
         Align2::LEFT_CENTER,
         note,
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         if whitespace_only {
             pal().muted
         } else {
@@ -435,39 +471,25 @@ fn hunk_header(
     let mut right = rect.right() - 14.0;
     if whitespace_only {
         let label = t!("diff.show");
-        let response = ui.interact(
-            Rect::from_min_max(pos2(right - 50.0, rect.top()), pos2(right, rect.bottom())),
-            ui.make_persistent_id(("diff-show", paint.diff_serial, hunk)),
-            Sense::click(),
-        );
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_string()));
-        ui.painter().text(
-            pos2(right, rect.center().y),
-            Align2::RIGHT_CENTER,
-            label,
-            FontId::proportional(12.5),
-            pal().accent,
-        );
-        if response.clicked() {
+        let show = ActionButton::quiet(label).row();
+        let place = rect
+            .with_min_x(right - show.width(ui).ceil())
+            .with_max_x(right);
+        let id = ui.make_persistent_id(("diff-show", paint.diff_serial, hunk));
+        if show.show_at(ui, id, place).clicked() {
             result = Some(hunk);
         }
         return result;
     }
-    let mut button = |ui: &mut Ui, label: String, icon: Icon, key: &str| {
-        let width = pill_width(ui, &label);
-        let at = Rect::from_min_size(
-            pos2(right - width, rect.center().y - 10.0),
-            vec2(width, 20.0),
-        );
-        right -= width + 8.0;
-        pill(
-            ui,
-            ui.make_persistent_id(("diff-hunk", key, paint.diff_serial, hunk)),
-            at,
-            &label,
-            icon,
-        )
+    // The header is a line of the diff, so its buttons are as low as the lines are.
+    let mut button = |ui: &mut Ui, label: String, icon: MenuIcon, key: &str| {
+        let button = ActionButton::secondary(label).row().icon(icon);
+        let place = rect
+            .with_min_x(right - button.width(ui).ceil())
+            .with_max_x(right);
+        right = place.left() - control::GAP;
+        let id = ui.make_persistent_id(("diff-hunk", key, paint.diff_serial, hunk));
+        button.show_at(ui, id, place).clicked()
     };
     if let Some(kind) = paint.moves
         && button(ui, kind.hunk_label(), kind.icon(), "move")
@@ -478,13 +500,19 @@ fn hunk_header(
         && button(
             ui,
             t!("diff.revert_hunk").into_owned(),
-            Icon::Undo,
+            MenuIcon::Undo,
             "revert",
         )
     {
         events.push(Event::RevertHunk(hunk));
     }
-    if paint.caps.stage_hunk && button(ui, t!("diff.stage_hunk").into_owned(), Icon::Plus, "stage")
+    if paint.caps.stage_hunk
+        && button(
+            ui,
+            t!("diff.stage_hunk").into_owned(),
+            MenuIcon::Plus,
+            "stage",
+        )
     {
         events.push(Event::StageHunk(hunk));
     }
@@ -492,7 +520,7 @@ fn hunk_header(
         && button(
             ui,
             t!("diff.unstage_hunk").into_owned(),
-            Icon::Minus,
+            MenuIcon::Minus,
             "unstage",
         )
     {
@@ -515,7 +543,7 @@ fn number(ui: &Ui, right: f32, y: f32, value: Option<usize>) {
             pos2(right, y),
             Align2::RIGHT_CENTER,
             value,
-            FontId::monospace(12.0),
+            FontId::monospace(text::SMALL),
             pal().muted,
         );
     }
@@ -531,7 +559,7 @@ fn sign(ui: &Ui, x: f32, y: f32, kind: Kind) {
         pos2(x, y),
         Align2::CENTER_CENTER,
         mark,
-        FontId::monospace(13.0),
+        FontId::monospace(text::CODE),
         color,
     );
 }
@@ -571,7 +599,8 @@ fn inline_row(
 
 /// Tint a row whose line is picked, over what is drawn.
 fn mark_selected(ui: &Ui, rect: Rect, paint: &Paint<'_>, line: Option<Line>) {
-    if !line.is_some_and(|line| paint.selected.contains(&line)) {
+    let selected = |line| paint.selected.is_some_and(|lines| lines.contains(line));
+    if !line.as_ref().is_some_and(selected) {
         return;
     }
     let accent = pal().accent;
@@ -658,34 +687,34 @@ fn pair_row(
 
 /// The text of a row, with changed words marked and, if asked, blanks made visible.
 fn text(ui: &Ui, clip: Rect, at: egui::Pos2, paint: &Paint<'_>, row: &Row) {
-    let font = FontId::monospace(13.0);
+    let font = FontId::monospace(text::CODE);
     let mut job = LayoutJob::default();
     let word = match row.kind {
         Kind::Removed => paint.colors.word_removed,
         _ => paint.colors.word_added,
     };
-    let mut start = 0;
     let mut piece = String::new();
-    let mut marked = false;
-    let flush = |job: &mut LayoutJob, piece: &mut String, marked: bool| {
+    let mut now = (false, pal().ink);
+    let flush = |job: &mut LayoutJob, piece: &mut String, (marked, ink): (bool, Color32)| {
         if piece.is_empty() {
             return;
         }
-        let mut format = TextFormat::simple(font.clone(), pal().ink);
+        let mut format = TextFormat::simple(font.clone(), ink);
         if marked {
             format.background = word;
         }
         job.append(piece, 0.0, format);
         piece.clear();
     };
+    let mut colors = row.colors.iter().peekable();
     for (index, c) in row.text.char_indices() {
-        let now = row.words.iter().any(|range| range.contains(&index));
-        if now != marked {
-            flush(&mut job, &mut piece, marked);
-            marked = now;
+        while colors.next_if(|(end, _)| *end <= index).is_some() {}
+        let ink = colors.peek().map_or(pal().ink, |(_, color)| *color);
+        let next = (row.words.iter().any(|range| range.contains(&index)), ink);
+        if next != now {
+            flush(&mut job, &mut piece, now);
+            now = next;
         }
-        let _ = start;
-        start = index;
         match c {
             '\t' if paint.show_chars => piece.push_str("\u{2192}   "),
             '\t' => piece.push_str("    "),
@@ -693,7 +722,7 @@ fn text(ui: &Ui, clip: Rect, at: egui::Pos2, paint: &Paint<'_>, row: &Row) {
             _ => piece.push(c),
         }
     }
-    flush(&mut job, &mut piece, marked);
+    flush(&mut job, &mut piece, now);
     let galley = ui.painter().layout_job(job);
     ui.painter().with_clip_rect(clip).galley(
         pos2(at.x - paint.h_offset, at.y + (ROW - galley.size().y) / 2.0),

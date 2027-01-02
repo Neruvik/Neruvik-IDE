@@ -45,7 +45,10 @@
       "keys": "Mod+J"
     },
     {
-      "click": "Elastic"
+      "click": "Data"
+    },
+    {
+      "click": "Open Elasticsearch"
     },
     {
       "expect": {
@@ -64,7 +67,7 @@
       }
     },
     {
-      "click": "JSON"
+      "click": "More for this result"
     },
     {
       "click": "Open JSON in a tab"
@@ -88,7 +91,7 @@
       }
     },
     {
-      "click": "New Query"
+      "click": "New query"
     },
     {
       "expect": {

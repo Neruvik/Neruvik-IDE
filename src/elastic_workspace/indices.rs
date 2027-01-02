@@ -1,13 +1,23 @@
+use super::layout;
 use super::{
     App, Context, RichText, Ui, Value, card, concrete_index,
     document::SourceJson,
     elasticsearch, field, health_color,
-    layout::{ROW_HEIGHT, TableColumn, cell, column, grid, metric_card},
+    layout::{ROW_HEIGHT, TableColumn, cell, column, grid, long_cell, metric_card},
     pal,
     plugin_view::Region,
     primary, show_data,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::dialog::{self, Answer, Confirm, Surface};
+use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
+use crate::section::SectionHeader;
+use crate::table::{self, Order};
+use crate::tabs::{self, TabStrip};
+use crate::theme::text;
 use crate::ui::editor::{Source, syntax_for};
+use crate::ui::menu_icons::MenuIcon;
 use egui::{FontId, ScrollArea};
 use neruvik_plugin_api::ui::Event;
 use reqwest::Method;
@@ -78,6 +88,7 @@ pub(super) struct View {
     filter: String,
     status: Status,
     sort: Sort,
+    order: Order,
     page: usize,
     page_size: PageSize,
     selected: Option<String>,
@@ -126,11 +137,11 @@ enum Sort {
 }
 
 impl Sort {
-    fn label(self) -> Cow<'static, str> {
+    /// Names go from A, and numbers from the largest one. A second click reverses that.
+    fn first(self) -> Order {
         match self {
-            Self::Name => t!("es.indices.sort_name"),
-            Self::Documents => t!("es.indices.sort_documents"),
-            Self::Size => t!("es.indices.sort_size"),
+            Self::Name => Order::Up,
+            Self::Documents | Self::Size => Order::Down,
         }
     }
 }
@@ -170,14 +181,17 @@ impl DetailTab {
         }
     }
 
-    fn show<'a>(&mut self, ui: &mut Ui, region: &'a Region<'_>) -> Option<Cow<'a, str>> {
+    fn show<'a>(
+        &mut self,
+        ui: &mut Ui,
+        region: &'a Region<'_>,
+    ) -> Option<(Cow<'a, str>, egui::Id)> {
+        let name = t!("es.indices.details");
         if region.tabs().is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                for tab in [Self::Mapping, Self::Settings, Self::Shards] {
-                    ui.selectable_value(self, tab, tab.label());
-                }
-            });
-            return Some(self.label());
+            let tabs = [Self::Mapping, Self::Settings, Self::Shards];
+            let tabs = tabs.map(|tab| (tab, tab.label()));
+            let shown = TabStrip::new(name, tabs).show(ui, self);
+            return Some((self.label(), shown.selected));
         }
         let tabs = || {
             region
@@ -188,12 +202,9 @@ impl DetailTab {
         if !tabs().any(|(tab, _)| tab == *self) {
             *self = tabs().next()?.0;
         }
-        ui.horizontal_wrapped(|ui| {
-            for (tab, label) in tabs() {
-                ui.selectable_value(self, tab, label);
-            }
-        });
-        tabs().find_map(|(tab, label)| (tab == *self).then_some(Cow::Borrowed(label)))
+        let shown = TabStrip::new(name, tabs()).show(ui, self);
+        let label = tabs().find_map(|(tab, label)| (tab == *self).then_some(label))?;
+        Some((Cow::Borrowed(label), shown.selected))
     }
 }
 
@@ -341,7 +352,15 @@ impl View {
             };
             (Reverse(number), row["index"].as_str())
         });
+        if self.order != self.sort.first() {
+            rows.reverse();
+        }
         rows
+    }
+
+    /// The order of the rows by this column, if they are ordered by it.
+    fn order_of(&self, sort: Sort) -> Option<Order> {
+        (self.sort == sort).then_some(self.order)
     }
 }
 
@@ -433,29 +452,17 @@ impl View {
     }
 
     fn filters(&mut self, ui: &mut Ui) {
-        let before = (self.status, self.sort);
+        let before = self.status;
         let filter_changed = ui
             .add(field(&mut self.filter, &t!("es.indices.filter"), 215.0))
             .changed();
-        egui::ComboBox::from_id_salt("elastic-index-status")
-            .selected_text(format!(
-                "{} · {}",
-                t!("es.indices.col_state"),
-                self.status.label()
-            ))
-            .show_ui(ui, |ui| {
-                for status in [Status::All, Status::Open, Status::Closed] {
-                    ui.selectable_value(&mut self.status, status, status.label());
-                }
-            });
-        egui::ComboBox::from_id_salt("elastic-index-sort")
-            .selected_text(self.sort.label())
-            .show_ui(ui, |ui| {
-                for sort in [Sort::Name, Sort::Documents, Sort::Size] {
-                    ui.selectable_value(&mut self.sort, sort, sort.label());
-                }
-            });
-        if filter_changed || before != (self.status, self.sort) {
+        let states = [Status::All, Status::Open, Status::Closed];
+        let states = states.map(|status| (status, status.label()));
+        let state = t!("es.indices.col_state");
+        DropDown::new(&*state, states)
+            .shown(format!("{state} · {}", self.status.label()))
+            .show(ui, &mut self.status);
+        if filter_changed || before != self.status {
             self.page = 0;
         }
     }
@@ -467,8 +474,8 @@ impl View {
         let rows = self.rows_for_display();
         let len = rows.len();
         if len == 0 {
-            ui.label(t!("es.indices.no_match"));
             self.page = 0;
+            self.nothing(ui);
             return None;
         }
         let page_size = self.page_size.0;
@@ -477,99 +484,114 @@ impl View {
         let end = (start + page_size).min(len);
         let mut selected = None;
         let columns = [
-            TableColumn::new(t!("es.indices.col_index"), 125.0, 4.0),
-            TableColumn::new(t!("es.indices.col_state"), 53.0, 1.0),
-            TableColumn::new(t!("es.indices.col_documents"), 62.0, 1.0),
-            TableColumn::new(t!("es.indices.col_size"), 64.0, 1.0),
-            TableColumn::new(t!("es.indices.col_primaries"), 42.0, 0.0),
-            TableColumn::new(t!("es.indices.col_replicas"), 42.0, 0.0),
-            TableColumn::new(t!("es.indices.col_health"), 57.0, 0.0),
+            TableColumn::new(t!("es.indices.col_index"), 125.0, 4.0)
+                .sorted(self.order_of(Sort::Name)),
+            TableColumn::new(t!("es.indices.col_state"), 74.0, 1.0),
+            TableColumn::new(t!("es.indices.col_documents"), 82.0, 1.0)
+                .numbers()
+                .sorted(self.order_of(Sort::Documents)),
+            TableColumn::new(t!("es.indices.col_size"), 70.0, 1.0)
+                .numbers()
+                .sorted(self.order_of(Sort::Size)),
+            TableColumn::new(t!("es.indices.col_primaries"), 50.0, 0.0).numbers(),
+            TableColumn::new(t!("es.indices.col_replicas"), 50.0, 0.0).numbers(),
+            TableColumn::new(t!("es.indices.col_health"), 66.0, 0.0),
             TableColumn::new(t!("es_rest.example.aliases"), 65.0, 1.0),
             TableColumn::new(t!("es.indices.data_stream"), 77.0, 1.0),
         ];
-        card(ui, |ui| {
-            grid(ui, "elastic-indices", &columns, 0, |mut body| {
+        let (ctx, id) = (ui.ctx().clone(), ui.scope_id().with("elastic-indices"));
+        let pressed = card(ui, |ui| {
+            // The aliases and the data stream are in the details too.
+            let shown = layout::fitting(ui, &columns, 7);
+            grid(ui, "elastic-indices", &columns[..shown], 0, |mut body| {
                 for row in &rows[start..end] {
                     body.row(ROW_HEIGHT, |mut cells| {
-                        if let Some(name) = self.row(&mut cells, row) {
+                        if let Some(name) = self.row(&ctx, id, &mut cells, (row, shown)) {
                             selected = Some(name.to_owned());
                         }
                     });
                 }
-            });
+            })
         });
         self.page = page;
+        let sorts = [Sort::Name, Sort::Documents, Sort::Size];
+        let titles = [0, 2, 3];
+        if let Some(at) = pressed.and_then(|at| titles.iter().position(|title| *title == at)) {
+            self.order = match self.order_of(sorts[at]) {
+                Some(Order::Up) => Order::Down,
+                Some(Order::Down) => Order::Up,
+                None => sorts[at].first(),
+            };
+            self.sort = sorts[at];
+            self.page = 0;
+        }
         self.pagination(ui, start, end, len);
         selected
     }
 
+    /// No index is there, or none matches the filter.
+    fn nothing(&mut self, ui: &mut Ui) {
+        if self.rows.is_empty() {
+            EmptyState::new(MenuIcon::Layers, t!("es.indices.none")).show(ui);
+            return;
+        }
+        let clear = ActionButton::secondary(t!("es.indices.clear_filter"));
+        let empty = EmptyState::new(MenuIcon::Search, t!("es.indices.no_match")).action(clear);
+        if empty.show(ui) {
+            self.filter.clear();
+            self.status = Status::All;
+        }
+    }
+
     fn row<'a>(
         &self,
+        ctx: &Context,
+        id: egui::Id,
         cells: &mut egui_extras::TableRow<'_, '_>,
-        row: &'a Value,
+        (row, shown): (&'a Value, usize),
     ) -> Option<&'a str> {
         let name = row["index"].as_str().unwrap_or_default();
-        let mut picked = false;
-        cells.col(|ui| {
-            picked = ui
-                .add_enabled(
-                    concrete_index(name),
-                    egui::Button::new(name)
-                        .selected(self.selected.as_deref() == Some(name))
-                        .truncate()
-                        .frame(false),
-                )
-                .on_hover_text(name)
-                .clicked();
-        });
-        cells.col(|ui| status_label(ui, row));
-        cells.col(|ui| cell(ui, display_number(number(&row["docs.count"]))));
-        cells.col(|ui| cell(ui, display_size(number(&row["store.size"]))));
-        for field in ["pri", "rep"] {
-            cells.col(|ui| cell(ui, display_number(number(&row[field]))));
-        }
-        cells.col(|ui| {
-            let health = row["health"]
-                .as_str()
-                .filter(|health| !health.is_empty())
-                .unwrap_or("—");
-            cell(ui, RichText::new(health).color(health_color(health)));
-        });
-        let metadata = self.metadata.get(name);
-        let alias_names = aliases(metadata).collect::<Vec<_>>().join(", ");
-        let unavailable = t!("es.indices.unavailable");
-        let alias = if metadata.is_none() {
-            unavailable.as_ref()
-        } else if alias_names.is_empty() {
-            "—"
-        } else {
-            alias_names.as_str()
-        };
-        cells.col(|ui| {
-            ui.add(egui::Label::new(alias).truncate())
-                .on_hover_text(alias);
-        });
-        cells.col(|ui| {
+        let selected = self.selected.as_deref() == Some(name);
+        let enabled = concrete_index(name);
+        let picked = table::pick(ctx, id, selected, cells, |cells| {
+            let title = table::name(cells, name, selected, enabled);
+            cells.col(|ui| status_label(ui, row));
+            let count = |key: &str| display_number(number(&row[key]));
+            let size = display_size(number(&row["store.size"]));
+            for value in [count("docs.count"), size, count("pri"), count("rep")] {
+                cells.col(|ui| {
+                    table::number(ui, value);
+                });
+            }
+            cells.col(|ui| health_cell(ui, &row["health"]));
+            let metadata = self.metadata.get(name);
+            let unavailable = t!("es.indices.unavailable");
+            let names = aliases(metadata).collect::<Vec<_>>().join(", ");
+            let alias = match metadata {
+                None => unavailable.as_ref(),
+                Some(_) if names.is_empty() => "—",
+                Some(_) => names.as_str(),
+            };
+            if shown > 7 {
+                cells.col(|ui| long_cell(ui, alias));
+            }
             let stream = metadata.map_or(unavailable.as_ref(), |value| {
                 setting_text(&value["data_stream"])
             });
-            ui.add(egui::Label::new(stream).truncate())
-                .on_hover_text(stream);
+            if shown > 8 {
+                cells.col(|ui| long_cell(ui, stream));
+            }
+            title
         });
-        picked.then_some(name)
+        (picked && enabled).then_some(name)
     }
 
     fn pagination(&mut self, ui: &mut Ui, start: usize, end: usize, count: usize) {
         ui.horizontal_wrapped(|ui| {
             ui.label(t!("es.indices.rows_per_page"));
             let old = self.page_size;
-            egui::ComboBox::from_id_salt("elastic-index-page-size")
-                .selected_text(self.page_size.0.to_string())
-                .show_ui(ui, |ui| {
-                    for size in [10, 25, 50] {
-                        ui.selectable_value(&mut self.page_size, PageSize(size), size.to_string());
-                    }
-                });
+            let sizes = [10, 25, 50].map(|size| (PageSize(size), size.to_string()));
+            DropDown::new(t!("es.indices.rows_per_page"), sizes).show(ui, &mut self.page_size);
             ui.label(t!(
                 "es.indices.range",
                 start = start + 1,
@@ -577,15 +599,19 @@ impl View {
                 count = count
             ));
             if ui
-                .add_enabled(self.page > 0, egui::Button::new("‹"))
-                .on_hover_text(t!("es.indices.previous"))
+                .add(
+                    IconButton::new(MenuIcon::ArrowLeft, t!("es.indices.previous"))
+                        .enabled(self.page > 0),
+                )
                 .clicked()
             {
                 self.page -= 1;
             }
             if ui
-                .add_enabled(end < count, egui::Button::new("›"))
-                .on_hover_text(t!("es.indices.next"))
+                .add(
+                    IconButton::new(MenuIcon::ArrowRight, t!("es.indices.next"))
+                        .enabled(end < count),
+                )
                 .clicked()
             {
                 self.page += 1;
@@ -598,7 +624,11 @@ impl View {
 }
 
 fn index_heading(ui: &mut Ui) {
-    ui.label(RichText::new(t!("es.page.indices")).strong().size(19.0));
+    ui.label(
+        RichText::new(t!("es.page.indices"))
+            .strong()
+            .size(text::TITLE),
+    );
 }
 
 fn metric_grid(ui: &mut Ui, metrics: &[(Cow<'static, str>, String); 6]) {
@@ -626,9 +656,17 @@ fn status_label(ui: &mut Ui, row: &Value) {
         } else {
             pal().muted
         };
-        cell(ui, RichText::new(status.label()).color(color));
+        table::state(ui, color, &status.label());
     } else {
-        ui.label("—");
+        cell(ui, "—");
+    }
+}
+
+/// The health of an index: a dot and a word, or a dash when it is not known.
+pub(super) fn health_cell(ui: &mut Ui, health: &Value) {
+    match health.as_str() {
+        Some(health) if !health.is_empty() => table::state(ui, health_color(health), health),
+        _ => cell(ui, "—"),
     }
 }
 
@@ -668,18 +706,20 @@ impl View {
         let (Some(name), Some(details)) = (&self.selected, &mut self.details) else {
             return picked;
         };
-        let Some(label) = self.tab.show(ui, region) else {
+        let Some((label, tab)) = self.tab.show(ui, region) else {
             return picked;
         };
-        ui.heading(format!("{label} · {name}"));
-        ui.push_id(name, |ui| match self.tab {
-            DetailTab::Shards => details.shards_table(ui),
-            DetailTab::Mapping => {
-                json_panel(ui, "mapping", details.mapping_json.as_mut(), highlighting);
-            }
-            DetailTab::Settings => {
-                json_panel(ui, "settings", details.settings_json.as_mut(), highlighting);
-            }
+        tabs::panel(ui, tab, |ui| {
+            ui.heading(format!("{label} · {name}"));
+            ui.push_id(name, |ui| match self.tab {
+                DetailTab::Shards => details.shards_table(ui),
+                DetailTab::Mapping => {
+                    json_panel(ui, "mapping", details.mapping_json.as_mut(), highlighting);
+                }
+                DetailTab::Settings => {
+                    json_panel(ui, "settings", details.settings_json.as_mut(), highlighting);
+                }
+            });
         });
         picked
     }
@@ -688,8 +728,10 @@ impl View {
         let Some(name) = &self.selected else { return };
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::Label::new(RichText::new(name).strong().size(15.0)).truncate())
-                    .on_hover_text(name);
+                ui.add(
+                    egui::Label::new(RichText::new(name).strong().size(text::HEADING)).truncate(),
+                )
+                .on_hover_text(name);
                 if let Some(row) = self.selected_row() {
                     status_label(ui, row);
                 }
@@ -736,6 +778,8 @@ impl View {
                     .collect::<Vec<_>>()
                     .join(", ")
             });
+        let name = self.selected.as_deref().unwrap_or_default();
+        let stream = self.metadata.get(name).unwrap_or(&Value::Null);
         let fields = [
             (
                 t!("es.indices.col_primaries"),
@@ -757,6 +801,10 @@ impl View {
                 } else {
                     alias_names
                 },
+            ),
+            (
+                t!("es.indices.data_stream"),
+                setting_text(&stream["data_stream"]).into(),
             ),
             (
                 t!("es.indices.ilm"),
@@ -801,7 +849,10 @@ fn setting_text(value: &Value) -> &str {
 fn json_panel(ui: &mut Ui, id: &str, source: Option<&mut SourceJson>, highlighting: &Source<'_>) {
     card(ui, |ui| {
         if let Some(source) = source {
-            if ui.button(t!("es.preview.copy_json")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("es.preview.copy_json")).row())
+                .clicked()
+            {
                 ui.ctx().copy_text(source.text.clone());
             }
             ui.push_id(id, |ui| source.show(ui, highlighting));
@@ -817,7 +868,7 @@ impl Details {
             return;
         };
         let columns = [
-            TableColumn::new(t!("es.shards.col_shard"), 44.0, 0.0),
+            TableColumn::new(t!("es.shards.col_shard"), 44.0, 0.0).numbers(),
             TableColumn::new(t!("es.shards.col_node"), 90.0, 3.0),
             TableColumn::new(t!("es.shards.col_type"), 56.0, 1.0),
             TableColumn::new(t!("es.shards.col_state"), 68.0, 1.0),
@@ -831,24 +882,22 @@ impl Details {
                 |mut body| {
                     for row in rows {
                         body.row(ROW_HEIGHT, |mut cells| {
-                            cells.col(|ui| cell(ui, setting_text(&row["shard"])));
+                            cells.col(|ui| {
+                                table::number(ui, setting_text(&row["shard"]));
+                            });
                             cells.col(|ui| {
                                 let node = setting_text(&row["node"]);
-                                ui.add(egui::Label::new(node).truncate())
-                                    .on_hover_text(node);
+                                long_cell(ui, node);
                             });
                             cells.col(|ui| cell(ui, shard_role(row)));
                             cells.col(|ui| {
-                                cell(
-                                    ui,
-                                    RichText::new(setting_text(&row["state"]))
-                                        .color(shard_color(row)),
-                                );
+                                let state = setting_text(&row["state"]);
+                                table::state(ui, shard_color(row), state);
                             });
                         });
                     }
                 },
-            );
+            )
         });
         ui.label(t!("es.indices.shard_count", count = rows.len()));
     }
@@ -913,7 +962,7 @@ fn shard_color(row: &Value) -> egui::Color32 {
 
 impl App {
     pub(super) fn elastic_indices_ui(&mut self, ui: &mut Ui, ctx: &Context) {
-        let font = FontId::monospace(13.0);
+        let font = FontId::monospace(text::CODE);
         let highlighting = Source {
             syntax: syntax_for(&self.syntax, Path::new("index.json")),
             syntax_set: &self.syntax,
@@ -1048,9 +1097,8 @@ impl IndexUi<'_> {
             pending,
             ..
         } = self;
-        egui::CollapsingHeader::new(t!("es.indices.create_inspect"))
-            .id_salt("elastic-index-create")
-            .show(ui, |ui| {
+        SectionHeader::new(t!("es.indices.create_inspect"))
+            .fold(ui, "elastic-index-create", false, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add(field(index, &t!("es.indices.name"), 200.0))
@@ -1066,7 +1114,7 @@ impl IndexUi<'_> {
                             return region.event("create-index", [("index", index.clone())]);
                         }
                         if let Some(label) = region.label("inspect-name")
-                            && ui.button(label).clicked()
+                            && ui.add(ActionButton::secondary(label)).clicked()
                         {
                             return region.event("inspect-name", [("index", index.clone())]);
                         }
@@ -1076,7 +1124,6 @@ impl IndexUi<'_> {
                 })
                 .inner
             })
-            .body_returned
             .flatten()
     }
 
@@ -1095,79 +1142,87 @@ impl IndexUi<'_> {
             return None;
         }
         let ctx = ui.ctx();
-        let dialog = egui::Modal::new(egui::Id::unique("elastic-index-actions")).show(ctx, |ui| {
-            ui.set_width(440.0_f32.min((ctx.content_rect().width() - 48.0).max(120.0)));
-            ui.heading(t!("es.indices.actions_for", index = index));
+        // The question takes the place of the actions, which come back when it is cancelled.
+        if let Some(operation) = pending.clone() {
+            let answer = confirm(ctx, &operation, pending_target, environment, region)?;
+            **pending = None;
+            if answer != Answer::Confirm {
+                return None;
+            }
+            indices.operations_open = false;
+            return region.event(&operation, [("index", pending_target.clone())]);
+        }
+        let title = t!("es.indices.actions_for", index = index);
+        let surface = Surface::new("elastic-index-actions", 440.0).name(title.clone());
+        let answer = surface.show(ctx, None, |ui, _| {
+            dialog::heading(ui, &title);
             ui.label(*environment);
             ui.separator();
-            if let Some(operation) = pending.clone() {
-                return confirm(ui, &operation, pending_target, environment, region, pending);
-            }
             let maintenance = maintenance_buttons(ui, index, pending, pending_target, region);
             let alias = aliases_buttons(ui, index, alias, region);
             if let Some(details) = &indices.details {
-                egui::CollapsingHeader::new(t!("es_rest.example.aliases"))
-                    .id_salt("elastic-index-alias-metadata")
-                    .show(ui, |ui| {
+                SectionHeader::new(t!("es_rest.example.aliases")).fold(
+                    ui,
+                    "elastic-index-alias-metadata",
+                    false,
+                    |ui| {
                         ScrollArea::vertical()
                             .max_height(150.0)
                             .show(ui, |ui| show_data(ui, &details.aliases));
-                    });
+                    },
+                );
             }
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if let Some(label) = region.label("delete-index")
-                    && ui
-                        .add_enabled(
-                            region.enabled,
-                            egui::Button::new(RichText::new(label).color(pal().error)),
-                        )
-                        .clicked()
-                {
-                    **pending_target = index.into();
-                    **pending = Some("delete-index".into());
-                }
-                if ui.button(t!("common.cancel")).clicked() {
-                    ui.close();
+            let mut cancelled = false;
+            dialog::buttons(ui, |ui| {
+                for delete in dialog::from_right(ui.ctx(), [true, false]) {
+                    if !delete {
+                        let cancel = ActionButton::secondary(t!("common.cancel"));
+                        cancelled = ui.add(cancel).clicked();
+                    } else if let Some(label) = region.label("delete-index") {
+                        let button = ActionButton::danger_outlined(label);
+                        if ui.add(button.enabled(region.enabled)).clicked() {
+                            **pending_target = index.into();
+                            **pending = Some("delete-index".into());
+                        }
+                    }
                 }
             });
-            maintenance.or(alias)
+            let event = maintenance.or(alias);
+            (event.is_some() || cancelled).then_some(event)
         });
-        if dialog.should_close() || dialog.inner.is_some() {
+        if answer.is_some() {
             indices.operations_open = false;
             **pending = None;
         }
-        dialog.inner
+        answer.flatten()
     }
 }
 
+/// Asks before an index is deleted or closed.
 fn confirm(
-    ui: &mut Ui,
+    ctx: &Context,
     operation: &str,
     target: &str,
     environment: &str,
     region: &Region<'_>,
-    pending: &mut Option<String>,
-) -> Option<Event> {
-    let question = if operation == "delete-index" {
-        "es.indices.confirm_delete"
+) -> Option<Answer> {
+    let delete = operation == "delete-index";
+    let (title, details) = if delete {
+        ("es.indices.confirm_delete", t!("es.indices.delete_details"))
     } else {
-        "es.indices.confirm_close"
+        ("es.indices.confirm_close", t!("es.indices.close_details"))
     };
-    ui.group(|ui| {
-        ui.label(t!(question, index = target, cluster = environment));
-        if ui
-            .add_enabled(region.enabled, egui::Button::new(t!("es.indices.confirm")))
-            .clicked()
-        {
-            return region.event(operation, [("index", target.into())]);
-        }
-        if ui.button(t!("common.cancel")).clicked() {
-            *pending = None;
-        }
-        None
+    let title = t!(title, index = target, cluster = environment);
+    let action = region.label(operation).unwrap_or_default();
+    let question = Confirm::new("elastic-index-confirm", title, action).enabled(region.enabled);
+    let question = if delete {
+        question.danger()
+    } else {
+        question.caution()
+    };
+    question.show(ctx, |ui| {
+        ui.label(details);
     })
-    .inner
 }
 
 fn maintenance_buttons(
@@ -1181,7 +1236,7 @@ fn maintenance_buttons(
         for id in ["refresh-index", "open-index", "close-index"] {
             if let Some(label) = region.label(id)
                 && ui
-                    .add_enabled(region.enabled, egui::Button::new(label))
+                    .add_enabled(region.enabled, ActionButton::secondary(label))
                     .clicked()
             {
                 if id == "close-index" {
@@ -1210,7 +1265,7 @@ fn aliases_buttons(
                 && ui
                     .add_enabled(
                         region.enabled && concrete_index(alias),
-                        egui::Button::new(label),
+                        ActionButton::secondary(label),
                     )
                     .clicked()
             {
@@ -1232,7 +1287,10 @@ fn index_toolbar(ui: &mut Ui, indices: &View, index: &str, region: &Region<'_>) 
             "manage" if indices.selected.is_some() => indices.can_manage(index),
             _ => continue,
         };
-        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+        if ui
+            .add_enabled(enabled, ActionButton::secondary(label).toolbar())
+            .clicked()
+        {
             return if id == "manage" {
                 region.event(id, [("index", index.to_owned())])
             } else {
@@ -1276,9 +1334,9 @@ mod tests {
         let ctx = Context::default();
         let metrics = [
             ("Indices".into(), "11".into()),
-            ("Total Documents".into(), "65".into()),
-            ("Total Size".into(), "185.78 KB".into()),
-            ("Active Shards".into(), "23 / 24".into()),
+            ("Total documents".into(), "65".into()),
+            ("Total size".into(), "185.78 KB".into()),
+            ("Active shards".into(), "23 / 24".into()),
             ("Replicas".into(), "1".into()),
             ("Average Size".into(), "16.89 KB".into()),
         ];
@@ -1353,6 +1411,7 @@ mod tests {
         view.filter = "LOGS Current".into();
         view.status = Status::Open;
         view.sort = Sort::Size;
+        view.order = Order::Down;
         let names = view
             .rows_for_display()
             .into_iter()

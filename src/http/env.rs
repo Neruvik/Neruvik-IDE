@@ -82,6 +82,17 @@ impl Source {
     }
 }
 
+/// The scheme and the host of a web address, without what can be private in it.
+fn address(text: &str) -> Option<String> {
+    let (scheme, rest) = text.split_once("://")?;
+    if !matches!(scheme, "http" | "https") {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next()?;
+    let host = host.rsplit('@').next()?;
+    (!host.is_empty()).then(|| format!("{scheme}://{host}"))
+}
+
 /// `.env.local` and `.env.*.local`: the files that are not committed.
 fn is_local(path: &Path) -> bool {
     path.file_name()
@@ -267,6 +278,21 @@ impl Environment {
     /// folder up to `root`. The nearest folder wins, and `selected` names the environment
     /// of the JSON files and the suffix of the `.env` files. `project` holds the variables
     /// of the project's own environment.
+    /// What tells it from the others: where it sends to, when a variable says so, and how many
+    /// variables it has. Private values are left out.
+    pub fn summary(&self) -> String {
+        let layers = [&self.private, &self.public, &self.dotenv, &self.project];
+        let names: BTreeSet<_> = layers.iter().flat_map(|layer| layer.keys()).collect();
+        let count = crate::i18n::plural("http.ask.variables", names.len());
+        let shown = [&self.public, &self.dotenv];
+        let mut values = shown.iter().flat_map(|layer| layer.values());
+        let address = values.find_map(|value| {
+            let public = !value.source.is_private();
+            public.then(|| address(&value.text)).flatten()
+        });
+        address.map_or(count.clone(), |address| format!("{address} · {count}"))
+    }
+
     pub fn load(
         directory: &Path,
         root: &Path,
@@ -361,6 +387,24 @@ mod tests {
 
     fn text<'a>(variables: &'a Variables, name: &str) -> Option<&'a str> {
         variables.get(name).map(|value| value.text.as_str())
+    }
+
+    #[test]
+    fn the_summary_has_a_public_address_and_no_private_value() {
+        let value = |text: &str, source| Value::new(text, source);
+        let mut environment = Environment::default();
+        assert_eq!(environment.summary(), "0 variables");
+        let private = Source::Private(PathBuf::from("private.json"));
+        let public = Source::Public(PathBuf::from("public.json"));
+        let secret = value("https://inside.example.com", private);
+        environment.private.insert("a".into(), secret);
+        assert_eq!(environment.summary(), "1 variable");
+        let address = value("https://me:pass@api.example.com/v1?key=1", public);
+        environment.public.insert("b".into(), address);
+        assert_eq!(
+            environment.summary(),
+            "https://api.example.com · 2 variables"
+        );
     }
 
     #[test]

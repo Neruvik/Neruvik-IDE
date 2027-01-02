@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="CLI Arguments">
+    <testsuite name="ClassSkipsTest" file="/app/prep/ClassSkipsTest.php" tests="9" assertions="3" errors="4" failures="0" skipped="3" time="0.001722">
+      <testsuite name="PrepTest" file="/app/prep/PrepTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.001308">
+        <testcase name="testLast" file="/app/prep/PrepTest.php" line="6" class="PrepTest" classname="PrepTest" assertions="1" time="0.001308"/>
+      </testsuite>
+      <testsuite name="RequiresClassTest" file="/app/prep/RequiresClassTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.000000">
+        <testcase name="testNeeds" file="/app/prep/RequiresClassTest.php" line="9" class="RequiresClassTest" classname="RequiresClassTest" assertions="0" time="0.000000">
+          <skipped/>
+        </testcase>
+      </testsuite>
+      <testsuite name="RequiresTest" file="/app/prep/RequiresTest.php" tests="2" assertions="1" errors="0" failures="0" skipped="1" time="0.000183">
+        <testcase name="testNeeds" file="/app/prep/RequiresTest.php" line="10" class="RequiresTest" classname="RequiresTest" assertions="0" time="0.000000">
+          <skipped/>
+        </testcase>
+        <testcase name="testFree" file="/app/prep/RequiresTest.php" line="11" class="RequiresTest" classname="RequiresTest" assertions="1" time="0.000183"/>
+      </testsuite>
+      <testsuite name="SetUpFailsTest" file="/app/prep/SetUpFailsTest.php" tests="3" assertions="0" errors="3" failures="0" skipped="0" time="0.000000">
+        <testcase name="testPlain" file="/app/prep/SetUpFailsTest.php" line="9" class="SetUpFailsTest" classname="SetUpFailsTest" assertions="0" time="0.000000">
+          <error type="RuntimeException">SetUpFailsTest::testPlain
+RuntimeException: no service
+
+/app/prep/SetUpFailsTest.php:8</error>
+        </testcase>
+        <testsuite name="SetUpFailsTest::testSets" tests="2" assertions="0" errors="2" failures="0" skipped="0" time="0.000000">
+          <testcase name="testSets with data set #0" file="/app/prep/SetUpFailsTest.php" line="12" class="SetUpFailsTest" classname="SetUpFailsTest" assertions="0" time="0.000000">
+            <error type="RuntimeException">SetUpFailsTest::testSets with data set #0
+RuntimeException: no service
+
+/app/prep/SetUpFailsTest.php:8</error>
+          </testcase>
+          <testcase name="testSets with data set &quot;two&quot;" file="/app/prep/SetUpFailsTest.php" line="12" class="SetUpFailsTest" classname="SetUpFailsTest" assertions="0" time="0.000000">
+            <error type="RuntimeException">SetUpFailsTest::testSets with data set "two"
+RuntimeException: no service
+
+/app/prep/SetUpFailsTest.php:8</error>
+          </testcase>
+        </testsuite>
+      </testsuite>
+      <testsuite name="SetUpSkipsTest" file="/app/prep/SetUpSkipsTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.000000">
+        <testcase name="testPlain" file="/app/prep/SetUpSkipsTest.php" line="9" class="SetUpSkipsTest" classname="SetUpSkipsTest" assertions="0" time="0.000000">
+          <skipped/>
+        </testcase>
+      </testsuite>
+      <testsuite name="TearDownFailsTest" file="/app/prep/TearDownFailsTest.php" tests="1" assertions="1" errors="1" failures="0" skipped="0" time="0.000231">
+        <testcase name="testPlain" file="/app/prep/TearDownFailsTest.php" line="9" class="TearDownFailsTest" classname="TearDownFailsTest" assertions="1" time="0.000231">
+          <error type="RuntimeException">TearDownFailsTest::testPlain
+RuntimeException: cannot clean
+
+/app/prep/TearDownFailsTest.php:8</error>
+        </testcase>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>

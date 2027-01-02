@@ -1,8 +1,9 @@
 use super::{
-    AgentTurn, App, Context, Dock, Frame, Location, Path, PathBuf, Range, RichText, RunConfig,
-    Stream, Stroke, Ui, Value, byte_at, chrome, fixes, git, guard, hunks, language, map, name, pal,
-    proposal, runs, specs, tools, trust, ui, usage, workspace,
+    AgentTurn, App, Context, Location, Path, PathBuf, Range, RichText, RunConfig, Ui, Value,
+    byte_at, fixes, git, guard, hunks, language, map, name, pal, proposal, runs, specs, tools,
+    trust, ui, usage, workspace,
 };
+use crate::execution::{Key, RunId};
 use std::borrow::Cow;
 
 mod engine;
@@ -15,11 +16,12 @@ mod work;
 
 pub use engine::{Access, ENGINES, Engine, choose};
 pub(crate) use engine::{command, command_with};
-pub use fix::FixLoop;
-pub use prompts::{context, conversation, execute_prompt};
+pub use fix::{ATTEMPTS, FixLoop};
+pub(crate) use prompts::context;
+pub use prompts::{conversation, execute_prompt};
 use prompts::{fix_prompt, meaning_prompt};
 pub(crate) use quick::QuickSettings;
-pub use stream::{extract_json, feed, finish_feed};
+pub use stream::{Step, extract_json, feed, finish_feed};
 pub use windows::Place;
 
 /// Conversation turns continue the CLI session; one-off jobs start fresh.
@@ -130,7 +132,29 @@ pub struct Work {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Chip {
     File(PathBuf),
-    Output,
+    /// The output of a run.
+    Output {
+        run: RunId,
+        name: String,
+        /// Its end, once the tab of the run was closed or has another run.
+        kept: Option<String>,
+    },
+}
+
+impl Chip {
+    /// The output of this run goes away: the chip keeps what the agent would get.
+    pub(crate) fn keep(&mut self, gone: RunId, log: &str) {
+        if let Self::Output { run, kept, .. } = self
+            && *run == gone
+            && kept.is_none()
+        {
+            *kept = Some(prompts::output_tail(log).to_owned());
+        }
+    }
+
+    pub(crate) fn is_output_of(&self, id: RunId) -> bool {
+        matches!(self, Self::Output { run, .. } if *run == id)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -173,7 +197,6 @@ pub struct Views {
     pub meaning: Option<(String, Vec<Place>)>,
     pub meaning_error: Option<String>,
     pub explain_open: bool,
-    pub failed_run: Option<String>,
     /// The last command from the Commands tab, when it failed.
     pub failed_command: Option<String>,
 }
@@ -256,6 +279,9 @@ impl App {
             access,
             pending: String::new(),
             steps: Vec::new(),
+            started: std::time::Instant::now(),
+            took: None,
+            shown: crate::preview::Answer::default(),
             thread: None,
             usage: None,
             images: 0,
@@ -342,17 +368,16 @@ impl App {
                 self.git.wanted = true;
                 let config = self.verification(&task);
                 match config {
-                    Some(config) => self.start_fix_loop(&config, Some(task), true, ctx),
+                    Some(config) => {
+                        let key = Key::Config(runs::Chosen::of(&config));
+                        self.run_and_fix(key, config, Some(task), ctx);
+                    }
                     None => self.mark_spec_task(&task, true),
                 }
             }
             Purpose::Fix if success => {
                 self.git.wanted = true;
-                if let Some(fix) = &mut self.fix {
-                    fix.running = true;
-                    let config = fix.config.clone();
-                    self.launch_for_fix(&config, ctx);
-                }
+                self.run_fixed(ctx);
             }
             _ => {
                 self.fix = None;
@@ -396,6 +421,9 @@ mod tests {
             access: Access::Read,
             pending: String::new(),
             steps: Vec::new(),
+            started: std::time::Instant::now(),
+            took: None,
+            shown: crate::preview::Answer::default(),
             thread: None,
             usage: None,
             images: 0,
@@ -412,7 +440,9 @@ mod tests {
 
     fn drive(app: &mut App, ctx: &Context) {
         let deadline = Instant::now() + Duration::from_secs(300);
-        while (app.fix.is_some() || app.agent_job.is_some() || app.execution.active.is_some())
+        while (app.fix.is_some()
+            || app.agent_job.is_some()
+            || app.execution.runs.going().next().is_some())
             && Instant::now() < deadline
         {
             app.poll(ctx);

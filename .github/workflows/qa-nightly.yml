@@ -53,24 +53,29 @@ jobs:
         with:
           shared-key: qa
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build and stage the Elasticsearch worker
+      - name: Build and stage integration workers
         shell: bash
         run: |
           cargo build --locked --all-targets -p neruvik
-          cargo build --locked --all-targets -p neruvik-elastic -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker
-          cargo build --locked -p neruvik-plugin-sdk --example counter
-          sh scripts/stage-elastic-plugin.sh target/debug
+          cargo build --locked --all-targets -p neruvik-http-script -p neruvik-database -p neruvik-http -p neruvik-framework -p neruvik-watch -p neruvik-debugger -p neruvik-docker -p neruvik-ssh -p neruvik-wsl -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust -p neruvik-debug-php --features neruvik-database/workers,neruvik-http/worker,neruvik-framework/worker,neruvik-watch/worker,neruvik-debugger/worker
+          cargo build --locked -p neruvik-plugin-sdk --example counter --example run-target
           sh scripts/stage-optional-plugins.sh target/debug
+          sh scripts/stage-example-target.sh target/debug
+      - name: Stage external Elasticsearch QA artifacts
+        shell: bash
+        env:
+          NERUVIK_ELASTIC_PLUGIN_REVISION: ${{ vars.NERUVIK_ELASTIC_PLUGIN_REVISION }}
+        run: sh scripts/stage-external-elastic-qa.sh
       - name: Headless scenarios, three runs
         shell: bash
         run: |
           mkdir -p qa-out
           for run in 1 2 3; do
-            NERUVIK_QA_ELASTIC_PLUGIN_DIR="$PWD/target/debug" \
               NERUVIK_QA_DATABASE_PLUGIN_DIR="$PWD/target/debug" \
               NERUVIK_QA_HTTP_PLUGIN_DIR="$PWD/target/debug" \
               NERUVIK_QA_FRAMEWORK_PLUGIN_DIR="$PWD/target/debug" \
               NERUVIK_QA_WATCH_PLUGIN_DIR="$PWD/target/debug" \
+              NERUVIK_QA_TARGETS_PLUGIN_DIR="$PWD/target/debug" \
               NERUVIK_QA_REPORT="qa-out/headless-$run.json" \
               cargo test --locked --bin neruvik qa_scenarios || true
           done
@@ -136,11 +141,28 @@ jobs:
     needs: [scenarios, mutants]
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
+      # On a pull request, a platform whose job never got a runner is reported as not
+      # tested instead of failed: such a job is cancelled without having run any step.
+      # The nightly run still counts it as failed.
+      - name: Find platforms that never got a runner
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          not_started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
+            [.jobs[]
+              | select(.conclusion == "cancelled" and (.steps | length) == 0)
+              | .name | capture("^scenarios \\((?<os>.+)\\)$").os]
+            | join(" ")')
+          echo "QA_NOT_STARTED=$not_started" >> "$GITHUB_ENV"
       - name: Summarize
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

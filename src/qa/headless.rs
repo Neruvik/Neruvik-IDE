@@ -1,5 +1,6 @@
 //! Runs scenarios inside `cargo test`: the real app, drawn frame by frame by `egui_kittest`
 //! without a window, so widgets can be found and clicked by their accessible labels.
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,9 @@ use super::runner::{self, Input, Report, Runner};
 use super::scenario::{self, Mode, Scenario};
 use crate::{App, preferences};
 
+/// How many frames a widget has to stay where it is before a click. A scroll that was asked for
+/// has started by then.
+const STILL: u32 = 3;
 /// The longest a scenario may run before it fails.
 const SCENARIO_LIMIT: Duration = Duration::from_secs(120);
 
@@ -30,11 +34,10 @@ pub fn run(file: &Path) -> Result<Option<Report>, String> {
     if !cfg!(feature = "sqlite") && scenario.feature == "data.database" {
         return Ok(None);
     }
-    let uses_marketplace = matches!(
-        scenario.feature.as_str(),
-        "extensions.marketplace" | "extensions.native-registration" | "extensions.sdk-counter"
-    ) || marketplace_database(&scenario.feature).is_some();
-    if !cfg!(feature = "marketplace") && uses_marketplace {
+    let uses_marketplace = uses_marketplace(&scenario);
+    if (uses_marketplace && !cfg!(feature = "marketplace"))
+        || !super::has_elastic_fixtures(file, &scenario)
+    {
         return Ok(None);
     }
     if !scenario.modes.contains(&Mode::Headless) {
@@ -174,9 +177,8 @@ fn run_frames(
                 runner.set_clipboard(text.clone());
             }
         }
-        let visible = |label: &str| named(harness, label).next().is_some();
         if let Some(app) = harness.state().as_ref() {
-            runner.after_frame(app, ctx, start.elapsed().as_secs_f64(), Some(&visible));
+            runner.after_frame(app, ctx, start.elapsed().as_secs_f64(), Some(&*harness));
         }
         // Saving, searching and reloading happen on worker threads: give them time.
         std::thread::sleep(Duration::from_millis(1));
@@ -218,16 +220,45 @@ fn named<'h>(
     harness: &'h Harness<'_, Option<App>>,
     label: &'h str,
 ) -> impl Iterator<Item = Node<'h>> {
-    harness
-        .query_all(By::new())
-        .filter(move |node| name(node).is_some_and(|name| slashed(&name) == slashed(label)))
+    harness.query_all(By::new()).filter(move |node| {
+        let list = node.accesskit_node();
+        // A list to choose from is found by what it shows and by the label of its field.
+        let field = (list.role() == Role::ComboBox)
+            .then(|| list.label())
+            .flatten();
+        [name(node), field]
+            .iter()
+            .flatten()
+            .any(|name| slashed(name) == slashed(label))
+    })
+}
+
+impl runner::Screen for Harness<'_, Option<App>> {
+    fn visible(&self, label: &str) -> bool {
+        named(self, label).next().is_some()
+    }
+
+    fn value(&self, label: &str) -> Option<String> {
+        self.query_all(By::new()).find_map(|node| {
+            let node = node.accesskit_node();
+            if node.role() == Role::Label || node.label().as_deref() != Some(label) {
+                return None;
+            }
+            if node.role() == Role::Switch {
+                let on = egui::accesskit::Toggled::True;
+                return node.toggled().map(|toggled| (toggled == on).to_string());
+            }
+            node.value()
+        })
+    }
 }
 
 /// Click the only widget with this label with `button`. A heading or a caption may share the text of the
-/// button it belongs to, so plain text gives way to other widgets.
+/// button it belongs to, and a group of tabs the one of the panel it is in, so plain text and
+/// groups give way to other widgets.
 ///
-/// Returns `false` while the widget still moves, as when a list above it loads: a person
-/// waits for that too. `seen_at` keeps where it was in the last frame.
+/// Scrolls the widget into view first, as a person does. Returns `false` while it still moves,
+/// also when a list above it loads. `seen_at` keeps where it was, and for how many frames.
 ///
 /// # Errors
 ///
@@ -236,18 +267,47 @@ fn click(
     harness: &Harness<'_, Option<App>>,
     label: &str,
     button: PointerButton,
-    seen_at: &mut Option<egui::Rect>,
+    seen_at: &mut Option<(egui::Rect, u32)>,
 ) -> Result<bool, String> {
     let mut nodes: Vec<_> = named(harness, label).collect();
+    let control = |node: &Node<'_>| {
+        !matches!(
+            node.accesskit_node().role(),
+            Role::Label
+                | Role::TabList
+                | Role::TabPanel
+                | Role::RadioGroup
+                | Role::Toolbar
+                | Role::Pane
+        )
+    };
+    if !nodes.iter().any(control) {
+        // The name of a button or a tab can go on with a state, such as "Git, new changes".
+        let more = format!("{label}, ");
+        let states = harness.query_all(By::new()).filter(|node| {
+            let role = node.accesskit_node().role();
+            matches!(role, Role::Button | Role::Tab)
+                && name(node).is_some_and(|name| name.starts_with(&more))
+        });
+        nodes.extend(states);
+    }
     if nodes.len() > 1 {
-        nodes.retain(|node| node.accesskit_node().role() != Role::Label);
+        nodes.retain(control);
     }
     match nodes.as_slice() {
         [node] if node.accesskit_node().is_disabled() => Err(format!(
             "the widget labelled {label:?} to click is disabled"
         )),
         [node] => {
-            let still = seen_at.replace(node.rect()) == Some(node.rect());
+            let frames = match *seen_at {
+                Some((rect, frames)) if rect == node.rect() => frames + 1,
+                _ => 0,
+            };
+            *seen_at = Some((node.rect(), frames));
+            if frames == 0 {
+                node.scroll_to_me();
+            }
+            let still = frames == STILL;
             if still {
                 node.click_button(button);
             }
@@ -263,6 +323,17 @@ fn click(
 /// The platform whose shortcuts to simulate: `NERUVIK_QA_OS` (`mac`, `windows` or
 /// `linux`) when set, the host's otherwise. Code that checks the platform at compile time
 /// still follows the host.
+fn uses_marketplace(scenario: &Scenario) -> bool {
+    matches!(
+        scenario.feature.as_str(),
+        "extensions.marketplace"
+            | "extensions.native-registration"
+            | "extensions.run-targets"
+            | "extensions.sdk-counter"
+            | "extensions.elasticsearch-marketplace"
+    ) || marketplace_database(&scenario.feature).is_some()
+}
+
 fn simulated_os() -> OperatingSystem {
     match std::env::var("NERUVIK_QA_OS").as_deref() {
         Ok("mac") => OperatingSystem::Mac,
@@ -286,14 +357,19 @@ fn isolated_app(
     app.preferences_path = None;
     app.panels = crate::tool_windows::ToolWindows::restored(&preferences.tool_windows);
     app.preferences = preferences;
-    let elastic_root = trusted_root
-        .map(Path::to_owned)
-        .or_else(|| std::env::var_os("NERUVIK_QA_ELASTIC_PLUGIN_DIR").map(PathBuf::from));
+    let elastic_root = trusted_root.map(Path::to_owned).or_else(|| {
+        (scenario.feature != "extensions.elasticsearch-marketplace")
+            .then(|| std::env::var_os("NERUVIK_QA_ELASTIC_PLUGIN_DIR").map(PathBuf::from))
+            .flatten()
+    });
     if let Some(directory) = elastic_root {
+        app.elastic_fixture = true;
         app.elastic_host = neruvik_plugin_host::Host::installed_at(directory);
     }
-    app.elastic_host
-        .set_enabled(app.preferences.elasticsearch_enabled);
+    if app.elastic_fixture {
+        app.elastic_host
+            .set_enabled(app.preferences.elasticsearch_enabled);
+    }
     if let Some(directory) = std::env::var_os("NERUVIK_QA_WATCH_PLUGIN_DIR") {
         app.watch_host = crate::watch::host_at(directory.into());
     }
@@ -301,8 +377,33 @@ fn isolated_app(
     // A deleted file goes to a folder of the project, not into the person's own trash.
     app.tree_state.disposal =
         crate::tree_ops::Disposal::Folder(root.join(".neruvik").join("trash"));
+    // The person's own credential store is never touched.
+    app.target_storage =
+        crate::run_targets::Storage::in_memory(root.join(".neruvik").join("qa-run-targets.json"));
+    if !scenario.computer.is_empty() {
+        know_targets(&app.target_storage, root, &scenario.computer);
+    }
     app.open_project(root, ctx);
     app
+}
+
+/// Keeps the values that the scenario's person entered for run targets before.
+fn know_targets(
+    storage: &crate::run_targets::Storage,
+    root: &Path,
+    known: &BTreeMap<String, BTreeMap<String, String>>,
+) {
+    let settings = crate::workspace::read_json(&root.join(".neruvik/config.json"));
+    let settings: crate::Settings = settings.expect("the project's settings");
+    let mut targets = storage.load(root, &settings.run_targets);
+    for (id, values) in known {
+        let target = targets.iter_mut().find(|target| target.saved.id == *id);
+        let target = target.expect("a target with this ID");
+        target.local.values.clone_from(values);
+    }
+    storage
+        .save(root, &[], &targets)
+        .expect("a file to keep them");
 }
 
 fn rejected_plugin_installation() -> std::io::Result<tempfile::TempDir> {
@@ -332,7 +433,7 @@ fn marketplace_database(feature: &str) -> Option<neruvik_database::Kind> {
     match feature {
         "extensions.marketplace-sqlite" => Some(Kind::Sqlite),
         "extensions.marketplace-postgres" => Some(Kind::Postgres),
-        "extensions.marketplace-mysql" => Some(Kind::Mysql),
+        "extensions.marketplace-mysql" | "data.table-page-mysql" => Some(Kind::Mysql),
         _ => None,
     }
 }
@@ -388,6 +489,28 @@ fn with_marketplace(
         "extensions.native-registration" => {
             let binary = super::fakes::compiled(file)?;
             crate::marketplace::tests::seed_sdk_ui(profile, &binary)?;
+        }
+        "extensions.run-targets" => {
+            crate::marketplace::tests::seed_run_targets_ui(profile)?;
+            // Here the example comes from the catalog alone.
+            app.target_plugins = crate::run_targets::plugins::Registry::empty();
+        }
+        "extensions.elasticsearch-marketplace" => {
+            let directory = PathBuf::from(
+                std::env::var_os("NERUVIK_QA_ELASTIC_CATALOG")
+                    .ok_or("Missing Elasticsearch catalog")?,
+            );
+            let public_key = std::fs::read_to_string(directory.join("public-key.txt"))
+                .map_err(|error| error.to_string())?;
+            for step in &mut scenario.steps {
+                if let scenario::Step::Paste(text) = step {
+                    match text.as_str() {
+                        "${ELASTIC_CATALOG}" => *text = directory.display().to_string(),
+                        "${ELASTIC_PUBLIC_KEY}" => *text = public_key.trim().to_owned(),
+                        _ => {}
+                    }
+                }
+            }
         }
         "extensions.sdk-counter" => {
             let (catalog, key) = crate::marketplace::tests::counter_catalog(profile)?;

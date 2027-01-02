@@ -2,15 +2,24 @@
 
 use super::sides::{Button, Shown, Sides, TAKE};
 use super::{Compare, Side, Version};
+use crate::button::{ActionButton, IconButton};
 use crate::carets::Caret;
-use crate::diff_view::bars::{self, menu_row, whitespace_picker};
-use crate::diff_view::{Icon, pill, pill_width};
+use crate::chrome::text_cell;
+use crate::dialog::{self, Surface};
+use crate::diff_view::bars::{self, whitespace_picker};
+use crate::drop_down::MenuField;
+use crate::list_row::ListRow;
+use crate::menu;
+use crate::message::Message;
+use crate::text_field::TextField;
+use crate::theme::{control, row, text};
 use crate::ui::editor::{
     Edit, Place, Ready, carried, outline_match, refresh_folds, set_editor_selection, view_id,
 };
+use crate::ui::menu_icons::MenuIcon;
 use crate::undo::Snapshot;
-use crate::{App, Context, FontId, RichText, Stroke, Ui, chrome, git, pal};
-use egui::{Align2, Rect, Sense, pos2, vec2};
+use crate::{App, Context, FontId, Stroke, Ui, git, pal};
+use egui::{Align2, Rect, Sense, Vec2, pos2, vec2};
 use neruvik_editor::gutter::ColorRole;
 
 /// The branch or commit list opened from a side's menu.
@@ -176,60 +185,55 @@ impl App {
         let Some(chooser) = &mut compare.chooser else {
             return;
         };
-        let mut chosen = None;
-        let mut close = false;
-        egui::Window::new(if chooser.commits {
+        let title = if chooser.commits {
             t!("compare.pick_commit")
         } else {
             t!("compare.pick_ref")
-        })
-        .id(egui::Id::unique("compare_chooser"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.add(
-                crate::theme::input(&mut chooser.filter)
-                    .hint_text(t!("compare.filter"))
-                    .desired_width(f32::INFINITY),
-            );
+        };
+        let surface = Surface::new("compare_chooser", 420.0).name(title.clone());
+        let answer = surface.show(ctx, None, |ui, form| {
+            dialog::heading(ui, &title);
+            ui.add_space(8.0);
+            let filter = TextField::search(&mut chooser.filter).hint(t!("compare.filter"));
+            form.first(&ui.add(filter));
+            ui.add_space(4.0);
             let needle = chooser.filter.to_lowercase();
-            egui::ScrollArea::vertical()
-                .max_height(280.0)
-                .show(ui, |ui| {
-                    if chooser.commits {
-                        for (hash, subject) in &compare.commits {
-                            let hay = format!("{hash} {subject}").to_lowercase();
-                            if hay.contains(&needle)
-                                && menu_row(
-                                    ui,
-                                    &subject.chars().take(48).collect::<String>(),
-                                    &hash[..hash.len().min(10)],
-                                    false,
-                                )
-                            {
-                                chosen = Some((chooser.side, Version::Commit(hash.clone())));
-                            }
-                        }
-                    } else {
-                        for name in &compare.branches {
-                            if name.to_lowercase().contains(&needle)
-                                && menu_row(ui, name, "", false)
-                            {
-                                chosen = Some((chooser.side, Version::Reference(name.clone())));
-                            }
+            let matches = |text: &str| text.to_lowercase().contains(&needle);
+            let mut chosen = None;
+            let list = egui::ScrollArea::vertical().max_height(280.0);
+            list.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if chooser.commits {
+                    // Read each time: the history can still be loading when the tab opens.
+                    for commit in self.git.history.iter().map(|row| &row.commit) {
+                        let (hash, subject) = (&commit.hash, &commit.subject);
+                        if matches(&format!("{hash} {subject}")) && commit_row(ui, subject, hash) {
+                            chosen = Some(Some(Version::Commit(hash.clone())));
                         }
                     }
-                });
-            if ui.button(t!("common.cancel")).clicked() {
-                close = true;
-            }
+                } else {
+                    for name in &compare.branches {
+                        let font = FontId::proportional(text::BODY);
+                        let look = ListRow::new().height(row::NORMAL);
+                        if matches(name) && look.line(ui, name, font, row::PADDING).clicked() {
+                            chosen = Some(Some(Version::Reference(name.clone())));
+                        }
+                    }
+                }
+            });
+            dialog::buttons(ui, |ui| {
+                let cancel = ActionButton::secondary(t!("common.cancel"));
+                if ui.add(cancel).clicked() {
+                    chosen = Some(None);
+                }
+            });
+            chosen
         });
-        if chosen.is_some() || close {
+        let side = chooser.side;
+        if answer.is_some() {
             compare.chooser = None;
         }
-        if let Some((side, version)) = chosen {
+        if let Some(Some(version)) = answer {
             match side {
                 Side::Left => compare.left = version,
                 Side::Right => compare.right = version,
@@ -239,27 +243,41 @@ impl App {
     }
 }
 
+/// A commit to compare with: its subject, and its short name below.
+fn commit_row(ui: &mut Ui, subject: &str, hash: &str) -> bool {
+    let look = ListRow::new().height(row::TALL);
+    let (rect, response) = look.show(ui, subject);
+    let room = (
+        rect.left() + row::PADDING,
+        rect.width() - 2.0 * row::PADDING,
+    );
+    let line = |top: f32| Rect::from_min_size(rect.min + vec2(0.0, top), vec2(rect.width(), 18.0));
+    let font = FontId::proportional(text::BODY);
+    let cut = text_cell(ui, line(5.0), room, (subject, font, look.ink()));
+    let hash = &hash[..hash.len().min(10)];
+    let font = FontId::monospace(text::SMALL);
+    text_cell(ui, line(23.0), room, (hash, font, pal().muted));
+    let clicked = response.clicked();
+    if cut {
+        response.on_hover_text(subject);
+    }
+    clicked
+}
+
 fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Outcome) {
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
     let top = bar.center().y - 15.0;
     let mut right = bar.right() - 14.0;
     for (label, icon, key) in [
-        (t!("git.diff.open_file"), Icon::Open, "open"),
-        (t!("diff.stage_file"), Icon::Plus, "stage"),
+        (t!("git.diff.open_file"), MenuIcon::OpenElsewhere, "open"),
+        (t!("diff.stage_file"), MenuIcon::Plus, "stage"),
     ] {
         if key == "stage" && !stageable {
             continue;
         }
-        let width = pill_width(ui, &label) + 6.0;
-        let rect = Rect::from_min_size(pos2(right - width, top + 1.0), vec2(width, 28.0));
-        right -= width + 8.0;
-        if pill(
-            ui,
-            ui.make_persistent_id(("compare", key)),
-            rect,
-            &label,
-            icon,
-        ) {
+        let id = ui.make_persistent_id(("compare", key));
+        let button = bars::tool(label, icon);
+        if bars::from_right(ui, &mut right, bar.center().y, button, id).clicked() {
             if key == "open" {
                 outcome.open_file = true;
             } else {
@@ -276,21 +294,11 @@ fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Ou
     let mut x = start;
     for side in [Side::Left, Side::Right] {
         if side == Side::Right {
-            let swap = Rect::from_min_size(pos2(x, top), vec2(26.0, 30.0));
-            let response = ui.interact(swap, ui.make_persistent_id("compare-swap"), Sense::click());
-            let tone = if response.hovered() {
-                pal().ink
-            } else {
-                pal().muted
-            };
-            ui.painter().text(
-                swap.center(),
-                Align2::CENTER_CENTER,
-                "\u{21c4}",
-                FontId::proportional(15.0),
-                tone,
-            );
-            if response.clicked() {
+            let center = pos2(x + 13.0, bar.center().y);
+            let place = Rect::from_center_size(center, Vec2::splat(control::TOOLBAR));
+            let swap = IconButton::new(MenuIcon::SwapHorizontal, t!("git.compare.swap"));
+            let id = ui.make_persistent_id("compare-swap");
+            if swap.show_at(ui, id, place).clicked() {
                 outcome.swap = true;
             }
             x += 32.0;
@@ -322,7 +330,7 @@ fn toolbar(ui: &mut Ui, compare: &mut Compare, stageable: bool, outcome: &mut Ou
                 pos2(rect.left() + 10.0, rect.center().y),
                 Align2::LEFT_CENTER,
                 format!("\u{bb}  {}", t!("compare.hint")),
-                FontId::proportional(12.0),
+                FontId::proportional(text::SMALL),
                 pal().muted,
             );
         }
@@ -349,27 +357,22 @@ fn version_picker(
         t!("compare.right")
     };
     let text = format!("{which}  {}", version.name(&compare.head));
-    let width = ui
-        .painter()
-        .layout_no_wrap(text.clone(), FontId::proportional(12.5), pal().ink)
-        .size()
-        .x
-        + 50.0;
-    let width = width.min(most);
-    let rect = Rect::from_min_size(pos2(x, top), vec2(width, 30.0));
+    let width = MenuField::wide(ui, &text).min(most);
+    let place = pos2(x, top + 1.0);
+    let rect = Rect::from_min_size(place, vec2(width, control::TOOLBAR));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    let id = if side == Side::Left {
-        "compare-left"
+    let name = if side == Side::Left {
+        t!("compare.left.name")
     } else {
-        "compare-right"
+        t!("compare.right.name")
     };
-    chrome::picker(&mut child, id, width, &text, None, |ui| {
-        ui.set_min_width(260.0);
-        ui.label(
-            RichText::new(t!("compare.menu_title").to_uppercase())
-                .size(11.0)
-                .color(pal().muted),
-        );
+    let field = MenuField {
+        name: &name,
+        shown: &text,
+        width,
+    };
+    field.show(&mut child, |ui| {
+        menu::caption(ui, &t!("compare.menu_title"));
         let mut entries = vec![
             (Version::Head, t!("compare.head"), t!("compare.head_hint")),
             (
@@ -387,11 +390,11 @@ fn version_picker(
             entries.push((Version::Work, t!("compare.work"), t!("compare.work_hint")));
         }
         for (entry, title, hint) in entries {
-            if menu_row(ui, &title, &hint, *version == entry) {
+            if menu::explained(ui, &title, &hint, *version == entry) {
                 outcome.pick = Some((side, entry));
             }
         }
-        if menu_row(
+        if menu::explained(
             ui,
             &t!("compare.reference"),
             &t!("compare.reference_hint"),
@@ -399,7 +402,7 @@ fn version_picker(
         ) {
             outcome.open = Some((side, false));
         }
-        if menu_row(
+        if menu::explained(
             ui,
             &t!("compare.commit"),
             &t!("compare.commit_hint"),
@@ -417,58 +420,11 @@ fn counter(ui: &mut Ui, compare: &Compare, right: &mut f32, top: f32, outcome: &
     if total == 0 {
         return;
     }
-    for (direction, up) in [(1_isize, false), (-1, true)] {
-        let rect = Rect::from_min_size(pos2(*right - 30.0, top), vec2(30.0, 30.0));
-        *right -= 36.0;
-        let enabled = if up { current > 0 } else { current + 1 < total };
-        let response = ui.interact(
-            rect,
-            ui.make_persistent_id(("compare-step", up)),
-            Sense::click(),
-        );
-        let fill = if response.hovered() && enabled {
-            pal().hover
-        } else {
-            pal().card
-        };
-        ui.painter().rect(
-            rect,
-            8,
-            fill,
-            Stroke::new(1.0_f32, pal().line),
-            egui::StrokeKind::Inside,
-        );
-        let color = if enabled {
-            pal().ink
-        } else {
-            pal().muted.gamma_multiply(0.5)
-        };
-        let c = rect.center();
-        let points = if up {
-            vec![c + vec2(-4.0, 2.0), c + vec2(0.0, -2.0), c + vec2(4.0, 2.0)]
-        } else {
-            vec![
-                c + vec2(-4.0, -2.0),
-                c + vec2(0.0, 2.0),
-                c + vec2(4.0, -2.0),
-            ]
-        };
-        ui.painter()
-            .add(egui::Shape::line(points, Stroke::new(1.5_f32, color)));
-        if response.clicked() && enabled {
-            outcome.step = Some(direction);
-        }
-    }
     let label = format!("{} {} / {total}", t!("diff.change"), current + 1);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label, FontId::proportional(12.5), pal().muted);
-    *right -= galley.size().x + 2.0;
-    ui.painter().galley(
-        pos2(*right, top + 15.0 - galley.size().y / 2.0),
-        galley,
-        pal().muted,
-    );
+    let enabled = [current > 0, current + 1 < total];
+    if let Some(step) = bars::counter(ui, right, top, &label, "change", enabled, true) {
+        outcome.step = Some(step);
+    }
 }
 
 fn labels(ui: &mut Ui, compare: &Compare, dirty: bool) {
@@ -490,9 +446,9 @@ fn labels(ui: &mut Ui, compare: &Compare, dirty: bool) {
         ),
     ];
     for (x, name, note) in pieces {
-        let galley = ui
-            .painter()
-            .layout_no_wrap(name, FontId::proportional(12.0), pal().ink);
+        let galley =
+            ui.painter()
+                .layout_no_wrap(name, FontId::proportional(text::SMALL), pal().ink);
         let width = galley.size().x;
         ui.painter().galley(
             pos2(x, rect.center().y - galley.size().y / 2.0),
@@ -503,7 +459,7 @@ fn labels(ui: &mut Ui, compare: &Compare, dirty: bool) {
             pos2(x + width + 10.0, rect.center().y),
             Align2::LEFT_CENTER,
             note,
-            FontId::proportional(12.0),
+            FontId::proportional(text::SMALL),
             pal().muted,
         );
     }
@@ -523,7 +479,7 @@ impl App {
         labels(ui, compare, dirty);
         if let Some(error) = compare.error.clone() {
             ui.add_space(12.0);
-            ui.label(RichText::new(error).color(pal().error));
+            Message::error(error).show(ui);
             return None;
         }
         let finds = self.find.open && self.tool_focused().is_some();
@@ -552,5 +508,46 @@ impl App {
             outline_match(ui, &self.tabs[*index], &self.find.text);
         }
         done.edit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::{Commit, layout};
+    use egui_kittest::{Harness, kittest::Queryable as _};
+
+    #[test]
+    fn a_history_that_loads_late_can_still_be_picked_from() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.compare = Some(Compare {
+            chooser: Some(Chooser {
+                side: Side::Left,
+                commits: true,
+                filter: String::new(),
+            }),
+            ..Compare::default()
+        });
+        let mut harness = Harness::builder()
+            .with_size(vec2(700.0, 500.0))
+            .build_ui_state(|ui, app: &mut App| app.compare_window(ui.ctx()), app);
+        harness.run();
+        assert!(harness.query_by_label("Fix the total").is_none());
+        let commit = Commit {
+            hash: "0123456789abcdef".into(),
+            parents: Vec::new(),
+            refs: Vec::new(),
+            author: "Ada".into(),
+            time: 0,
+            subject: "Fix the total".into(),
+        };
+        harness.state_mut().git.history = layout(vec![commit]);
+        harness.run();
+        harness.get_by_label("Fix the total").click();
+        harness.run();
+        let compare = harness.state().compare.as_ref().expect("a comparison");
+        assert!(compare.chooser.is_none());
+        assert_eq!(compare.left, Version::Commit("0123456789abcdef".into()));
     }
 }

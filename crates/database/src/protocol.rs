@@ -100,3 +100,48 @@ pub enum Reply {
         usable: bool,
     },
 }
+
+pub const MYSQL_WORKSPACE: &str = "database/mysql-workspace";
+
+#[derive(Deserialize, Serialize)]
+pub struct MysqlWorkspace {
+    pub source: Source,
+    pub password: Option<String>,
+    pub operation: MysqlOperation,
+}
+
+#[derive(Deserialize, Serialize)]
+pub enum MysqlOperation {
+    Read(Vec<String>),
+    Statement(String),
+    Edit {
+        schema: String,
+        table: String,
+        cells: Vec<CellChange>,
+    },
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct CellChange {
+    pub key: Vec<(String, String)>,
+    pub column: String,
+    pub original: Option<String>,
+    pub value: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct MysqlResult {
+    pub columns: Vec<String>,
+    pub rows: Vec<Row>,
+    pub truncated: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+pub enum MysqlReply {
+    Results(Vec<MysqlResult>),
+    Conflict {
+        cell: usize,
+        current: Option<String>,
+    },
+    MissingRow,
+}

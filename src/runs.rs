@@ -1,8 +1,31 @@
-use super::{App, BTreeMap, Context, Job, Path, RichText, Ui, caption, pal, tools, workspace};
-use workspace::RunConfig;
+//! Run configurations: the programs of a project, and how they start.
+
+pub(crate) mod card;
+pub(crate) mod detect;
+mod editor;
+mod findings;
+pub(crate) mod follow;
+mod memory;
+pub(crate) mod start;
+mod target_view;
+mod view;
+
+pub(crate) use editor::Editor;
+pub(crate) use findings::{Problem, address, problem};
+pub(crate) use memory::{Memory, Outcome, Past, name_of, usual};
+#[cfg(feature = "marketplace")]
+pub(crate) use view::PluginOffer;
+
+use super::{BTreeMap, Context, Job, Path, workspace};
+use crate::output_links::Links;
+use crate::run_targets::Launcher;
+use crate::run_targets::engine::Invocation;
+use crate::testing::{self, Pick, RunTests};
+use neruvik_plugin_api::targets::Directory;
+use workspace::{RunConfig, Step};
 
 /// The name a template is shown and saved under; only the blank one is translated.
-fn template_name(name: &str) -> String {
+pub(crate) fn template_name(name: &str) -> String {
     if name == "Custom" {
         t!("runs.template.custom").into_owned()
     } else {
@@ -12,11 +35,17 @@ fn template_name(name: &str) -> String {
 
 pub const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     ("PHPUnit", "php", "vendor/bin/phpunit", "."),
+    ("Codeception", "php", "vendor/bin/codecept run", "."),
     ("Symfony Console", "php", "bin/console", "."),
     ("Cargo", "cargo", "test", "."),
+    ("Cargo build", "cargo", "build", "."),
+    ("Cargo check", "cargo", "check", "."),
+    ("Cargo run", "cargo", "run", "."),
     ("Pytest", "python", "-m pytest", "."),
     ("npm", "npm", "run test", "."),
     ("Go", "go", "test ./...", "."),
+    ("Go build", "go", "build ./...", "."),
+    ("Composer", "composer", "run-script test", "."),
     ("Make", "make", "test", "."),
     ("Custom", "", "", "."),
 ];
@@ -61,27 +90,146 @@ pub fn from_task(root: &Path, task: &workspace::Task) -> RunConfig {
         program: parts.next().unwrap_or_default(),
         args: parts.collect::<Vec<_>>().join(" "),
         directory,
+        detected: Some(task.id.clone()),
         ..RunConfig::default()
     }
 }
 
-pub fn configurations(
+/// What the project has to run, as it is on disk now.
+pub(crate) fn detected(
     root: &Path,
     plugins: &[neruvik_framework::Detected],
-    settings: &workspace::Settings,
+    disabled: &[String],
 ) -> Vec<RunConfig> {
-    if settings.run_configurations.is_empty() {
-        workspace::tasks(root, plugins, settings)
+    workspace::tasks(root, plugins, disabled)
+        .iter()
+        .map(|task| from_task(root, task))
+        .collect()
+}
+
+/// Whether two configurations start the same thing in the same way, whatever they are called and
+/// however many of them may run at once.
+fn same_run(one: &RunConfig, other: &RunConfig) -> bool {
+    let directory = |config: &RunConfig| {
+        let parts = config.directory.trim().split(['/', '\\']);
+        let parts: Vec<_> = parts.filter(|part| !matches!(*part, "" | ".")).collect();
+        parts.join("/")
+    };
+    one.program.trim() == other.program.trim()
+        && split_args(&one.args) == split_args(&other.args)
+        && directory(one) == directory(other)
+        && one.variables.trim() == other.variables.trim()
+        && one.before.trim() == other.before.trim()
+        && one.target == other.target
+}
+
+/// The list of configurations: those of the person first, as they are, then the detected ones
+/// that none of those takes the place of and that are not hidden.
+pub(crate) fn compose(
+    own: &[RunConfig],
+    detected: &[RunConfig],
+    hidden: &[String],
+) -> Vec<RunConfig> {
+    let mut list = own.to_vec();
+    for config in detected {
+        let id = config.detected.as_ref();
+        let replaced = own
             .iter()
-            .map(|task| from_task(root, task))
-            .collect()
+            .any(|mine| (id.is_some() && mine.detected.as_ref() == id) || same_run(mine, config));
+        if replaced || id.is_some_and(|id| hidden.contains(id)) {
+            continue;
+        }
+        let names = list.iter().map(|other| other.name.as_str());
+        let name = unique_name(&names, &config.name);
+        list.push(RunConfig {
+            name,
+            ..config.clone()
+        });
+    }
+    list
+}
+
+/// `base`, or `base` with the first number that makes it free.
+pub(crate) fn unique_name<'a>(
+    taken: &(impl Iterator<Item = &'a str> + Clone),
+    base: &str,
+) -> String {
+    let fallback = t!("runs.new_name");
+    let base = if base.trim().is_empty() {
+        &*fallback
     } else {
-        settings.run_configurations.clone()
+        base.trim()
+    };
+    // Among one more candidates than there are names, at least one is free.
+    (1..=taken.clone().count() + 1)
+        .map(|n| {
+            if n == 1 {
+                base.to_owned()
+            } else {
+                format!("{base} {n}")
+            }
+        })
+        .find(|name| taken.clone().all(|other| other != name))
+        .unwrap_or_default()
+}
+
+/// Which configuration is meant, so that it is found again after the list changed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Chosen {
+    pub name: String,
+    pub detected: Option<String>,
+}
+
+impl Chosen {
+    pub(crate) fn of(config: &RunConfig) -> Self {
+        Self {
+            name: config.name.clone(),
+            detected: config.detected.clone(),
+        }
+    }
+
+    /// Whether both mean the same one, when it is in no list.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        match (&self.detected, &other.detected) {
+            (Some(one), Some(two)) => one == two,
+            _ => self.name == other.name,
+        }
+    }
+
+    pub(crate) fn position(&self, list: &[RunConfig]) -> Option<usize> {
+        let by_id = self.detected.as_ref().and_then(|id| {
+            list.iter()
+                .position(|config| config.detected.as_ref() == Some(id))
+        });
+        by_id.or_else(|| list.iter().position(|config| config.name == self.name))
     }
 }
 
+/// What became of `old[at]` in the list that was saved over the old one. A name that is gone was
+/// changed: to that of a new one that runs the same, or else of a new one in the same place.
+pub(crate) fn successor<'a>(
+    old: &[RunConfig],
+    new: &'a [RunConfig],
+    at: usize,
+) -> Option<&'a RunConfig> {
+    let before = &old[at];
+    if let Some(kept) = Chosen::of(before).position(new) {
+        return Some(&new[kept]);
+    }
+    let known = |config: &RunConfig| old.iter().any(|other| other.name == config.name);
+    let mut fresh = new.iter().filter(|config| !known(config));
+    let same = fresh.find(|config| same_run(config, before));
+    let place = || {
+        let config = new.get(at).filter(|_| old.len() == new.len())?;
+        (!known(config)).then_some(config)
+    };
+    same.or_else(place)
+}
+
 pub fn quote(arg: &str) -> String {
-    if !arg.is_empty() && !arg.contains([' ', '\t', '"', '\'', '\\']) {
+    // Everything that `split_args` splits at or reads as a quote.
+    let plain = |c: char| !c.is_whitespace() && !matches!(c, '"' | '\'' | '\\');
+    if !arg.is_empty() && arg.chars().all(plain) {
         return arg.into();
     }
     format!("\"{}\"", arg.replace('\\', "\\\\").replace('"', "\\\""))
@@ -194,24 +342,150 @@ pub fn validate(configs: &[RunConfig]) -> Result<(), (usize, String)> {
     Ok(())
 }
 
-pub fn launch(
+/// Whether a path leads into a directory of the project.
+fn inside_project(path: &Path) -> bool {
+    use std::path::Component::{CurDir, Normal};
+    path.components()
+        .all(|part| matches!(part, Normal(_) | CurDir))
+}
+
+/// Where a configuration starts in a target: a path in the project, or an absolute one there.
+fn directory_in_target(directory: &str) -> Result<Directory, String> {
+    let drive = directory.as_bytes().get(1) == Some(&b':');
+    if directory.starts_with('/') || drive {
+        return Ok(Directory::Absolute(directory.into()));
+    }
+    if !inside_project(Path::new(directory)) {
+        return Err(t!("runs.error.directory_relative").into_owned());
+    }
+    let parts: Vec<_> = directory
+        .split(['/', '\\'])
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect();
+    Ok(Directory::Project(if parts.is_empty() {
+        ".".into()
+    } else {
+        parts.join("/")
+    }))
+}
+
+/// The program that a configuration runs in a target.
+pub(crate) fn invocation(
+    config: &RunConfig,
+    environment: &BTreeMap<String, String>,
+) -> Result<Invocation, String> {
+    let mut variables = environment.clone();
+    variables.extend(parse_variables(&config.variables)?);
+    Ok(Invocation {
+        program: config.program.trim().to_owned(),
+        args: split_args(&config.args)?,
+        directory: directory_in_target(config.directory.trim())?,
+        variables,
+    })
+}
+
+/// A program and its arguments as one line.
+pub(crate) fn command_line(words: &[String]) -> String {
+    let mut words = words.iter();
+    let program = words.next().cloned();
+    let words: Vec<_> = program
+        .into_iter()
+        .chain(words.map(|word| quote(word)))
+        .collect();
+    words.join(" ")
+}
+
+/// A program of the project that was started, and what its output leads to.
+pub(crate) struct Run {
+    pub job: Job,
+    pub links: Links,
+    /// Its results, when it runs tests that can be followed.
+    pub tests: Option<RunTests>,
+}
+
+/// Starts a configuration, in its target if it has one. Nothing falls back to this computer. With
+/// `picks` only these of its tests run.
+pub(crate) fn launch(
+    launcher: &Launcher,
+    config: &RunConfig,
+    environment: &BTreeMap<String, String>,
+    picks: &[Pick],
+    ctx: &Context,
+) -> Result<Run, String> {
+    let steps = steps(launcher, config, environment)?;
+    let directory = config.directory.trim();
+    let links = match &config.target {
+        Some(target) => Links::there(launcher, target, directory_in_target(directory)?, ctx),
+        None => Links::here(&launcher.root, directory, ctx),
+    };
+    let Some(plan) = testing::plan(&launcher.root, config, picks) else {
+        return Ok(Run {
+            job: workspace::run_prepared(steps, ctx),
+            links,
+            tests: None,
+        });
+    };
+    let programs = plan
+        .configs(config)
+        .iter()
+        .map(|config| self::steps(launcher, config, environment))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (job, tests) = plan.start(programs, config.target.is_some(), ctx);
+    Ok(Run {
+        job,
+        links,
+        tests: Some(tests),
+    })
+}
+
+/// What a configuration starts, or why it cannot. Nothing runs yet.
+fn steps(
+    launcher: &Launcher,
+    config: &RunConfig,
+    environment: &BTreeMap<String, String>,
+) -> Result<Vec<Step>, String> {
+    if config.before.trim().starts_with('-') {
+        return Err(t!("runs.error.make_dash").into_owned());
+    }
+    match &config.target {
+        Some(target) => steps_in_target(launcher, target, config, environment),
+        None => steps_here(&launcher.root, config, environment),
+    }
+}
+
+fn steps_in_target(
+    launcher: &Launcher,
+    target: &str,
+    config: &RunConfig,
+    environment: &BTreeMap<String, String>,
+) -> Result<Vec<Step>, String> {
+    if let Some(problem) = launcher.problem(target) {
+        return Err(problem);
+    }
+    let program = invocation(config, environment)?;
+    let before = config.before.trim();
+    let make = (!before.is_empty()).then(|| Invocation {
+        program: "make".into(),
+        args: vec![before.into()],
+        directory: Directory::Project(".".into()),
+        variables: program.variables.clone(),
+    });
+    let steps = make.into_iter().chain([program]);
+    Ok(steps
+        .map(|invocation| launcher.step(target, invocation))
+        .collect())
+}
+
+fn steps_here(
     root: &Path,
     config: &RunConfig,
     environment: &BTreeMap<String, String>,
-    ctx: &Context,
-) -> Result<Job, String> {
+) -> Result<Vec<Step>, String> {
     let args = split_args(&config.args)?;
     let mut variables = environment.clone();
     variables.extend(parse_variables(&config.variables)?);
     let relative = Path::new(config.directory.trim());
-    if relative.is_absolute()
-        || relative.components().any(|part| {
-            !matches!(
-                part,
-                std::path::Component::Normal(_) | std::path::Component::CurDir
-            )
-        })
-    {
+    if !inside_project(relative) {
         return Err(t!("runs.error.directory_relative").into_owned());
     }
     let directory = root.join(relative);
@@ -224,357 +498,24 @@ pub fn launch(
     }
     let mut steps = Vec::new();
     let before = config.before.trim();
-    if before.starts_with('-') {
-        return Err(t!("runs.error.make_dash").into_owned());
-    }
     if !before.is_empty() {
         let mut make = workspace::tool("make");
         make.arg(before).current_dir(root).envs(&variables);
-        steps.push((Some(format!("make {before}")), make));
+        steps.push(Step::from((Some(format!("make {before}")), make)));
     }
     let program = config.program.trim();
     let mut command = workspace::tool(program);
     command.args(&args).current_dir(&directory).envs(&variables);
-    let line = std::iter::once(program.to_owned())
-        .chain(args.iter().map(|arg| quote(arg)))
-        .collect::<Vec<_>>()
-        .join(" ");
-    steps.push((Some(line), command));
-    Ok(workspace::run_steps(steps, None, ctx))
+    let words: Vec<_> = std::iter::once(program.to_owned()).chain(args).collect();
+    steps.push(Step::from((Some(command_line(&words)), command)));
+    Ok(steps)
 }
 
-pub struct Editor {
-    pub drafts: Vec<RunConfig>,
-    pub saved: Vec<RunConfig>,
-    pub selected: usize,
-    pub error: Option<String>,
-    targets: Vec<String>,
-}
-
-fn unique_name(configs: &[RunConfig], base: &str) -> String {
-    let fallback = t!("runs.new_name");
-    let base = if base.trim().is_empty() {
-        &*fallback
-    } else {
-        base.trim()
-    };
-    // Among len + 1 candidates at least one is free.
-    (1..=configs.len() + 1)
-        .map(|n| {
-            if n == 1 {
-                base.to_owned()
-            } else {
-                format!("{base} {n}")
-            }
-        })
-        .find(|name| configs.iter().all(|config| &config.name != name))
-        .unwrap_or_default()
-}
-
-impl App {
-    pub(super) fn open_run_editor(&mut self) {
-        let Some(workspace) = &self.workspace else {
-            return;
-        };
-        self.run_editor = Some(Editor {
-            drafts: workspace.runs.clone(),
-            saved: workspace.runs.clone(),
-            selected: self.task.min(workspace.runs.len().saturating_sub(1)),
-            error: None,
-            targets: make_targets(workspace.root()),
-        });
-        self.show_tool(tools::Tool::Runs);
-    }
-
-    pub(super) fn save_run_configurations(&mut self) -> Result<(), String> {
-        let (Some(workspace), Some(editor)) = (&mut self.workspace, &mut self.run_editor) else {
-            return Ok(());
-        };
-        if let Err((index, message)) = validate(&editor.drafts) {
-            editor.selected = index;
-            return Err(message);
-        }
-        let current = workspace
-            .runs
-            .get(self.task)
-            .map(|config| config.name.clone());
-        workspace.settings.run_configurations = editor.drafts.clone();
-        workspace::write_json(
-            &workspace.root().join(".neruvik/config.json"),
-            &workspace.settings,
-        )
-        .map_err(|error| error.to_string())?;
-        workspace.runs = editor.drafts.clone();
-        editor.saved = editor.drafts.clone();
-        self.task = current
-            .and_then(|name| workspace.runs.iter().position(|config| config.name == name))
-            .unwrap_or(editor.selected.min(workspace.runs.len().saturating_sub(1)));
-        self.persist_session();
-        self.status = t!("runs.status.saved").into_owned();
-        Ok(())
-    }
-
-    pub(super) fn run_editor_window(&mut self, ctx: &Context) {
-        if self.run_editor.is_none() {
-            return;
-        }
-        let Some(window) = self.tool_window(tools::Tool::Runs) else {
-            return;
-        };
-        let mut action = None;
-        window.show(ctx, |ui| {
-            let Some(editor) = &mut self.run_editor else {
-                return;
-            };
-            editor.body(ui);
-            ui.add_space(8.0);
-            ui.separator();
-            action = editor.footer(ui);
-        });
-        match action {
-            Some(Footer::Save) => {
-                let result = self.save_run_configurations();
-                if let Some(editor) = &mut self.run_editor {
-                    editor.error = result.err();
-                }
-            }
-            Some(Footer::Close) => self.run_editor = None,
-            None => {}
-        }
-    }
-}
-
-enum Footer {
-    Save,
-    Close,
-}
-
-impl Editor {
-    fn body(&mut self, ui: &mut Ui) {
-        let width = ui.available_width();
-        let narrow = width < 620.0;
-        let layout = if narrow {
-            egui::Layout::top_down(egui::Align::Min)
-        } else {
-            egui::Layout::left_to_right(egui::Align::TOP)
-        };
-        egui::ScrollArea::vertical()
-            .id_salt("run-form-scroll")
-            .max_height((ui.available_height() - 55.0).max(100.0))
-            .show(ui, |ui| {
-                ui.allocate_ui_with_layout(egui::vec2(width, 300.0), layout, |ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(if narrow { width } else { 210.0 });
-                        self.list(ui, if narrow { 100.0 } else { 230.0 });
-                    });
-                    ui.separator();
-                    ui.vertical(|ui| match self.drafts.get_mut(self.selected) {
-                        Some(config) => {
-                            let reserved = if narrow { 16.0 } else { 390.0 };
-                            let field_width = (width - reserved).clamp(100.0, 390.0);
-                            config_form(ui, config, &self.targets, field_width, narrow);
-                        }
-                        None => {
-                            ui.label(RichText::new(t!("runs.editor.add_hint")).color(pal().muted));
-                        }
-                    });
-                });
-            });
-    }
-
-    /// The configurations to pick from, and New, Duplicate and Delete below them.
-    fn list(&mut self, ui: &mut Ui, max_height: f32) {
-        caption(ui, &t!("runs.editor.caption"));
-        egui::ScrollArea::vertical()
-            .id_salt("run-list")
-            .max_height(max_height)
-            .show(ui, |ui| {
-                for (index, config) in self.drafts.iter().enumerate() {
-                    let label = if config.name.trim().is_empty() {
-                        t!("runs.editor.unnamed")
-                    } else {
-                        config.name.as_str().into()
-                    };
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 24.0],
-                            egui::Button::selectable(self.selected == index, label),
-                        )
-                        .clicked()
-                    {
-                        self.selected = index;
-                    }
-                }
-                if self.drafts.is_empty() {
-                    ui.label(RichText::new(t!("runs.editor.empty")).color(pal().muted));
-                }
-            });
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.menu_button(t!("runs.editor.new"), |ui| {
-                for (name, program, args, directory) in TEMPLATES {
-                    let name = template_name(name);
-                    if ui.button(&name).clicked() {
-                        let config = RunConfig {
-                            name: unique_name(&self.drafts, &name),
-                            program: (*program).into(),
-                            args: (*args).into(),
-                            directory: (*directory).into(),
-                            ..RunConfig::default()
-                        };
-                        self.drafts.push(config);
-                        self.selected = self.drafts.len() - 1;
-                        ui.close();
-                    }
-                }
-            });
-            let selected = self.drafts.get(self.selected).cloned();
-            if ui
-                .add_enabled(
-                    selected.is_some(),
-                    egui::Button::new(t!("runs.editor.duplicate")),
-                )
-                .clicked()
-                && let Some(mut copy) = selected.clone()
-            {
-                copy.name = unique_name(&self.drafts, &copy.name);
-                self.drafts.insert(self.selected + 1, copy);
-                self.selected += 1;
-            }
-            if ui
-                .add_enabled(
-                    selected.is_some(),
-                    egui::Button::new(t!("runs.editor.delete")),
-                )
-                .clicked()
-            {
-                self.drafts.remove(self.selected);
-                self.selected = self.selected.min(self.drafts.len().saturating_sub(1));
-            }
-        });
-    }
-
-    /// Where the configurations are saved, or an error; Save and Close on the right.
-    fn footer(&self, ui: &mut Ui) -> Option<Footer> {
-        let mut action = None;
-        ui.horizontal(|ui| {
-            let dirty = self.drafts != self.saved;
-            if let Some(error) = &self.error {
-                ui.label(RichText::new(error).color(pal().error));
-            } else if dirty {
-                ui.label(RichText::new(t!("runs.editor.unsaved")).color(pal().amber));
-            } else {
-                ui.label(
-                    RichText::new(t!("runs.editor.saved_in"))
-                        .size(11.0)
-                        .color(pal().muted),
-                );
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        dirty,
-                        crate::theme::primary(egui::Button::new(t!("common.save"))),
-                    )
-                    .clicked()
-                {
-                    action = Some(Footer::Save);
-                }
-                if ui
-                    .button(if dirty {
-                        t!("runs.editor.discard")
-                    } else {
-                        t!("common.close")
-                    })
-                    .clicked()
-                {
-                    action = Some(Footer::Close);
-                }
-            });
-        });
-        action
-    }
-}
-
-fn config_form(ui: &mut Ui, config: &mut RunConfig, targets: &[String], width: f32, narrow: bool) {
-    egui::Grid::new("run-form")
-        .num_columns(if narrow { 1 } else { 2 })
-        .spacing([12.0, 8.0])
-        .show(ui, |ui| {
-            // TextEdit's desired width excludes its horizontal padding.
-            let text_width = width - 18.0;
-            let label_row = |ui: &mut Ui, text: std::borrow::Cow<'_, str>| {
-                ui.label(text);
-                if narrow {
-                    ui.end_row();
-                }
-            };
-            label_row(ui, t!("runs.form.name"));
-            ui.add(crate::theme::input(&mut config.name).desired_width(text_width));
-            ui.end_row();
-            for (label, field, hint) in [
-                (t!("runs.form.program"), &mut config.program, "php"),
-                (
-                    t!("runs.form.args"),
-                    &mut config.args,
-                    "bin/phpunit --filter Search",
-                ),
-                (t!("runs.form.directory"), &mut config.directory, "."),
-            ] {
-                label_row(ui, label);
-                ui.add(
-                    crate::theme::input(field)
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text(hint)
-                        .desired_width(text_width),
-                );
-                ui.end_row();
-            }
-            label_row(ui, t!("runs.form.variables"));
-            ui.add(
-                crate::theme::textarea(&mut config.variables)
-                    .font(egui::TextStyle::Monospace)
-                    .hint_text(t!("runs.form.variables.hint"))
-                    .desired_rows(3)
-                    .desired_width(text_width),
-            )
-            .on_hover_text(t!("runs.form.variables.tooltip"));
-            ui.end_row();
-            label_row(ui, t!("runs.form.before"));
-            before_picker(ui, &mut config.before, targets, width);
-            ui.end_row();
-        });
-}
-
-/// The Make target to run first, keeping a target the Makefile no longer has.
-fn before_picker(ui: &mut Ui, before: &mut String, targets: &[String], width: f32) {
-    egui::ComboBox::from_id_salt("run-before")
-        .width(width)
-        .selected_text(if before.is_empty() {
-            t!("runs.form.no_make_target").into_owned()
-        } else {
-            format!("make {before}")
-        })
-        .show_ui(ui, |ui| {
-            ui.selectable_value(before, String::new(), t!("runs.form.no_make_target"));
-            for target in targets {
-                ui.selectable_value(before, target.clone(), format!("make {target}"));
-            }
-            if !before.is_empty() && !targets.contains(before) {
-                let missing = before.clone();
-                ui.selectable_value(
-                    before,
-                    missing.clone(),
-                    t!("runs.form.missing_target", target = missing),
-                );
-            }
-        });
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::time::Duration;
-    use std::{fs, io};
 
     fn config(name: &str, program: &str, args: &str) -> RunConfig {
         RunConfig {
@@ -607,13 +548,13 @@ mod tests {
             let mut run = config("x", "true", "");
             run.directory = directory.into();
             assert!(
-                launch(&root, &run, &BTreeMap::new(), &ctx).is_err(),
+                launch(&Launcher::local(&root), &run, &BTreeMap::new(), &[], &ctx).is_err(),
                 "{directory}"
             );
         }
         let mut run = config("x", "true", "");
         run.before = "-f/etc/passwd".into();
-        assert!(launch(&root, &run, &BTreeMap::new(), &ctx).is_err());
+        assert!(launch(&Launcher::local(&root), &run, &BTreeMap::new(), &[], &ctx).is_err());
     }
 
     #[test]
@@ -645,43 +586,6 @@ mod tests {
     }
 
     #[test]
-    fn editor_saves_valid_configurations_to_the_project() -> io::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        fs::write(root.join("Cargo.toml"), "[package]\n")?;
-        let ctx = Context::default();
-        let mut editor = App::new(&ctx, None);
-        editor.recent_path = None;
-        editor.open_project(root, &ctx);
-        editor.open_run_editor();
-        let drafts = &mut editor.run_editor.as_mut().unwrap().drafts;
-        assert_eq!(drafts.len(), 1);
-        drafts.push(config("", "make", "test"));
-        assert!(editor.save_run_configurations().is_err());
-        assert_eq!(editor.run_editor.as_ref().unwrap().selected, 1);
-        let settings: workspace::Settings =
-            workspace::read_json(&root.join(".neruvik/config.json"))?;
-        assert!(
-            settings.run_configurations.is_empty(),
-            "{:?}",
-            settings.run_configurations
-        );
-
-        editor.run_editor.as_mut().unwrap().drafts[1].name = "Make test".into();
-        editor.save_run_configurations().unwrap();
-        let settings: workspace::Settings =
-            workspace::read_json(&root.join(".neruvik/config.json"))?;
-        let names: Vec<_> = settings
-            .run_configurations
-            .iter()
-            .map(|config| config.name.as_str())
-            .collect();
-        assert_eq!(names, ["Cargo · Tests", "Make test"]);
-        assert_eq!(editor.workspace.as_ref().unwrap().runs.len(), 2);
-        Ok(())
-    }
-
-    #[test]
     fn makefile_targets_skip_variables_and_special_rules() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(
@@ -693,15 +597,90 @@ mod tests {
     }
 
     #[test]
-    fn detected_tasks_become_starting_configurations() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
-        let mut settings = workspace::Settings::default();
-        let configs = configurations(root, &[], &settings);
-        assert_eq!(configs, [config("Cargo · Tests", "cargo", "test")]);
-        settings.run_configurations = vec![config("Own", "make", "build")];
-        assert_eq!(configurations(root, &[], &settings)[0].name, "Own");
+    fn quoted_arguments_stay_one_argument() {
+        let words = [
+            "plain",
+            "",
+            "a b",
+            "new\nline",
+            "tab\there",
+            "no\u{a0}break",
+            "it's \"x\"",
+            r"back\slash",
+            "$(c);|&",
+            "-x",
+        ];
+        for word in words {
+            assert_eq!(split_args(&quote(word)).unwrap(), [word], "{word:?}");
+        }
+    }
+
+    #[test]
+    fn a_script_name_is_one_argument_here_and_in_a_target() -> Result<(), String> {
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let name = r#"a b "c" 'd' ; $(e) && f\g"#;
+        let manifest = serde_json::json!({ "scripts": { name: "x" } });
+        fs::write(temp.path().join("composer.json"), manifest.to_string())
+            .map_err(|error| error.to_string())?;
+        let listed = detected(temp.path(), &[], &[]);
+        // Windows leaves the name out: `cmd.exe` would read it again.
+        if cfg!(windows) {
+            assert_eq!(listed, []);
+            return Ok(());
+        }
+        let run = invocation(&listed[0], &BTreeMap::new())?;
+        assert_eq!(run.program, "composer");
+        assert_eq!(run.args, ["run-script", name]);
+        Ok(())
+    }
+
+    fn found(id: &str, name: &str, args: &str) -> RunConfig {
+        RunConfig {
+            detected: Some(id.into()),
+            ..config(name, "npm", args)
+        }
+    }
+
+    #[test]
+    fn detected_configurations_follow_the_saved_ones_and_none_appears_twice() {
+        let detected = [
+            found("a", "a", "run a"),
+            found("b", "b", "run b"),
+            found("c", "c", "run c"),
+            found("d", "d", "run d"),
+        ];
+        // Saved by an older version, changed by this one, and one that only shares a name.
+        let own = [
+            config("Old copy", "npm", "run  a"),
+            RunConfig {
+                variables: "X=1".into(),
+                ..found("b", "mine", "run b")
+            },
+            config("c", "make", "build"),
+        ];
+        let list = compose(&own, &detected, &["d".into()]);
+        assert_eq!(list[..3], own);
+        let rest: Vec<_> = list[3..].iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(rest, ["c 2"]);
+        // The same program with other variables, or in a target, is not the same run.
+        let other = RunConfig {
+            target: Some("t1".into()),
+            ..config("In a target", "npm", "run a")
+        };
+        assert_eq!(compose(&[other], &detected[..1], &[]).len(), 2);
+    }
+
+    #[test]
+    fn the_chosen_one_is_found_by_what_it_was_detected_from_then_by_name() {
+        let list = [config("build", "make", ""), found("x", "build 2", "run x")];
+        let chosen = |name: &str, detected: Option<&str>| Chosen {
+            name: name.into(),
+            detected: detected.map(str::to_owned),
+        };
+        assert_eq!(chosen("build", Some("x")).position(&list), Some(1));
+        assert_eq!(chosen("build", Some("gone")).position(&list), Some(0));
+        assert_eq!(chosen("build 2", None).position(&list), Some(1));
+        assert_eq!(chosen("gone", Some("gone")).position(&list), None);
     }
 
     #[test]
@@ -721,11 +700,21 @@ mod tests {
         run.variables = "OWN=mine".into();
         run.before = "prepare".into();
         let environment = BTreeMap::from([("STAGE".to_owned(), "local".to_owned())]);
-        let job = launch(root, &run, &environment, &Context::default()).unwrap();
+        let job = launch(
+            &Launcher::local(root),
+            &run,
+            &environment,
+            &[],
+            &Context::default(),
+        )
+        .unwrap()
+        .job;
         let mut output = String::new();
         let status = loop {
             match job.events.recv_timeout(Duration::from_secs(10)).unwrap() {
-                workspace::JobEvent::Output(text) => output.push_str(&text),
+                workspace::JobEvent::Output(text) | workspace::JobEvent::Errors(text) => {
+                    output.push_str(&text);
+                }
                 workspace::JobEvent::Done(status) => break status,
             }
         };
@@ -736,11 +725,21 @@ mod tests {
         assert!(output.contains("› make prepare"), "{output}");
 
         run.before = "missing".into();
-        let job = launch(root, &run, &environment, &Context::default()).unwrap();
+        let job = launch(
+            &Launcher::local(root),
+            &run,
+            &environment,
+            &[],
+            &Context::default(),
+        )
+        .unwrap()
+        .job;
         let mut output = String::new();
         let status = loop {
             match job.events.recv_timeout(Duration::from_secs(10)).unwrap() {
-                workspace::JobEvent::Output(text) => output.push_str(&text),
+                workspace::JobEvent::Output(text) | workspace::JobEvent::Errors(text) => {
+                    output.push_str(&text);
+                }
                 workspace::JobEvent::Done(status) => break status,
             }
         };

@@ -17,6 +17,9 @@ prefs.page.editor:
 prefs.page.project:
   en: "Project"
   pl: "Projekt"
+prefs.scope:
+  en: "Settings for"
+  pl: "Ustawienia dla"
 prefs.scope.global:
   en: "Global"
   pl: "Globalne"
@@ -144,7 +147,7 @@ prefs.tab_note:
   en: "In files indented with tabs, such as Makefile and Go, Tab still inserts a tab."
   pl: "W plikach wcinanych tabulatorami, np. Makefile i Go, Tab dalej wstawia tabulator."
 prefs.reset:
-  en: "Restore Defaults"
+  en: "Restore defaults"
   pl: "Przywróć domyślne"
 prefs.project.none:
   en: "Open a project to change its settings."
@@ -165,7 +168,7 @@ prefs.agent_today:
   en: "today: %{usage}"
   pl: "dziś: %{usage}"
 prefs.edit_runs:
-  en: "Edit Configurations…"
+  en: "Edit configurations…"
   pl: "Edytuj konfiguracje…"
 prefs.open_config.tooltip:
   en: "Environments, language servers, Elasticsearch and the agent"
@@ -249,7 +252,7 @@ prefs.shortcut.send:
   en: "Send a message from the Agent field"
   pl: "Wyślij wiadomość z pola Agenta"
 prefs.shortcut.trace:
-  en: "Execution Trace (call tree)"
+  en: "Execution trace (call tree)"
   pl: "Ślad wykonania (drzewo wywołań)"
 prefs.shortcut.palette:
   en: "File and action palette"
@@ -419,6 +422,9 @@ prefs.shortcut_keys.clone_cursor_hold:
 prefs.shortcut.matching_bracket:
   en: "Jump to the matching bracket"
   pl: "Skocz do pasującego nawiasu"
+prefs.shortcut.agent_question:
+  en: "Go to the question of the agent"
+  pl: "Przejdź do pytania agenta"
 prefs.http.help:
   en: "HTTP variables, first match wins: values captured from responses, @name lines of the .http file, http-client.private.env.json, http-client.env.json, .env files (.env, .env.local, .env.<environment>, .env.<environment>.local, the last wins; a file nearer the .http file wins), the variables of the project environment above, then dynamic ones such as $uuid. Pick the environment above each .http file."
   pl: "Zmienne HTTP, pierwsze trafienie wygrywa: wartości przechwycone z odpowiedzi, linie @nazwa w pliku .http, http-client.private.env.json, http-client.env.json, pliki .env (.env, .env.local, .env.<środowisko>, .env.<środowisko>.local, ostatni wygrywa; plik bliżej pliku .http wygrywa), zmienne środowiska projektu powyżej, na końcu dynamiczne, np. $uuid. Środowisko wybierasz nad każdym plikiem .http."
@@ -440,9 +446,6 @@ prefs.spacing.relaxed:
 prefs.search:
   en: "Search settings and shortcuts"
   pl: "Szukaj ustawień i skrótów"
-prefs.clear:
-  en: "Clear search"
-  pl: "Wyczyść"
 prefs.no_matches:
   en: "No settings or shortcuts found."
   pl: "Nie znaleziono ustawień ani skrótów."

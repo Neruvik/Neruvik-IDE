@@ -1,9 +1,18 @@
 use super::{
-    App, Context, Document, Duration, FontId, Frame, HashMap, Instant, Key, LayoutJob, Path,
-    PathBuf, Receiver, RichText, Stroke, TextFormat, TryRecvError, Ui, Workspace, chrome,
+    App, Context, Document, Duration, FontId, HashMap, Instant, Key, LayoutJob, Path, PathBuf,
+    Receiver, RichText, TextFormat, TryRecvError, Ui, Workspace, chrome,
     encoding::{self, Encoding},
     file_badge, fs, language, mpsc, name, open_problem, pal, workspace,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::drop_down::{Choice as Listed, DropDown};
+use crate::list_row::ListRow;
+use crate::segmented::Segmented;
+use crate::text_field::TextField;
+use crate::theme::row;
+use crate::theme::text;
+use crate::tool_window::{self, ToolWindow};
+use crate::ui::menu_icons::MenuIcon;
 use regex::{Regex, RegexBuilder};
 use std::io::Read as _;
 use std::sync::{
@@ -370,7 +379,7 @@ pub enum Kind {
 }
 
 /// Which files the project search looks in.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Scope {
     #[default]
     Project,
@@ -407,6 +416,8 @@ impl Scope {
 pub struct Panel {
     pub open: bool,
     pub focus: bool,
+    /// The keyboard is in the field with what to look for.
+    typing: bool,
     pub kind: Kind,
     pub query: String,
     pub replace: Option<String>,
@@ -500,7 +511,11 @@ impl App {
     }
 
     fn open_search(&mut self, ctx: &Context, query: Option<String>) {
-        self.search.open = true;
+        if self.preferences.search_pinned {
+            self.panels.show(crate::Dock::Search);
+        } else {
+            self.search.open = true;
+        }
         self.search.focus = true;
         if let Some(query) = query {
             self.search.query = query;
@@ -760,45 +775,112 @@ impl App {
         self.poll_search();
         let mut visible = true;
         let mut chosen = None;
-        egui::Window::new(t!("search.window.title"))
-            .id(egui::Id::unique("project_search"))
-            .open(&mut visible)
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 98.0])
-            .default_width(720.0)
-            .collapsible(false)
-            .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(pal().panel)
-                    .corner_radius(12.0)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .inner_margin(10.0),
-            )
-            .show(ctx, |ui| chosen = self.search_body(ui, ctx));
+        let shortcut = if cfg!(target_os = "macos") {
+            "⌘ Shift F"
+        } else {
+            "Ctrl Shift F"
+        };
+        let mut pin = false;
+        ToolWindow::new("project_search", t!("search.window.title"), 760.0)
+            .pin(t!("search.pin"), &mut pin)
+            .beside(shortcut)
+            .top(98.0)
+            .show(ctx, &mut visible, |ui| {
+                chosen = self.search_body(ui, ctx, false);
+            });
         self.search.open &= visible;
         if !self.search.open {
             self.search.running = None;
         }
+        self.search_chosen(chosen.as_ref(), ctx);
+        if pin {
+            self.pin_search(true);
+        }
+    }
+
+    /// Makes the search a panel, or takes it back to its window. What was found stays.
+    pub(crate) fn pin_search(&mut self, pinned: bool) {
+        self.preferences.search_pinned = pinned;
+        self.save_preferences();
+        self.search.open = !pinned;
+        self.search.focus = true;
+        if pinned {
+            self.panels.show(crate::Dock::Search);
+        } else {
+            self.panels.hide(crate::Dock::Search);
+        }
+    }
+
+    /// The search as a panel: what to look for at the left, what was found beside it.
+    pub(crate) fn search_view(&mut self, ui: &mut Ui, ctx: &Context) {
+        self.poll_search();
+        let chosen = self.search_body(ui, ctx, true);
+        self.search_chosen(chosen.as_ref(), ctx);
+    }
+
+    fn search_chosen(&mut self, chosen: Option<&Choice>, ctx: &Context) {
         match chosen {
-            Some(Choice::Open(index)) => self.open_search_result(index),
+            Some(Choice::Open(index)) => self.open_search_result(*index),
             Some(Choice::Replace) => self.replace_in_project(ctx),
             Some(Choice::ChooseDirectory) => self.choose_search_directory(ctx),
             None => {}
         }
     }
 
-    fn search_body(&mut self, ui: &mut Ui, ctx: &Context) -> Option<Choice> {
+    /// What to look for and what was found, below each other, or beside each other in a panel.
+    fn search_body(&mut self, ui: &mut Ui, ctx: &Context, wide: bool) -> Option<Choice> {
+        if !wide {
+            let asked = self.search.fields(ui);
+            tool_window::rule(ui);
+            return self.search_found(ui, ctx, asked, false);
+        }
+        let area = ui.available_rect_before_wrap();
+        let width = (area.width() * 0.5).clamp(220.0, 500.0).min(area.width());
+        let (left, right) = area.split_left_right_at_x(area.left() + width);
+        let mut part = |rect: egui::Rect, name| {
+            let layout = egui::Layout::top_down(egui::Align::Min);
+            let builder = egui::UiBuilder::new()
+                .id_salt(name)
+                .max_rect(rect)
+                .layout(layout);
+            let mut part = ui.new_child(builder);
+            // With room for the ring of a field.
+            part.set_clip_rect(rect.expand(3.0).intersect(ui.clip_rect()));
+            part.spacing_mut().item_spacing.y = crate::theme::control::GAP;
+            part
+        };
+        let mut fields = part(left.with_max_x(left.right() - 12.0), "fields");
+        let mut found = part(right.with_min_x(right.left() + 12.0), "found");
+        let asked = egui::ScrollArea::vertical()
+            .show(&mut fields, |ui| {
+                let ring = egui::Margin::same(2);
+                egui::Frame::new()
+                    .inner_margin(ring)
+                    .show(ui, |ui| self.search.fields(ui))
+                    .inner
+            })
+            .inner;
+        let line = egui::Stroke::new(1.0_f32, pal().line);
+        ui.painter().vline(right.left(), area.y_range(), line);
+        ui.advance_cursor_after_rect(area);
+        self.search_found(&mut found, ctx, asked, true)
+    }
+
+    fn search_found(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &Context,
+        asked: Asked,
+        wide: bool,
+    ) -> Option<Choice> {
         let icons = self.icon_atlas.clone();
         let atlas = icons.as_ref();
-        let panel = &mut self.search;
-        let mut changed = panel.kind_row(ui);
-        ui.add_space(6.0);
-        changed |= panel.query_row(ui, atlas);
-        let replace_now = panel.kind == Kind::Code && panel.replace_row(ui);
-        ui.add_space(4.0);
-        let (filters_changed, choose_directory) = panel.filter_row(ui);
-        ui.separator();
-        if changed || filters_changed {
+        let Asked {
+            changed,
+            choose_directory,
+            replace_now,
+        } = asked;
+        if changed {
             self.restart_search(ctx);
         }
         if choose_directory {
@@ -810,17 +892,23 @@ impl App {
             .is_some_and(|workspace| workspace.indexing.is_some());
         let panel = &mut self.search;
         // While replacing, Enter and the arrows belong to the replacement field.
-        let clicked = panel.results(ui, atlas, !replace_now);
+        // In a panel they are only for the search while something is typed in it.
+        let keys = !replace_now && (!wide || panel.typing);
+        let highest = if wide {
+            (ui.available_height() - FOOTER).max(40.0)
+        } else {
+            420.0
+        };
+        let clicked = panel.results(ui, atlas, keys, highest);
         let chosen = if replace_now {
             Some(Choice::Replace)
         } else {
             clicked
         };
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        tool_window::footer(ui, |ui| {
             let status = ui.label(
                 RichText::new(panel.status(indexing))
-                    .size(11.0)
+                    .size(text::CAPTION)
                     .color(pal().muted),
             );
             if !panel.skipped.is_empty() {
@@ -829,7 +917,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(t!("search.footer.enter_opens"))
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                 );
             });
@@ -837,6 +925,17 @@ impl App {
         chosen
     }
 }
+
+/// What the fields of the search ask for.
+#[derive(Clone, Copy)]
+struct Asked {
+    changed: bool,
+    choose_directory: bool,
+    replace_now: bool,
+}
+
+/// The room of the line with the count, below what was found.
+const FOOTER: f32 = 32.0;
 
 /// One line per skipped file with the reason, at most [`SKIPPED_SHOWN`] of them.
 fn skipped_list(skipped: &Skipped) -> String {
@@ -878,64 +977,48 @@ const SKIPPED_SHOWN: usize = Skipped::SAMPLE;
 const SKIPPED_NAMED: usize = 5;
 
 impl Panel {
+    /// What to look for, where, and what to put in its place.
+    fn fields(&mut self, ui: &mut Ui) -> Asked {
+        let mut changed = self.kind_row(ui);
+        changed |= self.query_row(ui);
+        let replace_now = self.kind == Kind::Code && self.replace_row(ui);
+        let (filters, choose_directory) = self.filter_row(ui);
+        Asked {
+            changed: changed || filters,
+            choose_directory,
+            replace_now,
+        }
+    }
+
     /// Code or Files, with the shortcut on the right; true when the kind changed.
     fn kind_row(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         ui.horizontal(|ui| {
-            for (kind, label) in [
+            let kinds = [
                 (Kind::Code, t!("search.kind.code")),
                 (Kind::Files, t!("search.kind.files")),
-            ] {
-                if ui
-                    .add(crate::theme::toggle(
-                        RichText::new(label),
-                        self.kind == kind,
-                        14,
-                    ))
-                    .clicked()
-                    && self.kind != kind
-                {
-                    self.kind = kind;
-                    self.focus = true;
-                    changed = true;
-                }
+            ];
+            if Segmented::new(t!("search.kind"), kinds).show(ui, &mut self.kind) {
+                self.focus = true;
+                changed = true;
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(if cfg!(target_os = "macos") {
-                        "⌘ Shift F"
-                    } else {
-                        "Ctrl Shift F"
-                    })
-                    .size(11.0)
-                    .color(pal().muted),
-                );
-            });
         });
         changed
     }
 
-    fn query_row(&mut self, ui: &mut Ui, atlas: Option<&egui::TextureHandle>) -> bool {
+    fn query_row(&mut self, ui: &mut Ui) -> bool {
         let files = self.kind == Kind::Files;
-        let input = chrome::search_field(
-            ui,
-            atlas,
-            egui::TextEdit::singleline(&mut self.query)
-                .hint_text(if files {
-                    t!("search.query.files_hint")
-                } else {
-                    t!("search.query.code_hint")
-                })
-                .font(if files {
-                    FontId::proportional(14.0)
-                } else {
-                    FontId::monospace(14.0)
-                }),
-            egui::vec2(f32::INFINITY, 44.0),
-        );
+        let field = TextField::search(&mut self.query);
+        let input = ui.add(if files {
+            field.hint(t!("search.query.files_hint"))
+        } else {
+            field.hint(t!("search.query.code_hint")).code()
+        });
         if std::mem::take(&mut self.focus) {
             input.request_focus();
         }
+        // Enter takes the keyboard from the field in the same frame.
+        self.typing = input.has_focus() || input.lost_focus();
         input.changed()
     }
 
@@ -954,19 +1037,18 @@ impl Panel {
         };
         let mut replace_now = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("→").monospace().color(pal().muted));
             let field = ui.add(
-                crate::theme::input(replacement)
-                    .hint_text(if regex {
+                TextField::new(replacement)
+                    .hint(if regex {
                         t!("search.replace.hint_regex")
                     } else {
                         t!("search.replace.hint")
                     })
-                    .desired_width(ui.available_width() - 192.0)
-                    .font(FontId::monospace(13.0)),
+                    .width(ui.available_width() - 192.0)
+                    .code(),
             );
             let button = ui
-                .add_enabled(enabled, egui::Button::new(label))
+                .add_enabled(enabled, ActionButton::secondary(label))
                 .on_hover_text(t!("search.replace.tooltip"));
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             replace_now = button.clicked() || (entered && enabled);
@@ -979,43 +1061,33 @@ impl Panel {
         let mut changed = false;
         let mut choose_directory = false;
         ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("search-scope")
-                .width(130.0)
-                .selected_text(match &self.scope {
-                    Scope::Project => t!("search.scope.project"),
-                    Scope::OpenTabs => t!("search.scope.open_tabs"),
-                    Scope::Directory(_) => t!("search.scope.directory"),
-                })
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(
-                            &mut self.scope,
-                            Scope::Project,
-                            t!("search.scope.project"),
-                        )
-                        .changed();
-                    changed |= ui
-                        .selectable_value(
-                            &mut self.scope,
-                            Scope::OpenTabs,
-                            t!("search.scope.open_tabs"),
-                        )
-                        .changed();
-                    choose_directory = ui
-                        .selectable_label(
-                            matches!(self.scope, Scope::Directory(_)),
-                            t!("search.scope.choose_directory"),
-                        )
-                        .clicked();
-                    if choose_directory {
-                        ui.close();
-                    }
-                });
+            let project = Listed::new(Some(Scope::Project), t!("search.scope.project"));
+            let tabs = Listed::new(Some(Scope::OpenTabs), t!("search.scope.open_tabs"));
+            // Without a scope it asks for a directory.
+            let directory = Listed::new(None, t!("search.scope.choose_directory"));
+            let chosen = match &self.scope {
+                Scope::Directory(_) => None,
+                scope => Some(scope.clone()),
+            };
+            let list = DropDown::new(t!("search.scope"), [project, tabs, directory]);
+            let list = if chosen.is_none() {
+                list.shown(t!("search.scope.directory"))
+            } else {
+                list
+            };
+            match list.draw(ui, &chosen).picked {
+                Some(Some(scope)) if scope != self.scope => {
+                    self.scope = scope;
+                    changed = true;
+                }
+                Some(None) => choose_directory = true,
+                _ => {}
+            }
             changed |= ui
                 .add(
-                    crate::theme::input(&mut self.masks)
-                        .hint_text(t!("search.masks.hint"))
-                        .desired_width(150.0),
+                    TextField::new(&mut self.masks)
+                        .hint(t!("search.masks.hint"))
+                        .width(150.0),
                 )
                 .on_hover_text(t!("search.masks.tooltip"))
                 .changed();
@@ -1047,28 +1119,15 @@ impl Panel {
             ),
             (&mut options.regex, ".*", t!("search.option.regex.tooltip")),
         ] {
-            if ui
-                .add(crate::theme::toggle(
-                    RichText::new(label).monospace(),
-                    *flag,
-                    8,
-                ))
-                .on_hover_text(hint)
-                .clicked()
-            {
+            let button = ActionButton::toggle(label, *flag).toolbar().name(&*hint);
+            if ui.add(button).on_hover_text(hint).clicked() {
                 *flag = !*flag;
                 changed = true;
             }
         }
-        if ui
-            .add(crate::theme::toggle(
-                RichText::new("⇄").monospace(),
-                self.replace.is_some(),
-                8,
-            ))
-            .on_hover_text(t!("search.replace.toggle.tooltip"))
-            .clicked()
-        {
+        let replace = t!("search.replace.toggle.tooltip");
+        let replace = IconButton::new(MenuIcon::SwapHorizontal, replace);
+        if ui.add(replace.selected(self.replace.is_some())).clicked() {
             self.replace = match self.replace {
                 Some(_) => None,
                 None => Some(String::new()),
@@ -1083,6 +1142,7 @@ impl Panel {
         ui: &mut Ui,
         atlas: Option<&egui::TextureHandle>,
         keys: bool,
+        highest: f32,
     ) -> Option<Choice> {
         let count = self.count();
         self.selected = self.selected.min(count.saturating_sub(1));
@@ -1097,14 +1157,15 @@ impl Panel {
                     self.selected = (self.selected + count - 1) % count;
                     scroll = true;
                 }
-                if input.key_pressed(Key::Enter) {
+                // Not left for the editor, which gets the keyboard with the file.
+                if input.consume_key(egui::Modifiers::NONE, Key::Enter) {
                     chosen = Some(Choice::Open(self.selected));
                 }
             });
         }
         egui::ScrollArea::vertical()
             .id_salt("project-search-results")
-            .max_height(420.0)
+            .max_height(highest)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -1152,25 +1213,14 @@ pub(crate) fn code_result_row(
     [before, found, after]: [&str; 3],
     selected: bool,
 ) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), egui::Sense::click());
     let file = name(path);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::Button,
-            true,
-            selected,
-            format!(
-                "{}:{} {before}{found}{after}",
-                path.display(),
-                position.line.saturating_add(1)
-            ),
-        )
-    });
-    if selected || response.hovered() {
-        ui.painter()
-            .rect_filled(rect, 7.0, if selected { pal().active } else { pal().card });
-    }
+    let look = ListRow::new().height(row::TALL).selected(selected);
+    let said = format!(
+        "{}:{} {before}{found}{after}",
+        path.display(),
+        position.line.saturating_add(1)
+    );
+    let (rect, response) = look.show(ui, &said);
     let painter = ui
         .painter()
         .with_clip_rect(rect.shrink(4.0).intersect(ui.clip_rect()));
@@ -1180,7 +1230,7 @@ pub(crate) fn code_result_row(
         egui::pos2(rect.left() + 10.0, top),
         egui::Align2::LEFT_CENTER,
         badge,
-        FontId::monospace(10.0),
+        FontId::monospace(text::CAPTION),
         color,
     );
     let coordinates = painter.text(
@@ -1191,7 +1241,7 @@ pub(crate) fn code_result_row(
             position.line.saturating_add(1),
             position.character.saturating_add(1)
         ),
-        FontId::proportional(11.0),
+        FontId::proportional(text::CAPTION),
         pal().muted,
     );
     let mut title_clip = painter.clip_rect();
@@ -1201,20 +1251,20 @@ pub(crate) fn code_result_row(
         egui::pos2(rect.left() + 36.0, top),
         egui::Align2::LEFT_CENTER,
         &file,
-        FontId::proportional(13.0),
-        pal().ink,
+        FontId::proportional(text::BODY),
+        look.ink(),
     );
     if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         title_painter.text(
             egui::pos2(title.right() + 8.0, top),
             egui::Align2::LEFT_CENTER,
             folder.display().to_string(),
-            FontId::proportional(11.0),
+            FontId::proportional(text::CAPTION),
             pal().muted,
         );
     }
     let mut job = LayoutJob::default();
-    let font = FontId::monospace(12.0);
+    let font = FontId::monospace(text::SMALL);
     let plain = TextFormat::simple(font.clone(), pal().muted);
     job.append(before, 0.0, plain.clone());
     job.append(

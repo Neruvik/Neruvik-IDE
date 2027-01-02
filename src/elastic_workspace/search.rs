@@ -1,9 +1,19 @@
 //! Searching documents: the search bar, the request it builds and the list of hits.
 
+use super::layout::{self, TableColumn};
 use super::{
-    App, Call, Context, DocumentEdit, Panel, RichText, Ui, Value, card, field, index_target, json,
-    primary, queries, section_title, table, table_value,
+    App, Call, Context, DocumentEdit, Panel, Ui, Value, card, field, index_target, json, primary,
+    queries, section_title,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::checkbox::Checkbox;
+use crate::drop_down::DropDown;
+use crate::empty_state::EmptyState;
+use crate::section::SectionHeader;
+use crate::segmented::Segmented;
+use crate::table;
+use crate::text_field::TextField;
+use crate::ui::menu_icons::MenuIcon;
 use neruvik_plugin_api::elastic::{Page, concrete_index, valid_search_target};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,10 +80,24 @@ impl App {
         }
     }
 
+    /// Finds one document by its ID on the page of documents, and opens it there.
+    pub(super) fn open_elastic_document(&mut self, ctx: &Context, index: String, id: &str) {
+        self.select_elastic_page(super::Page::Documents, ctx);
+        let panel = &mut self.elastic_workspace;
+        panel.index = index;
+        panel.search_json = true;
+        panel.filter = json!({"ids": {"values": [id]}}).to_string();
+        panel.field_filter.clear();
+        panel.field_value.clear();
+        self.run_elastic_search(ctx, 0);
+        self.elastic_workspace.wanted_document = Some(id.to_owned());
+    }
+
     pub(super) fn run_elastic_search(&mut self, ctx: &Context, page: usize) {
         let panel = &mut self.elastic_workspace;
         match panel.search_call(page) {
             Ok((method, path, body, mode)) => {
+                panel.wanted_document = None;
                 panel.close_document();
                 panel.requested_search_page = page;
                 panel.requested_search_size = panel.search_size;
@@ -88,38 +112,22 @@ impl Panel {
     fn search_bar(&mut self, ui: &mut Ui, hits: &[Value]) -> Option<SearchAction> {
         let mut search = None;
         ui.horizontal_wrapped(|ui| {
-            index_target(
-                ui,
-                "es-document-target",
-                &mut self.index,
-                self.dashboard.index_names(),
-                200.0,
-            );
-            for (json_mode, label) in [
+            index_target(ui, &mut self.index, self.dashboard.index_names(), 200.0);
+            let kinds = [
                 (false, t!("es.search.query_string")),
                 (true, t!("es.search.query_dsl")),
-            ] {
-                if ui
-                    .add(crate::theme::toggle(
-                        RichText::new(label),
-                        self.search_json == json_mode,
-                        6,
-                    ))
-                    .clicked()
-                    && self.search_json != json_mode
-                {
-                    self.search_json = json_mode;
-                    std::mem::swap(&mut self.filter, &mut self.other_search);
-                }
+            ];
+            let kinds = Segmented::new(t!("es.search.kind"), kinds);
+            if kinds.show(ui, &mut self.search_json) {
+                std::mem::swap(&mut self.filter, &mut self.other_search);
             }
         });
         let submit = if self.search_json {
             ui.add(
-                crate::theme::textarea(&mut self.filter)
-                    .font(egui::TextStyle::Monospace)
-                    .hint_text(r#"{"match_all": {}}"#)
-                    .desired_rows(4)
-                    .desired_width(f32::INFINITY),
+                TextField::new(&mut self.filter)
+                    .code()
+                    .hint(r#"{"match_all": {}}"#)
+                    .rows(4),
             );
             false
         } else {
@@ -136,25 +144,28 @@ impl Panel {
             if primary(ui, &t!("es.search.search")).clicked() || submit {
                 search = Some(SearchAction::Run(0));
             }
-            if ui.button(t!("es.search.open_rest")).clicked() {
+            if ui
+                .add(ActionButton::secondary(t!("es.search.open_rest")))
+                .clicked()
+            {
                 search = Some(SearchAction::OpenRest);
             }
-            egui::ComboBox::from_id_salt("es-document-page-size")
-                .selected_text(t!("es.search.page_size", count = self.search_size))
-                .show_ui(ui, |ui| {
-                    for size in [5, 10, 25, 50, 100] {
-                        if ui
-                            .selectable_value(&mut self.search_size, size, size.to_string())
-                            .clicked()
-                        {
-                            search = Some(SearchAction::Run(0));
-                        }
-                    }
-                });
+            let sizes = [5, 10, 25, 50, 100].map(|size| (size, size.to_string()));
+            let list = DropDown::new(t!("es.search.size"), sizes)
+                .shown(t!("es.search.page_size", count = self.search_size))
+                .draw(ui, &self.search_size);
+            if let Some(size) = list.picked {
+                self.search_size = size;
+                search = Some(SearchAction::Run(0));
+            }
             let page = self.search_page;
             let same_size = self.search_size == self.last_search_size;
             if ui
-                .add_enabled(same_size && page > 0, egui::Button::new("←"))
+                .add(
+                    IconButton::new(MenuIcon::ArrowLeft, t!("es.indices.previous"))
+                        .normal()
+                        .enabled(same_size && page > 0),
+                )
                 .clicked()
             {
                 search = Some(SearchAction::Run(page - 1));
@@ -165,7 +176,7 @@ impl Panel {
                     same_size
                         && hits.len() == self.last_search_size
                         && (page + 2) * self.search_size <= 10_000,
-                    egui::Button::new("→"),
+                    IconButton::new(MenuIcon::ArrowRight, t!("es.indices.next")).normal(),
                 )
                 .clicked()
             {
@@ -182,7 +193,7 @@ impl Panel {
                 if ui
                     .add_enabled(
                         concrete_index(self.index.trim()),
-                        egui::Button::new(t!("es.document.new")),
+                        ActionButton::secondary(t!("es.document.new")).toolbar(),
                     )
                     .clicked()
                 {
@@ -212,12 +223,16 @@ impl Panel {
                 ));
             }
             if hits.is_empty() {
-                ui.label(t!("es.search.no_results"));
+                EmptyState::new(MenuIcon::Search, t!("es.search.no_results"))
+                    .inline()
+                    .show(ui);
                 return;
             }
             self.column_picker(ui, hits);
             ui.horizontal(|ui| {
-                if ui.button(t!("es.search.copy_json")).clicked()
+                if ui
+                    .add(ActionButton::secondary(t!("es.search.copy_json")).row())
+                    .clicked()
                     && let Ok(json) = serde_json::to_string_pretty(hits)
                 {
                     ui.ctx().copy_text(json);
@@ -288,53 +303,54 @@ impl Panel {
             .filter_map(|hit| hit["_source"].as_object())
             .flat_map(|source| source.keys())
             .collect();
-        egui::CollapsingHeader::new(t!("es.search.columns"))
-            .id_salt("es_result_columns")
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for field in fields {
-                        let mut checked = self.columns.contains(field);
-                        if ui.checkbox(&mut checked, field).changed() {
-                            if checked {
-                                self.columns.push(field.clone());
-                            } else {
-                                self.columns.retain(|name| name != field);
-                            }
+        SectionHeader::new(t!("es.search.columns")).fold(ui, "es_result_columns", false, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for field in fields {
+                    let mut checked = self.columns.contains(field);
+                    if ui.add(Checkbox::new(&mut checked, field)).changed() {
+                        if checked {
+                            self.columns.push(field.clone());
+                        } else {
+                            self.columns.retain(|name| name != field);
                         }
                     }
-                });
+                }
             });
+        });
     }
 
     fn hit_list(&mut self, ui: &mut Ui, hits: &[Value]) {
-        let mut headers = vec!["_id", "_index"];
-        headers.extend(self.columns.iter().map(String::as_str));
+        let mut columns = vec![
+            TableColumn::new("_id", 100.0, 1.0),
+            TableColumn::new("_index", 100.0, 1.0),
+        ];
+        let fields = self.columns.iter().map(String::as_str);
+        columns.extend(fields.map(|name| TableColumn::new(name, 100.0, 1.0)));
         let mut picked = None;
-        egui::ScrollArea::vertical()
-            .id_salt("elastic-hit-list")
-            .max_height(380.0)
-            .show(ui, |ui| {
-                table(ui, "elastic-hits", &headers, |ui| {
-                    for hit in hits {
-                        let id = hit["_id"].as_str().unwrap_or_default();
-                        let index = hit["_index"].as_str().unwrap_or_default();
-                        let selected = self.document_id == id && self.selected_index == index;
-                        if ui.selectable_label(selected, id).clicked() {
-                            picked = Some(hit);
-                        }
-                        table_value(ui, index);
+        let (ctx, id) = (ui.ctx().clone(), ui.scope_id().with("elastic-hits"));
+        card(ui, |ui| {
+            layout::grid(ui, "elastic-hits", &columns, hits.len().min(12), |body| {
+                body.rows(layout::ROW_HEIGHT, hits.len(), |mut row| {
+                    let hit = &hits[row.index()];
+                    let name = hit["_id"].as_str().unwrap_or_default();
+                    let index = hit["_index"].as_str().unwrap_or_default();
+                    let selected = self.document_id == name && self.selected_index == index;
+                    let chosen = table::pick(&ctx, id, selected, &mut row, |row| {
+                        let title = table::name(row, name, selected, true);
+                        row.col(|ui| layout::long_cell(ui, index));
                         for name in &self.columns {
                             let value = &hit["_source"][name];
-                            if let Some(text) = value.as_str() {
-                                table_value(ui, text);
-                            } else {
-                                table_value(ui, &value.to_string());
-                            }
+                            let text = value.as_str().map_or_else(|| value.to_string(), Into::into);
+                            row.col(|ui| layout::long_cell(ui, &text));
                         }
-                        ui.end_row();
+                        title
+                    });
+                    if chosen {
+                        picked = Some(hit);
                     }
                 });
             });
+        });
         if let Some(hit) = picked {
             self.select_document(hit);
         }

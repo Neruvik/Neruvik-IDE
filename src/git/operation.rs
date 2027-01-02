@@ -304,7 +304,7 @@ fn has_conflicts(root: &Path) -> bool {
 }
 
 /// What the person decides to do with an operation that stopped.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Step {
     Continue,
     Skip,

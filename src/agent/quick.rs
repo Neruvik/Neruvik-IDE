@@ -1,5 +1,6 @@
 //! Local defaults for short editor requests. A popup edits its own copy.
-use super::{ENGINES, Engine};
+use super::Engine;
+use crate::{button::ActionButton, segmented::Segmented, text_field::TextField};
 use egui::{Response, Ui};
 use serde::{Deserialize, Serialize};
 use std::process::Command;
@@ -54,31 +55,33 @@ impl QuickSettings {
     }
 
     pub(crate) fn fields(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = 6.0;
         ui.label(t!("quick.client"));
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.client, None, t!("quick.project"));
-            for engine in ENGINES {
-                ui.selectable_value(&mut self.client, Some(engine), engine.name());
-            }
-        });
+        Segmented::new(
+            t!("quick.client"),
+            [
+                (None, t!("quick.project")),
+                (Some(Engine::Claude), "Claude Code".into()),
+                (Some(Engine::Codex), "Codex".into()),
+            ],
+        )
+        .show(ui, &mut self.client);
         ui.label(t!("quick.model"));
         ui.add(
-            egui::TextEdit::singleline(&mut self.model)
-                .hint_text(t!("quick.cli_default"))
-                .desired_width(270.0),
+            TextField::new(&mut self.model)
+                .name(t!("quick.model"))
+                .hint(t!("quick.cli_default")),
         );
         ui.label(t!("quick.effort"));
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.effort, None, t!("quick.cli_default"));
-            for (value, label) in [
-                (Effort::Low, t!("quick.low")),
-                (Effort::Medium, t!("quick.medium")),
-                (Effort::High, t!("quick.high")),
-            ] {
-                ui.selectable_value(&mut self.effort, Some(value), label);
-            }
-        });
+        Segmented::new(
+            t!("quick.effort"),
+            [
+                (None, t!("quick.cli_default")),
+                (Some(Effort::Low), t!("quick.low")),
+                (Some(Effort::Medium), t!("quick.medium")),
+                (Some(Effort::High), t!("quick.high")),
+            ],
+        )
+        .show(ui, &mut self.effort);
     }
 
     pub(crate) fn explain_menu(&self, button: &Response) -> Option<Self> {
@@ -88,17 +91,17 @@ impl QuickSettings {
                 .ctx
                 .data_mut(|data| data.insert_temp(id, self.clone()));
         }
-        egui::Popup::context_menu(button)
+        crate::menu::context(button)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                ui.set_width(325.0);
+                ui.set_width(crate::theme::menu::WIDEST);
                 let mut draft = ui
                     .data(|data| data.get_temp::<Self>(id))
                     .unwrap_or_else(|| self.clone());
                 ui.strong(t!("quick.once"));
                 draft.fields(ui);
                 ui.separator();
-                if ui.button(t!("quick.run")).clicked() {
+                if ui.add(ActionButton::primary(t!("quick.run"))).clicked() {
                     ui.close();
                     return Some(draft);
                 }
@@ -133,7 +136,7 @@ mod tests {
     fn old_preferences_keep_project_and_cli_defaults() -> serde_json::Result<()> {
         let settings = serde_json::from_str::<Preferences>("{}")?.quick_agent;
         assert_eq!(settings.client("codex"), "codex");
-        for engine in ENGINES {
+        for engine in crate::agent::ENGINES {
             let plain = agent::command(
                 engine,
                 agent::Access::Read,

@@ -2,19 +2,26 @@
 
 Use the repository root. The default IDE enables WGPU, accessibility, all three database drivers and the HTTP script client. Release packaging builds the workers separately.
 
+`cargo all` builds the IDE and every bundled plugin, puts the plugin manifests beside them, and prints where the program is, `target/debug/neruvik` by default. `cargo all --release` does the same for a release build. It needs Git on Windows, whose shell runs the staging scripts, but no Git Bash window. The alias is in `.cargo/config.toml`, so it works in any directory of the repository, and the program behind it is [`crates/xtask`](../crates/xtask/src/main.rs).
+
 | Task | Command |
 | --- | --- |
+| Build the IDE with all bundled plugins | `cargo all` or `cargo all --release` |
 | Check the editor without linking | `cargo quick` |
 | Build or launch the minimal IDE | `cargo fast` or `cargo start` |
 | Include selected integrations | `cargo fast --features sqlite,http-scripts` |
 | Test the editor components | `cargo test -p neruvik-editor` |
 | Test HTTP body encoding, SSE, clock and secret metadata | `cargo test -p neruvik-http` |
 | Test database drivers | `cargo test -p neruvik-database --all-features` |
-| Test the Elasticsearch client and worker | `cargo test -p neruvik-elastic` |
-| Build the full IDE and both workers | `cargo build --locked -p neruvik -p neruvik-elastic -p neruvik-http-script` |
+| Build the Docker and Docker Compose run targets | `cargo build --locked -p neruvik-docker`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
+| Build the SSH run targets | `cargo build --locked -p neruvik-ssh`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
+| Build the WSL run targets | `cargo build --locked -p neruvik-wsl`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
+| Build what runs the debuggers | `cargo build --locked -p neruvik-debugger --features neruvik-debugger/worker`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
+| Build the debuggers of Go, PHP, Python and Rust | `cargo build --locked -p neruvik-debug-go -p neruvik-debug-python -p neruvik-debug-rust -p neruvik-debug-php`, then `sh scripts/stage-optional-plugins.sh target/debug` with the other workers |
+| Build the IDE and bundled plugins | `cargo all` |
 | Run all default tests | `cargo test --locked --workspace` |
 
-The minimal aliases select `--no-default-features --features minimal`. They use OpenGL via Glow and omit the default accessibility backend. Add `mysql`, `postgres`, `sqlite` or `http-scripts` as needed. Saved connections retain their settings. A missing driver or script engine reports an error. The Elasticsearch executable builds separately in both configurations. The IDE still uses Reqwest for HTTP and other features. Run `sh scripts/check-minimal.sh` to check the dependency graph on your platform.
+The minimal aliases select `--no-default-features --features minimal`. They use OpenGL via Glow and omit the default accessibility backend. Add `mysql`, `postgres`, `sqlite` or `http-scripts` as needed. Saved connections retain their settings. A missing driver or script engine reports an error. Elasticsearch is available when the Marketplace feature is enabled. The IDE still uses Reqwest for HTTP and other features. Run `sh scripts/check-minimal.sh` to check the dependency graph on your platform.
 
 Cargo caches each feature combination separately. Stick to one during a work session.
 The dev profile optimizes egui, epaint, harfrust, read-fonts and syntect while keeping most
@@ -43,42 +50,21 @@ to pick up the replacement. On Windows, wait for the worker to exit before overw
 the binary. Full releases include this executable. The minimal IDE omits the script
 client unless you enable `http-scripts`.
 
-## Iterate on Elasticsearch with the editor open
+## Install Elasticsearch
 
-In a trusted local checkout, build the worker and stage its manifest beside the IDE binary.
+Build the worker and generate a signed local catalog in the
+[Elasticsearch plugin repository](https://github.com/Neruvik/elasticsearch-plugin).
+In **Manage Plugins → Sources**, add the catalog as a local source and enter
+its public key. In **Catalog**, choose **Install** and then **Allow and run**.
+Open a project to use the workspace from **Data**.
 
-```sh
-cargo build --locked -p neruvik-elastic
-sh scripts/stage-elastic-plugin.sh target/debug
-cargo start
-```
-
-On Windows, run the staging script from Git Bash. Substitute your target directory if you set `CARGO_TARGET_DIR` or build for a specific target. The `NERUVIK_ELASTIC_WORKER` development flag has been retired. The IDE starts the installed worker on the first Elasticsearch operation.
-
-1. Open **Project Plugins** from the command palette or **Plugins** in Preferences.
-2. Select **Stop** and wait for **Stopped** before rebuilding. This releases the executable on Windows.
-3. Edit `crates/elastic` and run `cargo build --locked -p neruvik-elastic`. If the manifest version or protocol changed, run the staging script again.
-4. Select **Restart** and execute an Elasticsearch request. The worker starts with a new PID. The IDE keeps running.
-
-Backend changes under `crates/elastic` do not require rebuilding the IDE. Changes to the panels, shared protocol and validation, credential lookup, or translation catalog can rebuild the IDE. See the [native plugin protocol](native-plugin-protocol.md) for trusted roots and limits.
-
-For the ignored live-cluster tests, set `NERUVIK_TEST_ELASTIC_PLUGIN_DIR` to an absolute staged installation path and `NERUVIK_TEST_ELASTICSEARCH_URL` to an isolated cluster. Some of these tests create and remove test indices.
-
-### Install, upgrade and remove the worker
-
-Full distributions bundle the manifest and matching worker in the same directory as the IDE executable.
-
-| Distribution | Installed location |
-| --- | --- |
-| Linux AppImage | `usr/bin` within the image |
-| macOS app bundle | `Neruvik.app/Contents/MacOS` |
-| Windows ZIP | Next to `neruvik.exe` |
-
-Upgrade with a matching full release. For an unpacked installation you control, stop the worker and replace its binary and manifest together. For a signed macOS bundle or a Linux AppImage, replace the whole bundle or image. To remove the plugin from an unpacked build, stop it and remove `neruvik-elastic.json` and `neruvik-elastic` (or `neruvik-elastic.exe`). A user-level disable works across projects and restarts. Saved project connections, local CA decisions, and keyring entries are retained.
+The plugin is installed for the user profile. Updating it requires approval of
+the new package. Removing it keeps the project's saved connections, trusted CA
+settings, and saved queries.
 
 ## Compare changes
 
-Use Python 3.12 or later and run `cargo fetch --locked` for both revisions first. Run `python3 scripts/bench-build.py --baseline 744e045` with that commit available locally, or omit the option to measure only the new builds. Keep the toolchain, hardware, linker, environment and concurrent load constant. The script runs offline, sequentially, with fresh target directories. It changes editor spacing and the Elasticsearch response limit in temporary copies. Worker setup is timed separately from backend iteration. Each edit series defaults to five builds. Editor spacing cycles through 6, 7 and 8 pixels and the response cap through 2, 3 and 4 MiB. The script prints each elapsed time, the median and the minimum and maximum. Clean and worker setup are single measurements. Each time covers the whole Cargo invocation including linking.
+Use Python 3.12 or later and run `cargo fetch --locked` for both revisions first. Run `python3 scripts/bench-build.py --baseline 744e045` with that commit available locally, or omit the option to measure only the new builds. Keep the toolchain, hardware, linker, environment and concurrent load constant. The script runs offline, sequentially, with fresh target directories. It changes editor spacing and the Elasticsearch response limit in temporary copies. Worker measurements apply to revisions that include the worker. Each edit series defaults to five builds. Editor spacing cycles through 6, 7 and 8 pixels and the response cap through 2, 3 and 4 MiB. The script prints each elapsed time, the median and the minimum and maximum. Clean and worker setup are single measurements. Each time covers the whole Cargo invocation including linking.
 
 Run `python3 scripts/bench-build.py --mode full --samples 5` for the default IDE and standalone worker, or use `--mode minimal` for the minimal IDE and worker. If supplied, the baseline runs first and measures the embedded backend.
 

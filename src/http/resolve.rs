@@ -193,10 +193,11 @@ pub fn request_at(
         directory,
     )?;
     let mut method = parts.method;
-    let name = if block.name.is_empty() {
-        format!("{method} {url}")
+    let (name, template) = if block.name.is_empty() {
+        let template = format!("{method} {}", parts.target);
+        (format!("{method} {url}"), template)
     } else {
-        block.name.clone()
+        (block.name.clone(), String::new())
     };
     let (body, protocol) = if is_graphql {
         method = "POST".to_owned();
@@ -221,7 +222,10 @@ pub fn request_at(
         captures,
         masked,
         digest,
-        origin: Origin::default(),
+        origin: Origin {
+            template,
+            ..Origin::default()
+        },
         protocol,
     };
     Ok((name, request))

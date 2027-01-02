@@ -1,12 +1,14 @@
 //! The guard: secrets and risky changes in a diff, checked before a commit, a push, or
 //! keeping what the agent did.
 
+use crate::theme::text;
 use crate::{RichText, pal};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 /// A line or file in a diff that should not go out unnoticed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Finding {
     pub path: String,
     /// Line in the new version of the file; 0 for the file itself.
@@ -16,7 +18,7 @@ pub struct Finding {
     pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub enum Kind {
     Secret,
     Risk,
@@ -244,7 +246,12 @@ pub fn list(ui: &mut egui::Ui, findings: &[Finding]) {
             Kind::Risk => (t!("guard.badge_risk"), pal().amber),
         };
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(badge).size(10.5).strong().color(color));
+            ui.label(
+                RichText::new(badge)
+                    .size(text::CAPTION)
+                    .strong()
+                    .color(color),
+            );
             let place = if finding.line == 0 {
                 finding.path.clone()
             } else {
@@ -253,10 +260,10 @@ pub fn list(ui: &mut egui::Ui, findings: &[Finding]) {
             ui.label(
                 RichText::new(place)
                     .monospace()
-                    .size(11.5)
+                    .size(text::SMALL)
                     .color(pal().accent),
             );
-            ui.label(RichText::new(&finding.text).monospace().size(11.5));
+            ui.label(RichText::new(&finding.text).monospace().size(text::SMALL));
         });
     }
     if findings.len() > 40 {

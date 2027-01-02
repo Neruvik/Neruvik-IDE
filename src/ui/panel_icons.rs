@@ -2,7 +2,7 @@
 
 use crate::chrome::{paint_gear, paint_icon};
 use crate::tool_windows::Panel;
-use crate::{Color32, Dock, Sidebar, Stream, Stroke, Ui};
+use crate::{Color32, Dock, Sidebar, Stroke, Ui};
 use egui::{Pos2, Shape, vec2};
 
 /// Lines and circles of an icon, in a square from -1 to 1.
@@ -119,44 +119,6 @@ static SCRATCHES: Drawing = Drawing {
     circles: &[],
 };
 
-/// Three blocks and one on its way to them.
-static PLUGINS: Drawing = Drawing {
-    lines: &[
-        &[
-            (-0.9, -0.1),
-            (-0.1, -0.1),
-            (-0.1, 0.9),
-            (-0.9, 0.9),
-            (-0.9, -0.1),
-        ],
-        &[(-0.9, -0.1), (-0.9, -0.9), (-0.1, -0.9), (-0.1, -0.1)],
-        &[(-0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (-0.1, 0.9)],
-        &[
-            (0.25, -0.9),
-            (0.95, -0.9),
-            (0.95, -0.25),
-            (0.25, -0.25),
-            (0.25, -0.9),
-        ],
-    ],
-    circles: &[],
-};
-
-/// A trunk with two branches.
-static BRANCHES: Drawing = Drawing {
-    lines: &[
-        &[(-0.5, -0.4), (-0.5, 0.4)],
-        &[(-0.5, 0.1), (0.3, 0.1), (0.55, -0.15), (0.55, -0.4)],
-    ],
-    circles: &[(-0.5, -0.68, 0.27), (-0.5, 0.68, 0.27), (0.55, -0.68, 0.27)],
-};
-
-/// A tick in a circle.
-static TESTS: Drawing = Drawing {
-    lines: &[&[(-0.42, 0.02), (-0.1, 0.34), (0.45, -0.32)]],
-    circles: &[(0.0, 0.0, 0.95)],
-};
-
 /// A bug.
 static DEBUG: Drawing = Drawing {
     lines: &[
@@ -184,42 +146,6 @@ static OUTPUT: Drawing = Drawing {
     circles: &[],
 };
 
-/// Two arrows: there and back.
-static EXCHANGE: Drawing = Drawing {
-    lines: &[
-        &[(-0.9, -0.4), (0.9, -0.4), (0.5, -0.8)],
-        &[(0.9, 0.4), (-0.9, 0.4), (-0.5, 0.8)],
-    ],
-    circles: &[],
-};
-
-/// An arrow into a tray.
-static RESPONSE: Drawing = Drawing {
-    lines: &[
-        &[(0.0, -0.95), (0.0, 0.3)],
-        &[(-0.4, -0.1), (0.0, 0.3), (0.4, -0.1)],
-        &[(-0.9, 0.3), (-0.9, 0.9), (0.9, 0.9), (0.9, 0.3)],
-    ],
-    circles: &[],
-};
-
-/// A table.
-static TABLE: Drawing = Drawing {
-    lines: &[
-        &[
-            (-0.9, -0.8),
-            (0.9, -0.8),
-            (0.9, 0.8),
-            (-0.9, 0.8),
-            (-0.9, -0.8),
-        ],
-        &[(-0.9, -0.3), (0.9, -0.3)],
-        &[(-0.9, 0.25), (0.9, 0.25)],
-        &[(-0.2, -0.3), (-0.2, 0.8)],
-    ],
-    circles: &[],
-};
-
 /// A target.
 static USAGES: Drawing = Drawing {
     lines: &[
@@ -231,16 +157,6 @@ static USAGES: Drawing = Drawing {
     circles: &[(0.0, 0.0, 0.7), (0.0, 0.0, 0.12)],
 };
 
-/// Results of a search: a glass with lines in it.
-static FOUND: Drawing = Drawing {
-    lines: &[
-        &[(0.35, 0.35), (0.95, 0.95)],
-        &[(-0.5, -0.35), (0.15, -0.35)],
-        &[(-0.5, 0.0), (0.0, 0.0)],
-    ],
-    circles: &[(-0.18, -0.18, 0.75)],
-};
-
 pub(crate) fn panel_icon(panel: Panel) -> PanelIcon {
     use PanelIcon::{Drawn, Strip};
     match panel {
@@ -248,22 +164,17 @@ pub(crate) fn panel_icon(panel: Panel) -> PanelIcon {
         Panel::Side(Sidebar::Git) => Strip(2),
         Panel::Side(Sidebar::Reviews) => Drawn(&REVIEWS),
         Panel::Side(Sidebar::Specs) => Drawn(&TASKS),
-        Panel::Side(Sidebar::Databases) => Drawn(&DATABASE),
+        Panel::Side(Sidebar::Databases) | Panel::Http => Drawn(&DATABASE),
         Panel::Side(Sidebar::Scratches) => Drawn(&SCRATCHES),
-        Panel::Side(Sidebar::Plugins) => Drawn(&PLUGINS),
         Panel::Agent => Strip(7),
-        Panel::Http => Drawn(&EXCHANGE),
-        Panel::Dock(Dock::Process(Stream::Terminal)) => Strip(4),
+        Panel::Dock(Dock::Terminal) => Strip(4),
         Panel::Dock(Dock::Problems) => Strip(6),
-        Panel::Dock(Dock::History) => Strip(12),
-        Panel::Dock(Dock::Branches) => Drawn(&BRANCHES),
-        Panel::Dock(Dock::Tests) => Drawn(&TESTS),
+        Panel::Dock(Dock::History | Dock::Branches) => Strip(12),
+        // All results share this one.
+        Panel::Dock(Dock::Tests | Dock::Elasticsearch | Dock::Http | Dock::Sql) => Drawn(&OUTPUT),
         Panel::Dock(Dock::Debug) => Drawn(&DEBUG),
-        Panel::Dock(Dock::Process(Stream::Output)) => Drawn(&OUTPUT),
-        Panel::Dock(Dock::Make) => Strip(10),
-        Panel::Dock(Dock::Elasticsearch) => Drawn(&FOUND),
-        Panel::Dock(Dock::Http) => Drawn(&RESPONSE),
-        Panel::Dock(Dock::Sql) => Drawn(&TABLE),
+        Panel::Dock(Dock::Run) => Strip(10),
+        Panel::Dock(Dock::Search) => Strip(1),
         Panel::Dock(Dock::Usages) => Drawn(&USAGES),
     }
 }

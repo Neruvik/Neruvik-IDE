@@ -2,6 +2,13 @@ mod replace;
 mod view;
 mod view_state;
 
+use crate::button::{ActionButton, IconButton};
+use crate::menu;
+use crate::text_field::TextField;
+use crate::theme::text;
+use crate::tool_window::{self, ToolWindow};
+use crate::toolbar::{Action, Toolbar};
+use crate::ui::menu_icons::{self, MenuIcon};
 pub(crate) use replace::replace_text;
 pub use view::Layout;
 use view::{
@@ -14,18 +21,21 @@ pub(crate) use view_state::{Place, ViewState, carried};
 
 use super::highlight::MapRun;
 pub(crate) use super::highlight::{Highlight, Source};
-use super::panes::{PaneButton, pane_buttons};
-use crate::chrome::{paint_clipped, paint_icon, whole};
+use super::panes::PaneButton;
+use crate::chrome::{paint_clipped, whole};
+use crate::debugger::{self, Breakpoint};
 use crate::foldview::{Command as FoldCommand, FoldView};
 use crate::panes::{Direction, PaneId};
+use crate::tabs::{Tab, TabStrip};
+use crate::theme::{control, tab};
 use crate::undo::Snapshot;
 use crate::{
-    App, CCursor, CCursorRange, Color32, Context, Document, Duration, FontId, Frame, Instant, Key,
+    App, CCursor, CCursorRange, Context, Document, Duration, FontId, Frame, Instant, Key,
     Operation, Path, RichText, Stroke, SyntaxSet, Ui, Workspace,
     carets::{Caret, Carets},
     chrome, language, name, pal, preferences, search, suggest, tools,
 };
-use neruvik_editor::gutter::{self, ColorRole, Icon, Mark};
+use neruvik_editor::gutter::{self, ColorRole, Decoration, Extent, Fill, Icon, Mark};
 
 /// The space between the top of the scrolled area and the first line.
 const SPACE_ABOVE: f32 = 12.0;
@@ -64,7 +74,7 @@ impl App {
                     return;
                 }
                 // A message takes the room of all the panes.
-                let actions = self.editor_tabs(ui, self.panes.focused());
+                let (actions, _) = self.editor_tabs(ui, self.panes.focused());
                 self.tool_ui(ui, ctx);
                 self.apply_tab_actions(&actions, ctx);
             });
@@ -74,6 +84,7 @@ impl App {
     pub(super) fn tool_ui(&mut self, ui: &mut Ui, ctx: &Context) {
         self.tool_rect = None;
         match self.tool {
+            Some(tools::Tool::Table(id)) => self.table_page(ui, id, ctx),
             Some(tools::Tool::Elasticsearch) => self.elastic_workspace_ui(ui, ctx),
             Some(tools::Tool::Agent) => {
                 Frame::new().fill(pal().agent).show(ui, |ui| {
@@ -81,10 +92,15 @@ impl App {
                 });
             }
             Some(tools::Tool::Settings) => self.settings_view(ui, ctx),
+            Some(tools::Tool::Runs) if self.run_editor.is_some() => self.runs_ui(ui, ctx),
+            Some(tools::Tool::Review) => self.review_ui(ui, ctx),
+            Some(tools::Tool::Task(id)) => self.task_page(ui, id, ctx),
+            Some(tools::Tool::Plan(at)) => self.plan_page(ui, at, ctx),
             Some(tools::Tool::HttpHistory) => self.http_history_ui(ui, ctx),
             Some(tools::Tool::Compare) => self.compare_ui(ui, ctx),
             Some(tools::Tool::Diff) if self.git.diff.is_some() => self.diff_ui(ui, ctx),
             Some(tools::Tool::HttpCompare) => self.http_compare_ui(ui),
+            Some(tools::Tool::Map) => self.map_page(ui, ctx),
             None if self.open_problem.is_some() => self.problem_card(ui, ctx),
             _ => {
                 let mut rect = ui.available_rect_before_wrap();
@@ -118,19 +134,14 @@ impl App {
                     t!("editor.empty.open_project"),
                 )
             };
-            ui.label(RichText::new(hint).size(15.0).color(pal().muted));
+            ui.label(RichText::new(hint).size(text::HEADING).color(pal().muted));
             ui.add_space(12.0);
             let shortcut = match (project, cfg!(target_os = "macos")) {
                 (false, _) => "",
                 (true, true) => "   ⌘ P",
                 (true, false) => "   Ctrl P",
             };
-            let button =
-                egui::Button::new(RichText::new(format!("{action}{shortcut}")).color(pal().ink))
-                    .fill(pal().card)
-                    .stroke(Stroke::new(1.0_f32, pal().line))
-                    .corner_radius(7.0)
-                    .min_size(egui::vec2(160.0, 32.0));
+            let button = ActionButton::secondary(format!("{action}{shortcut}")).min_width(160.0);
             if ui.add(button).clicked() {
                 if project {
                     self.palette.open = true;
@@ -208,22 +219,26 @@ impl App {
             .relative
             .extension()
             .and_then(|e| e.to_str())
-            .unwrap_or_default();
-        match extension {
-            "es" if self.preferences.elasticsearch_enabled => {
-                ui.horizontal(|ui| {
-                    ui.label(format!("Elasticsearch · {}", self.environment));
-                    if ui
-                        .add(crate::theme::primary(egui::Button::new(t!(
-                            "editor.run.execute"
-                        ))))
-                        .clicked()
-                    {
-                        self.execute_elastic_tab(ctx);
-                    }
+            .unwrap_or_default()
+            .to_owned();
+        let bar = egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4));
+        match &*extension {
+            "es" if self.elastic_available() => {
+                let row = bar.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Elasticsearch · {}", self.environment));
+                        let run = ActionButton::primary(t!("editor.run.execute"));
+                        ui.add(run.toolbar()).clicked()
+                    })
+                    .inner
                 });
+                if row.inner {
+                    self.execute_elastic_tab(ctx);
+                }
             }
-            "sql" => self.sql_bar(ui, ctx),
+            "sql" => {
+                bar.show(ui, |ui| self.sql_bar(ui, ctx));
+            }
             "http" => self.http_bar(ui, ctx, index),
             _ => {}
         }
@@ -266,6 +281,18 @@ impl App {
         let minimap = show_map.then(|| minimap_rect(ui));
         let editor_right = minimap.map_or(ui.max_rect().right(), |rect| rect.left());
         let editor_top = ui.cursor().left_top();
+        // The query that would run.
+        let block = self.sql_lines(index).map(|lines| {
+            let shown = DisplayLines(self.tabs[index].view.folds.projection());
+            shown.display(*lines.start())..=shown.display(*lines.end())
+        });
+        let stopped = self.stopped_line(&self.tabs[index]).map(|line| {
+            let shown = DisplayLines(self.tabs[index].view.folds.projection());
+            Decoration {
+                extent: Extent::Line(shown.display(line)),
+                fill: Fill::Tint(ColorRole::Warning),
+            }
+        });
         let look = Look {
             font: FontId::monospace(self.preferences.font_size),
             row_height: self.preferences.row_height(),
@@ -277,8 +304,9 @@ impl App {
             // Only where typing goes.
             current_line: self.preferences.highlight_current_line && pane == self.panes.focused(),
             wrap: self.preferences.wrap,
-            decorations: &[],
+            decorations: stopped.as_slice(),
             blanks: false,
+            block,
         };
         let mut edit = Edit::default();
         ui.scope(|ui| {
@@ -371,6 +399,12 @@ impl App {
         let jumped = beside.is_none() && self.take_jump(ctx, id, index);
         if beside.is_none() && std::mem::take(&mut self.focus_editor) {
             ctx.memory_mut(|mem| mem.request_focus(id));
+            // What a click in a panel opens would lose the focus in this frame again: the text
+            // counts the click as one beside it. It gets the focus in the next frame too.
+            if ctx.input(|input| input.pointer.any_click()) {
+                self.focus_editor = true;
+                ctx.request_repaint();
+            }
         }
         let carets = self.caret_input(ctx, id, index, jumped);
         let indented = carets.changed || self.tab_key(ctx, id, index);
@@ -384,6 +418,15 @@ impl App {
                 .map(str::to_owned),
             marks: match place {
                 Place::Tab(_) => self.gutter_marks(tab),
+                Place::Compare => Vec::new(),
+            },
+            notes: match place {
+                Place::Tab(_) => {
+                    let lines = DisplayLines(tab.view.folds.projection());
+                    let notes = self.debug_notes(tab).into_iter();
+                    let shown = |(line, note)| Some((lines.visible(line)?, note));
+                    notes.filter_map(shown).collect()
+                }
                 Place::Compare => Vec::new(),
             },
             diagnostics: self.editor_diagnostics(tab),
@@ -422,6 +465,7 @@ impl App {
         let view = EditorView {
             diagnostics: &ready.diagnostics,
             marks: &ready.marks,
+            notes: &ready.notes,
             blame,
             blocks: &blocks,
             id: ready.id,
@@ -466,6 +510,7 @@ impl App {
             menu: Menu::default(),
             ghost: None,
             marks: Vec::new(),
+            notes: Vec::new(),
             diagnostics: Vec::new(),
             previous_cursor,
         }
@@ -485,6 +530,7 @@ impl App {
         let view = EditorView {
             diagnostics: &ready.diagnostics,
             marks: &ready.marks,
+            notes: &ready.notes,
             blame: None,
             blocks: &[],
             id: ready.id,
@@ -515,6 +561,7 @@ impl App {
         let syntax_set = file_syntax_set(&self.syntax, &tab.relative);
         let view = EditorView {
             diagnostics: &[],
+            notes: &[],
             marks,
             blame: None,
             blocks: &[],
@@ -644,6 +691,11 @@ impl App {
                 crate::gutter::run(self, action, line, ctx);
             }
             Some(gutter::Event::Line { line }) => self.click_breakpoint(ctx, id, index, line),
+            Some(gutter::Event::Menu { line }) => {
+                let path = self.tabs[index].relative.clone();
+                let at = ctx.pointer_interact_pos().unwrap_or_default();
+                self.breakpoint_settings(&path, line, at);
+            }
             Some(gutter::Event::Annotation { line }) => {
                 let hash = self
                     .blame
@@ -829,23 +881,34 @@ impl App {
             tooltip: None,
             action: None,
         };
-        let breakpoints = self
-            .debugger
-            .lines(&tab.relative)
-            .into_iter()
-            .map(|line| beside_number(line, Icon::Dot, ColorRole::Error));
-        let stopped = self
-            .workspace
-            .as_ref()
-            .and_then(|workspace| self.debugger.stopped_at(workspace.root(), &tab.relative))
-            .map(|line| beside_number(line, Icon::Glyph("➜"), ColorRole::Warning));
+        let stopped = self.stopped_line(tab);
+        let lines_with = self.debugger.lines(&tab.relative);
+        let arrow = stopped
+            .filter(|line| !lines_with.contains(line))
+            .map(|line| beside_number(line, Icon::Arrow, ColorRole::Warning));
+        let breakpoints = lines_with.into_iter().map(|line| {
+            let breakpoint = self.debugger.breakpoint(&tab.relative, line);
+            let look = breakpoint.map_or(debugger::Look::Plain, Breakpoint::look);
+            let (icon, role) = match look {
+                _ if stopped == Some(line) => (Icon::DotArrow, ColorRole::Error),
+                debugger::Look::Plain => (Icon::Dot, ColorRole::Error),
+                debugger::Look::Conditional => (Icon::DotBars, ColorRole::Error),
+                debugger::Look::Prints => (Icon::Diamond, ColorRole::Warning),
+                debugger::Look::Off => (Icon::Ring, ColorRole::Muted),
+            };
+            let summary = breakpoint.map(debugger::summary);
+            Mark {
+                tooltip: summary.filter(|summary| !summary.is_empty()),
+                ..beside_number(line, icon, role)
+            }
+        });
         let provided = crate::gutter::marks(self, tab)
             .into_iter()
             .filter_map(|mark| {
                 let line = lines.visible(mark.line)?;
                 Some(Mark { line, ..mark })
             });
-        breakpoints.chain(stopped).chain(provided).collect()
+        breakpoints.chain(arrow).chain(provided).collect()
     }
 
     /// Selects the place jumped to; true when there was a jump.
@@ -1004,175 +1067,117 @@ impl App {
     }
 
     /// The tabs of a pane: its files and tools, and in the pane with the focus the buttons
-    /// that split it.
-    pub(super) fn editor_tabs(&self, ui: &mut Ui, pane: PaneId) -> TabActions {
-        let atlas = self.icon_atlas.as_ref();
+    /// that split it. Also the selected tab, if there is one, for what it shows.
+    pub(super) fn editor_tabs(&self, ui: &mut Ui, pane: PaneId) -> (TabActions, Option<egui::Id>) {
         let focused = pane == self.panes.focused();
+        let files = self.strip(pane);
+        let tools = self.tools_in(pane);
         let shown = self
             .panes
             .get(pane)
-            .and_then(|pane| self.tab_of(pane.front()?))
-            .filter(|_| self.tool_in(pane).is_none());
-        let mut actions = TabActions::default();
-        let state_id = egui::Id::unique(("editor-tabs-state", pane));
-        let (offset, scrolled_to) = ui.data(|data| {
-            data.get_temp::<(f32, Option<String>)>(state_id)
-                .unwrap_or_default()
-        });
-        // The wheel scrolls the strip sideways while the pointer is over it.
-        let strip = egui::Rect::from_min_size(
-            ui.cursor().min,
-            egui::vec2(ui.available_width(), chrome::TAB_HEIGHT),
-        );
-        let wheel = if ui.rect_contains_pointer(strip) {
-            ui.input(|input| {
-                let delta = input.smooth_scroll_delta;
-                if delta.x == 0.0 { delta.y } else { 0.0 }
-            })
+            .and_then(|pane| self.tab_of(pane.front()?));
+        let mut front = match self.tool_in(pane) {
+            Some(tool) => Some(PaneTab::Tool(tool)),
+            None => shown.map(PaneTab::File),
+        };
+        let tabs = files
+            .iter()
+            .map(|&index| file_tab(&self.tabs[index], index));
+        let tabs = tabs.chain(tools.iter().map(|&tool| {
+            let dirty = match tool {
+                tools::Tool::Runs => self.runs_dirty(),
+                tools::Tool::Table(id) => self.table_dirty(id),
+                _ => false,
+            };
+            tool_tab(tool, &self.tool_title(tool), dirty)
+        }));
+        let buttons = if focused && self.panes_shown() {
+            PaneButton::all(self.panes.is_split())
         } else {
-            0.0
+            &[]
         };
-        let front = match self.tool_in(pane) {
-            None => shown.map(|index| format!("file:{}", self.tabs[index].relative.display())),
-            Some(tool) => Some(format!("tool:{}", tool.id())),
-        };
-        let mut front_rect = None;
-        let mut new_offset = offset;
-        let bar = Frame::new().fill(pal().side).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            let mut strip = ui.available_rect_before_wrap();
-            if focused && self.panes_shown() {
-                let (rest, clicked) = pane_buttons(ui, strip, self.panes.is_split());
-                strip = rest;
-                match clicked {
-                    Some(PaneButton::Split(direction)) => actions.split = Some((None, direction)),
-                    Some(PaneButton::Close) => actions.close_pane = true,
-                    None => {}
-                }
-            }
-            let mut area = egui::ScrollArea::horizontal()
-                .max_width(strip.width())
-                .id_salt("tabs")
-                .auto_shrink([false, true])
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
-            if wheel != 0.0 {
-                area = area.horizontal_scroll_offset((offset - wheel).max(0.0));
-            }
-            let output = area.show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    front_rect = self.file_tabs(ui, pane, shown, &mut actions);
-                    front_rect = self.tool_tabs(ui, pane, &mut actions).or(front_rect);
-                    ui.add_space(5.0);
-                    actions.search =
-                        chrome::tab_button(ui, atlas, 9, &t!("editor.tab.find_file"), false)
-                            .clicked();
-                });
-                // A tab that came to the front, by a click, a new file or a shortcut, is
-                // brought into view: with many tabs the new one is far past the visible part.
-                if front != scrolled_to
-                    && let Some(rect) = front_rect
-                {
-                    ui.scroll_to_rect(rect, None);
-                }
+        let size = egui::vec2(ui.available_width(), tab::HEIGHT);
+        let bar = egui::Rect::from_min_size(ui.cursor().min, size);
+        ui.painter().rect_filled(bar, 0.0, pal().side);
+        let mut actions = TabActions::default();
+        let selected = front.is_some();
+        let strip = TabStrip::new(t!("editor.tabs"), tabs)
+            .movable()
+            .in_front(focused)
+            .room(BAR_BUTTON * (buttons.len() + 1) as f32 + 4.0)
+            .show_with(ui, &mut front, |ui, responses| {
+                let (of_files, of_tools) = responses.split_at(files.len());
+                self.file_responses(ui, pane, &files, of_files, &mut actions);
+                tool_responses(ui, tools, of_tools, &mut actions);
             });
-            new_offset = output.state.unclamped_offset().x;
-        });
-        ui.data_mut(|data| data.insert_temp(state_id, (new_offset, front)));
-        chrome::bottom_border(ui, bar.response.rect, pal().line);
-        actions
+        if strip.pressed {
+            match front {
+                Some(PaneTab::File(index)) => actions.select = Some(index),
+                Some(PaneTab::Tool(tool)) => actions.tool_select = Some(tool),
+                None => {}
+            }
+        }
+        match strip.closed.flatten() {
+            Some(PaneTab::File(index)) => actions.close = Some(FileClose::One(index)),
+            Some(PaneTab::Tool(tool)) => actions.tool_close = Some(tool),
+            None => {}
+        }
+        let place = |left: f32| {
+            let center = egui::pos2(left + BAR_BUTTON / 2.0, bar.center().y);
+            egui::Rect::from_center_size(center, egui::Vec2::splat(control::TOOLBAR))
+        };
+        let id = ui.scope_id().with("tab-buttons");
+        let find = IconButton::new(MenuIcon::Plus, t!("editor.tab.find_file"));
+        let find = find.show_at(ui, id.with("find"), place(strip.rest.left() + 2.0));
+        actions.search = find.clicked();
+        for (at, button) in buttons.iter().enumerate() {
+            let left = bar.right() - BAR_BUTTON * (buttons.len() - at) as f32;
+            let shown = button.icon().show_at(ui, id.with(at), place(left));
+            if shown.clicked() {
+                match button {
+                    PaneButton::Split(direction) => actions.split = Some((None, *direction)),
+                    PaneButton::Close => actions.close_pane = true,
+                }
+            }
+        }
+        (actions, selected.then_some(strip.selected))
     }
 
-    /// The tabs of a pane's files, with the `shown` one marked; where that one is.
-    fn file_tabs(
+    /// The menus of a pane's files, and what a drag of one does.
+    fn file_responses(
         &self,
-        ui: &mut Ui,
+        ui: &Ui,
         pane: PaneId,
-        shown: Option<usize>,
+        files: &[usize],
+        responses: &[egui::Response],
         actions: &mut TabActions,
-    ) -> Option<egui::Rect> {
-        let atlas = self.icon_atlas.as_ref();
-        let files = self.strip(pane);
-        let focused = pane == self.panes.focused();
-        let mut front = None;
-        let mut rects = Vec::new();
-        let mut dragging = None;
-        let mut dropped = None;
-        for (at, &index) in files.iter().enumerate() {
-            let state = match (shown == Some(index), focused) {
-                (true, true) => TabState::Active,
-                (true, false) => TabState::Beside,
-                (false, _) => TabState::Behind,
-            };
-            let tab = &self.tabs[index];
-            let out = file_tab(ui, atlas, tab, index, state);
-            let place = tab_rect_id(pane, &tab.relative);
-            ui.data_mut(|data| data.insert_temp(place, out.rect));
-            match out.click {
-                Some(TabClick::Open) => actions.select = Some(index),
+    ) {
+        for (&index, response) in files.iter().zip(responses) {
+            let place = tab_rect_id(pane, &self.tabs[index].relative);
+            ui.data_mut(|data| data.insert_temp(place, response.rect));
+            match tab_menu(response, true) {
                 Some(TabClick::Close) => actions.close = Some(FileClose::One(index)),
                 Some(TabClick::CloseAll) => actions.close = Some(FileClose::All),
                 Some(TabClick::Split(direction)) => actions.split = Some((Some(index), direction)),
                 None => {}
             }
-            if state != TabState::Behind {
-                front = Some(out.rect);
-            }
-            if out.dragging {
-                dragging = Some(at);
-            }
-            if out.dropped {
-                dropped = Some(at);
-            }
-            rects.push(out.rect);
         }
+        let dragging = responses.iter().position(egui::Response::dragged);
+        let dropped = responses.iter().position(dropped);
         let held = dragging.map(|at| (files[at], false));
         actions.drag = held.or(dropped.map(|at| (files[at], true)));
         // Away from its strip a tab goes to another pane, or splits one.
         let away = self.panes_shown()
             && !ui
                 .input(|input| input.pointer.interact_pos())
-                .zip(rects.first())
-                .is_some_and(|(pointer, tab)| self.over_strip(pane, tab.y_range(), pointer));
+                .zip(responses.first())
+                .is_some_and(|(pointer, tab)| self.over_strip(pane, tab.rect.y_range(), pointer));
         if away {
-            return front;
+            return;
         }
+        let rects: Vec<_> = responses.iter().map(|response| response.rect).collect();
         actions.reorder =
             drag_tabs(ui, &rects, dragging, dropped).map(|(from, to)| (files[from], files[to]));
-        front
-    }
-
-    /// The tabs of the open tools; where the one in front is.
-    fn tool_tabs(&self, ui: &mut Ui, pane: PaneId, actions: &mut TabActions) -> Option<egui::Rect> {
-        let mut front = None;
-        for &tool in self.tools_in(pane) {
-            let title = self.tool_title(tool);
-            let active = self.tool == Some(tool);
-            let state = match (active, pane == self.panes.focused()) {
-                (true, true) => TabState::Active,
-                (true, false) => TabState::Beside,
-                (false, _) => TabState::Behind,
-            };
-            let out = tool_tab(ui, self.icon_atlas.as_ref(), tool, &title, state);
-            let place = tool_tab_rect_id(tool);
-            ui.data_mut(|data| data.insert_temp(place, out.rect));
-            match out.click {
-                Some(TabClick::Open) => actions.tool_select = Some(tool),
-                Some(TabClick::Close) => actions.tool_close = Some(tool),
-                Some(TabClick::Split(direction)) => {
-                    actions.tool_select = Some(tool);
-                    actions.split = Some((None, direction));
-                }
-                Some(TabClick::CloseAll) | None => {}
-            }
-            if out.dragging || out.dropped {
-                actions.tool_drag = Some((tool, out.dropped));
-            }
-            if active {
-                front = Some(out.rect);
-            }
-        }
-        front
     }
 
     pub(super) fn editor_toolbar(
@@ -1184,25 +1189,20 @@ impl App {
         let tab = &self.tabs[index];
         let changed = self.git.mark(&tab.relative).is_some_and(|mark| mark != 'U')
             || (tab.dirty() && self.git.status.is_some());
-        let path = tab
-            .relative
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("   ›   ");
-        let crumbs = if tab.external() {
-            t!(
-                "editor.crumbs.external",
-                path = crate::welcome::display_path(&tab.relative)
-            )
-            .into_owned()
+        let crumbs: Vec<String> = if tab.external() {
+            vec![
+                t!(
+                    "editor.crumbs.external",
+                    path = crate::welcome::display_path(&tab.relative)
+                )
+                .into_owned(),
+            ]
         } else {
-            self.workspace.as_ref().map_or_else(
-                || path.clone(),
-                |workspace| format!("{}   ›   {path}", name(workspace.root())),
-            )
+            let project = self.workspace.as_ref().map(|one| name(one.root()));
+            let path = tab.relative.components();
+            let path = path.map(|part| part.as_os_str().to_string_lossy().into_owned());
+            project.into_iter().chain(path).collect()
         };
-        let atlas = self.icon_atlas.as_ref();
         let offered = Offered {
             access: if tab.editable() {
                 Access::Front
@@ -1219,23 +1219,19 @@ impl App {
                 pane.is_some_and(|pane| pane.previews(&tab.relative))
             }),
         };
-        let mut action = None;
-        let (bar, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 39.0), egui::Sense::hover());
-        let mut inside = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(bar.shrink2(egui::vec2(14.0, 0.0)))
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
-        );
+        let size = egui::vec2(ui.available_width(), crate::theme::panel::HEADER);
+        let (bar, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(bar));
         inside.set_clip_rect(bar.intersect(ui.clip_rect()));
-        action = toolbar_buttons(
+        let inner = bar.with_min_x(bar.left() + 14.0);
+        let inner = inner.with_max_x(bar.right() - crate::theme::panel::BUTTON_EDGE);
+        let action = toolbar_in(
             &mut inside,
-            atlas,
+            inner,
             &offered,
             &crumbs,
             &self.preferences.quick_agent,
-        )
-        .or(action);
+        );
         chrome::bottom_border(ui, bar, pal().soft_line);
         if action.is_some() {
             self.focus_pane(pane);
@@ -1270,9 +1266,13 @@ impl App {
         Frame::new().inner_margin(8.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let input = ui.add(
-                    crate::theme::input(&mut self.find.text).id(egui::Id::unique("neruvik-find")),
+                    TextField::search(&mut self.find.text)
+                        .width(280.0)
+                        .id(egui::Id::unique("neruvik-find")),
                 );
-                if ui.button(t!("editor.find.next")).clicked()
+                if ui
+                    .add(ActionButton::secondary(t!("editor.find.next")))
+                    .clicked()
                     || (input.lost_focus()
                         && ui.input_mut(|input| {
                             input.consume_key(egui::Modifiers::NONE, Key::Enter)
@@ -1282,7 +1282,10 @@ impl App {
                     self.find_next();
                     input.request_focus();
                 }
-                if ui.add(crate::theme::compact("×")).clicked() {
+                if ui
+                    .add(IconButton::close(t!("common.close")).normal())
+                    .clicked()
+                {
                     self.find.open = false;
                     self.focus_editor = true;
                 }
@@ -1297,20 +1300,14 @@ impl App {
                 return;
             };
             let mut visible = true;
-            egui::Window::new(t!("editor.docs.title"))
-                .open(&mut visible)
-                .id(egui::Id::unique("language-popup"))
-                .fixed_pos(caret + egui::vec2(0.0, 4.0))
-                .constrain(true)
-                .collapsible(false)
-                .default_width(370.0)
-                .show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(240.0)
-                        .show(ui, |ui| {
-                            crate::documentation::show(ui, &mut self.markdown, parts);
-                        });
-                });
+            let window = ToolWindow::new("language-popup", t!("editor.docs.title"), 402.0);
+            window.caret(caret).show(ctx, &mut visible, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        crate::documentation::show(ui, &mut self.markdown, parts);
+                    });
+            });
             if !visible {
                 self.reset_suggestions();
             }
@@ -1324,54 +1321,43 @@ impl App {
         // Without room for both side by side the documentation goes below the list.
         let beside = ctx.content_rect().width() >= width + DOCS_WIDTH + 48.0;
         let mut choose = None;
-        egui::Window::new(t!("editor.completion.title"))
-            .id(egui::Id::unique("completion-popup"))
-            .fixed_pos(caret + egui::vec2(0.0, 4.0))
-            .constrain(true)
-            .title_bar(false)
-            .movable(false)
-            .resizable(false)
-            .frame(popup_frame())
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let documented = completion
-                    .documented
-                    .as_ref()
-                    .filter(|documented| !documented.parts.is_empty());
-                let mut list = |ui: &mut Ui| {
+        let title = t!("editor.completion.title");
+        tool_window::at_caret(ctx, "completion-popup", &title, caret, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let documented = completion
+                .documented
+                .as_ref()
+                .filter(|documented| !documented.parts.is_empty());
+            let mut list = |ui: &mut Ui| {
+                ui.set_width(width);
+                choose = completion_list(ui, completion, scroll_to_selection);
+            };
+            let mut docs = |ui: &mut Ui, width: f32| {
+                if let Some(documented) = documented {
                     ui.set_width(width);
-                    choose = completion_list(ui, completion, scroll_to_selection);
-                };
-                let mut docs = |ui: &mut Ui, width: f32| {
-                    if let Some(documented) = documented {
-                        ui.set_width(width);
-                        egui::ScrollArea::vertical()
-                            .id_salt(("completion-docs", completion.index))
-                            .max_height(262.0)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                crate::documentation::show(
-                                    ui,
-                                    &mut self.markdown,
-                                    &documented.parts,
-                                );
-                            });
-                    }
-                };
-                if documented.is_none() {
-                    list(ui);
-                } else if beside {
-                    ui.horizontal_top(|ui| {
-                        ui.vertical(&mut list);
-                        ui.separator();
-                        ui.vertical(|ui| docs(ui, DOCS_WIDTH));
-                    });
-                } else {
-                    list(ui);
-                    ui.separator();
-                    docs(ui, width);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("completion-docs", completion.index))
+                        .max_height(262.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            crate::documentation::show(ui, &mut self.markdown, &documented.parts);
+                        });
                 }
-            });
+            };
+            if documented.is_none() {
+                list(ui);
+            } else if beside {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(&mut list);
+                    ui.separator();
+                    ui.vertical(|ui| docs(ui, DOCS_WIDTH));
+                });
+            } else {
+                list(ui);
+                ui.separator();
+                docs(ui, width);
+            }
+        });
         if let Some(index) = choose {
             self.insert_completion(index);
         }
@@ -1415,20 +1401,6 @@ impl App {
 
 /// The width of the documentation shown with the completion list.
 const DOCS_WIDTH: f32 = 340.0;
-
-fn popup_frame() -> Frame {
-    Frame::new()
-        .fill(pal().panel)
-        .corner_radius(10.0)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .inner_margin(5.0)
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 6],
-            blur: 18,
-            spread: 0,
-            color: Color32::from_black_alpha(90),
-        })
-}
 
 /// The suggestions; the one clicked is returned.
 fn completion_list(ui: &mut Ui, completion: &crate::Completion, scroll: bool) -> Option<usize> {
@@ -1538,7 +1510,7 @@ fn completion_row(
         badge_rect.center(),
         egui::Align2::CENTER_CENTER,
         badge,
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         color,
     );
     let text_rect = egui::Rect::from_min_max(
@@ -1553,7 +1525,7 @@ fn completion_row(
         ),
         egui::Align2::LEFT_CENTER,
         label,
-        FontId::monospace(13.0),
+        FontId::monospace(text::CODE),
         pal().ink,
     );
     if !detail.is_empty() {
@@ -1561,7 +1533,7 @@ fn completion_row(
             egui::pos2(text_rect.left(), rect.center().y + 9.0),
             egui::Align2::LEFT_CENTER,
             detail,
-            FontId::proportional(11.0),
+            FontId::proportional(text::CAPTION),
             pal().muted,
         );
     }
@@ -1641,7 +1613,7 @@ pub(crate) struct TabActions {
 }
 
 /// The colors of code, which the app's palette then adapts.
-const CODE_THEME: &str = "base16-ocean.dark";
+pub(crate) const CODE_THEME: &str = "base16-ocean.dark";
 
 /// A view of a document before it is drawn: what the frame's input did, and what to show.
 pub(crate) struct Ready {
@@ -1656,6 +1628,7 @@ pub(crate) struct Ready {
     menu: Menu,
     ghost: Option<String>,
     marks: Vec<Mark>,
+    notes: Vec<(usize, String)>,
     diagnostics: Vec<DiagnosticMark>,
     previous_cursor: usize,
 }
@@ -1671,7 +1644,18 @@ struct CaretFrame {
 /// Draws a view of a document that can be edited, and keeps its history.
 fn edit_in(ui: &mut Ui, view: &EditorView<'_>, tab: &mut Document) -> Edit {
     let mut carets = std::mem::take(&mut tab.view.carets);
+    let before = editor_selection(ui.ctx(), view.id, &tab.view.folds);
     let edit = view.show_folded(ui, tab, &mut carets);
+    // Without the focus the text edit drops the selection. A menu or a panel that has the focus
+    // now can still ask for it, such as to send it to the agent.
+    if let Some((anchor, head)) = before.filter(|(anchor, head)| anchor != head)
+        && !edit.changed
+        && view.access == Access::Front
+        && editor_selection(ui.ctx(), view.id, &tab.view.folds) == Some((head, head))
+        && !ui.memory(|memory| memory.has_focus(view.id))
+    {
+        set_editor_selection(ui.ctx(), view.id, &tab.view.folds, anchor, head);
+    }
     settle_history(ui.ctx(), view.id, tab, &carets, edit.selection);
     tab.view.carets = carets;
     if edit.changed {
@@ -1955,274 +1939,119 @@ pub(crate) fn syntax_for<'set>(
 }
 
 enum TabClick {
-    Open,
     Close,
     CloseAll,
     Split(Direction),
 }
 
-/// Whether a tab is the one its pane shows.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TabState {
-    Behind,
-    /// In front of a pane without the focus.
-    Beside,
-    Active,
+/// What a tab of a pane shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PaneTab {
+    File(usize),
+    Tool(tools::Tool),
 }
 
-/// What stands before a tab's name.
-enum TabGlyph {
-    /// The icon of a file type, as in the project tree.
-    File(crate::file_kind::FileKind),
-    /// The gear of the settings.
-    Gear,
-    /// Nothing: the name starts at the tab's edge.
-    None,
+/// The room of a button beside the tabs.
+const BAR_BUTTON: f32 = control::TOOLBAR + 2.0;
+
+/// The tab of an open file.
+fn file_tab(document: &Document, index: usize) -> Tab<Option<PaneTab>> {
+    let label = name(&document.relative);
+    let kind = crate::file_kind::FileKind::of(&document.relative);
+    let close = t!("tabs.close", name = label);
+    Tab::new(Some(PaneTab::File(index)), label)
+        .about(&document.relative)
+        .wide_icon(kind.width(), move |ui, center, selected| {
+            crate::file_kind::paint(ui, center, kind, if selected { 1.0 } else { 0.8 });
+        })
+        .hint(document.relative.display().to_string())
+        .closable(close)
+        .unsaved(document.dirty())
 }
 
-impl TabGlyph {
-    /// Where the name starts, from the tab's left edge.
-    fn inset(&self) -> f32 {
-        match self {
-            Self::File(_) => 44.0,
-            Self::Gear => 34.0,
-            Self::None => 14.0,
+/// The tab of a tool, such as the settings.
+fn tool_tab(tool: tools::Tool, title: &str, dirty: bool) -> Tab<Option<PaneTab>> {
+    let tab = Tab::new(Some(PaneTab::Tool(tool)), title)
+        .about(tool)
+        .closable(t!("tabs.close", name = title))
+        .unsaved(dirty);
+    match tool {
+        tools::Tool::Settings => tab.icon(|ui, center, selected| {
+            let color = if selected { pal().accent } else { pal().muted };
+            chrome::paint_gear(ui, center, 0.9, color);
+        }),
+        tools::Tool::Runs => {
+            tab.icon(|ui, center, _| chrome::paint_play(ui, center, 0.8, pal().green))
+        }
+        tools::Tool::Review => tab.icon(|ui, center, selected| {
+            let color = if selected { pal().accent } else { pal().muted };
+            let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+            menu_icons::paint(ui, place, MenuIcon::GitMerge, color);
+        }),
+        tools::Tool::Task(_) | tools::Tool::Plan(_) => tab.icon(|ui, center, selected| {
+            let color = if selected { pal().accent } else { pal().muted };
+            let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+            menu_icons::paint(ui, place, MenuIcon::List, color);
+        }),
+        tools::Tool::Table(_) => tab.icon(|ui, center, selected| {
+            let color = if selected { pal().accent } else { pal().muted };
+            let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+            menu_icons::paint(ui, place, MenuIcon::Table, color);
+        }),
+        tools::Tool::Map => tab.icon(|ui, center, selected| {
+            let color = if selected { pal().accent } else { pal().muted };
+            let place = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+            menu_icons::paint(ui, place, MenuIcon::Structure, color);
+        }),
+        _ => tab,
+    }
+}
+
+/// The menus and the drags of the open tools.
+fn tool_responses(
+    ui: &Ui,
+    tools: &[tools::Tool],
+    responses: &[egui::Response],
+    actions: &mut TabActions,
+) {
+    for (&tool, response) in tools.iter().zip(responses) {
+        ui.data_mut(|data| data.insert_temp(tool_tab_rect_id(tool), response.rect));
+        match tab_menu(response, false) {
+            Some(TabClick::Close) => actions.tool_close = Some(tool),
+            Some(TabClick::Split(direction)) => {
+                actions.tool_select = Some(tool);
+                actions.split = Some((None, direction));
+            }
+            Some(TabClick::CloseAll) | None => {}
+        }
+        let dropped = dropped(response);
+        if response.dragged() || dropped {
+            actions.tool_drag = Some((tool, dropped));
         }
     }
 }
 
-/// How one closable tab looks.
-struct TabLook<'a> {
-    label: &'a str,
-    glyph: TabGlyph,
-    tooltip: String,
-    state: TabState,
-    /// Unsaved changes: an amber dot takes the place of the close button until the pointer
-    /// comes over it.
-    dirty: bool,
+/// Whether the drag of a tab ended on this frame. Escape ends a drag too, without a drop.
+fn dropped(tab: &egui::Response) -> bool {
+    tab.drag_stopped() && tab.ctx.input(|input| input.pointer.any_released())
 }
 
-/// The two hit areas of a closable tab.
-struct TabHit {
-    open: egui::Response,
-    dismiss: egui::Response,
-    rect: egui::Rect,
-}
-
-impl TabHit {
-    /// A click on the close button, or a middle click anywhere on the tab, closes it.
-    fn closes(&self) -> bool {
-        self.dismiss.clicked() || self.open.middle_clicked() || self.dismiss.middle_clicked()
-    }
-}
-
-/// A closable tab, the one shape that file tabs and tool tabs (Settings, Runs…) share: the
-/// name and the close button are one element, so the hover fill, the active underline and the
-/// middle click act on all of it.
-fn closable_tab(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    id: egui::Id,
-    look: &TabLook<'_>,
-) -> TabHit {
-    let TabLook {
-        label,
-        glyph,
-        state,
-        ..
-    } = look;
-    let active = &(*state != TabState::Behind);
-    let text_width = ui
-        .painter()
-        .layout_no_wrap((*label).to_owned(), FontId::proportional(13.0), pal().ink)
-        .size()
-        .x;
-    let inset = glyph.inset();
-    let width = (text_width + inset + 53.0).clamp(127.0, 245.0);
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(width, chrome::TAB_HEIGHT), egui::Sense::hover());
-    // A square as tall as the tab, flush with its right edge.
-    let close_rect = egui::Rect::from_min_max(
-        egui::pos2(rect.right() - chrome::TAB_HEIGHT, rect.top()),
-        rect.max,
-    );
-    let open_rect =
-        egui::Rect::from_min_max(rect.min, egui::pos2(close_rect.left(), rect.bottom()));
-    let open = ui
-        .interact(open_rect, id.with("select"), egui::Sense::click_and_drag())
-        .on_hover_text(&look.tooltip);
-    let dismiss = ui
-        .interact(close_rect, id.with("close"), egui::Sense::click())
-        .on_hover_text(t!("editor.tab.close"));
-    if *active || open.hovered() || dismiss.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().card);
-    }
-    open.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, *active, label));
-    dismiss.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, t!("editor.tab.close"))
-    });
-    if dismiss.hovered() {
-        ui.painter().rect_filled(
-            close_rect,
-            0.0,
-            chrome::close_fill(dismiss.is_pointer_button_down_on()),
-        );
-    }
-    let ink = if *active { pal().ink } else { pal().muted };
-    match glyph {
-        TabGlyph::File(kind) => crate::file_kind::paint(
-            ui,
-            egui::pos2(open_rect.left() + 22.0, open_rect.center().y),
-            *kind,
-            if *active { 1.0 } else { 0.8 },
-        ),
-        TabGlyph::Gear => chrome::paint_gear(
-            ui,
-            egui::pos2(open_rect.left() + 21.0, open_rect.center().y),
-            0.9,
-            if *active { pal().accent } else { pal().muted },
-        ),
-        TabGlyph::None => {}
-    }
-    paint_clipped(ui, open_rect, inset, label, FontId::proportional(13.0), ink);
-    if look.dirty && !dismiss.hovered() {
-        ui.painter()
-            .circle_filled(close_rect.center(), 3.0, pal().amber);
-    } else {
-        let glyph = if dismiss.hovered() {
-            Color32::WHITE
-        } else {
-            pal().muted
-        };
-        paint_icon(ui, atlas, 11, close_rect.center(), 11.0, glyph);
-    }
-    ui.painter().vline(
-        rect.right(),
-        rect.y_range(),
-        Stroke::new(1.0_f32, pal().soft_line),
-    );
-    match state {
-        TabState::Active => chrome::underline(ui, rect, 9.0, pal().accent),
-        TabState::Beside => {
-            chrome::underline(ui, rect, 9.0, pal().muted.gamma_multiply(0.45));
-        }
-        TabState::Behind => {}
-    }
-    TabHit {
-        open,
-        dismiss,
-        rect,
-    }
-}
-
-/// One file tab: badge, name, the unsaved dot or the close button.
-fn file_tab(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    tab: &Document,
-    index: usize,
-    state: TabState,
-) -> TabOut {
-    let label = name(&tab.relative);
-    let hit = closable_tab(
-        ui,
-        atlas,
-        ui.scope_id().with(("file-tab", index)),
-        &TabLook {
-            label: &label,
-            glyph: TabGlyph::File(crate::file_kind::FileKind::of(&tab.relative)),
-            tooltip: tab.relative.display().to_string(),
-            state,
-            dirty: tab.dirty(),
-        },
-    );
-    let mut action = None;
-    hit.open.context_menu(|ui| {
-        if ui.button(t!("editor.tab.close")).clicked() {
-            action = Some(TabClick::Close);
-            ui.close();
-        }
-        if ui.button(t!("editor.tab.close_all")).clicked() {
-            action = Some(TabClick::CloseAll);
-            ui.close();
-        }
-        ui.separator();
-        action = split_entries(ui).or(action.take());
-    });
-    let click = if hit.closes() {
-        Some(TabClick::Close)
-    } else if hit.open.clicked() {
-        Some(TabClick::Open)
-    } else {
-        action
-    };
-    TabOut::new(click, &hit)
-}
-
-/// What one tab did in a frame.
-struct TabOut {
-    click: Option<TabClick>,
-    rect: egui::Rect,
-    /// The tab is being dragged.
-    dragging: bool,
-    /// The drag ended on this frame.
-    dropped: bool,
-}
-
-impl TabOut {
-    fn new(click: Option<TabClick>, hit: &TabHit) -> Self {
-        Self {
-            click,
-            rect: hit.rect,
-            dragging: hit.open.dragged(),
-            // Escape ends a drag too, without a drop.
-            dropped: hit.open.drag_stopped()
-                && hit.open.ctx.input(|input| input.pointer.any_released()),
-        }
-    }
-}
-
-/// One tool tab (Settings, Runs…), drawn like a file tab.
-fn tool_tab(
-    ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
-    tool: tools::Tool,
-    title: &str,
-    state: TabState,
-) -> TabOut {
-    let hit = closable_tab(
-        ui,
-        atlas,
-        ui.scope_id().with(("tool-tab", tool.id())),
-        &TabLook {
-            label: title,
-            glyph: if tool == tools::Tool::Settings {
-                TabGlyph::Gear
-            } else {
-                TabGlyph::None
-            },
-            tooltip: title.to_string(),
-            state,
-            dirty: false,
-        },
-    );
+/// The context menu of a tab.
+fn tab_menu(tab: &egui::Response, file: bool) -> Option<TabClick> {
     let mut picked = None;
-    hit.open.context_menu(|ui| {
-        if ui.button(t!("editor.tab.close")).clicked() {
+    menu::context(tab).show(|ui| {
+        if menu::item(ui, t!("editor.tab.close")).clicked() {
             picked = Some(TabClick::Close);
             ui.close();
         }
-        ui.separator();
+        if file && menu::item(ui, t!("editor.tab.close_all")).clicked() {
+            picked = Some(TabClick::CloseAll);
+            ui.close();
+        }
+        menu::separator(ui);
         picked = split_entries(ui).or(picked.take());
     });
-    let click = if hit.closes() {
-        Some(TabClick::Close)
-    } else if hit.open.clicked() {
-        Some(TabClick::Open)
-    } else {
-        picked
-    };
-    TabOut::new(click, &hit)
+    picked
 }
 
 /// The entries of a tab's menu that split its pane.
@@ -2232,7 +2061,7 @@ fn split_entries(ui: &mut Ui) -> Option<TabClick> {
         (Direction::Right, t!("panes.split_right")),
         (Direction::Down, t!("panes.split_down")),
     ] {
-        if ui.button(label).clicked() {
+        if menu::item(ui, label).clicked() {
             picked = Some(TabClick::Split(direction));
             ui.close();
         }
@@ -2242,9 +2071,10 @@ fn split_entries(ui: &mut Ui) -> Option<TabClick> {
 
 /// Where the tab of a tool was last drawn.
 pub(crate) fn tool_tab_rect_id(tool: tools::Tool) -> egui::Id {
-    egui::Id::unique(("tool-tab-rect", tool.id()))
+    egui::Id::unique(("tool-tab-rect", tool))
 }
 
+#[derive(Clone)]
 enum ToolbarAction {
     CallHierarchy,
     Attach,
@@ -2254,60 +2084,6 @@ enum ToolbarAction {
     FileHistory,
     Preview,
     PreviewBeside,
-}
-
-/// Whether the toolbar has room for one more button with this label: those that do not fit in a
-/// narrow pane are left out.
-fn toolbar_room(ui: &Ui, label: &str) -> bool {
-    let font = FontId::proportional(12.5);
-    let text = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
-    text.size().x + 2.0 * ui.spacing().button_padding.x + 4.0 <= ui.available_width()
-}
-
-/// A flat, muted text button of the editor toolbar.
-fn toolbar_text(ui: &mut Ui, label: &str, hint: &str) -> bool {
-    toolbar_response(ui, label, hint).is_some_and(|button| button.clicked())
-}
-
-fn toolbar_response(ui: &mut Ui, label: &str, hint: &str) -> Option<egui::Response> {
-    if !toolbar_room(ui, label) {
-        return None;
-    }
-    Some(
-        ui.add(
-            egui::Button::new(RichText::new(label).size(12.5).strong().color(pal().muted))
-                .fill(Color32::TRANSPARENT)
-                .stroke(egui::Stroke::new(1.0, pal().line))
-                .corner_radius(6),
-        )
-        .on_hover_text(hint),
-    )
-}
-
-/// A toggle of the toolbar: a button that is highlighted while what it shows is on.
-fn toolbar_toggle(ui: &mut Ui, on: bool, label: &str, hint: &str) -> bool {
-    if !toolbar_room(ui, label) {
-        return false;
-    }
-    let (ink, fill, line) = if on {
-        (
-            pal().accent,
-            pal().accent.gamma_multiply(0.18),
-            pal().accent,
-        )
-    } else {
-        (pal().muted, Color32::TRANSPARENT, pal().line)
-    };
-    ui.add(
-        egui::Button::new(RichText::new(label).size(12.5).strong().color(ink))
-            .fill(fill)
-            .stroke(egui::Stroke::new(1.0, line))
-            .corner_radius(6),
-    )
-    .on_hover_text(hint)
-    .clicked()
 }
 
 /// The toolbar actions that only some files have.
@@ -2325,101 +2101,111 @@ struct Offered {
     preview: Option<bool>,
 }
 
-/// The editor toolbar, laid out right to left, ending with the file's breadcrumbs.
-fn toolbar_buttons(
+/// The actions for a file, in the order in which they leave a narrow bar, the last one first.
+fn toolbar(offered: &Offered) -> Toolbar<ToolbarAction> {
+    use ToolbarAction as Does;
+    let mut bar = Toolbar::new(t!("editor.toolbar.name"));
+    let mut add = |action| {
+        let empty = Toolbar::new("");
+        bar = std::mem::replace(&mut bar, empty).action(action);
+    };
+    if let Some(on) = offered.preview {
+        let hint = t!("editor.toolbar.preview.tooltip");
+        add(Action::new(Does::Preview, t!("editor.toolbar.preview"), hint).toggle(on));
+        let hint = t!("editor.toolbar.preview_beside.tooltip");
+        let beside = t!("editor.toolbar.preview_beside");
+        add(Action::new(Does::PreviewBeside, beside, hint).icon(MenuIcon::SplitRight));
+    }
+    if offered.history {
+        let hint = t!("editor.toolbar.file_history.tooltip");
+        let history = t!("editor.toolbar.file_history");
+        add(Action::new(Does::FileHistory, history, hint).icon(MenuIcon::GitCommit));
+    }
+    if let Some(on) = offered.blame {
+        let hint = t!("editor.toolbar.blame.tooltip");
+        add(Action::new(Does::Blame, t!("editor.toolbar.blame"), hint).toggle(on));
+    }
+    if offered.trace {
+        let hint = t!("editor.toolbar.calls.tooltip");
+        let trace = Action::new(Does::CallHierarchy, t!("editor.toolbar.calls"), hint);
+        let keys = egui::Modifiers::CTRL | egui::Modifiers::ALT;
+        let keys = egui::KeyboardShortcut::new(keys, Key::H);
+        add(trace.icon(MenuIcon::Structure).shortcut(keys));
+    }
+    if offered.compare {
+        let compare = Action::new(Does::Compare, t!("editor.toolbar.compare"), "");
+        add(compare.icon(MenuIcon::GitCompare));
+    }
+    if offered.access != Access::Read {
+        let hint = t!("editor.toolbar.explain.tooltip");
+        let explain = Action::new(Does::Explain(None), t!("editor.toolbar.explain"), hint);
+        add(explain.icon(MenuIcon::Sparkles));
+        let hint = t!("editor.toolbar.to_agent.tooltip");
+        let attach = Action::new(Does::Attach, t!("editor.toolbar.to_agent"), hint);
+        add(attach.icon(MenuIcon::ArrowUp).rare());
+    }
+    bar
+}
+
+/// The path of the file at the left of `area`, and its actions at the right. The name of the file
+/// is always seen: the actions go into the menu before it is cut.
+fn toolbar_in(
     ui: &mut Ui,
-    atlas: Option<&egui::TextureHandle>,
+    area: egui::Rect,
     offered: &Offered,
-    crumbs: &str,
+    crumbs: &[String],
     quick: &crate::agent::QuickSettings,
 ) -> Option<ToolbarAction> {
-    let mut action = None;
-    if let Some(on) = offered.preview {
-        if toolbar_text(
-            ui,
-            &t!("editor.toolbar.preview_beside"),
-            &t!("editor.toolbar.preview_beside.tooltip"),
-        ) {
-            action = Some(ToolbarAction::PreviewBeside);
+    let least = crumbs
+        .last()
+        .map_or(0.0, |file| crumb_width(ui, &shortened(crumbs, file)));
+    let least = least.min(area.width() * MOST_CRUMBS);
+    let actions = area.with_min_x(area.left() + least + control::GAP);
+    let (action, end) = toolbar(offered).show_at_end_with(ui, actions, |action, response| {
+        if matches!(action, ToolbarAction::Explain(_)) {
+            quick
+                .explain_menu(response)
+                .map(|value| ToolbarAction::Explain(Some(value)))
+        } else {
+            None
         }
-        if toolbar_toggle(
-            ui,
-            on,
-            &t!("editor.toolbar.preview"),
-            &t!("editor.toolbar.preview.tooltip"),
-        ) {
-            action = Some(ToolbarAction::Preview);
-        }
-    }
-    if offered.access != Access::Read
-        && toolbar_text(
-            ui,
-            &t!("editor.toolbar.to_agent"),
-            &t!("editor.toolbar.to_agent.tooltip"),
-        )
-    {
-        action = Some(ToolbarAction::Attach);
-    }
-    if offered.access != Access::Read
-        && let Some(button) = toolbar_response(
-            ui,
-            &t!("editor.toolbar.explain"),
-            &t!("editor.toolbar.explain.tooltip"),
-        )
-    {
-        if let Some(once) = quick.explain_menu(&button) {
-            action = Some(ToolbarAction::Explain(Some(once)));
-        } else if button.clicked() {
-            action = Some(ToolbarAction::Explain(None));
-        }
-    }
-    if offered.trace
-        && toolbar_text(
-            ui,
-            &t!("editor.toolbar.calls"),
-            &t!("editor.toolbar.calls.tooltip"),
-        )
-    {
-        action = Some(ToolbarAction::CallHierarchy);
-    }
-    if offered.compare
-        && chrome::icon_button(ui, atlas, 2, &t!("editor.toolbar.compare"), false).clicked()
-    {
-        action = Some(ToolbarAction::Compare);
-    }
-    if let Some(on) = offered.blame
-        && toolbar_toggle(
-            ui,
-            on,
-            &t!("editor.toolbar.blame"),
-            &t!("editor.toolbar.blame.tooltip"),
-        )
-    {
-        action = Some(ToolbarAction::Blame);
-    }
-    if offered.history
-        && toolbar_text(
-            ui,
-            &t!("editor.toolbar.file_history"),
-            &t!("editor.toolbar.file_history.tooltip"),
-        )
-    {
-        action = Some(ToolbarAction::FileHistory);
-    }
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width().max(0.0), 39.0),
-        egui::Sense::hover(),
-    );
-    paint_clipped(
-        ui,
-        rect,
-        0.0,
-        crumbs,
-        FontId::proportional(12.0),
-        pal().muted,
-    );
-    response.on_hover_text(crumbs);
+    });
+    let rect = area.with_max_x(end - control::GAP);
+    // As much of the end of the path as there is room for.
+    let shown = (0..crumbs.len())
+        .map(|from| shortened(crumbs, &crumbs[from..].join(CRUMB)))
+        .find(|text| crumb_width(ui, text) <= rect.width())
+        .or_else(|| crumbs.last().cloned())
+        .unwrap_or_default();
+    let whole = crumbs.join(CRUMB);
+    let response = ui.interact(rect, ui.unique_id().with("crumbs"), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &whole));
+    let font = FontId::proportional(crate::theme::text::SMALL);
+    paint_clipped(ui, rect, 0.0, &shown, font, pal().muted);
+    response.on_hover_text(whole);
     action
+}
+
+/// Between two parts of the path.
+const CRUMB: &str = "   ›   ";
+/// The most of the bar that the name of the file keeps from the actions.
+const MOST_CRUMBS: f32 = 0.6;
+
+/// The end of a path, with "…" for what is left out before it.
+fn shortened(crumbs: &[String], end: &str) -> String {
+    if crumbs.join(CRUMB) == end {
+        end.to_owned()
+    } else {
+        format!("…{CRUMB}{end}")
+    }
+}
+
+fn crumb_width(ui: &Ui, text: &str) -> f32 {
+    let font = FontId::proportional(crate::theme::text::SMALL);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, pal().muted);
+    galley.size().x
 }
 
 #[cfg(test)]
@@ -2781,82 +2567,6 @@ mod completion_tests {
         assert_eq!(app.tabs[0].text, "  function name() {}");
         assert_eq!(app.tabs[0].pending_destination(), Some(&(11..15)));
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tab_tests {
-    use super::*;
-    use crate::RunUiQuiet as _;
-    use egui::{Event, Modifiers, PointerButton, Pos2};
-
-    /// One frame with a closable tab: its rect, whether it asks to close and whether a click
-    /// opened it.
-    fn frame(ctx: &Context, events: Vec<Event>) -> (egui::Rect, bool, bool) {
-        let look = TabLook {
-            label: "Settings",
-            glyph: TabGlyph::Gear,
-            tooltip: String::new(),
-            state: TabState::Behind,
-            dirty: false,
-        };
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                Pos2::ZERO,
-                egui::vec2(800.0, 400.0),
-            )),
-            events,
-            ..Default::default()
-        };
-        let mut seen = (egui::Rect::NOTHING, false, false);
-        ctx.run_ui_quiet(input, |ui| {
-            let id = ui.scope_id().with("tab");
-            let hit = closable_tab(ui, None, id, &look);
-            seen = (
-                hit.open.rect.union(hit.dismiss.rect),
-                hit.closes(),
-                hit.open.clicked(),
-            );
-        });
-        seen
-    }
-
-    /// Presses and releases `button` at a place on the tab, and reports what the release did:
-    /// whether the tab asks to close, and whether it was opened by a click.
-    fn gesture(button: PointerButton, at: impl Fn(egui::Rect) -> Pos2) -> (bool, bool) {
-        let ctx = Context::default();
-        let (rect, ..) = frame(&ctx, vec![]);
-        let at = at(rect);
-        frame(&ctx, vec![Event::PointerMoved(at)]);
-        let mut last = (rect, false, false);
-        for pressed in [true, false] {
-            last = frame(
-                &ctx,
-                vec![Event::PointerButton {
-                    pos: at,
-                    button,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                }],
-            );
-        }
-        (last.1, last.2)
-    }
-
-    #[test]
-    fn a_middle_click_on_the_name_or_the_close_button_closes_the_tab() {
-        let name = |rect: egui::Rect| rect.left_center() + egui::vec2(40.0, 0.0);
-        let cross = |rect: egui::Rect| rect.right_center() - egui::vec2(10.0, 0.0);
-        assert_eq!(gesture(PointerButton::Middle, name), (true, false));
-        assert_eq!(gesture(PointerButton::Middle, cross), (true, false));
-    }
-
-    #[test]
-    fn a_click_closes_the_tab_only_on_the_close_button() {
-        let name = |rect: egui::Rect| rect.left_center() + egui::vec2(40.0, 0.0);
-        let cross = |rect: egui::Rect| rect.right_center() - egui::vec2(10.0, 0.0);
-        assert_eq!(gesture(PointerButton::Primary, name), (false, true));
-        assert_eq!(gesture(PointerButton::Primary, cross), (true, false));
     }
 }
 
@@ -3224,15 +2934,14 @@ mod caret_tests {
             let ctx = Context::default();
             let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let _ = toolbar_buttons(
-                            ui,
-                            None,
-                            &offered,
-                            "example.rs",
-                            &crate::agent::QuickSettings::default(),
-                        );
-                    });
+                    let area = ui.max_rect();
+                    let _ = toolbar_in(
+                        ui,
+                        area,
+                        &offered,
+                        &["example.rs".to_owned()],
+                        &crate::agent::QuickSettings::default(),
+                    );
                 });
             });
             let label = t!("editor.toolbar.calls");
@@ -3257,15 +2966,14 @@ mod caret_tests {
         let ctx = Context::default();
         let output = ctx.run_ui_quiet(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let _ = toolbar_buttons(
-                        ui,
-                        None,
-                        &offered,
-                        "example.rs",
-                        &crate::agent::QuickSettings::default(),
-                    );
-                });
+                let area = ui.max_rect();
+                let _ = toolbar_in(
+                    ui,
+                    area,
+                    &offered,
+                    &["example.rs".to_owned()],
+                    &crate::agent::QuickSettings::default(),
+                );
             });
         });
         let labels: Vec<_> = output
@@ -5818,6 +5526,7 @@ mod beside_tests {
                     wrap: false,
                     decorations: &[],
                     blanks: false,
+                    block: None,
                 };
                 let other = PLACES.into_iter().filter(|place| *place != front);
                 for place in std::iter::once(front).chain(other) {

@@ -12,16 +12,16 @@
     {"type": "save FORMAT"},
     {"expect": {"visible": "Format on save", "hidden": "Highlight current line"}},
     {"click": "Format on save"},
-    {"click": "Clear search"},
+    {"click": "Clear"},
     {"expect": {"visible": "Highlight current line"}},
     {"click": "Search settings and shortcuts"},
     {"type": "xyzzy"},
     {"expect": {"visible": "No settings or shortcuts found."}},
-    {"click": "Clear search"},
+    {"click": "Clear"},
     {"click": "Search settings and shortcuts"},
     {"type": "breakpoint"},
     {"expect": {"visible": "Toggle breakpoint"}},
     {"click": "Editor"},
-    {"expect": {"visible": "Minimap", "hidden": "Clear search"}}
+    {"expect": {"visible": "Minimap", "hidden": "Clear"}}
   ]
 }

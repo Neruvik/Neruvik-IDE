@@ -27,7 +27,7 @@ exclusions.empty:
   en: "Nothing is excluded"
   pl: "Nic nie jest wykluczone"
 exclusions.empty.hint:
-  en: "Add a path above, or choose Mark Directory As › Excluded in the menu of the project tree."
+  en: "Add a path above, or choose Mark directory as › Excluded in the menu of the project tree."
   pl: "Dodaj ścieżkę powyżej albo w menu drzewa projektu wybierz „Oznacz katalog jako › Wykluczony”."
 exclusions.kind.directory:
   en: "directory"

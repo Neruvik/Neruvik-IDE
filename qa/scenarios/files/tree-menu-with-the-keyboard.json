@@ -1,0 +1,21 @@
+{
+  "name": "The menu of the tree works with the keyboard, also the menu beside an entry",
+  "feature": "interface.menu",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"right_click": "src"},
+    {"expect": {"visible": "Delete…"}},
+    {"keys": "ArrowDown"},
+    {"frames": 5},
+    {"keys": "ArrowRight"},
+    {"frames": 5},
+    {"keys": "ArrowDown"},
+    {"frames": 5},
+    {"keys": "Enter"},
+    {"expect": {"hidden": "Delete…"}},
+    {"type": "util.rs"},
+    {"keys": "Enter"},
+    {"expect": {"active": "src/util.rs", "files": {"src/util.rs": ""}}}
+  ]
+}

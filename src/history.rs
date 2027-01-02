@@ -1,15 +1,28 @@
 use super::{
-    App, Color32, Context, Dock, FontId, Frame, Path, PathBuf, RichText, Stroke, Ui, chrome,
-    commit, git, mpsc, pal,
+    App, Color32, Context, Dock, FontId, Frame, Path, PathBuf, RichText, Stroke, Ui, commit, git,
+    mpsc, pal,
 };
+use crate::badge::{Badge, Tone};
+use crate::button::{ActionButton, IconButton};
+use crate::checkbox::Checkbox;
+use crate::chip::Chip;
+use crate::drop_down::{Choice, DropDown};
+use crate::empty_state::EmptyState;
 use crate::git::Change;
 use crate::git::stash::{self, Listing, Rev};
+use crate::list_row::ListRow;
+use crate::menu;
+use crate::message::Message;
+use crate::segmented::Segmented;
+use crate::text_field::TextField;
+use crate::theme::text;
 use crate::ui::commit_menu::{Target, commit_menu};
+use crate::ui::menu_icons::MenuIcon;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LIMIT: usize = 300;
 const LANE: f32 = 14.0;
-const ROW: f32 = 26.0;
+const ROW: f32 = crate::theme::row::DENSE;
 const MAX_LANES: usize = 16;
 const COLORS: [Color32; 6] = [
     Color32::from_rgb(130, 170, 255),
@@ -443,15 +456,15 @@ fn paint_graph(ui: &Ui, rect: egui::Rect, row: &Row, lines: bool) {
     );
 }
 
-fn reference_label(name: &str) -> (String, Color32) {
+fn reference_label(name: &str) -> (String, Tone) {
     if let Some(branch) = name.strip_prefix("HEAD -> ") {
-        (branch.to_owned(), pal().green)
+        (branch.to_owned(), Tone::Success)
     } else if let Some(tag) = name.strip_prefix("tag: ") {
-        (tag.to_owned(), pal().amber)
+        (tag.to_owned(), Tone::Warning)
     } else if name == "HEAD" {
-        ("HEAD".into(), pal().green)
+        ("HEAD".into(), Tone::Success)
     } else {
-        (name.to_owned(), pal().accent)
+        (name.to_owned(), Tone::Accent)
     }
 }
 
@@ -593,24 +606,19 @@ impl App {
                 refresh |= self.period_picker(ui);
             }
             ui.add_space(4.0);
-            chrome::search_field(
-                ui,
-                self.icon_atlas.as_ref(),
-                egui::TextEdit::singleline(&mut self.git.history_search)
-                    .hint_text(if self.git.history_file.is_some() {
-                        t!("history.file.search_hint")
-                    } else {
-                        t!("history.search.hint")
-                    })
-                    .font(FontId::proportional(12.5)),
-                egui::vec2(170.0, 30.0),
-            );
+            let hint = if self.git.history_file.is_some() {
+                t!("history.file.search_hint")
+            } else {
+                t!("history.search.hint")
+            };
+            let search = TextField::search(&mut self.git.history_search).hint(hint);
+            ui.add(search.toolbar().width(170.0));
             ui.add_space(4.0);
             ui.add(
                 egui::Label::new(
                     RichText::new(self.history_summary())
                         .color(pal().muted)
-                        .size(12.0),
+                        .size(text::SMALL),
                 )
                 .extend(),
             )
@@ -619,9 +627,8 @@ impl App {
             } else {
                 t!("history.summary.branch_tooltip")
             });
-            refresh |= ui
-                .add_enabled(!self.git.busy(), egui::Button::new(t!("history.refresh")))
-                .clicked();
+            let button = ActionButton::secondary(t!("history.refresh")).toolbar();
+            refresh |= ui.add(button.enabled(!self.git.busy())).clicked();
             if self.git.busy() {
                 ui.spinner();
             }
@@ -661,30 +668,16 @@ impl App {
             return false;
         };
         let mut refresh = false;
-        let chip = Frame::new()
-            .fill(pal().active)
-            .stroke(Stroke::new(1.0_f32, pal().accent))
-            .corner_radius(15)
-            .inner_margin(egui::Margin::symmetric(10, 4))
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(t!("history.file.chip", path = file.path.display()))
-                        .size(12.5)
-                        .strong()
-                        .color(pal().ink),
-                );
-                ui.add(egui::Button::new(RichText::new("\u{d7}").color(pal().muted)).frame(false))
-                    .on_hover_text(t!("history.file.remove"))
-                    .clicked()
-            });
-        if chip.inner {
+        let text = t!("history.file.chip", path = file.path.display());
+        let chip = Chip::new(text, t!("history.file.remove"));
+        if chip.show(ui) {
             self.git.history_file = None;
             self.reset_history();
             return true;
         }
         let mut follow = file.follow;
         if ui
-            .checkbox(&mut follow, t!("history.file.follow"))
+            .add(Checkbox::new(&mut follow, t!("history.file.follow")))
             .on_hover_text(t!("history.file.follow_tooltip"))
             .changed()
         {
@@ -696,118 +689,79 @@ impl App {
     }
 
     fn branch_picker(&mut self, ui: &mut Ui) -> bool {
-        let branch = self.git.history_branch.clone();
-        let mut picked = None;
-        chrome::picker(
-            ui,
-            "history-branch",
-            150.0,
-            branch
-                .as_deref()
-                .map_or_else(|| t!("history.all_branches").into_owned(), str::to_owned)
-                .as_str(),
-            None,
-            |ui| {
-                if ui
-                    .selectable_label(branch.is_none(), t!("history.all_branches"))
-                    .clicked()
-                {
-                    picked = Some(None);
-                }
-                ui.separator();
-                for name in &self.git.branches {
-                    if ui
-                        .selectable_label(branch.as_ref() == Some(name), name)
-                        .clicked()
-                    {
-                        picked = Some(Some(name.clone()));
-                    }
-                }
-            },
-        )
-        .on_hover_text(t!("history.branch.tooltip"));
-        let Some(choice) = picked.filter(|choice| *choice != branch) else {
-            return false;
-        };
-        self.git.history_branch = choice;
-        self.git.history_limit = LIMIT;
-        true
+        let names = self.git.branches.iter().map(String::as_str);
+        let list = one_of(
+            t!("history.branch.tooltip"),
+            t!("history.all_branches"),
+            names,
+        );
+        let changed = list.width(150.0).show(ui, &mut self.git.history_branch);
+        if changed {
+            self.git.history_limit = LIMIT;
+        }
+        changed
     }
 
     fn author_picker(&mut self, ui: &mut Ui) -> bool {
-        let author = self.git.history_author.clone();
-        let mut picked = None;
-        chrome::picker(
-            ui,
-            "history-author",
-            120.0,
-            author
-                .as_deref()
-                .map_or_else(|| t!("history.author").into_owned(), str::to_owned)
-                .as_str(),
-            None,
-            |ui| {
-                if ui
-                    .selectable_label(author.is_none(), t!("history.all_authors"))
-                    .clicked()
-                {
-                    picked = Some(None);
-                }
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .max_height(260.0)
-                    .show(ui, |ui| {
-                        for name in &self.git.history_authors {
-                            if ui
-                                .selectable_label(author.as_ref() == Some(name), name)
-                                .clicked()
-                            {
-                                picked = Some(Some(name.clone()));
-                            }
-                        }
-                    });
-            },
-        )
-        .on_hover_text(t!("history.author.tooltip"));
-        let Some(choice) = picked.filter(|choice| *choice != author) else {
-            return false;
+        let names = self.git.history_authors.iter().map(String::as_str);
+        let list = one_of(
+            t!("history.author.tooltip"),
+            t!("history.all_authors"),
+            names,
+        );
+        let list = if self.git.history_author.is_none() {
+            list.shown(t!("history.author"))
+        } else {
+            list
         };
-        self.git.history_author = choice;
-        self.git.history_limit = LIMIT;
-        true
+        let changed = list.width(120.0).show(ui, &mut self.git.history_author);
+        if changed {
+            self.git.history_limit = LIMIT;
+        }
+        changed
     }
 
     fn period_picker(&mut self, ui: &mut Ui) -> bool {
-        let period = self.git.history_period;
-        let mut picked = None;
-        chrome::picker(
-            ui,
-            "history-date",
-            120.0,
-            &if period == Period::Any {
-                t!("history.date").into_owned()
-            } else {
-                period.label().into_owned()
-            },
-            None,
-            |ui| {
-                for choice in Period::ALL {
-                    if ui
-                        .selectable_label(period == choice, choice.label())
-                        .clicked()
-                    {
-                        picked = Some(choice);
-                    }
-                }
-            },
-        )
-        .on_hover_text(t!("history.date.tooltip"));
-        let Some(choice) = picked.filter(|choice| *choice != period) else {
-            return false;
+        let options = Period::ALL.map(|period| (period, period.label()));
+        let list = DropDown::new(t!("history.date.tooltip"), options).toolbar();
+        let list = if self.git.history_period == Period::Any {
+            list.shown(t!("history.date"))
+        } else {
+            list
         };
-        self.git.history_period = choice;
-        self.git.history_limit = LIMIT;
-        true
+        let changed = list.width(120.0).show(ui, &mut self.git.history_period);
+        if changed {
+            self.git.history_limit = LIMIT;
+        }
+        changed
+    }
+
+    /// What the list says when it has no commit: it is read, or nothing is or matches.
+    fn no_commits(&mut self, ui: &mut Ui, searching: bool, more: bool) {
+        if !self.git.loaded || self.git.history_loading {
+            EmptyState::loading(t!("history.loading")).show(ui);
+            return;
+        }
+        let (icon, title) = if searching {
+            (MenuIcon::Search, t!("history.no_match"))
+        } else {
+            (MenuIcon::GitCommit, t!("history.empty"))
+        };
+        let empty = EmptyState::new(icon, title);
+        if more {
+            let older = ActionButton::secondary(t!("history.load_older"));
+            if empty.action(older).show(ui) {
+                self.git.history_limit = self.git.history_limit.max(LIMIT) + LIMIT;
+                self.git.wanted = true;
+            }
+        } else if searching {
+            let clear = ActionButton::secondary(t!("history.clear_search"));
+            if empty.action(clear).show(ui) {
+                self.git.history_search.clear();
+            }
+        } else {
+            empty.show(ui);
+        }
     }
 
     /// The commits: the graph, or a file's history with its line counts.
@@ -815,11 +769,14 @@ impl App {
         let selected = self.git.history_selected.clone();
         ui.add_space(4.0);
         if let Some(error) = &self.git.history_error {
-            ui.add(
-                egui::Label::new(RichText::new(error).color(pal().error).monospace())
-                    .selectable(true)
-                    .wrap(),
-            );
+            let retry = ActionButton::secondary(t!("history.retry"));
+            let failed = EmptyState::failed(t!("history.failed"))
+                .about(error)
+                .action(retry);
+            if failed.show(ui) {
+                self.git.history_error = None;
+                self.git.wanted = true;
+            }
             return;
         }
         let searching = !self.git.history_search.trim().is_empty();
@@ -832,19 +789,7 @@ impl App {
             .collect();
         let more = self.git.history.len() >= self.git.history_limit.max(LIMIT);
         if rows.is_empty() {
-            let loaded = self.git.loaded && !self.git.history_loading;
-            let message = if searching && loaded {
-                t!("history.no_match")
-            } else if loaded {
-                t!("history.empty")
-            } else {
-                t!("history.loading")
-            };
-            ui.label(RichText::new(message).color(pal().muted));
-            if more && loaded && ui.button(t!("history.load_older")).clicked() {
-                self.git.history_limit = self.git.history_limit.max(LIMIT) + LIMIT;
-                self.git.wanted = true;
-            }
+            self.no_commits(ui, searching, more);
             return;
         }
         let lanes = rows
@@ -863,22 +808,23 @@ impl App {
         let mut menu = None;
         let busy = self.git_blocked();
         let head_line = &self.git.history_head_line;
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt("git-history")
-            .auto_shrink([false, false])
-            .show_rows(ui, ROW, rows.len() + usize::from(more), |ui, range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
+            .auto_shrink([false, false]);
+        crate::chrome::show_rows(
+            ui,
+            area,
+            ROW,
+            rows.len() + usize::from(more),
+            |ui, range| {
                 for index in range {
                     let Some(row) = rows.get(index) else {
                         ui.allocate_ui(egui::vec2(ui.available_width(), ROW), |ui| {
                             ui.horizontal_centered(|ui| {
                                 ui.add_space(graph + 12.0);
-                                older = ui
-                                    .add_enabled(
-                                        !self.git.busy(),
-                                        egui::Button::new(t!("history.load_older")),
-                                    )
-                                    .clicked();
+                                let button =
+                                    ActionButton::secondary(t!("history.load_older")).row();
+                                older = ui.add(button.enabled(!self.git.busy())).clicked();
                             });
                         });
                         continue;
@@ -894,7 +840,7 @@ impl App {
                     if response.clicked() {
                         open = Some(row.commit.hash.clone());
                     }
-                    response.context_menu(|ui| {
+                    menu::context(&response).show(|ui| {
                         let target = Target {
                             commit: &row.commit,
                             on_branch: !file_mode && head_line.contains(&row.commit.hash),
@@ -905,7 +851,8 @@ impl App {
                         }
                     });
                 }
-            });
+            },
+        );
         if let Some((hash, choice)) = menu {
             self.apply_commit_menu(&hash, choice, ctx);
         }
@@ -932,7 +879,7 @@ impl App {
                 ui.spinner();
             }
             Some(Err(error)) => {
-                ui.label(RichText::new(error).color(pal().error));
+                Message::error(error).show(ui);
             }
             Some(Ok(detail)) if self.git.history_file.is_some() => {
                 file_detail(ui, detail, split, &mut clicks);
@@ -1119,7 +1066,7 @@ fn detail_pane(
     ui.add(
         egui::Label::new(
             RichText::new(&commit.subject)
-                .size(14.0)
+                .size(text::BODY)
                 .strong()
                 .color(pal().ink),
         )
@@ -1133,20 +1080,16 @@ fn detail_pane(
                 commit.author,
                 commit::date(commit.time)
             ))
-            .size(11.5)
+            .size(text::SMALL)
             .color(pal().muted),
         )
         .on_hover_text(&commit.email);
-        if ui
-            .add(
-                egui::Button::new(
-                    RichText::new(commit.short())
-                        .monospace()
-                        .size(11.5)
-                        .color(pal().accent),
-                )
-                .frame(false),
-            )
+        // As high as the text beside it, so that the files below keep their room.
+        let hash = ActionButton::quiet(commit.short()).row();
+        let line = ui.text_style_height(&egui::TextStyle::Body);
+        let (id, place) = ui.allocate_space(egui::vec2(hash.width(ui).ceil(), line));
+        if hash
+            .show_at(ui, id, place)
             .on_hover_text(t!("commit.copy_hash.tooltip"))
             .clicked()
         {
@@ -1164,11 +1107,13 @@ fn detail_pane(
             });
     }
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if ui.button(t!("history.compare_work")).clicked() {
+    ui.horizontal_wrapped(|ui| {
+        let compare = ActionButton::secondary(t!("history.compare_work")).toolbar();
+        if ui.add(compare).clicked() {
             clicks.push(DetailClick::Work);
         }
-        ui.menu_button("\u{22ef}", |ui| {
+        let more = ui.add(IconButton::new(MenuIcon::Dots, t!("git.branches.more")));
+        menu::below(&more).show(|ui| {
             let stub = commit_stub(commit);
             let target = Target {
                 commit: &stub,
@@ -1179,6 +1124,14 @@ fn detail_pane(
                 clicks.push(DetailClick::Menu(choice));
             }
         });
+        let mut shown = tree;
+        let options = [
+            (false, t!("history.view.list")),
+            (true, t!("history.view.tree")),
+        ];
+        if Segmented::new(t!("history.view"), options).show(ui, &mut shown) {
+            clicks.push(DetailClick::Tree(shown));
+        }
     });
     ui.add_space(8.0);
     ui.horizontal(|ui| {
@@ -1186,21 +1139,10 @@ fn detail_pane(
             RichText::new(
                 crate::i18n::plural("common.files", detail.files.files.len()).to_uppercase(),
             )
-            .size(11.0)
+            .size(text::CAPTION)
             .strong()
             .color(pal().muted),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.selectable_label(tree, t!("history.view.tree")).clicked() {
-                clicks.push(DetailClick::Tree(true));
-            }
-            if ui
-                .selectable_label(!tree, t!("history.view.list"))
-                .clicked()
-            {
-                clicks.push(DetailClick::Tree(false));
-            }
-        });
     });
     if detail.files.files.is_empty() {
         ui.label(RichText::new(t!("commit.no_files")).color(pal().muted));
@@ -1253,7 +1195,7 @@ fn tree_rows(ui: &mut Ui, listing: &Listing, clicks: &mut Vec<DetailClick>) {
                 ui.label(RichText::new(format!("\u{25be} {folder}")).color(pal().muted));
                 ui.label(
                     RichText::new(changes.len().to_string())
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                 );
             });
@@ -1273,14 +1215,7 @@ fn change_row(
     listing: &Listing,
     nested: bool,
 ) -> Option<DetailClick> {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, change.path.to_string_lossy())
-    });
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 4.0, pal().card);
-    }
+    let (rect, response) = ListRow::new().show(ui, &change.path.to_string_lossy());
     let painter = ui.painter_at(rect);
     let baseline = rect.center().y + 4.5;
     let mut x = rect.left() + if nested { 22.0 } else { 6.0 };
@@ -1289,7 +1224,7 @@ fn change_row(
         x,
         baseline,
         &change.mark.to_string(),
-        FontId::monospace(12.5),
+        FontId::monospace(text::SMALL),
         git::mark_color(change.mark),
     ) + 8.0;
     let name = change
@@ -1298,7 +1233,7 @@ fn change_row(
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     let (added, removed) = listing.stats.get(&change.path).copied().unwrap_or_default();
     let counts = format!("+{added}  \u{2212}{removed}");
-    let counts = painter.layout_no_wrap(counts, FontId::proportional(11.5), pal().muted);
+    let counts = painter.layout_no_wrap(counts, FontId::proportional(text::SMALL), pal().muted);
     let counts_width = counts.size().x;
     painter.galley(
         egui::pos2(
@@ -1317,7 +1252,7 @@ fn change_row(
         x,
         baseline,
         &name,
-        FontId::proportional(13.0),
+        FontId::proportional(text::BODY),
         pal().ink,
     );
     if !nested
@@ -1331,7 +1266,7 @@ fn change_row(
             x + width + 8.0,
             baseline,
             &dir.to_string_lossy(),
-            FontId::proportional(11.5),
+            FontId::proportional(text::SMALL),
             pal().muted,
         );
     }
@@ -1348,13 +1283,13 @@ fn file_detail(ui: &mut Ui, detail: &Detail, split: bool, clicks: &mut Vec<Detai
         ui.label(
             RichText::new(commit.short())
                 .monospace()
-                .size(11.5)
+                .size(text::SMALL)
                 .color(pal().accent),
         );
         ui.add(
             egui::Label::new(
                 RichText::new(&commit.subject)
-                    .size(13.0)
+                    .size(text::BODY)
                     .strong()
                     .color(pal().ink),
             )
@@ -1363,10 +1298,12 @@ fn file_detail(ui: &mut Ui, detail: &Detail, split: bool, clicks: &mut Vec<Detai
     });
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        if ui.button(t!("history.file.compare_work")).clicked() {
+        let compare = ActionButton::secondary(t!("history.file.compare_work")).toolbar();
+        if ui.add(compare).clicked() {
             clicks.push(DetailClick::FileWork);
         }
-        if ui.button(t!("history.file.open_revision")).clicked() {
+        let open = ActionButton::secondary(t!("history.file.open_revision")).toolbar();
+        if ui.add(open).clicked() {
             clicks.push(DetailClick::FileRevision);
         }
     });
@@ -1381,20 +1318,8 @@ fn file_detail(ui: &mut Ui, detail: &Detail, split: bool, clicks: &mut Vec<Detai
 
 /// One commit of a file's history: hash, subject, author, age and the lines it changed.
 fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &row.commit.subject));
-    if shown {
-        ui.painter().rect_filled(rect, 0.0, pal().active);
-        ui.painter().rect_filled(
-            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
-            0.0,
-            pal().accent,
-        );
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, pal().card);
-    }
+    let look = ListRow::new().selected(shown);
+    let (rect, response) = look.show(ui, &row.commit.subject);
     let painter = ui.painter_at(rect);
     let baseline = rect.center().y + 4.5;
     let stat = row.stat.clone().unwrap_or_default();
@@ -1406,7 +1331,7 @@ fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
         (row.commit.author.clone(), 110.0, pal().muted),
     ];
     for (text, width, ink) in columns {
-        let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), ink);
+        let galley = painter.layout_no_wrap(text, FontId::proportional(text::SMALL), ink);
         let clip = egui::Rect::from_min_max(
             egui::pos2(right - width, rect.top()),
             egui::pos2(right, rect.bottom()),
@@ -1428,11 +1353,11 @@ fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
         x,
         baseline,
         short,
-        FontId::monospace(11.5),
+        FontId::monospace(text::SMALL),
         pal().muted,
     ) + 14.0;
     if stat.renamed {
-        x = pill(&painter, &t!("history.renamed"), pal().accent, x, baseline) + 8.0;
+        x = label_badge(&painter, &t!("history.renamed"), Tone::Accent, x, baseline) + 8.0;
     }
     let subject = painter.with_clip_rect(egui::Rect::from_min_max(
         egui::pos2(x, rect.top()),
@@ -1443,8 +1368,8 @@ fn file_row(ui: &mut Ui, row: &Row, shown: bool, now: i64) -> egui::Response {
         x,
         baseline,
         &row.commit.subject,
-        FontId::proportional(13.0),
-        pal().ink,
+        FontId::proportional(text::BODY),
+        look.ink(),
     );
     response
 }
@@ -1509,20 +1434,8 @@ fn commit_row(
     connected: bool,
     now: i64,
 ) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &row.commit.subject));
-    if shown {
-        ui.painter().rect_filled(rect, 4.0, pal().active);
-        ui.painter().rect_filled(
-            egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
-            1.5,
-            pal().accent,
-        );
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, 4.0, pal().card);
-    }
+    let look = ListRow::new().selected(shown);
+    let (rect, response) = look.show(ui, &row.commit.subject);
     paint_graph(ui, rect, row, connected);
     let painter = ui.painter_at(rect);
     let y = rect.center().y;
@@ -1534,14 +1447,14 @@ fn commit_row(
         x,
         baseline,
         short,
-        FontId::monospace(11.5),
+        FontId::monospace(text::SMALL),
         pal().muted,
     ) + 10.0;
     for name in &row.commit.refs {
-        x = reference_pill(&painter, name, x, baseline) + 6.0;
+        x = reference_badge(&painter, name, x, baseline) + 6.0;
     }
     let meta = format!("{}  ·  {}", row.commit.author, ago(row.commit.time, now));
-    let meta = painter.layout_no_wrap(meta, FontId::proportional(12.0), pal().muted);
+    let meta = painter.layout_no_wrap(meta, FontId::proportional(text::SMALL), pal().muted);
     let meta_width = meta.size().x;
     let top = baseline - ascent(&meta);
     painter.galley(
@@ -1558,34 +1471,22 @@ fn commit_row(
         x + 4.0,
         baseline,
         &row.commit.subject,
-        FontId::proportional(13.0),
-        pal().ink,
+        FontId::proportional(text::BODY),
+        look.ink(),
     );
     response
 }
 
-/// A branch or tag name in an outlined pill starting at x; returns its right edge.
-fn reference_pill(painter: &egui::Painter, name: &str, x: f32, baseline: f32) -> f32 {
-    let (label, ink) = reference_label(name);
-    pill(painter, &label, ink, x, baseline)
+/// A branch or tag name in a badge that starts at `x`; returns its right edge.
+fn reference_badge(painter: &egui::Painter, name: &str, x: f32, baseline: f32) -> f32 {
+    let (label, tone) = reference_label(name);
+    label_badge(painter, &label, tone, x, baseline)
 }
 
-/// A label in an outlined pill starting at x; returns its right edge.
-fn pill(painter: &egui::Painter, label: &str, ink: Color32, x: f32, baseline: f32) -> f32 {
-    let galley = painter.layout_no_wrap(label.to_owned(), FontId::proportional(11.0), ink);
-    let pill = egui::Rect::from_min_size(
-        egui::pos2(x, baseline - 4.5 - 9.0),
-        egui::vec2(galley.size().x + 12.0, 18.0),
-    );
-    painter.rect_stroke(
-        pill,
-        9.0,
-        Stroke::new(1.0_f32, ink.gamma_multiply(0.6)),
-        egui::StrokeKind::Inside,
-    );
-    let top = baseline - ascent(&galley);
-    painter.galley(egui::pos2(pill.left() + 6.0, top), galley, ink);
-    pill.right()
+/// A label in a badge that starts at `x`; returns its right edge.
+fn label_badge(painter: &egui::Painter, label: &str, tone: Tone, x: f32, baseline: f32) -> f32 {
+    let label = Badge::new(label, tone).lay_out(painter);
+    label.paint(painter, x, baseline - 4.5).right()
 }
 
 fn ascent(galley: &egui::Galley) -> f32 {
@@ -1609,6 +1510,20 @@ fn on_baseline(
     let top = baseline - ascent(&galley);
     painter.galley(egui::pos2(x, top), galley, color);
     width
+}
+
+/// All of something, or one with a name.
+fn one_of<'a>(
+    name: std::borrow::Cow<'_, str>,
+    all: std::borrow::Cow<'_, str>,
+    names: impl Iterator<Item = &'a str>,
+) -> DropDown<Option<String>> {
+    let names = names.enumerate().map(|(at, name)| {
+        let choice = Choice::new(Some(name.to_owned()), name);
+        if at == 0 { choice.apart() } else { choice }
+    });
+    let options = std::iter::once(Choice::new(None, all)).chain(names);
+    DropDown::new(name, options).toolbar()
 }
 
 #[cfg(test)]

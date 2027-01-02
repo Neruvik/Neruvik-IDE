@@ -1,0 +1,60 @@
+{
+  "name": "A waiting message is removed from the queue",
+  "feature": "interface.badge",
+  "fixture": "rust-basic",
+  "agent": [
+    {
+      "asks": {
+        "tool": "Bash",
+        "input": {
+          "command": "make notes"
+        }
+      },
+      "answer": "Finished."
+    }
+  ],
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "click": "Agent panel"
+    },
+    {
+      "click": "Ask about the code…"
+    },
+    {
+      "type": "Make notes"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "make notes"
+      }
+    },
+    {
+      "click": "Ask about the code…"
+    },
+    {
+      "type": "Then stop"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "Remove “1. Then stop” from the queue"
+      }
+    },
+    {
+      "click": "Remove “1. Then stop” from the queue"
+    },
+    {
+      "expect": {
+        "hidden": "Remove “1. Then stop” from the queue"
+      }
+    }
+  ]
+}

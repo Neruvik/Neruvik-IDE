@@ -1,8 +1,40 @@
 use crate::chrome::paint_icon;
+use crate::theme::text;
 use crate::{
-    App, Dock, FontId, Path, RichText, Sidebar, Stroke, Ui, bar, language, name, pal, preferences,
-    usage,
+    App, Dock, FontId, Path, RichText, Stroke, Ui, bar, language, name, pal, preferences, usage,
 };
+
+/// Since when the message in the bar has been there. It goes away after a while, so that an old
+/// one is not taken for the state of now.
+#[derive(Default)]
+pub(crate) struct Age {
+    message: String,
+    since: f64,
+}
+
+/// How long a message stays, in seconds: at least, and more for each character to read.
+const STAYS: f64 = 10.0;
+const READS: f64 = 0.06;
+
+impl Age {
+    /// Whether the message was there long enough. While the pointer is on it, it stays.
+    fn passed(&mut self, ui: &Ui, message: &str, hovered: bool) -> bool {
+        let now = ui.input(|input| input.time);
+        if self.message != message || hovered {
+            message.clone_into(&mut self.message);
+            self.since = now;
+        }
+        let stays = STAYS + READS * message.chars().count() as f64;
+        let left = stays - (now - self.since);
+        if left <= 0.0 {
+            self.message.clear();
+            return true;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(left));
+        false
+    }
+}
 
 impl App {
     pub(crate) fn statusbar(&mut self, root: &mut Ui) {
@@ -14,23 +46,6 @@ impl App {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let atlas = self.icon_atlas.as_ref();
-                    if let Some(workspace) = &self.workspace {
-                        let (icon, label, hint) = workspace.branch.as_ref().map_or_else(
-                            || (8, name(workspace.root()), t!("statusbar.show_project")),
-                            |branch| (2, branch.clone(), t!("statusbar.open_git")),
-                        );
-                        if status_item(ui, atlas, Some(icon), &label)
-                            .on_hover_text(hint)
-                            .clicked()
-                        {
-                            action = Some(if workspace.branch.is_some() {
-                                StatusAction::Git
-                            } else {
-                                StatusAction::Project
-                            });
-                        }
-                        status_separator(ui);
-                    }
                     let (errors, warnings) = self.problem_counts();
                     if problem_counts(ui, atlas, errors, warnings)
                         .on_hover_text(t!("statusbar.show_problems"))
@@ -40,7 +55,10 @@ impl App {
                     }
                     if !self.status.is_empty() {
                         status_separator(ui);
-                        status_text(ui, &self.status);
+                        let shown = status_text(ui, &self.status);
+                        if self.status_age.passed(ui, &self.status, shown.hovered()) {
+                            self.status.clear();
+                        }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let platform = platform_name();
@@ -84,13 +102,6 @@ impl App {
                 });
             });
         match action {
-            Some(StatusAction::Git) => {
-                self.panels.show(Sidebar::Git);
-                self.git.wanted = true;
-            }
-            Some(StatusAction::Project) => {
-                self.panels.show(Sidebar::Project);
-            }
             Some(StatusAction::Problems) => self.panels.show(Dock::Problems),
             Some(StatusAction::Agent) => {
                 self.panels.show(crate::tool_windows::Panel::Agent);
@@ -127,7 +138,7 @@ impl App {
             pal().muted
         };
         let response = ui.add(
-            egui::Label::new(RichText::new(text).size(12.0).color(color))
+            egui::Label::new(RichText::new(text).size(text::SMALL).color(color))
                 .sense(egui::Sense::click()),
         );
         response
@@ -143,8 +154,6 @@ impl App {
 
 enum StatusAction {
     Agent,
-    Git,
-    Project,
     Problems,
     Settings,
 }
@@ -206,9 +215,11 @@ impl App {
 }
 
 fn status_text(ui: &mut Ui, text: &str) -> egui::Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), pal().muted);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        FontId::proportional(text::SMALL),
+        pal().muted,
+    );
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(galley.size().x + 12.0, 22.0),
         egui::Sense::hover(),
@@ -236,7 +247,7 @@ fn status_item(
     icon: Option<usize>,
     label: &str,
 ) -> egui::Response {
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(text::SMALL);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, pal().muted);
@@ -277,7 +288,7 @@ fn problem_counts(
     } else {
         pal().muted
     };
-    let font = FontId::proportional(12.0);
+    let font = FontId::proportional(text::SMALL);
     let errors = ui
         .painter()
         .layout_no_wrap(errors.to_string(), font.clone(), error_color);
@@ -337,8 +348,31 @@ fn caret_count(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RunUiQuiet as _;
     use egui::Context;
     use serde_json::json;
+
+    #[test]
+    fn a_message_goes_away_after_a_while() {
+        let ctx = Context::default();
+        let mut age = Age::default();
+        let mut passed = |time: f64, message: &str, hovered: bool| {
+            let input = egui::RawInput {
+                time: Some(time),
+                ..egui::RawInput::default()
+            };
+            let mut passed = false;
+            let _ = ctx.run_ui_quiet(input, |ui| passed = age.passed(ui, message, hovered));
+            passed
+        };
+        assert!(!passed(1.0, "Saved", false));
+        assert!(!passed(9.0, "Saved", false));
+        assert!(!passed(12.0, "Committed", false), "another one starts anew");
+        assert!(!passed(21.0, "Committed", true), "the pointer is on it");
+        assert!(!passed(30.0, "Committed", false));
+        assert!(passed(32.0, "Committed", false));
+        assert!(!passed(33.0, "Committed", false), "the same one again");
+    }
 
     #[test]
     fn language_names_follow_the_mockup() {
@@ -348,7 +382,7 @@ mod tests {
             ("web/App.tsx", "TypeScript JSX"),
             ("queries/products.es", "Elasticsearch DSL"),
             ("Makefile", "Makefile"),
-            ("notes", "Plain Text"),
+            ("notes", "Plain text"),
             ("data.csv", "CSV"),
         ] {
             assert_eq!(language_name(Path::new(path)), expected, "{path}");

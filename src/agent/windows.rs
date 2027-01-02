@@ -1,9 +1,14 @@
 //! Search by meaning and explaining a selection, with the windows that show the answers.
 
 use super::{
-    Access, App, Context, Frame, Location, Purpose, Range, RichText, byte_at, language,
-    meaning_prompt, name, pal, ui,
+    Access, App, Context, Location, Purpose, Range, RichText, byte_at, language, meaning_prompt,
+    name, pal, ui,
 };
+use crate::card::Card;
+use crate::message::Message;
+use crate::theme::text;
+use crate::tool_window::{self, ToolWindow};
+use egui::vec2;
 use serde::Deserialize;
 
 const CODE_LIMIT: usize = 12_000;
@@ -102,7 +107,6 @@ then the most important details and any pitfalls. You may look at other project 
     }
 
     pub(crate) fn agent_windows(&mut self, ctx: &Context) {
-        self.map_window(ctx);
         self.meaning_window(ctx);
         self.explain_window(ctx);
     }
@@ -114,49 +118,34 @@ then the most important details and any pitfalls. You may look at other project 
         let mut open = true;
         let mut target = None;
         let busy = self.agent_running(&Purpose::Meaning(query.clone()));
-        egui::Window::new(t!("agent.meaning.window", query = query))
-            .id(egui::Id::unique("meaning-search"))
-            .open(&mut open)
-            .default_size([560.0, 420.0])
-            .collapsible(false)
-            .show(ctx, |ui| {
-                if busy {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(RichText::new(t!("agent.meaning.searching")).color(pal().muted));
-                    });
-                } else if let Some(error) = &self.views.meaning_error {
-                    ui.label(RichText::new(error).color(pal().error));
-                } else if places.is_empty() {
-                    ui.label(RichText::new(t!("agent.meaning.none")).color(pal().muted));
-                }
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for place in places {
-                        let response = Frame::new()
-                            .fill(pal().card)
-                            .corner_radius(8.0)
-                            .inner_margin(9.0)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.label(
-                                    RichText::new(format!("{}:{}", place.path, place.line))
-                                        .monospace()
-                                        .color(pal().accent),
-                                );
-                                ui.add(egui::Label::new(&place.reason).wrap());
-                            })
-                            .response
-                            .interact(egui::Sense::click());
-                        if response
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            target = Some((place.path.clone(), place.line));
-                        }
-                        ui.add_space(5.0);
-                    }
+        let title = t!("agent.meaning.window", query = query);
+        let window = ToolWindow::resizable("meaning-search", title, vec2(592.0, 460.0));
+        window.show(ctx, &mut open, |ui| {
+            if busy {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new(t!("agent.meaning.searching")).color(pal().muted));
                 });
+            } else if let Some(error) = &self.views.meaning_error {
+                Message::error(error).show(ui);
+            } else if places.is_empty() {
+                ui.label(RichText::new(t!("agent.meaning.none")).color(pal().muted));
+            }
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for place in places {
+                    let name = format!("{}:{}", place.path, place.line);
+                    let card = Card::new().dense().press(ui, &name, |ui| {
+                        ui.label(RichText::new(&name).monospace().color(pal().accent));
+                        ui.add(egui::Label::new(&place.reason).wrap());
+                    });
+                    let hand = egui::CursorIcon::PointingHand;
+                    if card.response.on_hover_cursor(hand).clicked() {
+                        target = Some((place.path.clone(), place.line));
+                    }
+                    ui.add_space(5.0);
+                }
             });
+        });
         if !open {
             self.views.meaning = None;
         }
@@ -178,32 +167,33 @@ then the most important details and any pitfalls. You may look at other project 
             return;
         };
         let mut open = true;
-        egui::Window::new(t!("agent.explain.window"))
-            .id(egui::Id::unique("explain"))
-            .open(&mut open)
-            .default_size([480.0, 360.0])
-            .collapsible(false)
-            .show(ctx, |ui| {
-                ui.label(RichText::new(&turn.prompt).color(pal().muted).size(12.0));
-                ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if !turn.answer.trim().is_empty() {
-                        ui.add(egui::Label::new(turn.answer.trim()).selectable(true).wrap());
+        let title = t!("agent.explain.window");
+        let window = ToolWindow::resizable("explain", title, vec2(512.0, 400.0));
+        window.show(ctx, &mut open, |ui| {
+            ui.label(
+                RichText::new(&turn.prompt)
+                    .color(pal().muted)
+                    .size(text::SMALL),
+            );
+            tool_window::rule(ui);
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if !turn.answer.trim().is_empty() {
+                    ui.add(egui::Label::new(turn.answer.trim()).selectable(true).wrap());
+                }
+                match turn.result.as_ref() {
+                    None => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(RichText::new(turn.engine).color(pal().muted));
+                        });
                     }
-                    match turn.result.as_ref() {
-                        None => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(RichText::new(turn.engine).color(pal().muted));
-                            });
-                        }
-                        Some(status) if !status.success() => {
-                            ui.label(RichText::new(status.to_string()).color(pal().amber));
-                        }
-                        Some(_) => {}
+                    Some(status) if !status.success() => {
+                        Message::warning(status.to_string()).show(ui);
                     }
-                });
+                    Some(_) => {}
+                }
             });
+        });
         self.views.explain_open = open;
     }
 }

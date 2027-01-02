@@ -5,6 +5,8 @@ use super::super::highlight::{Highlight, Source};
 use super::{editor_selection, refresh_folds, set_editor_selection, widget_selection};
 use crate::folding::{Block, Kind, Projection};
 use crate::foldview::{Command as FoldCommand, Settled};
+use crate::menu;
+use crate::theme::text;
 use crate::{
     App, CCursor, CCursorRange, Color32, Context, Document, FontId, Operation, Path, RichText,
     Stroke, SyntaxSet, Ui, carets::Carets, language, pal,
@@ -129,7 +131,7 @@ fn paint_blanks(painter: &egui::Painter, galley: &egui::Galley, origin: egui::Po
                 egui::pos2(left, area.center().y),
                 egui::Align2::LEFT_CENTER,
                 sign,
-                FontId::monospace(13.0),
+                FontId::monospace(text::CODE),
                 pal().muted,
             );
         }
@@ -168,6 +170,8 @@ pub(crate) struct Look<'a> {
     pub(crate) decorations: &'a [Decoration],
     /// Spaces and tabs are drawn.
     pub(crate) blanks: bool,
+    /// Lines of the shown text that belong together, marked with a bar in the gutter.
+    pub(crate) block: Option<std::ops::RangeInclusive<usize>>,
 }
 
 /// What the context menu offers besides the entries of every file.
@@ -179,6 +183,8 @@ pub(super) struct Menu {
     pub(super) folds: bool,
 }
 
+/// Between the end of a line and what the debugger says after it.
+const NOTE_GAP: f32 = 24.0;
 /// How far below the top of a view its first line starts.
 pub(crate) const TEXT_TOP: f32 = 2.0;
 
@@ -200,6 +206,8 @@ pub(super) struct EditorView<'app> {
     pub(super) ghost: Option<&'app str>,
     /// The gutter's marks, on lines of the display text.
     pub(super) marks: &'app [Mark],
+    /// What the debugger says after the end of a line of the shown text.
+    pub(super) notes: &'app [(usize, String)],
     /// The blame column left of the line numbers, when it is on.
     pub(super) blame: Option<BlameColumn<'app>>,
     /// The blocks of the real text that can be folded.
@@ -690,6 +698,8 @@ impl EditorView<'_> {
             },
             caret: if self.access == Access::Read {
                 CaretLine::None
+            } else if let Some(block) = &self.look.block {
+                CaretLine::Within(active_line, *block.start(), *block.end())
             } else if self.look.current_line {
                 CaretLine::Barred(active_line)
             } else {
@@ -752,6 +762,36 @@ impl EditorView<'_> {
             }
             let y = top + (self.look.row_height - galley.size().y) / 2.0;
             painter.galley(egui::pos2(left, y), galley, color);
+        }
+    }
+
+    /// Writes the values of the debugger after the ends of their lines.
+    fn paint_notes(&self, ui: &Ui, output: &crate::text_edit::TextEditOutput, rows: &LineRows) {
+        if self.notes.is_empty() {
+            return;
+        }
+        let clip = ui.clip_rect();
+        let top = output.galley_pos.y;
+        let visible = rows.visible(clip.top() - top, clip.bottom() - top);
+        let text = output.galley.text();
+        let mut ends = Vec::new();
+        let mut at = 0;
+        for line in text.split('\n') {
+            at += line.chars().count();
+            ends.push(at);
+            at += 1;
+        }
+        for (line, note) in self.notes.iter().filter(|(line, _)| visible.contains(line)) {
+            let Some(end) = ends.get(*line) else {
+                continue;
+            };
+            let end = output.galley.pos_from_cursor(CCursor::new(*end));
+            let end = end.translate(output.galley_pos.to_vec2());
+            let font = FontId::monospace(self.look.font.size - 1.0);
+            let note = ui.painter().layout_no_wrap(note.clone(), font, pal().muted);
+            let y = end.center().y - note.size().y / 2.0;
+            let at = egui::pos2(end.right() + NOTE_GAP, y);
+            ui.painter().galley(at, note, pal().muted);
         }
     }
 
@@ -964,6 +1004,9 @@ impl EditorView<'_> {
             ..Edit::default()
         };
         self.follow_caret(ui, &output, tab, &mut edit);
+        if !edit.changed {
+            self.paint_notes(ui, &output, &rows);
+        }
         let pair = Self::paint_brackets(ui, &output, tab.view.highlight.as_mut());
         if let Some(target) = pair
             .filter(|_| self.jump_bracket && !carets.is_multi())
@@ -1005,9 +1048,7 @@ impl EditorView<'_> {
         {
             edit.request = Some(Operation::References);
         }
-        output
-            .response
-            .context_menu(|ui| editor_menu(ui, self.menu, edit));
+        menu::context(&output.response).show(|ui| editor_menu(ui, self.menu, edit));
     }
 }
 
@@ -1164,27 +1205,27 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
         if operation == Operation::CallHierarchy && !menu.trace {
             continue;
         }
-        if ui.button(title).clicked() {
+        if menu::item(ui, title).clicked() {
             edit.request = Some(operation);
             ui.close();
         }
     }
     if menu.folds {
-        ui.separator();
+        menu::separator(ui);
         for (command, title) in [
             (FoldCommand::Collapse, "editor.menu.fold.collapse"),
             (FoldCommand::Expand, "editor.menu.fold.expand"),
             (FoldCommand::CollapseAll, "editor.menu.fold.collapse_all"),
             (FoldCommand::ExpandAll, "editor.menu.fold.expand_all"),
         ] {
-            if ui.button(t!(title)).clicked() {
+            if menu::item(ui, t!(title)).clicked() {
                 edit.fold_command = Some(command);
                 ui.close();
             }
         }
     }
     if menu.service == Some("http") {
-        ui.separator();
+        menu::separator(ui);
         for (action, title) in [
             (EditorMenuAction::RunRequest, t!("editor.menu.http.run")),
             (EditorMenuAction::RunAll, t!("http.bar.run_all")),
@@ -1198,19 +1239,19 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
                 t!("http.menu.refresh_token"),
             ),
         ] {
-            if ui.button(title).clicked() {
+            if menu::item(ui, title).clicked() {
                 edit.menu_action = Some(action);
                 ui.close();
             }
         }
     }
-    ui.separator();
+    menu::separator(ui);
     if menu.service.is_some() && menu.folds {
         for (action, title) in [
             (EditorMenuAction::SaveCopy, t!("query_file.copy")),
             (EditorMenuAction::OpenQuery, t!("query_file.open")),
         ] {
-            if ui.button(title).clicked() {
+            if menu::item(ui, title).clicked() {
                 edit.menu_action = Some(action);
                 ui.close();
             }
@@ -1224,7 +1265,7 @@ pub(super) fn editor_menu(ui: &mut Ui, menu: Menu, edit: &mut Edit) {
         (EditorMenuAction::Save, t!("editor.menu.save_file")),
         (EditorMenuAction::Reload, t!("editor.menu.reload_file")),
     ] {
-        if ui.button(title).clicked() {
+        if menu::item(ui, title).clicked() {
             edit.menu_action = Some(action);
             ui.close();
         }

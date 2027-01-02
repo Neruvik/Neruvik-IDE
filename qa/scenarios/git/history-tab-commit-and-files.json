@@ -28,13 +28,10 @@
       "open": "src/lib.rs"
     },
     {
-      "click": "Hide Agent panel"
-    },
-    {
       "click": "File history"
     },
     {
-      "click": "\u00d7"
+      "click": "Show the history of the whole project"
     },
     {
       "expect": {
@@ -43,7 +40,7 @@
     },
     {
       "expect": {
-        "visible": "All Branches"
+        "visible": "All branches"
       }
     },
     {
@@ -82,7 +79,7 @@
     },
     {
       "expect": {
-        "visible": "Open File"
+        "visible": "Open file"
       }
     }
   ]

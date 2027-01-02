@@ -19,7 +19,7 @@
       "type": "greet"
     },
     {
-      "click": "⇄"
+      "click": "Replace in files"
     },
     {
       "click": "Replace with"
@@ -28,7 +28,7 @@
       "type": "welcome"
     },
     {
-      "click": "Replace All (1)"
+      "click": "Replace all (1)"
     },
     {
       "expect": {

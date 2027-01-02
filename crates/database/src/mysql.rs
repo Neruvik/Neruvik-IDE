@@ -2,12 +2,16 @@
 
 use super::driver::{self, Canceller, Connection, Pager, Row};
 use super::{Source, Tls};
+
+#[path = "mysql_workspace.rs"]
+mod workspace;
 use mysql::prelude::Queryable;
 use mysql::{Conn, DriverError, Error, LocalInfileHandler, Opts, OptsBuilder, SslOpts, Value};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
+pub(crate) use workspace::workspace;
 
 pub struct Mysql {
     connection: Conn,

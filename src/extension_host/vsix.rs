@@ -16,10 +16,7 @@ pub(crate) struct Extension {
     pub name: String,
     pub root: PathBuf,
     pub entry: PathBuf,
-    #[cfg(all(feature = "marketplace", test))]
-    pub(super) version: Option<String>,
-    #[cfg(all(feature = "marketplace", not(test)))]
-    version: Option<String>,
+    pub version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -27,7 +24,6 @@ pub(crate) struct Extension {
 struct Manifest {
     publisher: String,
     name: String,
-    #[cfg(feature = "marketplace")]
     version: Option<String>,
     display_name: Option<String>,
     main: Option<String>,
@@ -119,7 +115,6 @@ impl Extension {
             name: manifest.display_name.unwrap_or(manifest.name),
             root,
             entry,
-            #[cfg(feature = "marketplace")]
             version: manifest.version,
         })
     }
@@ -157,12 +152,9 @@ fn safe_relative(name: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-fn directory(root: &Path) -> PathBuf {
-    root.join(neruvik::DATA_DIR).join("extensions")
-}
-
-pub(super) fn installed(project: &Path) -> Vec<Extension> {
-    let Ok(dir) = installed_directory(project) else {
+/// The extensions in this directory of the person's profile.
+pub(super) fn installed(directory: &Path) -> Vec<Extension> {
+    let Ok(dir) = dunce::canonicalize(directory) else {
         return Vec::new();
     };
     let mut extensions: Vec<_> = fs::read_dir(&dir)
@@ -184,13 +176,13 @@ pub(super) fn installed(project: &Path) -> Vec<Extension> {
     extensions
 }
 
-pub(super) fn install(project: &Path, path: &Path) -> io::Result<Extension> {
+pub(super) fn install(directory: &Path, path: &Path) -> io::Result<Extension> {
     let file = File::open(path)?;
     if file.metadata()?.len() > MAX_PACKAGE_BYTES {
         return Err(size_limit());
     }
-    fs::create_dir_all(directory(project))?;
-    let dir = installed_directory(project)?;
+    fs::create_dir_all(directory)?;
+    let dir = dunce::canonicalize(directory)?;
     let staging = tempfile::Builder::new()
         .prefix(".install-")
         .tempdir_in(&dir)?;
@@ -218,7 +210,13 @@ pub(super) fn install(project: &Path, path: &Path) -> io::Result<Extension> {
     })
 }
 
-/// Extracts an already verified VSIX for explicit execution in this project.
+/// Deletes an installed extension.
+pub(super) fn remove(directory: &Path, id: &str) -> io::Result<()> {
+    let dir = dunce::canonicalize(directory)?;
+    fs::remove_dir_all(dir.join(safe_relative(id)?))
+}
+
+/// Extracts an already verified VSIX for explicit execution.
 ///
 /// # Errors
 /// Returns an error if extraction fails or the manifest does not match the catalog.
@@ -238,14 +236,6 @@ pub(crate) fn stage_marketplace(
         return Err(invalid());
     }
     Ok(extension)
-}
-
-fn installed_directory(project: &Path) -> io::Result<PathBuf> {
-    let path = dunce::canonicalize(directory(project))?;
-    if !path.starts_with(dunce::canonicalize(project)?) {
-        return Err(unsafe_path());
-    }
-    Ok(path)
 }
 
 fn unpack(mut archive: ZipArchive<File>, staging: &Path) -> io::Result<()> {
@@ -313,6 +303,7 @@ mod tests {
     fn install_valid_package_and_reject_invalid_entries() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
+        let profile = &root.join("profile");
         for (main, extra) in [
             ("./index.cjs", Some("extension/../../escape")),
             ("./index.cjs", Some("extension/drive:name")),
@@ -321,8 +312,11 @@ mod tests {
             ("./missing.cjs", None),
         ] {
             let path = package(root, main, extra)?;
-            assert!(install(root, &path).is_err(), "accepted {main} {extra:?}");
-            assert!(installed(root).is_empty());
+            assert!(
+                install(profile, &path).is_err(),
+                "accepted {main} {extra:?}"
+            );
+            assert!(installed(profile).is_empty());
         }
 
         let path = package(root, "./index.cjs", None)?;
@@ -334,15 +328,18 @@ mod tests {
             SimpleFileOptions::default(),
         )?;
         archive.finish()?;
-        assert!(install(root, &path).is_err());
+        assert!(install(profile, &path).is_err());
         assert!(!root.join("escape").exists());
 
-        let extension = install(root, &package(root, "./index.cjs", None)?)?;
+        let extension = install(profile, &package(root, "./index.cjs", None)?)?;
         assert_eq!(extension.id, "example.live-lint");
         assert!(extension.entry.starts_with(&extension.root));
-        assert_eq!(installed(root).len(), 1);
-        assert!(install(root, &path).is_err());
-        assert_eq!(installed(root).len(), 1);
+        assert_eq!(installed(profile).len(), 1);
+        assert!(install(profile, &path).is_err());
+        assert_eq!(installed(profile).len(), 1);
+        assert!(remove(profile, "../profile").is_err());
+        remove(profile, "example.live-lint")?;
+        assert!(installed(profile).is_empty());
         Ok(())
     }
 }

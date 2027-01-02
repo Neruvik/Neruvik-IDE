@@ -1,0 +1,166 @@
+{
+  "name": "A click on the title of a column orders the indices, and a filter without matches can be cleared",
+  "feature": "interface.table",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\n  \"elasticsearch\": {\n    \"Local\": {\n      \"url\": \"${HTTP}\",\n      \"username\": \"\",\n      \"auth\": \"none\"\n    }\n  }\n}\n"
+  },
+  "http": {
+    "GET /": {
+      "body": {
+        "cluster_name": "qa-cluster"
+      }
+    },
+    "GET /_cluster/health": {
+      "body": {
+        "cluster_name": "qa-cluster",
+        "status": "green"
+      }
+    },
+    "GET /_cat/indices": {
+      "body": [
+        {
+          "index": "alpha",
+          "status": "open",
+          "docs.count": "0",
+          "store.size": "1000"
+        },
+        {
+          "index": "bravo",
+          "status": "open",
+          "docs.count": "1",
+          "store.size": "2000"
+        },
+        {
+          "index": "carts",
+          "status": "open",
+          "docs.count": "2",
+          "store.size": "3000"
+        },
+        {
+          "index": "drafts",
+          "status": "open",
+          "docs.count": "3",
+          "store.size": "4000"
+        },
+        {
+          "index": "events",
+          "status": "open",
+          "docs.count": "4",
+          "store.size": "5000"
+        },
+        {
+          "index": "files",
+          "status": "open",
+          "docs.count": "5",
+          "store.size": "6000"
+        },
+        {
+          "index": "goods",
+          "status": "open",
+          "docs.count": "6",
+          "store.size": "7000"
+        },
+        {
+          "index": "hooks",
+          "status": "open",
+          "docs.count": "7",
+          "store.size": "8000"
+        },
+        {
+          "index": "items",
+          "status": "open",
+          "docs.count": "8",
+          "store.size": "9000"
+        },
+        {
+          "index": "jobs",
+          "status": "open",
+          "docs.count": "9",
+          "store.size": "10000"
+        },
+        {
+          "index": "zebra",
+          "status": "open",
+          "docs.count": "10",
+          "store.size": "11000"
+        }
+      ]
+    },
+    "GET /_cat/shards": {
+      "body": []
+    },
+    "GET /_nodes/stats/os,jvm,fs,indices/shard_stats": {
+      "body": {
+        "nodes": {}
+      }
+    }
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "keys": "Mod+J"
+    },
+    {
+      "click": "Data"
+    },
+    {
+      "click": "Open Elasticsearch"
+    },
+    {
+      "expect": {
+        "visible": "alpha"
+      }
+    },
+    {
+      "click": "Indices"
+    },
+    {
+      "expect": {
+        "visible": "alpha",
+        "hidden": "zebra"
+      }
+    },
+    {
+      "click": "Size"
+    },
+    {
+      "expect": {
+        "visible": "zebra",
+        "hidden": "alpha"
+      }
+    },
+    {
+      "click": "Size"
+    },
+    {
+      "expect": {
+        "visible": "alpha",
+        "hidden": "zebra"
+      }
+    },
+    {
+      "click": "Filter by index name or alias"
+    },
+    {
+      "type": "nothing-like-this"
+    },
+    {
+      "expect": {
+        "visible": "Clear filter",
+        "hidden": "alpha"
+      }
+    },
+    {
+      "click": "Clear filter"
+    },
+    {
+      "expect": {
+        "visible": "alpha",
+        "hidden": "Clear filter"
+      }
+    }
+  ]
+}

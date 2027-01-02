@@ -80,6 +80,9 @@ prefs.http.proxy.direct:
 prefs.http.proxy.manual:
   en: "Manual"
   pl: "Ręczne"
+prefs.http.proxy.port:
+  en: "Proxy port"
+  pl: "Port proxy"
 prefs.http.proxy.host:
   en: "Host and port"
   pl: "Host i port"
@@ -162,8 +165,8 @@ http.compare.tab:
   en: "Comparison"
   pl: "Porównanie"
 http.history.filter:
-  en: "Filter: URL, method, status"
-  pl: "Filtruj: adres, metoda, status"
+  en: "Filter: name, URL, method, status"
+  pl: "Filtruj: nazwa, adres, metoda, status"
 http.history.all_files:
   en: "All files"
   pl: "Wszystkie pliki"
@@ -225,8 +228,8 @@ http.history.limit.many:
   en: "limit %{n} entries"
   pl: "limit %{n} wpisów"
 http.history.empty:
-  en: "The history is empty. Send a request and it appears here."
-  pl: "Historia jest pusta. Wyślij żądanie, a pojawi się tutaj."
+  en: "Send a request and it appears here."
+  pl: "Wyślij żądanie, a pojawi się tutaj."
 http.history.pick:
   en: "Select an entry to see the request and the response."
   pl: "Wybierz wpis, aby zobaczyć żądanie i odpowiedź."
@@ -236,6 +239,15 @@ http.history.col.time:
 http.history.col.method:
   en: "Method"
   pl: "Metoda"
+http.history.col.name:
+  en: "Name"
+  pl: "Nazwa"
+http.history.col.environment:
+  en: "Environment"
+  pl: "Środowisko"
+http.history.all_requests:
+  en: "All requests"
+  pl: "Wszystkie żądania"
 http.history.col.url:
   en: "URL"
   pl: "Adres"
@@ -374,6 +386,51 @@ http.script.stopped.killed:
 http.tab.response:
   en: "Response"
   pl: "Odpowiedź"
+http.tab.headers:
+  en: "Headers"
+  pl: "Nagłówki"
+http.tab.headers.access:
+  en: "Response tab: Headers, %{count}"
+  pl: "Karta odpowiedzi: Nagłówki, %{count}"
+http.response.in_history:
+  en: "Show in history"
+  pl: "Pokaż w historii"
+http.tab.request:
+  en: "Request"
+  pl: "Żądanie"
+http.tab.history:
+  en: "History"
+  pl: "Historia"
+http.request.access:
+  en: "Request sent: %{name}"
+  pl: "Wysłane żądanie: %{name}"
+http.request.copy_url:
+  en: "Copy URL"
+  pl: "Kopiuj URL"
+http.request.environment:
+  en: "Environment: %{name}"
+  pl: "Środowisko: %{name}"
+http.request.cut:
+  en: "The body is long: only its start is shown."
+  pl: "Treść jest długa: widać tylko jej początek."
+http.request.note:
+  en: "Values from secrets and responses are masked (***). Headers the HTTP client adds itself, such as Host, are not listed."
+  pl: "Wartości z sekretów i odpowiedzi są zamaskowane (***). Nagłówków, które dodaje sam klient HTTP, np. Host, nie ma na liście."
+http.past.count.one:
+  en: "%{n} saved response of this request"
+  pl: "%{n} zapisane wywołanie tego żądania"
+http.past.count.few:
+  en: "%{n} saved responses of this request"
+  pl: "%{n} zapisane wywołania tego żądania"
+http.past.count.many:
+  en: "%{n} saved responses of this request"
+  pl: "%{n} zapisanych wywołań tego żądania"
+http.past.open:
+  en: "Show in the HTTP history"
+  pl: "Pokaż w historii HTTP"
+http.past.empty:
+  en: "A request with # @no-log is never saved."
+  pl: "Żądanie z # @no-log nigdy nie jest zapisywane."
 http.tab.tests:
   en: "Tests"
   pl: "Testy"
@@ -387,8 +444,8 @@ http.tab.auth:
   en: "Authentication"
   pl: "Uwierzytelnianie"
 http.tests.none:
-  en: "No test ran. Add client.test(\"name\", () => …) to a response handler."
-  pl: "Żaden test nie został uruchomiony. Dodaj client.test(\"nazwa\", () => …) w obsłudze odpowiedzi."
+  en: "No test ran"
+  pl: "Żaden test nie został uruchomiony"
 http.tests.count.one:
   en: "%{n} test"
   pl: "%{n} test"
@@ -453,11 +510,17 @@ http.script.stopped.time_limit:
   en: "Script stopped: the time limit (%{secs} s) was exceeded"
   pl: "Skrypt zatrzymany: przekroczono limit czasu (%{secs} s)"
 http.auth.none:
-  en: "No token was used for this request."
-  pl: "To żądanie nie użyło tokena."
+  en: "No token was used for this request"
+  pl: "To żądanie nie użyło tokena"
 http.tab.access:
   en: "Response tab: %{name}"
   pl: "Karta odpowiedzi: %{name}"
+http.tabs:
+  en: "HTTP response"
+  pl: "Odpowiedź HTTP"
+http.tab.tests.access:
+  en: "Response tab: Tests, %{passed} passed"
+  pl: "Karta odpowiedzi: Testy, zaliczone: %{passed}"
 http.auth.log.stored:
   en: "Used the stored token"
   pl: "Użyto zapisanego tokena"
@@ -588,8 +651,8 @@ http.auth.no_token_here:
   en: "The request under the cursor uses no {{$auth.token(\"name\")}}"
   pl: "Żądanie pod kursorem nie używa {{$auth.token(\"nazwa\")}}"
 http.tokens.title:
-  en: "TOKENS"
-  pl: "TOKENY"
+  en: "Tokens"
+  pl: "Tokeny"
 http.tokens.none:
   en: "none"
   pl: "brak"
@@ -614,9 +677,15 @@ http.response.open_editor:
 http.response.show_file:
   en: "Show file"
   pl: "Pokaż plik"
-http.panel.requests:
-  en: "REQUESTS"
-  pl: "ŻĄDANIA"
+http.panel.search:
+  en: "Search requests…"
+  pl: "Szukaj żądań…"
+http.panel.add:
+  en: "Add requests"
+  pl: "Dodaj żądania"
+http.secret.new:
+  en: "New secret"
+  pl: "Nowy sekret"
 http.script.disabled:
   en: "This build does not include HTTP scripting. Enable the http-scripts feature."
   pl: "Ta kompilacja nie obsługuje skryptów HTTP. Włącz funkcję http-scripts."
@@ -642,17 +711,11 @@ http.trust.button:
   en: "Trust project scripts"
   pl: "Zaufaj skryptom projektu"
 http.panel.files:
-  en: "FILES"
-  pl: "PLIKI"
+  en: "Other files"
+  pl: "Inne pliki"
 http.panel.variables:
-  en: "VARIABLES"
-  pl: "ZMIENNE"
-http.panel.secrets:
-  en: "SECRETS"
-  pl: "SEKRETY"
-http.secret.save_keychain:
-  en: "Save to keychain"
-  pl: "Zapisz w pęku kluczy"
+  en: "Variables"
+  pl: "Zmienne"
 http.secret.help:
   en: "The value goes to the system's credential store, never to a file. At least 4 characters."
   pl: "Wartość trafia do pęku kluczy systemu, nigdy do pliku. Minimum 4 znaki."
@@ -731,6 +794,9 @@ http.stream.truncated:
 http.stream.failed:
   en: "The stream was interrupted: %{error}"
   pl: "Strumień został przerwany: %{error}"
+http.stream.stop.access:
+  en: "Stop the stream of this request"
+  pl: "Zatrzymaj strumień tego żądania"
 http.stream.stop.tooltip:
   en: "Close the connection and keep the events received"
   pl: "Zamknij połączenie i zachowaj odebrane zdarzenia"
@@ -935,6 +1001,12 @@ http.response.find.hint:
 http.response.find.none:
   en: "No matches"
   pl: "Brak wyników"
+http.response.find.previous:
+  en: "Previous match"
+  pl: "Poprzednie trafienie"
+http.response.find.next:
+  en: "Next match"
+  pl: "Następne trafienie"
 http.response.open_file:
   en: "Open file"
   pl: "Otwórz plik"
@@ -999,3 +1071,27 @@ http.error.plugin_io:
 http.error.plugin_disabled:
   en: "HTTP Client is disabled for this project."
   pl: "Klient HTTP jest wyłączony w tym projekcie."
+http.history.choose_file:
+  en: "File"
+  pl: "Plik"
+http.history.choose_request:
+  en: "Request"
+  pl: "Żądanie"
+http.history.choose_status:
+  en: "Status"
+  pl: "Status"
+http.env.choose:
+  en: "Environment"
+  pl: "Środowisko"
+http.history.none:
+  en: "No requests yet"
+  pl: "Nie ma jeszcze żądań"
+http.history.no_match:
+  en: "No request matches the filters"
+  pl: "Żadne żądanie nie pasuje do filtrów"
+http.past.none:
+  en: "Nothing saved yet"
+  pl: "Nic jeszcze nie zapisano"
+http.tests.none.about:
+  en: "Add client.test(\"name\", () => …) to a response handler."
+  pl: "Dodaj client.test(\"nazwa\", () => …) w obsłudze odpowiedzi."

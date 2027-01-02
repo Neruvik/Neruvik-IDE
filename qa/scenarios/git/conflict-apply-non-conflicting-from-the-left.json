@@ -95,7 +95,7 @@
       "click": "Apply non-conflicting changes"
     },
     {
-      "click": "Apply non-conflicting changes from the left (1)"
+      "click": "Apply non-conflicting changes from the left"
     },
     {
       "expect": {

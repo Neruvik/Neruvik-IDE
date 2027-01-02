@@ -12,8 +12,8 @@
         "tabs": []
       }
     },
-    {"expect": {"visible": "Show in File Manager"}},
-    {"click": "Copy Path"},
+    {"expect": {"visible": "Show in file manager"}},
+    {"click": "Copy path"},
     {"click": "src"},
     {"click": "main.rs"},
     {

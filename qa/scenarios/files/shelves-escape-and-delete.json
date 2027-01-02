@@ -1,0 +1,20 @@
+{
+  "name": "Escape closes the shelves, and a shelf is deleted only after a question",
+  "feature": "interface.tool-window",
+  "fixture": "rust-basic",
+  "modes": ["headless"],
+  "steps": [
+    {"open": "src/lib.rs"},
+    {"keys": "Mod+Shift+S"},
+    {"expect": {"visible": "Shelve 1 file"}},
+    {"keys": "Escape"},
+    {"expect": {"hidden": "Shelve 1 file", "tabs": ["src/lib.rs"]}},
+    {"keys": "Mod+Shift+S"},
+    {"click": "Shelve 1 file"},
+    {"expect": {"tabs": [], "visible": "Unshelve"}},
+    {"click": "Delete"},
+    {"expect": {"visible": "Its unsaved changes are kept nowhere else."}},
+    {"click": "Cancel"},
+    {"expect": {"visible": "Unshelve"}}
+  ]
+}

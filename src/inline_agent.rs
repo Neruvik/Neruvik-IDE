@@ -2,8 +2,14 @@
 //! rewritten as the person asks. The agent only reads; its new code comes back as a diff
 //! to insert or drop, and the file changes only in the editor, as an unsaved edit.
 
+use crate::button::ActionButton;
+use crate::card::Card;
+use crate::message::Message;
+use crate::text_field::TextField;
+use crate::theme::text;
+use crate::tool_window::ToolWindow;
 use crate::{
-    App, Context, Frame, Key, RichText, Stroke,
+    App, Context, Key, RichText,
     agent::{self, Access, Engine},
     execution::{self, AgentTurn},
     images, language, name, pal, proposal, ui, usage,
@@ -255,14 +261,9 @@ impl App {
         }
         let mut click = None;
         let mut open = true;
-        egui::Window::new(t!("inline_agent.title"))
-            .id(egui::Id::unique("inline-agent"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_width(560.0)
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 90.0])
-            .show(ctx, |ui| click = self.inline_body(ui));
+        ToolWindow::new("inline-agent", t!("inline_agent.title"), 592.0)
+            .top(90.0)
+            .show(ctx, &mut open, |ui| click = self.inline_body(ui));
         if !open || click == Some(InlineClick::Close) {
             self.inline.close();
             self.focus_editor = true;
@@ -290,14 +291,12 @@ impl App {
                 name(&self.inline.path),
                 crate::i18n::plural("inline_agent.lines", lines)
             ))
-            .size(11.5)
+            .size(text::SMALL)
             .color(pal().muted),
         );
         let input = ui.add_enabled(
             !self.inline.busy(),
-            egui::TextEdit::singleline(&mut self.inline.prompt)
-                .hint_text(t!("inline_agent.prompt.hint"))
-                .desired_width(f32::INFINITY),
+            TextField::new(&mut self.inline.prompt).hint(t!("inline_agent.prompt.hint")),
         );
         if std::mem::take(&mut self.inline.focus) {
             input.request_focus();
@@ -312,25 +311,26 @@ impl App {
             diff_view(ui, &self.inline.original, new);
             ui.horizontal(|ui| {
                 if ui
-                    .add(crate::theme::primary(egui::Button::new(t!(
-                        "inline_agent.insert"
-                    ))))
+                    .add(ActionButton::primary(t!("inline_agent.insert")).row())
                     .clicked()
                 {
                     click = Some(InlineClick::Accept);
                 }
-                if ui.button(t!("inline_agent.discard")).clicked() {
+                if ui
+                    .add(ActionButton::secondary(t!("inline_agent.discard")).row())
+                    .clicked()
+                {
                     click = Some(InlineClick::Close);
                 }
                 ui.label(
                     RichText::new(t!("inline_agent.enter_hint"))
-                        .size(11.0)
+                        .size(text::CAPTION)
                         .color(pal().muted),
                 );
             });
         }
         if let Some(error) = &self.inline.error {
-            ui.add(egui::Label::new(RichText::new(error).color(pal().amber)).wrap());
+            Message::error(error).show(ui);
         }
         if enter && !self.inline.prompt.trim().is_empty() && !self.inline.busy() {
             click = Some(InlineClick::Send);
@@ -363,24 +363,23 @@ fn line_at(text: &str, cursor: usize) -> (usize, usize) {
 
 /// Old and new code, line by line.
 fn diff_view(ui: &mut egui::Ui, old: &str, new: &str) {
-    Frame::new()
-        .fill(pal().card)
-        .stroke(Stroke::new(1.0_f32, pal().line))
-        .corner_radius(6.0)
-        .inner_margin(6.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            egui::ScrollArea::both().max_height(320.0).show(ui, |ui| {
-                for line in proposal::unified(old, new) {
-                    let color = match line.chars().next() {
-                        Some('+') => pal().green,
-                        Some('-') => pal().error,
-                        _ => pal().muted,
-                    };
-                    ui.label(RichText::new(line).monospace().size(12.0).color(color));
-                }
-            });
+    Card::new().dense().show(ui, |ui| {
+        egui::ScrollArea::both().max_height(320.0).show(ui, |ui| {
+            for line in proposal::unified(old, new) {
+                let color = match line.chars().next() {
+                    Some('+') => pal().green,
+                    Some('-') => pal().error,
+                    _ => pal().muted,
+                };
+                ui.label(
+                    RichText::new(line)
+                        .monospace()
+                        .size(text::SMALL)
+                        .color(color),
+                );
+            }
         });
+    });
 }
 
 #[cfg(test)]

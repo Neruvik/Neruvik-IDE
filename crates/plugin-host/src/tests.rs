@@ -1,8 +1,12 @@
-use super::{BundledPlugin, Effect, Error, Host, ManifestError, RequestOptions, Status};
+use super::{
+    BundledPlugin, Effect, Error, Host, ManifestError, RequestOptions, Runtime, Session, Status,
+};
 use neruvik_plugin_api::elastic::Config;
 use neruvik_plugin_api::{Execute, Identity, Manifest};
+use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::{Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 fn worker(mode: &str) -> io::Result<(Host, tempfile::TempDir)> {
@@ -315,6 +319,31 @@ fn mismatched_patch_requires_a_new_snapshot_and_cannot_dispatch_an_action() -> i
 }
 
 #[test]
+fn a_panel_with_fields_is_refused_until_the_plugin_declares_them() -> io::Result<()> {
+    use neruvik_plugin_api::ui::{CAPABILITY, FIELDS_CAPABILITY, Mount};
+    let mount = Mount {
+        view: "test".into(),
+        locale: "en".into(),
+    };
+    let identity = |capabilities: &[&str]| Identity {
+        id: "example.form".into(),
+        protocol_version: neruvik_plugin_api::VERSION,
+        capabilities: capabilities.iter().map(|name| (*name).into()).collect(),
+    };
+    let (old, _old_dir) = registered_worker("fields", "form", identity(&[CAPABILITY]))?;
+    let refused = old.client().mount_view(&mount).err();
+    assert_eq!(refused, Some(Error::Incompatible));
+    let both = identity(&[CAPABILITY, FIELDS_CAPABILITY]);
+    let (new, _new_dir) = registered_worker("fields", "form", both)?;
+    let view = new
+        .client()
+        .mount_view(&mount)
+        .expect("a view with a field");
+    assert!(view.sections[0].is_row());
+    Ok(())
+}
+
+#[test]
 #[cfg(target_os = "linux")]
 fn a_temporarily_busy_launcher_can_start_after_the_writer_closes() -> io::Result<()> {
     let (host, dir) = worker("normal")?;
@@ -386,4 +415,29 @@ fn disabling_one_plugin_keeps_other_plugins_running() -> io::Result<()> {
     assert_eq!(result, "second");
     assert!(matches!(echo.status(), Status::Running { pid, .. } if pid == echo_pid));
     Ok(())
+}
+
+#[test]
+fn a_worker_that_dies_before_a_request_is_sent_is_not_taken_for_a_stopped_one() {
+    let (outbox, _outgoing) = mpsc::sync_channel(1);
+    let session = Session {
+        runtime: Mutex::new(Runtime {
+            status: Status::Running {
+                version: "0.1.0".into(),
+                pid: 1,
+            },
+            reaped: false,
+            stop: false,
+            next_id: 3,
+            pending: BTreeMap::new(),
+        }),
+        changed: Condvar::new(),
+        outbox,
+    };
+    let (id, reply) = session.reserve(false).unwrap();
+    session.finished(Error::Failed);
+    let sent = session.send(id, Vec::new());
+    assert!(sent.is_ok(), "{sent:?}");
+    let answer = reply.recv().unwrap();
+    assert!(matches!(answer, Err(Error::Failed)), "{answer:?}");
 }

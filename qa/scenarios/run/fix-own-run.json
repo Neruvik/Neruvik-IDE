@@ -1,0 +1,42 @@
+{
+  "name": "The agent gets the output of the run it is asked about, not of the one that is shown",
+  "feature": "run.several",
+  "fixture": "rust-basic",
+  "files": {
+    ".neruvik/config.json": "{\"run_configurations\": [{\"name\": \"Suite\", \"program\": \"suite\", \"args\": \"test\"}, {\"name\": \"Lint\", \"program\": \"suite\", \"args\": \"lint\"}]}"
+  },
+  "modes": ["headless"],
+  "commands": {
+    "suite": [
+      {"args": ["test"], "stdout": "expected 180, got 190\n", "code": 1},
+      {"args": ["lint"], "stdout": "unused variable\n", "code": 1}
+    ]
+  },
+  "agent": [
+    {"prompt_contains": "expected 180, got 190", "answer": "It is off by ten."},
+    {"prompt_contains": "expected 180, got 190", "answer": "Repaired."},
+    {"prompt_contains": "expected 180, got 190", "answer": "Repaired."},
+    {"prompt_contains": "expected 180, got 190", "answer": "Repaired."}
+  ],
+  "steps": [
+    {"click": "Agent panel"},
+    {"click": "Suite"},
+    {"click": "Run Suite once"},
+    {"expect": {"visible": "Suite (failed)", "timeout_ms": 20000}},
+    {"click": "Suite"},
+    {"click": "Run Lint once"},
+    {"expect": {"visible": "Lint (failed)", "timeout_ms": 20000}},
+    {"expect": {"visible": "unused variable"}},
+    {"click": "Add context"},
+    {"click": "Attach output: Suite"},
+    {"click": "Ask about the code…"},
+    {"type": "Why?"},
+    {"keys": "Enter"},
+    {"expect": {"answer_contains": "off by ten", "timeout_ms": 20000}},
+    {"click": "Suite (failed)"},
+    {"click": "Fix with agent"},
+    {"click": "Lint (failed)"},
+    {"expect": {"status_contains": "did not fix “Suite” in 3 attempts", "timeout_ms": 30000}},
+    {"expect": {"visible": "unused variable"}}
+  ]
+}

@@ -420,7 +420,7 @@ impl View {
                     None => State::Connected,
                 };
             }
-            Up::Socket(Event::Waiting(_)) | Up::Data { .. } => {}
+            Up::Sent(_) | Up::Socket(Event::Waiting(_)) | Up::Data { .. } => {}
             Up::Opened(response) => {
                 self.response = Some(response);
                 self.state = State::Connected;

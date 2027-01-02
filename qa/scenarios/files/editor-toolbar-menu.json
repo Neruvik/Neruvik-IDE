@@ -1,0 +1,41 @@
+{
+  "name": "What does not fit in the bar of the editor is in its menu",
+  "feature": "interface.panels",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click_text": {
+        "at": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "keys": "Mod+A"
+    },
+    {
+      "expect": {
+        "hidden": "To agent"
+      }
+    },
+    {
+      "click": "More actions"
+    },
+    {
+      "click": "To agent"
+    },
+    {
+      "expect": {
+        "visible": "lib.rs · 1–4",
+        "hidden": "To agent"
+      }
+    }
+  ]
+}

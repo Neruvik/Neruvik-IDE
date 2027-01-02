@@ -1,0 +1,81 @@
+{
+  "name": "The HTTP panel opens the history and makes a file with buttons",
+  "feature": "data.http-panel",
+  "fixture": "rust-basic",
+  "files": {
+    "api.http": "### Users\nGET http://a.test/users\n"
+  },
+  "modes": [
+    "headless"
+  ],
+  "steps": [
+    {
+      "open": "api.http"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "click": "HTTP panel"
+    },
+    {
+      "click": "New secret"
+    },
+    {
+      "expect": {
+        "visible": "Value"
+      }
+    },
+    {
+      "click": "Name"
+    },
+    {
+      "type": "token"
+    },
+    {
+      "expect": {
+        "visible": "{{token}}"
+      }
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect": {
+        "visible": "A secret needs at least 4 characters, so that it can be hidden in the history"
+      }
+    },
+    {
+      "click": "Cancel"
+    },
+    {
+      "expect": {
+        "hidden": "Value"
+      }
+    },
+    {
+      "click": "Add requests"
+    },
+    {
+      "expect": {
+        "visible": "Import Postman collection…"
+      }
+    },
+    {
+      "click": "New request file"
+    },
+    {
+      "expect": {
+        "active": ".neruvik/http/requests.http"
+      }
+    },
+    {
+      "click": "Open HTTP history"
+    },
+    {
+      "expect": {
+        "visible": "Compare (0)"
+      }
+    }
+  ]
+}

@@ -135,11 +135,22 @@ impl FileKind {
     }
 }
 
+/// How wide a letter of a monospaced face is, for a font of one point.
+const MONOSPACE_WIDTH: f32 = 0.6;
+
 /// The largest font in which `text` fits the icon slot, in a monospaced face.
 fn tag_font_size(text: &str) -> f32 {
-    const MONOSPACE_WIDTH: f32 = 0.6;
     let fitting = (SLOT - 2.0) / (text.chars().count() as f32 * MONOSPACE_WIDTH);
     fitting.min(11.5)
+}
+
+impl FileKind {
+    /// The width of the icon itself, for a place where names do not have to line up.
+    pub fn width(self) -> f32 {
+        self.tag().map_or(16.0, |tag| {
+            tag.chars().count() as f32 * MONOSPACE_WIDTH * tag_font_size(tag)
+        })
+    }
 }
 
 /// Draw the icon of `kind` centered on `center`: its tag, or an outline for a file of

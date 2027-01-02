@@ -1,12 +1,20 @@
 use super::{
-    App, Color32, FontId, Frame, Key, Path, PathBuf, RichText, Stroke, Ui, bar, chrome, fs, name,
-    pal, workspace,
+    App, Color32, FontId, Frame, Key, Path, PathBuf, RichText, Ui, bar, chrome, fs, name, pal,
+    workspace,
 };
+use crate::button::{ActionButton, IconButton};
+use crate::card::Card;
+use crate::link::Link;
+use crate::menu;
+use crate::message::Message;
+use crate::text_field::TextField;
+use crate::theme::control;
+use crate::theme::text;
 
 /// Permanent invite to the IDE's Discord community.
 pub(crate) const COMMUNITY_URL: &str = "https://discord.gg/TZbCuDYDuZ";
 
-const ROW: f32 = 56.0;
+const CARD: f32 = 66.0;
 const BADGES: [Color32; 6] = [
     Color32::from_rgb(94, 129, 232),
     Color32::from_rgb(160, 110, 220),
@@ -81,10 +89,10 @@ impl App {
                         ui.image((logo.id(), egui::vec2(40.0, 40.0)));
                     }
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Neruvik").strong().size(17.0));
+                        ui.label(RichText::new("Neruvik").strong().size(text::HEADING));
                         ui.label(
                             RichText::new(env!("CARGO_PKG_VERSION"))
-                                .size(12.0)
+                                .size(text::SMALL)
                                 .color(pal().muted),
                         );
                     });
@@ -99,11 +107,11 @@ impl App {
                     egui::pos2(rect.left() + 12.0, rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     &t!("welcome.projects"),
-                    FontId::proportional(13.5),
+                    FontId::proportional(text::BODY),
                     pal().accent,
                 );
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.hyperlink_to(t!("welcome.community"), COMMUNITY_URL);
+                    ui.add(Link::web(t!("welcome.community"), COMMUNITY_URL));
                 });
             });
         let mut choice = None;
@@ -121,7 +129,7 @@ impl App {
                 }
                 if !self.status.is_empty() {
                     ui.add_space(10.0);
-                    ui.label(RichText::new(&self.status).color(pal().error));
+                    Message::error(&self.status).show(ui);
                 }
             });
         match choice {
@@ -174,14 +182,16 @@ impl App {
                 ui.image((logo.id(), egui::vec2(64.0, 64.0)));
             }
             ui.add_space(14.0);
-            ui.label(RichText::new(t!("welcome.title")).strong().size(20.0));
+            ui.label(
+                RichText::new(t!("welcome.title"))
+                    .strong()
+                    .size(crate::theme::text::TITLE),
+            );
             ui.add_space(6.0);
             ui.label(RichText::new(t!("welcome.subtitle")).color(pal().muted));
             ui.add_space(18.0);
             if ui
-                .add(crate::theme::primary(
-                    egui::Button::new(t!("welcome.open_project")).min_size(egui::vec2(160.0, 32.0)),
-                ))
+                .add(ActionButton::primary(t!("welcome.open_project")).min_width(160.0))
                 .clicked()
             {
                 choice = Some(Choice::Pick);
@@ -196,9 +206,9 @@ impl App {
             let open_width = 96.0;
             let input_width = ui.available_width() - open_width - ui.spacing().item_spacing.x;
             let input = ui.add(
-                crate::theme::input(&mut self.welcome.query)
-                    .hint_text(t!("welcome.search_hint"))
-                    .desired_width(input_width - 18.0),
+                TextField::search(&mut self.welcome.query)
+                    .hint(t!("welcome.search_hint"))
+                    .width(input_width),
             );
             if !std::mem::replace(&mut self.welcome.focused, true) {
                 input.request_focus();
@@ -207,10 +217,7 @@ impl App {
                 self.welcome.selected = 0;
             }
             if ui
-                .add(crate::theme::primary(
-                    egui::Button::new(t!("common.open_ellipsis"))
-                        .min_size(egui::vec2(open_width, 31.0)),
-                ))
+                .add(ActionButton::primary(t!("common.open_ellipsis")).min_width(open_width))
                 .clicked()
             {
                 choice = Some(Choice::Pick);
@@ -246,31 +253,38 @@ impl App {
         if enter {
             choice = Some(Choice::Open(visible[self.welcome.selected].clone()));
         }
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .max_height(ui.available_height() - 30.0)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for (index, path) in visible.iter().enumerate() {
-                    if let Some(picked) = project_row(ui, path, index == self.welcome.selected) {
-                        choice = Some(picked);
-                    }
-                }
-            });
+        // Room for the ring around the card with the focus.
+        let ring = control::RING_GAP + control::RING;
+        let area = ui.available_rect_before_wrap().expand(ring);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(ui.available_height() - 30.0)
+                .show(ui, |ui| {
+                    egui::Frame::new().inner_margin(ring).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        for (index, path) in visible.iter().enumerate() {
+                            let selected = index == self.welcome.selected;
+                            if let Some(picked) = project_card(ui, path, selected) {
+                                choice = Some(picked);
+                            }
+                        }
+                    });
+                });
+        });
         choice
     }
 }
 
-fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
+fn project_card(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), CARD), egui::Sense::click());
     let label = name(path);
     let shown = display_path(path);
     let exists = path.is_dir();
-    if selected || response.hovered() {
-        ui.painter()
-            .rect_filled(rect, 8.0, if selected { pal().active } else { pal().card });
-    }
+    let card = Card::new().selected(selected).problem(!exists);
+    card.describe(ui, &response, &label);
+    card.paint(ui, &response);
     let badge = egui::Rect::from_center_size(
         egui::pos2(rect.left() + 30.0, rect.center().y),
         egui::vec2(34.0, 34.0),
@@ -293,61 +307,39 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
             .unwrap_or('?')
             .to_uppercase()
             .collect::<String>(),
-        FontId::proportional(16.0),
+        FontId::proportional(text::HEADING),
         pal().ink,
     );
     let text = ui
         .painter()
         .with_clip_rect(rect.shrink2(egui::vec2(40.0, 0.0)));
     text.text(
-        egui::pos2(rect.left() + 60.0, rect.top() + 19.0),
+        egui::pos2(rect.left() + 60.0, rect.top() + 23.0),
         egui::Align2::LEFT_CENTER,
         &label,
-        FontId::proportional(14.5),
+        FontId::proportional(text::HEADING),
         if exists { pal().ink } else { pal().muted },
     );
     text.text(
-        egui::pos2(rect.left() + 60.0, rect.top() + 38.0),
+        egui::pos2(rect.left() + 60.0, rect.top() + 44.0),
         egui::Align2::LEFT_CENTER,
         if exists {
             shown.clone()
         } else {
             t!("welcome.missing_folder_short", path = shown).into_owned()
         },
-        FontId::proportional(12.0),
+        FontId::proportional(text::SMALL),
         if exists { pal().muted } else { pal().error },
     );
     let remove = egui::Rect::from_center_size(
         egui::pos2(rect.right() - 22.0, rect.center().y),
-        egui::vec2(26.0, 26.0),
+        egui::Vec2::splat(control::TOOLBAR),
     );
     let mut choice = None;
     if response.hovered() || ui.rect_contains_pointer(remove) {
-        let close = ui.interact(
-            remove,
-            ui.scope_id().with(("forget", path)),
-            egui::Sense::click(),
-        );
-        close.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, t!("welcome.remove"))
-        });
-        let ink = if close.hovered() {
-            ui.painter().rect_filled(remove, 6.0, pal().hover);
-            pal().ink
-        } else {
-            pal().muted
-        };
-        let stroke = Stroke::new(1.4_f32, ink);
-        let c = remove.center();
-        ui.painter().line_segment(
-            [c + egui::vec2(-4.5, -4.5), c + egui::vec2(4.5, 4.5)],
-            stroke,
-        );
-        ui.painter().line_segment(
-            [c + egui::vec2(-4.5, 4.5), c + egui::vec2(4.5, -4.5)],
-            stroke,
-        );
-        if close.on_hover_text(t!("welcome.remove")).clicked() {
+        let id = ui.scope_id().with(("forget", path));
+        let close = IconButton::close(t!("welcome.remove")).show_at(ui, id, remove);
+        if close.clicked() {
             return Some(Choice::Remove(path.to_path_buf()));
         }
     }
@@ -355,12 +347,12 @@ fn project_row(ui: &mut Ui, path: &Path, selected: bool) -> Option<Choice> {
     if response.clicked() {
         choice = Some(Choice::Open(path.to_path_buf()));
     }
-    response.context_menu(|ui| {
-        if ui.button(t!("common.open")).clicked() {
+    menu::context(&response).show(|ui| {
+        if menu::item(ui, t!("common.open")).clicked() {
             choice = Some(Choice::Open(path.to_path_buf()));
             ui.close();
         }
-        if ui.button(t!("welcome.remove")).clicked() {
+        if menu::item(ui, t!("welcome.remove")).clicked() {
             choice = Some(Choice::Remove(path.to_path_buf()));
             ui.close();
         }

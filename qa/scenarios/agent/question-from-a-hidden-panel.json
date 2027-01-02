@@ -1,0 +1,80 @@
+{
+  "name": "A question waits while the panel is hidden, and the title bar leads to it",
+  "feature": "agent.permission",
+  "fixture": "rust-basic",
+  "modes": [
+    "headless"
+  ],
+  "agent": [
+    {
+      "asks": {
+        "tool": "Bash",
+        "input": {
+          "command": "make notes"
+        }
+      },
+      "answer": "Finished."
+    }
+  ],
+  "steps": [
+    {
+      "click": "Agent panel"
+    },
+    {
+      "open": "src/lib.rs"
+    },
+    {
+      "click": "Ask about the code…"
+    },
+    {
+      "type": "Make notes"
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "visible": "Run a command?"
+      }
+    },
+    {
+      "click": "Hide Agent panel"
+    },
+    {
+      "expect": {
+        "hidden": "Run a command?"
+      }
+    },
+    {
+      "click": "Agent panel"
+    },
+    {
+      "expect": {
+        "visible": "Run a command?"
+      }
+    },
+    {
+      "keys": "Escape"
+    },
+    {
+      "expect": {
+        "visible": "Run a command?"
+      }
+    },
+    {
+      "keys": "Mod+Shift+A"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "keys": "Enter"
+    },
+    {
+      "expect": {
+        "answer_contains": "Finished.",
+        "hidden": "Run a command?"
+      }
+    }
+  ]
+}

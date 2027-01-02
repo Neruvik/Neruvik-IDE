@@ -1,10 +1,9 @@
 //! The project map: the agent's description of the modules and how they depend on each
 //! other, as a list and a diagram, kept in `.neruvik/map.json` with the commit it describes.
 
-use crate::{
-    App, Context, Frame, Path, PathBuf, RichText, Sidebar, Ui, agent, fs, git, history, map_graph,
-    pal, workspace,
-};
+mod page;
+
+use crate::{App, Context, Path, PathBuf, Sidebar, agent, fs, git, history, map_graph, workspace};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -26,6 +25,13 @@ pub struct Module {
     pub depends: Vec<String>,
     /// The subsystem the module belongs to; empty in maps made before groups.
     pub group: String,
+}
+
+impl Module {
+    /// Whether its name or path has `query`, which is in lower case. Nothing finds all of them.
+    pub(crate) fn is_found(&self, query: &str) -> bool {
+        self.name.to_lowercase().contains(query) || self.path.to_lowercase().contains(query)
+    }
 }
 
 fn map_path(root: &Path) -> PathBuf {
@@ -143,7 +149,8 @@ fn age(generated: i64) -> String {
     }
 }
 
-enum MapClick {
+/// What a click on the page asks for.
+pub(crate) enum MapClick {
     Generate,
     Open(String),
     Find(String),
@@ -169,7 +176,13 @@ impl App {
 
     pub(super) fn open_map(&mut self) {
         self.load_map();
+        self.show_map();
+    }
+
+    /// Brings the tab of the map to the front.
+    pub(crate) fn show_map(&mut self) {
         self.views.map_open = true;
+        self.show_tool(crate::tools::Tool::Map);
     }
 
     pub(super) fn generate_map(&mut self, ctx: &Context) {
@@ -201,52 +214,13 @@ impl App {
         self.views.map = Some(map);
         self.views.map_behind = Some(0);
         self.views.map_error = None;
-        self.views.map_open = true;
+        // An open tab stays where it is: the person may be at work in another one.
+        if !self.views.map_open {
+            self.show_map();
+        }
     }
 
-    pub(super) fn map_window(&mut self, ctx: &Context) {
-        if !self.views.map_open {
-            return;
-        }
-        let mut open = true;
-        let mut click = None;
-        let busy = self.agent_running(&agent::Purpose::Map);
-        let idle = self.agent_job.is_none();
-        let screen = ctx.content_rect().size();
-        egui::Window::new(t!("map.title"))
-            .id(egui::Id::unique("project-map"))
-            .open(&mut open)
-            .default_size([
-                1040.0_f32.min(screen.x - 48.0),
-                720.0_f32.min(screen.y - 96.0),
-            ])
-            .max_size([(screen.x - 48.0).max(320.0), (screen.y - 96.0).max(240.0)])
-            .constrain(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                click = self.map_toolbar(ui, busy, idle);
-                if let Some(error) = &self.views.map_error {
-                    ui.label(RichText::new(error).color(pal().error));
-                }
-                ui.separator();
-                let Some(map) = &self.views.map else {
-                    ui.label(RichText::new(t!("map.empty")).color(pal().muted));
-                    return;
-                };
-                ui.add(egui::Label::new(RichText::new(&map.summary).size(13.5)).wrap());
-                ui.add_space(8.0);
-                if self.views.map_list {
-                    if let Some(path) = module_list(ui, &map.modules) {
-                        click = Some(MapClick::Open(path));
-                    }
-                } else if let Some(action) = self.views.map_graph.show(ui, &map.modules) {
-                    click = Some(match action {
-                        map_graph::Action::Open(path) => MapClick::Open(path),
-                        map_graph::Action::Ask(question) => MapClick::Ask(question),
-                    });
-                }
-            });
-        self.views.map_open = open;
+    fn map_click(&mut self, click: Option<MapClick>, ctx: &Context) {
         match click {
             Some(MapClick::Generate) => self.generate_map(ctx),
             Some(MapClick::Open(path)) => self.open_map_target(&path),
@@ -258,79 +232,6 @@ impl App {
             }
             None => {}
         }
-    }
-
-    /// Generate or refresh, the map's age, list or diagram, and a question about the
-    /// project.
-    fn map_toolbar(&mut self, ui: &mut Ui, busy: bool, idle: bool) -> Option<MapClick> {
-        let mut click = None;
-        ui.horizontal(|ui| {
-            let label = if self.views.map.is_some() {
-                t!("map.refresh")
-            } else {
-                t!("map.generate")
-            };
-            if ui
-                .add_enabled(idle, egui::Button::new(label))
-                .on_hover_text(t!("map.generate.tooltip"))
-                .clicked()
-            {
-                click = Some(MapClick::Generate);
-            }
-            if busy {
-                ui.spinner();
-                ui.label(RichText::new(t!("map.busy")).color(pal().muted));
-            } else if let Some(map) = &self.views.map {
-                let mut note = age(map.generated);
-                if let Some(behind) = self.views.map_behind.filter(|behind| *behind > 0) {
-                    note = format!("{note} · {}", crate::i18n::plural("map.behind", behind));
-                }
-                let color = if self.views.map_behind.unwrap_or(0) > 20 {
-                    pal().amber
-                } else {
-                    pal().muted
-                };
-                ui.label(RichText::new(note).size(12.0).color(color));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.selectable_value(&mut self.views.map_list, true, t!("map.view.list"));
-                ui.selectable_value(&mut self.views.map_list, false, t!("map.view.graph"));
-            });
-        });
-        // Right to left: the buttons take their own width and the field the rest, so
-        // the row never asks for more than the window has. One row high: a bare
-        // with_layout would take the window's whole height.
-        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-        ui.allocate_ui_with_layout(
-            row,
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                let question = self.views.map_question.trim().to_owned();
-                let ready = idle && !question.is_empty();
-                if ui
-                    .add_enabled(ready, egui::Button::new(t!("map.ask")))
-                    .on_hover_text(t!("map.ask.tooltip"))
-                    .clicked()
-                {
-                    click = Some(MapClick::Ask(question.clone()));
-                }
-                let find = ui
-                    .add_enabled(ready, egui::Button::new(t!("map.find")))
-                    .on_hover_text(t!("map.find.tooltip"))
-                    .clicked();
-                let input = ui.add(
-                    egui::TextEdit::singleline(&mut self.views.map_question)
-                        .hint_text(t!("map.question.hint"))
-                        .desired_width(ui.available_width()),
-                );
-                let enter =
-                    input.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                if ready && (find || enter) {
-                    click = Some(MapClick::Find(question));
-                }
-            },
-        );
-        click
     }
 
     fn open_map_target(&mut self, path: &str) {
@@ -345,39 +246,6 @@ impl App {
             self.panels.show(Sidebar::Project);
         }
     }
-}
-
-/// The modules as cards; the path of the one whose link was clicked.
-fn module_list(ui: &mut Ui, modules: &[Module]) -> Option<String> {
-    let mut target = None;
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        for module in modules {
-            Frame::new()
-                .fill(pal().card)
-                .corner_radius(8.0)
-                .inner_margin(10.0)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&module.name).strong());
-                        let link = ui.link(RichText::new(&module.path).monospace().size(11.5));
-                        if link.on_hover_text(t!("common.open")).clicked() {
-                            target = Some(module.path.clone());
-                        }
-                    });
-                    ui.add(egui::Label::new(&module.summary).wrap());
-                    if !module.depends.is_empty() {
-                        ui.label(
-                            RichText::new(t!("map.uses", names = module.depends.join(", ")))
-                                .size(11.5)
-                                .color(pal().muted),
-                        );
-                    }
-                });
-            ui.add_space(6.0);
-        }
-    });
-    target
 }
 
 #[cfg(test)]

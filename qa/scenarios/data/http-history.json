@@ -35,12 +35,12 @@
     },
     {
       "expect": {
-        "visible": "Headers 3",
+        "visible": "Response tab: Headers, 3",
         "timeout_ms": 5000
       }
     },
     {
-      "click": "◧  HTTP panel"
+      "click": "HTTP panel"
     },
     {
       "click": "Open HTTP history"

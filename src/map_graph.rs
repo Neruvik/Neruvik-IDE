@@ -2,11 +2,12 @@
 //! they use and pushed apart by everything else, colored by subsystem.
 //!
 //! Scroll zooms, dragging the background pans, dragging a node moves it, hovering
-//! lights up its neighbours, a click shows its details, and the legend hides groups.
+//! lights up its neighbours, a click chooses it, and the legend hides groups.
 
-use crate::map::{Module, levels};
+use crate::map::{MapClick, Module, levels};
 use crate::pal;
-use egui::{Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use crate::theme::text;
+use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The categorical hues, in fixed order: a group keeps its color whatever is hidden.
@@ -24,13 +25,6 @@ const GROUP_COLORS: [Color32; 8] = [
 const OTHER: Color32 = Color32::from_rgb(0x8a, 0x8a, 0x8a);
 
 const SPRING: f32 = 150.0;
-const DETAILS: f32 = 270.0;
-
-/// What the graph asks the map window to do.
-pub enum Action {
-    Open(String),
-    Ask(String),
-}
 
 /// Subsystems: the agent's `group` names when it gave them, otherwise communities found
 /// by label propagation, each named after its most connected module.
@@ -132,7 +126,7 @@ pub fn edges(modules: &[Module]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-fn group_color(group: usize) -> Color32 {
+pub(crate) fn group_color(group: usize) -> Color32 {
     GROUP_COLORS.get(group).copied().unwrap_or(OTHER)
 }
 
@@ -144,17 +138,17 @@ pub struct Graph {
     pos: Vec<Vec2>,
     vel: Vec<Vec2>,
     edges: Vec<(usize, usize)>,
-    group: Vec<usize>,
-    group_names: Vec<String>,
+    pub(crate) group: Vec<usize>,
+    pub(crate) group_names: Vec<String>,
     hidden: HashSet<usize>,
     pan: Vec2,
     zoom: f32,
     /// How much the layout still moves; it cools down to rest.
     heat: f32,
     dragging: Option<usize>,
-    selected: Option<usize>,
-    search: String,
-    fit: bool,
+    pub(crate) selected: Option<usize>,
+    /// The view shows all of the graph on the next frame.
+    pub(crate) fit: bool,
 }
 
 /// Beyond this distance two nodes no longer push each other (the push is under 0.1).
@@ -182,7 +176,7 @@ fn settle_steps(nodes: usize) -> usize {
 
 impl Graph {
     /// Start a fresh layout when the modules or their dependencies changed.
-    fn prepare(&mut self, modules: &[Module]) {
+    pub(crate) fn prepare(&mut self, modules: &[Module]) {
         let shape: Vec<_> = modules
             .iter()
             .map(|module| (module.name.clone(), module.depends.clone()))
@@ -296,57 +290,35 @@ impl Graph {
         self.heat = (self.heat * 0.985).max(if self.dragging.is_some() { 0.3 } else { 0.0 });
     }
 
-    /// The search box, the fit button and the graph with the details of the selected
-    /// module beside it.
-    pub fn show(&mut self, ui: &mut Ui, modules: &[Module]) -> Option<Action> {
-        self.prepare(modules);
-        if modules.is_empty() {
-            ui.label(RichText::new(t!("map_graph.empty")).color(pal().muted));
-            return None;
-        }
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(t!("map_graph.search.hint"))
-                    .desired_width(220.0),
-            );
-            if ui.button(t!("map_graph.fit")).clicked() {
-                self.fit = true;
-            }
-            if ui.button(t!("map_graph.relayout")).clicked() {
-                self.shape.clear();
-            }
-            // Truncated: a long label in a row would widen the window.
-            ui.add(
-                egui::Label::new(
-                    RichText::new(t!("map_graph.help"))
-                        .size(11.5)
-                        .color(pal().muted),
-                )
-                .truncate(),
-            );
-        });
-        let mut action = None;
-        let size = ui.available_size();
-        ui.horizontal_top(|ui| {
-            let details = self.selected.is_some() && size.x > DETAILS * 2.0;
-            let width = if details {
-                size.x - DETAILS - 8.0
-            } else {
-                size.x
-            };
-            action = self.canvas(ui, modules, Vec2::new(width, size.y));
-            if details {
-                ui.vertical(|ui| {
-                    ui.set_width(DETAILS);
-                    action = self.details(ui, modules).or(action.take());
-                });
-            }
-        });
+    /// Lays the modules out again on the next frame.
+    pub(crate) fn relayout(&mut self) {
+        self.shape.clear();
+    }
+
+    /// The modules that this one uses.
+    pub(crate) fn used_by_module(&self, at: usize) -> Vec<usize> {
+        let edges = self.edges.iter().filter(|(a, _)| *a == at);
+        edges.map(|(_, b)| *b).collect()
+    }
+
+    /// The modules that use this one.
+    pub(crate) fn users_of(&self, at: usize) -> Vec<usize> {
+        let edges = self.edges.iter().filter(|(_, b)| *b == at);
+        edges.map(|(a, _)| *a).collect()
+    }
+
+    /// The graph in all the room there is. What `query` does not find fades.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        modules: &[Module],
+        query: &str,
+    ) -> Option<MapClick> {
+        let click = self.canvas(ui, modules, query, ui.available_size());
         if self.heat > 0.01 || self.dragging.is_some() {
             ui.ctx().request_repaint();
         }
-        action
+        click
     }
 
     /// Positions on screen, from the layout's own coordinates.
@@ -426,7 +398,13 @@ impl Graph {
             })
     }
 
-    fn canvas(&mut self, ui: &mut Ui, modules: &[Module], size: Vec2) -> Option<Action> {
+    fn canvas(
+        &mut self,
+        ui: &mut Ui,
+        modules: &[Module],
+        query: &str,
+        size: Vec2,
+    ) -> Option<MapClick> {
         let (area, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         for _ in 0..3 {
             if self.heat > 0.01 || self.dragging.is_some() {
@@ -445,11 +423,10 @@ impl Graph {
             self.selected = hovered;
         }
         if let (true, Some(at)) = (response.double_clicked(), hovered) {
-            action = Some(Action::Open(modules[at].path.clone()));
+            action = Some(MapClick::Open(modules[at].path.clone()));
         }
         let painter = ui.painter_at(area);
-        painter.rect_filled(area, 8.0, pal().base);
-        self.paint(&painter, area, modules, hovered.or(self.selected));
+        self.paint(&painter, area, (modules, query), hovered.or(self.selected));
         if let Some(at) = hovered {
             response
                 .on_hover_text_at_pointer(format!("{}\n{}", modules[at].path, modules[at].summary));
@@ -460,8 +437,13 @@ impl Graph {
 
     /// Edges first, then nodes and their names; what is not near the focus or the
     /// search fades.
-    fn paint(&self, painter: &egui::Painter, area: Rect, modules: &[Module], focus: Option<usize>) {
-        let query = self.search.trim().to_lowercase();
+    fn paint(
+        &self,
+        painter: &egui::Painter,
+        area: Rect,
+        (modules, query): (&[Module], &str),
+        focus: Option<usize>,
+    ) {
         let near = |at: usize| {
             focus.is_none_or(|focus| {
                 at == focus
@@ -471,11 +453,7 @@ impl Graph {
                         .any(|edge| *edge == (focus, at) || *edge == (at, focus))
             })
         };
-        let found = |at: usize| {
-            query.is_empty()
-                || modules[at].name.to_lowercase().contains(&query)
-                || modules[at].path.to_lowercase().contains(&query)
-        };
+        let found = |at: usize| modules[at].is_found(query);
         let shown = |at: usize| !self.hidden.contains(&self.group[at]);
         for (a, b) in self
             .edges
@@ -485,11 +463,11 @@ impl Graph {
         {
             let lit = focus.is_some_and(|focus| focus == a || focus == b);
             let color = if lit {
-                group_color(self.group[a])
+                pal().accent
             } else {
                 pal()
-                    .soft_line
-                    .gamma_multiply(if focus.is_some() { 0.35 } else { 1.0 })
+                    .muted
+                    .gamma_multiply(if focus.is_some() { 0.3 } else { 0.5 })
             };
             let start = self.to_screen(area, self.pos[a]);
             let end = self.to_screen(area, self.pos[b]);
@@ -497,7 +475,7 @@ impl Graph {
             let tip = end - along * (self.radius(b) + 2.0);
             painter.line_segment(
                 [start + along * self.radius(a), tip],
-                Stroke::new(if lit { 2.0_f32 } else { 1.2 }, color),
+                Stroke::new(if lit { 1.6_f32 } else { 1.0 }, color),
             );
             let side = along.rot90() * 4.0;
             painter.add(egui::Shape::convex_polygon(
@@ -507,38 +485,65 @@ impl Graph {
             ));
         }
         for at in (0..modules.len()).filter(|at| shown(*at)) {
-            let faded = !near(at) || !found(at);
+            let faded = if query.is_empty() {
+                !near(at)
+            } else {
+                !found(at)
+            };
             let center = self.to_screen(area, self.pos[at]);
             let radius = self.radius(at);
-            let fill = group_color(self.group[at]).gamma_multiply(if faded { 0.25 } else { 1.0 });
+            let fill = group_color(self.group[at]).gamma_multiply(if faded { 0.35 } else { 1.0 });
             if self.selected == Some(at) {
                 painter.circle_stroke(center, radius + 4.0, Stroke::new(2.0_f32, pal().accent));
             }
             painter.circle(center, radius, fill, Stroke::new(2.0_f32, pal().base));
-            let labelled = !faded
-                && (self.zoom >= 0.6 || focus.is_some_and(|_| near(at)) || !query.is_empty());
+            let labelled = self.zoom >= 0.6 || !faded && (focus.is_some() || !query.is_empty());
             if labelled {
-                painter.text(
-                    center + Vec2::new(0.0, radius + 3.0),
-                    egui::Align2::CENTER_TOP,
-                    &modules[at].name,
-                    FontId::proportional(12.0),
-                    pal().ink,
-                );
+                let ink = if faded { pal().muted } else { pal().ink };
+                let font = FontId::proportional(text::SMALL);
+                let name = painter.layout_no_wrap(modules[at].name.clone(), font, ink);
+                let left = center.x - name.size().x / 2.0;
+                let place =
+                    Rect::from_min_size(Pos2::new(left, center.y + radius + 3.0), name.size());
+                // The lines pass behind the name.
+                painter.rect_filled(place.expand2(Vec2::new(3.0, 0.0)), 3.0, pal().base);
+                painter.galley(place.min, name, ink);
             }
         }
     }
 
-    /// The groups and their colors in the corner; a click hides or shows a group.
+    /// The groups and their colors along the bottom; a click hides or shows a group.
     fn legend(&mut self, ui: &mut Ui, area: Rect) {
-        let mut at = area.left_top() + Vec2::new(10.0, 10.0);
+        const ROW: f32 = 22.0;
+        let wide = |ui: &Ui, name: &str| {
+            let font = FontId::proportional(text::SMALL);
+            let name = ui
+                .painter()
+                .layout_no_wrap(name.to_owned(), font, pal().ink);
+            name.size().x + 30.0
+        };
+        // How many rows they need, so that the last one is at the bottom.
+        let (mut x, mut rows) = (0.0, 1.0);
+        for name in &self.group_names {
+            let width = wide(ui, name);
+            if x > 0.0 && x + width > area.width() - 20.0 {
+                (x, rows) = (0.0, rows + 1.0);
+            }
+            x += width;
+        }
+        let first = area.left_bottom() + Vec2::new(10.0, -8.0 - rows * ROW);
+        let mut at = first;
         for (group, name) in self.group_names.clone().iter().enumerate() {
             let hidden = self.hidden.contains(&group);
             let text = ui.painter().layout_no_wrap(
                 name.clone(),
-                FontId::proportional(12.0),
+                FontId::proportional(text::SMALL),
                 if hidden { pal().muted } else { pal().ink },
             );
+            let width = text.size().x + 30.0;
+            if at.x > first.x && at.x + width > area.right() - 10.0 {
+                at = Pos2::new(first.x, at.y + ROW);
+            }
             let row = Rect::from_min_size(at, Vec2::new(text.size().x + 26.0, 20.0));
             let response = ui
                 .interact(
@@ -552,7 +557,7 @@ impl Graph {
                     t!("map_graph.group.hide")
                 });
             let painter = ui.painter_at(area);
-            painter.rect_filled(row, 4.0, pal().card.gamma_multiply(0.9));
+            painter.rect_filled(row, 4.0, pal().base.gamma_multiply(0.9));
             let swatch = Pos2::new(row.left() + 11.0, row.center().y);
             if hidden {
                 painter.circle_stroke(swatch, 5.0, Stroke::new(1.5_f32, group_color(group)));
@@ -567,98 +572,8 @@ impl Graph {
             if response.clicked() && !self.hidden.remove(&group) {
                 self.hidden.insert(group);
             }
-            at.y += 24.0;
+            at.x += width;
         }
-    }
-
-    /// The selected module: its group, path, summary, what it uses and what uses it.
-    fn details(&mut self, ui: &mut Ui, modules: &[Module]) -> Option<Action> {
-        let at = self.selected?;
-        let module = &modules[at];
-        let mut action = None;
-        let mut select = None;
-        egui::Frame::new()
-            .fill(pal().card)
-            .corner_radius(8.0)
-            .inner_margin(12.0)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&module.name).strong().size(15.0));
-                    if ui
-                        .small_button("✕")
-                        .on_hover_text(t!("map_graph.details.close"))
-                        .clicked()
-                    {
-                        self.selected = None;
-                    }
-                });
-                ui.horizontal(|ui| {
-                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                    ui.painter()
-                        .circle_filled(dot.center(), 5.0, group_color(self.group[at]));
-                    ui.label(
-                        RichText::new(&self.group_names[self.group[at]])
-                            .size(12.0)
-                            .color(pal().muted),
-                    );
-                });
-                if ui
-                    .link(RichText::new(&module.path).monospace().size(11.5))
-                    .clicked()
-                {
-                    action = Some(Action::Open(module.path.clone()));
-                }
-                ui.add_space(6.0);
-                ui.add(egui::Label::new(&module.summary).wrap());
-                let uses: Vec<usize> = self
-                    .edges
-                    .iter()
-                    .filter(|(a, _)| *a == at)
-                    .map(|(_, b)| *b)
-                    .collect();
-                let used_by: Vec<usize> = self
-                    .edges
-                    .iter()
-                    .filter(|(_, b)| *b == at)
-                    .map(|(a, _)| *a)
-                    .collect();
-                for (title, list) in [
-                    (t!("map_graph.uses"), uses),
-                    (t!("map_graph.used_by"), used_by),
-                ] {
-                    if list.is_empty() {
-                        continue;
-                    }
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(title).size(12.0).color(pal().muted));
-                    ui.horizontal_wrapped(|ui| {
-                        for other in list {
-                            if ui.button(&modules[other].name).clicked() {
-                                select = Some(other);
-                            }
-                        }
-                    });
-                }
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if ui.button(t!("common.open")).clicked() {
-                        action = Some(Action::Open(module.path.clone()));
-                    }
-                    if ui.button(t!("map.ask")).clicked() {
-                        action = Some(Action::Ask(format!(
-                            "Describe the module {} ({}): how it works, what it uses and what uses it. Write your answer in {}.",
-                            module.name,
-                            module.path,
-                            crate::i18n::answer_language()
-                        )));
-                    }
-                });
-            });
-        if select.is_some() {
-            self.selected = select;
-        }
-        action
     }
 }
 

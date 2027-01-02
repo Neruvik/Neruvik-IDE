@@ -1,5 +1,5 @@
-use super::catalog::{Catalog, Release, Source, hex};
-use rusqlite::{Connection, OptionalExtension as _, params};
+use super::catalog::{Catalog, Format, Release, Source, hex};
+use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest as _, Sha256};
@@ -49,7 +49,31 @@ impl Package {
 pub(super) struct Installation {
     pub package: Package,
     pub previous: Option<Package>,
-    pub disabled: bool,
+    disabled: bool,
+    /// The SHA-256 of the package that the person allowed to run.
+    allowed: Option<String>,
+}
+
+/// Whether an installed plugin runs in the projects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Permit {
+    On,
+    Off,
+    /// The person was not asked about this version yet.
+    Waiting,
+}
+
+impl Installation {
+    /// An update is another program, so the consent for the version before does not count.
+    pub fn permit(&self) -> Permit {
+        if self.allowed.as_ref() != Some(&self.package.release.sha256) {
+            Permit::Waiting
+        } else if self.disabled {
+            Permit::Off
+        } else {
+            Permit::On
+        }
+    }
 }
 
 #[derive(Default)]
@@ -87,7 +111,7 @@ pub(super) struct Store(Connection);
 impl Store {
     pub fn open(path: &Path) -> Result<Self, String> {
         create_directory(path.parent().ok_or("Missing marketplace directory")?)?;
-        let db = Connection::open(path).map_err(sql)?;
+        let mut db = Connection::open(path).map_err(sql)?;
         db.busy_timeout(std::time::Duration::from_secs(3))
             .map_err(sql)?;
         db.execute_batch(
@@ -104,16 +128,17 @@ impl Store {
                source INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
                definition TEXT NOT NULL
              );
-             CREATE TABLE IF NOT EXISTS installation (
-               project TEXT NOT NULL, plugin TEXT NOT NULL, current TEXT NOT NULL, previous TEXT,
-               disabled INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project, plugin)
+             CREATE TABLE IF NOT EXISTS plugin (
+               id TEXT PRIMARY KEY, current TEXT NOT NULL, previous TEXT,
+               disabled INTEGER NOT NULL DEFAULT 0, allowed TEXT
              );",
         )
         .map_err(sql)?;
+        adopt_project_installations(&mut db)?;
         Ok(Self(db))
     }
 
-    pub fn snapshot(&self, project: Option<&Path>) -> Result<Snapshot, String> {
+    pub fn snapshot(&self) -> Result<Snapshot, String> {
         let transaction = self.0.unchecked_transaction().map_err(sql)?;
         let sources = self.sources()?;
         let mut query = self
@@ -137,10 +162,7 @@ impl Store {
                 release: decode(&definition)?,
             });
         }
-        let installed = project
-            .map(|path| self.installations(path))
-            .transpose()?
-            .unwrap_or_default();
+        let installed = self.installations()?;
         let hours = self.hours()?;
         drop(query);
         transaction.commit().map_err(sql)?;
@@ -285,44 +307,49 @@ impl Store {
         Ok(())
     }
 
-    pub fn installations(&self, project: &Path) -> Result<Vec<Installation>, String> {
-        let mut query = self.0.prepare(
-            "SELECT current, previous, disabled FROM installation WHERE project = ?1 ORDER BY plugin"
-        ).map_err(sql)?;
+    pub fn installations(&self) -> Result<Vec<Installation>, String> {
+        let mut query = self
+            .0
+            .prepare("SELECT current, previous, disabled, allowed FROM plugin ORDER BY id")
+            .map_err(sql)?;
         let rows = query
-            .query_map([project_key(project)?], |row| {
+            .query_map([], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, Option<String>>(1)?,
                     row.get(2)?,
+                    row.get(3)?,
                 ))
             })
             .map_err(sql)?;
         rows.map(|row| {
-            let (current, previous, disabled) = row.map_err(sql)?;
+            let (current, previous, disabled, allowed) = row.map_err(sql)?;
             Ok(Installation {
                 package: decode(&current)?,
                 previous: previous.as_deref().map(decode).transpose()?,
                 disabled,
+                allowed,
             })
         })
         .collect()
     }
 
-    pub fn save_package(&self, project: &Path, package: &Package) -> Result<(), String> {
+    pub fn save_package(&self, package: &Package) -> Result<(), String> {
         let transaction = self.0.unchecked_transaction().map_err(sql)?;
-        self.validate_upgrade(project, package)?;
-        transaction.execute(
-            "INSERT INTO installation(project, plugin, current) VALUES(?1, ?2, ?3)
-             ON CONFLICT(project, plugin) DO UPDATE SET previous = current, current = excluded.current",
-            params![project_key(project)?, package.release.id, encode(package)?],
-        ).map_err(sql)?;
+        self.validate_upgrade(package)?;
+        transaction
+            .execute(
+                "INSERT INTO plugin(id, current) VALUES(?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET previous = current, current = excluded.current",
+                params![package.release.id, encode(package)?],
+            )
+            .map_err(sql)?;
         transaction.commit().map_err(sql)
     }
 
-    pub fn validate_upgrade(&self, project: &Path, package: &Package) -> Result<(), String> {
+    pub fn validate_upgrade(&self, package: &Package) -> Result<(), String> {
         if let Some(installed) = self
-            .installations(project)?
+            .installations()?
             .into_iter()
             .find(|installed| installed.package.release.id == package.release.id)
         {
@@ -337,13 +364,13 @@ impl Store {
         Ok(())
     }
 
-    pub fn rollback(&self, project: &Path, plugin: &str, expected: &Package) -> Result<(), String> {
+    pub fn rollback(&self, plugin: &str, expected: &Package) -> Result<(), String> {
         let changed = self
             .0
             .execute(
-                "UPDATE installation SET current = previous, previous = current
-             WHERE project = ?1 AND plugin = ?2 AND previous = ?3",
-                params![project_key(project)?, plugin, encode(expected)?],
+                "UPDATE plugin SET current = previous, previous = current
+             WHERE id = ?1 AND previous = ?2",
+                params![plugin, encode(expected)?],
             )
             .map_err(sql)?;
         if changed == 0 {
@@ -352,25 +379,74 @@ impl Store {
         Ok(())
     }
 
-    pub fn remove(&self, project: &Path, plugin: &str) -> Result<(), String> {
+    pub fn remove(&self, plugin: &str) -> Result<(), String> {
         self.0
-            .execute(
-                "DELETE FROM installation WHERE project = ?1 AND plugin = ?2",
-                params![project_key(project)?, plugin],
-            )
+            .execute("DELETE FROM plugin WHERE id = ?1", [plugin])
             .map_err(sql)?;
         Ok(())
     }
 
-    pub fn set_disabled(&self, project: &Path, plugin: &str, disabled: bool) -> Result<(), String> {
-        self.0
+    /// Turns a plugin on. `sha256` is the package that the person saw and allowed to run.
+    ///
+    /// One VS Code extension runs at a time, so turning one on turns the others off.
+    pub fn allow(&self, plugin: &str, sha256: &str) -> Result<(), String> {
+        let transaction = self.0.unchecked_transaction().map_err(sql)?;
+        let installed = self.installations()?;
+        let chosen = installed
+            .iter()
+            .map(|entry| &entry.package.release)
+            .find(|release| release.id == plugin && release.sha256 == sha256)
+            .ok_or_else(|| t!("marketplace.error.expired").into_owned())?;
+        if chosen.format == Format::Vsix {
+            for other in &installed {
+                let release = &other.package.release;
+                if release.format == Format::Vsix && release.id != plugin {
+                    self.disable(&release.id)?;
+                }
+            }
+        }
+        transaction
             .execute(
-                "UPDATE installation SET disabled = ?3 WHERE project = ?1 AND plugin = ?2",
-                params![project_key(project)?, plugin, disabled],
+                "UPDATE plugin SET disabled = 0, allowed = ?2 WHERE id = ?1",
+                [plugin, sha256],
             )
+            .map_err(sql)?;
+        transaction.commit().map_err(sql)
+    }
+
+    pub fn disable(&self, plugin: &str) -> Result<(), String> {
+        self.0
+            .execute("UPDATE plugin SET disabled = 1 WHERE id = ?1", [plugin])
             .map_err(sql)?;
         Ok(())
     }
+}
+
+/// Takes over the installations from when each project had its own. A plugin keeps the version
+/// from the project where it was installed last, and the person is asked before it runs.
+fn adopt_project_installations(db: &mut Connection) -> Result<(), String> {
+    // The catalogs are refreshed over a connection of their own.
+    let transaction = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(sql)?;
+    let old = transaction
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'installation'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(sql)?;
+    if old.is_some() {
+        transaction
+            .execute_batch(
+                "INSERT OR IGNORE INTO plugin(id, current, previous)
+                   SELECT plugin, current, previous FROM installation ORDER BY rowid DESC;
+                 DROP TABLE installation;",
+            )
+            .map_err(sql)?;
+    }
+    transaction.commit().map_err(sql)
 }
 
 fn create_directory(directory: &Path) -> Result<(), String> {
@@ -389,12 +465,6 @@ pub(super) fn now() -> i64 {
         .unwrap_or_default()
         .as_secs();
     i64::try_from(seconds).unwrap_or(i64::MAX)
-}
-
-fn project_key(project: &Path) -> Result<&str, String> {
-    project
-        .to_str()
-        .ok_or_else(|| t!("marketplace.error.project").into_owned())
 }
 
 #[expect(clippy::needless_pass_by_value, reason = "adapter for Result::map_err")]

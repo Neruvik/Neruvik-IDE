@@ -2,18 +2,24 @@
   "name": "Browse the Marketplace with a verified local source",
   "feature": "extensions.marketplace",
   "fixture": "rust-basic",
-  "modes": ["headless"],
+  "modes": [
+    "headless"
+  ],
   "steps": [
     {"keys": "Mod+P"},
-    {"type": "Project Plugins"},
-    {"click": "Project Plugins"},
-    {"expect": {"visible": "Plugin Marketplace"}},
+    {"keys": "Mod+A"},
+    {"type": "Manage plugins"},
+    {"click": "Manage plugins"},
+    {"click": "Catalog"},
     {"expect": {"visible": "Fixture Lint"}},
+    {"expect": {"visible": "CODE DIAGNOSTICS"}},
     {"click": "Install"},
-    {"expect": {"visible": "Installed version 1.0.0"}},
-    {"expect": {"visible": "Allow and run"}},
+    {"expect": {"visible": "Allow this plugin to run?"}},
+    {"expect": {"values": {"Enable Fixture Lint": "false"}}},
+    {"click": "Catalog"},
+    {"expect": {"visible": "Installed version 1.0.0", "hidden": "Install"}},
     {"click": "Search the local catalog"},
     {"type": "another package"},
-    {"expect": {"visible": "No plugins match the search."}}
+    {"expect": {"visible": "No plugins match the search"}}
   ]
 }

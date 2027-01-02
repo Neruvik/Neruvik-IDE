@@ -1,7 +1,10 @@
 use super::{
-    App, Context, Duration, FileText, Format, Frame, Instant, Path, PathBuf, RichText, Stroke, Ui,
-    agent, fs, io, pal, tools, workspace,
+    App, Context, Duration, FileText, Format, Instant, Path, PathBuf, RichText, Ui, agent, fs, io,
+    pal, tools, workspace,
 };
+use crate::button::ActionButton;
+use crate::message::Message;
+use crate::theme::text;
 use serde::Deserialize;
 
 const CONTEXT: usize = 3;
@@ -277,78 +280,73 @@ impl App {
             return;
         };
         let mut action = None;
-        Frame::new()
-            .fill(pal().card)
-            .corner_radius(10.0)
-            .stroke(Stroke::new(1.0_f32, pal().active))
-            .inner_margin(10.0)
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(t!("proposal.card.title"))
-                        .strong()
-                        .color(pal().accent),
-                );
-                if !proposal.summary.is_empty() {
-                    ui.add(egui::Label::new(&proposal.summary).wrap());
-                }
-                ui.add_space(4.0);
-                for file in &proposal.files {
-                    let diff = unified(file.before.as_deref().unwrap_or(""), &file.after);
-                    let added = diff.iter().filter(|line| line.starts_with('+')).count();
-                    let removed = diff.iter().filter(|line| line.starts_with('-')).count();
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(file.path.display().to_string())
-                                .monospace()
-                                .size(12.0),
-                        );
-                        ui.label(
-                            RichText::new(format!("+{added}"))
-                                .color(pal().green)
-                                .size(12.0),
-                        );
-                        ui.label(
-                            RichText::new(format!("−{removed}"))
-                                .color(pal().error)
-                                .size(12.0),
-                        );
-                    });
-                }
-                if !self.proposal_stale.is_empty() {
+        crate::card::Card::new().dense().show(ui, |ui| {
+            ui.label(
+                RichText::new(t!("proposal.card.title"))
+                    .strong()
+                    .color(pal().accent),
+            );
+            if !proposal.summary.is_empty() {
+                ui.add(egui::Label::new(&proposal.summary).wrap());
+            }
+            ui.add_space(4.0);
+            for file in &proposal.files {
+                let diff = unified(file.before.as_deref().unwrap_or(""), &file.after);
+                let added = diff.iter().filter(|line| line.starts_with('+')).count();
+                let removed = diff.iter().filter(|line| line.starts_with('-')).count();
+                ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(t!("proposal.card.stale"))
-                            .color(pal().amber)
-                            .size(12.0),
+                        RichText::new(file.path.display().to_string())
+                            .monospace()
+                            .size(text::SMALL),
                     );
+                    ui.label(
+                        RichText::new(format!("+{added}"))
+                            .color(pal().green)
+                            .size(text::SMALL),
+                    );
+                    ui.label(
+                        RichText::new(format!("−{removed}"))
+                            .color(pal().error)
+                            .size(text::SMALL),
+                    );
+                });
+            }
+            if !self.proposal_stale.is_empty() {
+                Message::warning(t!("proposal.card.stale")).show(ui);
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add(ActionButton::secondary(t!("proposal.card.show")).row())
+                    .clicked()
+                {
+                    action = Some(Card::Show);
                 }
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(t!("proposal.card.show")).clicked() {
-                        action = Some(Card::Show);
-                    }
-                    if self.proposal_stale.is_empty() {
-                        if ui
-                            .add(crate::theme::primary(egui::Button::new(t!(
-                                "proposal.apply"
-                            ))))
-                            .clicked()
-                        {
-                            action = Some(Card::Apply);
-                        }
-                    } else if ui
-                        .add_enabled(
-                            self.agent_job.is_none(),
-                            egui::Button::new(t!("proposal.card.again")),
-                        )
+                if self.proposal_stale.is_empty() {
+                    if ui
+                        .add(ActionButton::primary(t!("proposal.apply")).row())
                         .clicked()
                     {
-                        action = Some(Card::Again);
+                        action = Some(Card::Apply);
                     }
-                    if ui.button(t!("proposal.card.reject")).clicked() {
-                        action = Some(Card::Reject);
-                    }
-                });
+                } else if ui
+                    .add_enabled(
+                        self.agent_job.is_none(),
+                        ActionButton::secondary(t!("proposal.card.again")).row(),
+                    )
+                    .clicked()
+                {
+                    action = Some(Card::Again);
+                }
+                if ui
+                    .add(ActionButton::secondary(t!("proposal.card.reject")).row())
+                    .clicked()
+                {
+                    action = Some(Card::Reject);
+                }
             });
+        });
         match action {
             Some(Card::Show) => {
                 self.proposal_open = true;
@@ -477,7 +475,7 @@ impl App {
                     apply = ui
                         .add_enabled(
                             !stale,
-                            crate::theme::primary(egui::Button::new(t!("proposal.apply"))),
+                            ActionButton::primary(t!("proposal.apply")).toolbar(),
                         )
                         .clicked();
                 });

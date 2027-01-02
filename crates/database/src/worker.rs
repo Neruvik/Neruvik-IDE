@@ -23,6 +23,8 @@ pub fn serve(kind: Kind) -> io::Result<()> {
         &mut Engine {
             kind,
             sessions: BTreeMap::new(),
+            #[cfg(feature = "mysql")]
+            workspace: Arc::default(),
         },
     )
 }
@@ -30,6 +32,8 @@ pub fn serve(kind: Kind) -> io::Result<()> {
 struct Engine {
     kind: Kind,
     sessions: BTreeMap<u64, Session>,
+    #[cfg(feature = "mysql")]
+    workspace: Arc<Mutex<bool>>,
 }
 
 struct Session {
@@ -62,6 +66,12 @@ impl Plugin for Engine {
         self.sessions
             .retain(|_, session| session.cancellation.lock().is_ok_and(|state| !state.closed));
         match call.method.as_str() {
+            #[cfg(feature = "mysql")]
+            protocol::MYSQL_WORKSPACE if self.kind == Kind::Mysql => {
+                decode::<protocol::MysqlWorkspace>(&call, |request| {
+                    self.mysql_workspace(id, request)
+                })
+            }
             protocol::CONNECT => decode::<Connect>(&call, |request| self.connect(id, request)),
             protocol::QUERY => decode::<Query>(&call, |query| {
                 self.dispatch(query.cursor.session, id, Call::Query(id, query))
@@ -88,6 +98,37 @@ impl Plugin for Engine {
 }
 
 impl Engine {
+    #[cfg(feature = "mysql")]
+    fn mysql_workspace(&self, id: u64, request: protocol::MysqlWorkspace) -> io::Result<()> {
+        if request.source.kind != self.kind {
+            return error(id, -32602, "Wrong database engine");
+        }
+        let busy = Arc::clone(&self.workspace);
+        let mut running = busy
+            .lock()
+            .map_err(|_| io::Error::other("MySQL workspace poisoned"))?;
+        if *running {
+            return error(id, BUSY, "MySQL workspace is busy");
+        }
+        *running = true;
+        drop(running);
+        std::thread::spawn(move || {
+            let response = crate::mysql::workspace(request);
+            if let Ok(mut running) = busy.lock() {
+                *running = false;
+            }
+            match response {
+                Ok(response) => {
+                    reply(id, &response);
+                }
+                Err(message) => {
+                    let _ = error(id, EXECUTION, &message);
+                }
+            }
+        });
+        Ok(())
+    }
+
     fn connect(&mut self, id: u64, request: Connect) -> io::Result<()> {
         if request.source.kind != self.kind {
             return error(id, -32602, "Wrong database engine");

@@ -1,8 +1,11 @@
 //! Interactive shell in a pseudo-terminal, with a vt100 screen drawn by egui.
 use super::{
-    App, BTreeMap, Color32, Context, FontId, Key, LayoutJob, Path, RichText, Stroke, TextFormat,
-    Ui, chrome, io, pal, workspace,
+    App, BTreeMap, Color32, Context, FontId, Key, LayoutJob, Path, Stroke, TextFormat, Ui, chrome,
+    io, pal, workspace,
 };
+use crate::button::ActionButton;
+use crate::message::Message;
+use crate::theme::text;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::io::{Read, Write};
 use std::sync::{
@@ -11,7 +14,7 @@ use std::sync::{
 };
 
 const SCROLLBACK: usize = 5000;
-const FONT: f32 = 12.5;
+const FONT: f32 = text::SMALL;
 /// Output bursts are coalesced into at most one repaint per this delay.
 const REPAINT_DELAY: std::time::Duration = std::time::Duration::from_millis(8);
 
@@ -23,6 +26,8 @@ pub struct Shell {
     pub error: Option<String>,
     /// Focus the shell on the next frame.
     pub focus: bool,
+    /// A command that the person runs in it from another place.
+    pub typed: Option<String>,
 }
 
 impl Default for Shell {
@@ -32,6 +37,7 @@ impl Default for Shell {
             terminal: None,
             error: None,
             focus: false,
+            typed: None,
         }
     }
 }
@@ -425,8 +431,8 @@ impl App {
             self.start_shell((rows, cols), ctx);
         }
         if let Some(error) = &self.shell.error {
-            ui.label(RichText::new(error).color(pal().error));
-            if ui.button(t!("pty.retry")).clicked() {
+            let retry = ActionButton::secondary(t!("pty.retry"));
+            if Message::error(error).action(retry).show(ui) {
                 self.shell.error = None;
             }
             return;
@@ -454,6 +460,9 @@ impl App {
             return;
         };
         let alive = terminal.alive();
+        if let Some(command) = self.shell.typed.take().filter(|_| alive) {
+            terminal.write(format!("{command}\r").as_bytes());
+        }
         if focused {
             let (out, restart) = keyboard_bytes(ui, terminal, alive);
             if restart {
@@ -504,7 +513,7 @@ impl App {
                 area.right_bottom() - egui::vec2(8.0, 6.0),
                 egui::Align2::RIGHT_BOTTOM,
                 t!("pty.exited"),
-                FontId::proportional(11.5),
+                FontId::proportional(text::SMALL),
                 pal().muted,
             );
         }

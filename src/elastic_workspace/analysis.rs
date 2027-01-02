@@ -1,6 +1,14 @@
+use super::layout::{self, TableColumn};
 use super::queries::{ResultView, hits, pretty, query_clause, scalar};
-use super::{App, card, copyable_text, field, plugin_view::Region, primary, section_title, table};
+use super::{App, card, copyable_text, field, plugin_view::Region, primary, section_title};
+use crate::drop_down::DropDown;
+use crate::message::Message;
 use crate::pal;
+use crate::section::SectionHeader;
+use crate::segmented::Segmented;
+use crate::table;
+use crate::tabs::{self, TabStrip};
+use crate::text_field::TextField;
 use egui::{Context, RichText, Ui};
 use neruvik_plugin_api::ui::Event;
 use serde_json::{Value, json};
@@ -118,13 +126,7 @@ impl Analysis {
     fn target_ui(&mut self, ui: &mut Ui, indices: &[&str], region: &Region<'_>) -> Option<Event> {
         card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                super::index_target(
-                    ui,
-                    "es-analysis-target",
-                    &mut self.target,
-                    indices.iter().copied(),
-                    210.0,
-                );
+                super::index_target(ui, &mut self.target, indices.iter().copied(), 210.0);
                 let label = region.label("run-profile")?;
                 let run = ui
                     .add_enabled_ui(region.enabled, |ui| primary(ui, label))
@@ -192,15 +194,13 @@ impl Analysis {
         if !tabs().any(|(tab, _)| tab == self.tab) {
             self.tab = tabs().next()?.0;
         }
-        ui.horizontal_wrapped(|ui| {
-            for (tab, label) in tabs() {
-                ui.selectable_value(&mut self.tab, tab, label);
-            }
-        });
+        let shown = TabStrip::new(t!("es.analysis.details"), tabs()).show(ui, &mut self.tab);
         if self.tab == Tab::Explain && region.label("run-explain").is_none() {
             return None;
         }
-        card(ui, |ui| self.detail(ui, result, shards, region))
+        tabs::panel(ui, shown.selected, |ui| {
+            card(ui, |ui| self.detail(ui, result, shards, region))
+        })
     }
 
     fn dsl(&mut self, ui: &mut Ui, editor: egui::Id, declared: &[neruvik_plugin_api::ui::Tab]) {
@@ -231,9 +231,7 @@ impl Analysis {
             let title = ui
                 .horizontal_wrapped(|ui| {
                     let title = ui.label(RichText::new("Query DSL").strong());
-                    for (mode, label) in modes() {
-                        ui.selectable_value(&mut self.simplified, mode, label);
-                    }
+                    Segmented::new("Query DSL", modes()).show(ui, &mut self.simplified);
                     title
                 })
                 .inner;
@@ -241,18 +239,12 @@ impl Analysis {
                 match serde_json::from_str::<Value>(&self.body) {
                     Ok(body) => super::show_data(ui, &query_clause(&body)),
                     Err(error) => {
-                        ui.colored_label(pal().error, t!("es.error.query_dsl", error = error));
+                        Message::error(t!("es.error.query_dsl", error = error)).show(ui);
                     }
                 }
             } else {
-                ui.add(
-                    crate::theme::textarea(&mut self.body)
-                        .id(editor)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_rows(11)
-                        .desired_width(f32::INFINITY),
-                )
-                .labelled_by(title.id);
+                ui.add(TextField::new(&mut self.body).id(editor).code().rows(11))
+                    .labelled_by(title.id);
             }
         });
     }
@@ -281,12 +273,14 @@ impl Analysis {
                     for (i, operation) in operations.iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.add_space(operation.depth.min(12) as f32 * 12.0);
-                            ui.selectable_value(
-                                &mut self.operation,
-                                i,
-                                format!("{} · {}", operation.kind(), nanos(operation.time())),
-                            )
-                            .on_hover_text(scalar(&operation.data["description"]));
+                            let label =
+                                format!("{} · {}", operation.kind(), nanos(operation.time()));
+                            if layout::list_item(ui, &label, self.operation == i)
+                                .on_hover_text(scalar(&operation.data["description"]))
+                                .clicked()
+                            {
+                                self.operation = i;
+                            }
                         });
                     }
                 });
@@ -307,11 +301,9 @@ impl Analysis {
                         .selectable(true),
                 );
                 ui.label(t!("es.analysis.inclusive", time = nanos(operation.time())));
-                egui::CollapsingHeader::new("JSON")
-                    .id_salt("es-operation-json")
-                    .show(ui, |ui| {
-                        copyable_text(ui, "es-profile-operation", &pretty(operation.data));
-                    });
+                SectionHeader::new("JSON").fold(ui, "es-operation-json", false, |ui| {
+                    copyable_text(ui, "es-profile-operation", &pretty(operation.data));
+                });
             } else {
                 ui.label(t!("es.analysis.no_profile"));
             }
@@ -320,13 +312,9 @@ impl Analysis {
 
     fn shard_picker(&mut self, ui: &mut Ui, shards: &[Value]) -> bool {
         let previous = self.shard;
-        egui::ComboBox::from_id_salt("es-analysis-shard")
-            .selected_text(scalar(&shards[self.shard]["id"]))
-            .show_ui(ui, |ui| {
-                for (i, shard) in shards.iter().enumerate() {
-                    ui.selectable_value(&mut self.shard, i, scalar(&shard["id"]));
-                }
-            });
+        let options = shards.iter().enumerate();
+        let options = options.map(|(at, shard)| (at, scalar(&shard["id"])));
+        DropDown::new(t!("es.analysis.shard_choice"), options).show(ui, &mut self.shard);
         if self.shard != previous {
             self.operation = 0;
         }
@@ -355,9 +343,14 @@ impl Analysis {
                 } else {
                     profile_cost(ui, selected);
                 }
-                egui::CollapsingHeader::new(t!("es.json_response")).show(ui, |ui| {
-                    copyable_text(ui, "es-profile-response", &result.raw);
-                });
+                SectionHeader::new(t!("es.json_response")).fold(
+                    ui,
+                    "es.json_response",
+                    false,
+                    |ui| {
+                        copyable_text(ui, "es-profile-response", &result.raw);
+                    },
+                );
             }
             Tab::Shards => shard_table(ui, shards),
             Tab::Cost => profile_cost(ui, selected),
@@ -383,17 +376,13 @@ impl Analysis {
         let run = ui
             .add_enabled_ui(region.enabled, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("es-explain-hit")
-                        .selected_text(scalar(&hit["_id"]))
-                        .show_ui(ui, |ui| {
-                            for (i, hit) in hits.iter().enumerate() {
-                                ui.selectable_value(
-                                    &mut self.hit,
-                                    i,
-                                    format!("{}/{}", scalar(&hit["_index"]), scalar(&hit["_id"])),
-                                );
-                            }
-                        });
+                    let options = hits.iter().enumerate().map(|(at, hit)| {
+                        let place = format!("{}/{}", scalar(&hit["_index"]), scalar(&hit["_id"]));
+                        (at, place)
+                    });
+                    DropDown::new(t!("es.analysis.hit"), options)
+                        .shown(scalar(&hit["_id"]))
+                        .show(ui, &mut self.hit);
                     if self.hit != old_hit {
                         self.routing.clear();
                         self.explain = None;
@@ -415,7 +404,7 @@ impl Analysis {
         if let Some(explain) = &self.explain {
             ui.label(format!("matched: {}", scalar(&explain["matched"])));
             explanation_tree(ui, &explain["explanation"], 0);
-            egui::CollapsingHeader::new("JSON").show(ui, |ui| {
+            SectionHeader::new("JSON").fold(ui, "es-explanation", false, |ui| {
                 copyable_text(ui, "es-explanation-json", &pretty(explain));
             });
         }
@@ -513,21 +502,21 @@ fn shard_table(ui: &mut Ui, shards: &[Value]) {
         ui.label(t!("es.analysis.no_profile"));
         return;
     }
-    table(
-        ui,
-        "es-profile-shards",
-        &[
-            t!("es.shards.col_shard"),
-            t!("es.analysis.longest_operation"),
-        ],
-        |ui| {
-            for shard in shards {
-                ui.label(scalar(&shard["id"]));
-                ui.label(nanos(max_operation(shard)));
-                ui.end_row();
-            }
-        },
-    );
+    let columns = [
+        TableColumn::new(t!("es.shards.col_shard"), 140.0, 3.0),
+        TableColumn::new(t!("es.analysis.longest_operation"), 120.0, 1.0).numbers(),
+    ];
+    card(ui, |ui| {
+        layout::grid(ui, "es-profile-shards", &columns, 0, |body| {
+            body.rows(layout::ROW_HEIGHT, shards.len(), |mut row| {
+                let shard = &shards[row.index()];
+                row.col(|ui| layout::long_cell(ui, &scalar(&shard["id"])));
+                row.col(|ui| {
+                    table::number(ui, nanos(max_operation(shard)));
+                });
+            });
+        });
+    });
 }
 
 fn profile_cost(ui: &mut Ui, operation: Option<&Operation<'_>>) {
@@ -550,25 +539,25 @@ fn breakdown(ui: &mut Ui, operation: &Operation<'_>) {
         .filter_map(|(name, time)| Some((name, time.as_u64()?)))
         .collect();
     times.sort_by_key(|(_, time)| std::cmp::Reverse(*time));
-    table(
-        ui,
-        "es-profile-cost",
-        &[
-            t!("es.analysis.operation"),
-            t!("es.queries.time"),
-            t!("es.analysis.calls"),
-        ],
-        |ui| {
-            for (name, time) in times {
-                ui.label(name);
-                ui.label(nanos(Some(time)));
-                ui.label(scalar(
-                    parts.get(&format!("{name}_count")).unwrap_or(&Value::Null),
-                ));
-                ui.end_row();
-            }
-        },
-    );
+    let columns = [
+        TableColumn::new(t!("es.analysis.operation"), 120.0, 3.0),
+        TableColumn::new(t!("es.queries.time"), 90.0, 1.0).numbers(),
+        TableColumn::new(t!("es.analysis.calls"), 60.0, 1.0).numbers(),
+    ];
+    card(ui, |ui| {
+        layout::grid(ui, "es-profile-cost", &columns, 0, |body| {
+            body.rows(layout::ROW_HEIGHT, times.len(), |mut row| {
+                let (name, time) = times[row.index()];
+                let calls = parts.get(&format!("{name}_count")).unwrap_or(&Value::Null);
+                row.col(|ui| layout::long_cell(ui, name));
+                for value in [nanos(Some(time)), scalar(calls)] {
+                    row.col(|ui| {
+                        table::number(ui, value);
+                    });
+                }
+            });
+        });
+    });
 }
 
 fn ranking(ui: &mut Ui, hits: &[Value]) {
@@ -577,27 +566,41 @@ fn ranking(ui: &mut Ui, hits: &[Value]) {
         ui.label(t!("es.search.no_results"));
         return;
     }
-    egui::ScrollArea::vertical()
-        .id_salt("es-profile-ranking")
-        .max_height(300.0)
-        .show(ui, |ui| {
-            table(
-                ui,
-                "es-profile-ranks",
-                &["#", "_id", "_index", "_score"],
-                |ui| {
-                    for (i, hit) in hits.iter().enumerate() {
-                        ui.label((i + 1).to_string());
-                        for key in ["_id", "_index", "_score"] {
-                            ui.label(scalar(&hit[key]));
-                        }
-                        ui.end_row();
+    let columns = [
+        TableColumn::new("#", 30.0, 0.0).numbers(),
+        TableColumn::new("_id", 90.0, 1.0),
+        TableColumn::new("_index", 90.0, 1.0),
+        TableColumn::new("_score", 70.0, 0.0).numbers(),
+    ];
+    card(ui, |ui| {
+        layout::grid(
+            ui,
+            "es-profile-ranks",
+            &columns,
+            hits.len().min(9),
+            |body| {
+                body.rows(layout::ROW_HEIGHT, hits.len(), |mut row| {
+                    let index = row.index();
+                    let hit = &hits[index];
+                    row.col(|ui| {
+                        table::number(ui, (index + 1).to_string());
+                    });
+                    for key in ["_id", "_index"] {
+                        row.col(|ui| layout::long_cell(ui, &scalar(&hit[key])));
                     }
-                },
-            );
-        });
+                    row.col(|ui| {
+                        table::number(ui, scalar(&hit["_score"]));
+                    });
+                });
+            },
+        );
+    });
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a tree of data, not sections of a panel"
+)]
 fn explanation_tree(ui: &mut Ui, value: &Value, depth: usize) {
     if value.is_null() || depth >= 32 {
         return;

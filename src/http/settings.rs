@@ -33,6 +33,8 @@ pub struct Settings {
     pub history_megabytes: u64,
     /// How many seconds one script may compute before it is stopped.
     pub script_time_limit: u64,
+    /// How wide the entry beside the list of the history is, in points; none until it is changed.
+    pub history_detail: Option<u16>,
 }
 
 impl Default for Settings {
@@ -45,6 +47,7 @@ impl Default for Settings {
             history_limit: DEFAULT_HISTORY_LIMIT,
             history_megabytes: DEFAULT_HISTORY_MEGABYTES,
             script_time_limit: DEFAULT_SCRIPT_TIME_LIMIT,
+            history_detail: None,
         }
     }
 }
